@@ -32,6 +32,42 @@ public sealed class KanbanService
                 _taskCounter = Math.Max(_taskCounter, number);
             }
         }
+
+        // D-2 (волна 4): журнал событий — второй источник для счётчика. Битый или
+        // очищенный tasks.json больше не сбрасывает счётчик в ноль: иначе T-1
+        // переиспользуется и коллидирует со старыми worktree/ветками. Полная
+        // карточка лежит в payload task.created/task.updated, дельты — в поле task.
+        foreach (var ev in events.Read())
+        {
+            if (ev.Type.StartsWith("task.", StringComparison.Ordinal)
+                && TryExtractTaskId(ev.PayloadJson, out var taskId)
+                && TryParseTaskId(taskId, out var number))
+            {
+                _taskCounter = Math.Max(_taskCounter, number);
+            }
+        }
+    }
+
+    /// <summary>
+    /// D-8 (волна 4): исключение подписчика Changed фиксируется в журнале
+    /// событий и не ломает мутацию доски.
+    /// </summary>
+    private void OnEventError(Exception ex)
+    {
+        try
+        {
+            _events.Append(new DomainEvent
+            {
+                Type = "system.event_error",
+                PayloadJson = JsonSerializer.Serialize(
+                    new { error = ex.Message }, DomainJson.Options),
+                Actor = "system",
+            });
+        }
+        catch
+        {
+            // Сам журнал сломан — события не должны бросать повторно.
+        }
     }
 
     public TaskCard Create(
@@ -43,9 +79,18 @@ public sealed class KanbanService
         string acceptanceCriteria = "",
         MergePolicy mergePolicy = MergePolicy.Director)
     {
+        // Мелочь (волна 4): title триммим и не даём создать карточку из пробелов
+        // (агент мог передать «   » — пустая карточка молча попадала в бэклог).
+        title = title?.Trim() ?? "";
+        if (title.Length == 0)
+        {
+            throw new ArgumentException("title не может быть пустым", nameof(title));
+        }
+
+        TaskCard card;
         lock (_gate)
         {
-            var card = new TaskCard
+            card = new TaskCard
             {
                 Id = $"T-{++_taskCounter}",
                 Title = title,
@@ -64,22 +109,27 @@ public sealed class KanbanService
                 PayloadJson = JsonSerializer.Serialize(card, DomainJson.Options),
                 Actor = actor,
             });
-            Changed?.Invoke();
-            return card;
         }
+
+        // D-8 (волна 4): событие ВНЕ лока — код UI-обработчика не должен
+        // исполняться под локом канбана, а его исключение не должно ломать
+        // мутацию (SafeEvents изолирует подписчиков друг от друга).
+        SafeEvents.Invoke(Changed, OnEventError);
+        return card;
     }
 
     public TaskCard? Move(string taskId, TaskStatus status, string actor)
     {
+        TaskCard? card;
         lock (_gate)
         {
-            var card = Find(taskId);
-            if (card is null)
+            var found = Find(taskId);
+            if (found is null)
             {
                 return null;
             }
 
-            var from = card.Status;
+            var from = found.Status;
             if (!IsTransitionAllowed(from, status))
             {
                 throw new InvalidOperationException(
@@ -87,9 +137,9 @@ public sealed class KanbanService
                     "(Done терминально и достижим только из Review, DESIGN §15)");
             }
 
-            card.Status = status;
-            card.UpdatedAt = DateTimeOffset.UtcNow;
-            _board.Save(card);
+            found.Status = status;
+            found.UpdatedAt = DateTimeOffset.UtcNow;
+            _board.Save(found);
             _events.Append(new DomainEvent
             {
                 Type = "task.status_changed",
@@ -98,24 +148,27 @@ public sealed class KanbanService
                     DomainJson.Options),
                 Actor = actor,
             });
-            Changed?.Invoke();
-            return card;
+            card = found;
         }
+
+        SafeEvents.Invoke(Changed, OnEventError); // D-8: вне лока
+        return card;
     }
 
     public TaskCard? Assign(string taskId, AgentId? agentId, string actor)
     {
+        TaskCard? card;
         lock (_gate)
         {
-            var card = Find(taskId);
-            if (card is null)
+            var found = Find(taskId);
+            if (found is null)
             {
                 return null;
             }
 
-            card.Assignee = agentId;
-            card.UpdatedAt = DateTimeOffset.UtcNow;
-            _board.Save(card);
+            found.Assignee = agentId;
+            found.UpdatedAt = DateTimeOffset.UtcNow;
+            _board.Save(found);
             _events.Append(new DomainEvent
             {
                 Type = "task.assigned",
@@ -123,9 +176,11 @@ public sealed class KanbanService
                     new { task = taskId, assignee = agentId?.Value }, DomainJson.Options),
                 Actor = actor,
             });
-            Changed?.Invoke();
-            return card;
+            card = found;
         }
+
+        SafeEvents.Invoke(Changed, OnEventError); // D-8: вне лока
+        return card;
     }
 
     /// <summary>
@@ -139,45 +194,48 @@ public sealed class KanbanService
         string? acceptanceCriteria,
         string actor)
     {
+        TaskCard? card;
         lock (_gate)
         {
-            var card = Find(taskId);
-            if (card is null)
+            var found = Find(taskId);
+            if (found is null)
             {
                 return null;
             }
 
             if (title is not null)
             {
-                card.Title = title;
+                found.Title = title;
             }
 
             if (description is not null)
             {
-                card.Description = description;
+                found.Description = description;
             }
 
             if (priority is not null)
             {
-                card.Priority = priority.Value;
+                found.Priority = priority.Value;
             }
 
             if (acceptanceCriteria is not null)
             {
-                card.AcceptanceCriteria = acceptanceCriteria;
+                found.AcceptanceCriteria = acceptanceCriteria;
             }
 
-            card.UpdatedAt = DateTimeOffset.UtcNow;
-            _board.Save(card);
+            found.UpdatedAt = DateTimeOffset.UtcNow;
+            _board.Save(found);
             _events.Append(new DomainEvent
             {
                 Type = "task.updated",
-                PayloadJson = JsonSerializer.Serialize(card, DomainJson.Options),
+                PayloadJson = JsonSerializer.Serialize(found, DomainJson.Options),
                 Actor = actor,
             });
-            Changed?.Invoke();
-            return card;
+            card = found;
         }
+
+        SafeEvents.Invoke(Changed, OnEventError); // D-8: вне лока
+        return card;
     }
 
     /// <summary>
@@ -185,10 +243,11 @@ public sealed class KanbanService
     /// </summary>
     public bool Delete(string taskId, string actor)
     {
+        bool deleted;
         lock (_gate)
         {
-            var card = Find(taskId);
-            if (card is null)
+            var found = Find(taskId);
+            if (found is null)
             {
                 return false;
             }
@@ -200,9 +259,11 @@ public sealed class KanbanService
                 PayloadJson = JsonSerializer.Serialize(new { task = taskId }, DomainJson.Options),
                 Actor = actor,
             });
-            Changed?.Invoke();
-            return true;
+            deleted = true;
         }
+
+        SafeEvents.Invoke(Changed, OnEventError); // D-8: вне лока
+        return deleted;
     }
 
     public TaskCard? Find(string taskId) =>
@@ -244,5 +305,40 @@ public sealed class KanbanService
         }
 
         return int.TryParse(id[2..], out number) && number > 0;
+    }
+
+    /// <summary>
+    /// Достаёт id задачи из payload события журнала: полная карточка (поле Id)
+    /// или дельта (поле task). Имена полей сверяются без учёта регистра —
+    /// DomainJson не фиксирует policy имён.
+    /// </summary>
+    private static bool TryExtractTaskId(string payloadJson, out string taskId)
+    {
+        taskId = "";
+        try
+        {
+            using var doc = JsonDocument.Parse(payloadJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if ((prop.Name.Equals("id", StringComparison.OrdinalIgnoreCase)
+                        || prop.Name.Equals("task", StringComparison.OrdinalIgnoreCase))
+                    && prop.Value.ValueKind == JsonValueKind.String)
+                {
+                    taskId = prop.Value.GetString() ?? "";
+                    return taskId.Length > 0;
+                }
+            }
+
+            return false;
+        }
+        catch (JsonException)
+        {
+            return false; // битая строка payload — журнал append-only, история цела
+        }
     }
 }

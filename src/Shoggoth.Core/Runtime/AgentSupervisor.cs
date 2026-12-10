@@ -7,6 +7,7 @@ using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Compaction;
+using Shoggoth.Core.Concurrency;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Git;
 using Shoggoth.Core.Llm;
@@ -155,10 +156,11 @@ public sealed class AgentSupervisor
     private readonly IAgentStore? _store;
     private readonly CompactionOptions? _compaction;
     private readonly GitWorkspace? _gitWorkspace;
+    private readonly ToolLimitsOptions? _toolLimits;
     private readonly ContextCompactor _compactor = new();
     private readonly AgentLoop _loop = new();
     private readonly Channel<AgentId> _wakeQueue = Channel.CreateUnbounded<AgentId>();
-    private readonly ConcurrentDictionary<AgentId, SemaphoreSlim> _turnGates = new();
+    private readonly RefCountedGates _turnGates = new();
     private readonly ConcurrentDictionary<AgentId, CancellationTokenSource> _turnCts = new();
 
     // Сессии и профили читаются из UI-потоков, wake-задач и тулз одновременно —
@@ -176,7 +178,8 @@ public sealed class AgentSupervisor
         SlotManager slots,
         IAgentStore? store = null,
         CompactionOptions? compactionOptions = null,
-        GitWorkspace? gitWorkspace = null)
+        GitWorkspace? gitWorkspace = null,
+        ToolLimitsOptions? toolLimits = null)
     {
         _tools = tools;
         _events = events;
@@ -185,6 +188,29 @@ public sealed class AgentSupervisor
         _store = store;
         _compaction = compactionOptions;
         _gitWorkspace = gitWorkspace;
+        _toolLimits = toolLimits;
+    }
+
+    /// <summary>
+    /// D-8 (волна 4): исключение подписчика публичного события не ломает вызывающий
+    /// критический путь — фиксируем в журнале событий и идём дальше.
+    /// </summary>
+    private void OnEventError(Exception ex)
+    {
+        try
+        {
+            _events.Append(new DomainEvent
+            {
+                Type = "system.event_error",
+                PayloadJson = JsonSerializer.Serialize(
+                    new { error = ex.Message }, DomainJson.Options),
+                Actor = "system",
+            });
+        }
+        catch
+        {
+            // Сам журнал сломан — события не должны бросать повторно.
+        }
     }
 
     /// <summary>Срабатывает на каждое событие каждого хода агентов (UI/харнесс).</summary>
@@ -196,7 +222,21 @@ public sealed class AgentSupervisor
     /// <summary>Агенту нужен человек (ask_director, когда директора нет).</summary>
     public event Action<string>? OnHumanAttention;
 
+    /// <summary>
+    /// Ход агента завершился ЛЮБЫМ исходом (успех/ошибка/отмена) — для очистки
+    /// live-буферов UI (волна 3, W3-1): ход, упавший с исключением или отменённый,
+    /// не эмитит AgentDone/Error, и буфер стрима иначе прилипает к следующему ходу.
+    /// </summary>
+    public event Action<AgentId>? TurnEnded;
+
     public AgentId? DirectorId { get; private set; }
+
+    // Сериализация мутаций DirectorId: Spawn-назначение vs Kill-сброс+переизбрание
+    // (волна 3, W3-7) — иначе интерливинг оставляет двух «директоров».
+    private readonly object _directorLock = new();
+
+    // Пауза перепроверки inbox, когда агента занял прямой ход (M-1).
+    private static readonly TimeSpan BusyRetryDelay = TimeSpan.FromMilliseconds(200);
 
     // Снимки, а не живые виды: перечисление UI/тулз не должно падать на
     // конкурентной мутации (spawn/kill из wake-задач).
@@ -237,6 +277,15 @@ public sealed class AgentSupervisor
             throw new InvalidOperationException($"Профиль '{profileId}' не зарегистрирован");
         }
 
+        // D-19 (волна 4): task_id валидируется по доске — иначе агент получает
+        // CurrentTaskId на несуществующую задачу (тулза рапортует директору
+        // «задача T-X», а карточки нет, assignee нет и worktree нет).
+        // Единая точка для всех путей: тулза, API, бутстрап.
+        if (!string.IsNullOrWhiteSpace(taskId) && _kanban.Find(taskId) is null)
+        {
+            throw new InvalidOperationException($"Задача {taskId} не найдена на доске");
+        }
+
         // AgentId — 32 бита: коллизия маловероятна, но молча перезаписать
         // сессию дороже, чем перепроверить.
         AgentId id;
@@ -272,9 +321,12 @@ public sealed class AgentSupervisor
             });
         }
 
-        _sessions[id] = session;
-        SessionsChanged?.Invoke();
+        // Персист ДО мутации памяти (волна 3, W3-6): IO-сбой записи не оставляет
+        // агента «в памяти, но не на диске» (после рестарта он бы исчез).
         _store?.SaveState(ToRecord(session));
+
+        _sessions[id] = session;
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
         _events.Append(new DomainEvent
         {
             Type = "agent.spawned",
@@ -284,9 +336,15 @@ public sealed class AgentSupervisor
             Actor = "system",
         });
 
-        if (profileId == "director" && DirectorId is null)
+        if (profileId == "director")
         {
-            DirectorId = id;
+            lock (_directorLock)
+            {
+                if (DirectorId is null)
+                {
+                    DirectorId = id;
+                }
+            }
         }
 
         return id;
@@ -318,26 +376,32 @@ public sealed class AgentSupervisor
         // из-под живого хода (волна 2, P3-11).
         await WaitForTurnEndAsync(session, TimeSpan.FromSeconds(5));
 
-        _sessions.TryRemove(id, out _);
-
-        // Директор убит — сбрасываем и переизбираем (волна 2, P1-2): иначе
-        // ask_director воркеров уходит в мёртвую сессию и теряется молча.
-        if (DirectorId == id)
-        {
-            DirectorId = null;
-            ReelectDirector();
-        }
-
-        SessionsChanged?.Invoke();
+        // Персист Dead ДО удаления из памяти (волна 3, W3-6): IO-сбой не должен
+        // оставлять state.json со старым состоянием — иначе убитый агент
+        // «воскрешается» при следующем рестарте. Под тем же локом, что и finally
+        // хода: Dead не будет перетёрт ни записью хода, ни наоборот.
         if (_store is not null)
         {
-            // Под тем же локом, что и finally хода: Dead не будет перетёрт
-            // ни записью хода, ни наоборот.
             lock (session)
             {
                 _store.SaveState(ToRecord(session));
             }
         }
+
+        _sessions.TryRemove(id, out _);
+
+        // Директор убит — сбрасываем и переизбираем (волна 2, P1-2; лок W3-7):
+        // иначе ask_director воркеров уходит в мёртвую сессию и теряется молча.
+        lock (_directorLock)
+        {
+            if (DirectorId == id)
+            {
+                DirectorId = null;
+                ReelectDirector();
+            }
+        }
+
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
 
         // Уборка worktree: ветки сохраняются (работа остаётся в git), каталог снимается.
         if (_gitWorkspace is not null && session.WorkDir is not null)
@@ -389,6 +453,11 @@ public sealed class AgentSupervisor
 
     private async Task TryRemoveWorktreeAsync(AgentSession session, CancellationToken cancellationToken)
     {
+        if (_gitWorkspace is null)
+        {
+            return;
+        }
+
         try
         {
             if (session.Agent.CurrentTaskId is not { } taskId)
@@ -397,7 +466,39 @@ public sealed class AgentSupervisor
             }
 
             var card = _kanban.Find(taskId);
-            var repo = _gitWorkspace!.ResolveRepo(card?.Repo);
+
+            // Новое finding (верификация волны 4): карточка исчезла — репозиторий
+            // задачи неизвестен. ResolveRepo(null) вернул бы первый (дефолтный),
+            // и в мультирепо-сетапе уборка ушла бы не туда. Единственный репозиторий
+            // воркспейса — однозначный случай, чистим в нём; иначе пропуск со
+            // следом в журнале.
+            RepoConfig? repo;
+            if (card is not null)
+            {
+                repo = _gitWorkspace.ResolveRepo(card.Repo);
+            }
+            else
+            {
+                repo = _gitWorkspace.Repos.Count == 1 ? _gitWorkspace.Repos.First() : null;
+                if (repo is null)
+                {
+                    _events.Append(new DomainEvent
+                    {
+                        Type = "worktree.cleanup_skipped",
+                        PayloadJson = JsonSerializer.Serialize(
+                            new
+                            {
+                                task = taskId,
+                                agent = session.Agent.Id.Value,
+                                reason = "card_not_found_multi_repo",
+                            },
+                            DomainJson.Options),
+                        Actor = "system",
+                    });
+                    return;
+                }
+            }
+
             if (repo is null)
             {
                 return;
@@ -425,7 +526,13 @@ public sealed class AgentSupervisor
     /// истины), потом зеркало в сессии — при крахе сообщение не потеряется.
     /// Разбуживание — явным ходом.
     /// </summary>
-    public void Send(AgentId id, string text, string from = "human")
+    /// <param name="wake">
+    /// Ставить ли агента в очередь пробуждения. false — когда вызывающий сразу
+    /// сам исполняет ход (DelegateTaskTool/Diagnostics): иначе wake-цикл гонится
+    /// с прямым ходом, и проигравший гонку убивает агента посреди обработки
+    /// (волна 3, W3-4).
+    /// </param>
+    public void Send(AgentId id, string text, string from = "human", bool wake = true)
     {
         var session = GetSession(id);
         var message = new InboxMessage(text, from, DateTimeOffset.UtcNow);
@@ -438,7 +545,7 @@ public sealed class AgentSupervisor
             PersistInbox(session);
         }
 
-        SessionsChanged?.Invoke();
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
         _events.Append(new DomainEvent
         {
             Type = "message.enqueued",
@@ -446,7 +553,11 @@ public sealed class AgentSupervisor
                 new { to = id.Value, from, text }, DomainJson.Options),
             Actor = from,
         });
-        Wake(id);
+
+        if (wake)
+        {
+            Wake(id);
+        }
     }
 
     /// <summary>Записать очередь inbox в стор (вызывается под InboxGate).</summary>
@@ -571,20 +682,34 @@ public sealed class AgentSupervisor
                 PersistInbox(session);
             }
 
+            var (llm, llmModel) = ResolveLlm(session);
             var request = new AgentLoopRequest
             {
                 Conversation = session.Conversation,
                 ConversationGate = session.ConversationGate,
                 MessageIds = session.MessageIds,
-                Llm = ResolveLlm(session),
+                Llm = llm,
+                Model = llmModel,
                 Tools = BuildToolDefinitions(session),
                 ToolRegistry = _tools,
+                // Политика профиля применяется при исполнении тулз (H-1), а не
+                // только при их рекламировании в промпте.
+                Profile = session.Profile,
                 Context = new ToolContext
                 {
                     AgentId = session.Agent.Id,
                     TaskId = session.Agent.CurrentTaskId,
                     WorkDir = session.WorkDir,
+                    // Артефакты и пути данных агента (автокаппинг вывода, detach-логи).
+                    // Null без стора — тесты/прямой запуск цикла.
+                    SaveAttachment = _store is null
+                        ? null
+                        : content => _store.SaveAttachment(session.Agent.Id.Value, content),
+                    ResolveAgentPath = _store is null
+                        ? null
+                        : relative => _store.ResolveAgentPath(session.Agent.Id.Value, relative),
                 },
+                ToolOutputCaps = _toolLimits?.AutoCap,
                 MaxIterations = session.Profile.Limits.MaxTurns,
                 MaxToolCalls = session.Profile.Limits.MaxToolCallsPerTurn,
                 Temperature = session.Profile.Limits.Temperature,
@@ -638,7 +763,7 @@ public sealed class AgentSupervisor
                                 break;
                         }
 
-                        OnAgentEvent?.Invoke(id, agentEvent);
+                        SafeEvents.Invoke(OnAgentEvent, id, agentEvent, OnEventError);
                     }
 
                     break;
@@ -671,6 +796,15 @@ public sealed class AgentSupervisor
         }
         finally
         {
+            // W3-1: чистим live-буфер UI ДО EndTurn — пока ход ещё помечен
+            // идущим, новый не стартует и не успеет дописать стрим, который мы
+            // сейчас очистим. Ход, упавший с исключением/отменой, не эмитит
+            // AgentDone/Error, и без этого буфер прилип бы к следующему ходу.
+            // D-8 (волна 4): порядок «TurnEnded первым» сохранён осознанно (его
+            // требует W3-1), а риск «исключение подписчика сорвёт EndTurn и
+            // персистентность» закрыт изоляцией SafeEvents.
+            SafeEvents.Invoke(TurnEnded, id, OnEventError);
+
             _turnCts.TryRemove(id, out _);
             session.EndTurn();
 
@@ -713,7 +847,7 @@ public sealed class AgentSupervisor
             }
 
             outcome.Duration = stopwatch.Elapsed;
-            SessionsChanged?.Invoke();
+            SafeEvents.Invoke(SessionsChanged, OnEventError);
         }
 
         return outcome;
@@ -750,7 +884,10 @@ public sealed class AgentSupervisor
     /// </summary>
     public async Task RunUntilIdleAsync(AgentId id, CancellationToken cancellationToken = default)
     {
-        var gate = _turnGates.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
+        // D-11 (волна 4): рефнкаунтерный гейт — запись убирается из словаря,
+        // когда последний пользователь агента вышел (словарь не растёт с числом
+        // спавнов, включая dry-run'ы Diagnostics).
+        var gate = _turnGates.Acquire(id.Value);
         await gate.WaitAsync(cancellationToken);
         try
         {
@@ -774,7 +911,18 @@ public sealed class AgentSupervisor
                 }
 
                 var outcome = await RunTurnAsync(id, cancellationToken);
-                if (outcome.Busy || outcome.Error is not null || outcome.Canceled)
+                if (outcome.Busy)
+                {
+                    // Агента занял прямой ход (DelegateTaskTool/Diagnostics): wake
+                    // не потерян — ждём и перепроверяем inbox. Иначе сообщение,
+                    // пришедшее во время прямого хода, зависнет до следующего
+                    // внешнего события (M-1). Гейт удерживается — конкурентный
+                    // wake-цикл этого агента встанет в очередь и добьёт работу.
+                    await Task.Delay(BusyRetryDelay, cancellationToken);
+                    continue;
+                }
+
+                if (outcome.Error is not null || outcome.Canceled)
                 {
                     break;
                 }
@@ -782,7 +930,7 @@ public sealed class AgentSupervisor
         }
         finally
         {
-            gate.Release();
+            _turnGates.Release(id.Value, gate);
         }
     }
 
@@ -802,7 +950,7 @@ public sealed class AgentSupervisor
 
         session.Agent.CurrentTaskId = taskId;
         _store?.SaveState(ToRecord(session));
-        SessionsChanged?.Invoke();
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
         _kanban.Assign(taskId, id, actor);
 
         if (_gitWorkspace is not null)
@@ -846,8 +994,14 @@ public sealed class AgentSupervisor
 
         // Детерминированный порядок: директор — самый старый (первый заспавненный),
         // иначе выбор зависел от порядка перечисления каталогов ФС.
+        // D-22 (волна 4): сортировка по SpawnOrder — тому же правилу, что и
+        // ReelectDirector; UpdatedAt пишется при КАЖДОМ SaveState и отражает
+        // «кто дольше не сохранялся», а не порядок спавна (при двух директорах
+        // правила расходились). Legacy-записи без SpawnOrder (== 0) — первыми,
+        // внутри группы по UpdatedAt.
         foreach (var record in _store.LoadAllStates()
-                     .OrderBy(r => r.UpdatedAt)
+                     .OrderBy(r => r.SpawnOrder)
+                     .ThenBy(r => r.UpdatedAt)
                      .ThenBy(r => r.Id, StringComparer.Ordinal))
         {
             if (record.State == AgentState.Dead)
@@ -857,7 +1011,22 @@ public sealed class AgentSupervisor
 
             if (!_profiles.TryGetValue(record.ProfileId, out var profile))
             {
-                continue; // профиль исчез — сессию не восстанавливаем
+                // D-18 (волна 4): пропуск не молчаливый — след в журнале событий
+                // (иначе сессия навсегда остаётся сиротой в state.json, а UI пуст).
+                _events.Append(new DomainEvent
+                {
+                    Type = "agent.restore_skipped",
+                    PayloadJson = JsonSerializer.Serialize(
+                        new
+                        {
+                            agent = record.Id,
+                            name = record.Name,
+                            profileId = record.ProfileId,
+                        },
+                        DomainJson.Options),
+                    Actor = "system",
+                });
+                continue;
             }
 
             var conversation = _store.LoadHistory(record.Id).ToList();
@@ -912,22 +1081,52 @@ public sealed class AgentSupervisor
                 session.WorkDir = Directory.Exists(worktreePath) ? worktreePath : null;
             }
 
+            // Порядок спавна восстанавливается из record (W3-5): иначе после
+            // рестарта у всех сессий SpawnOrder == 0 и переизбрание директора
+            // (ReelectDirector) становится недетерминированным.
+            session.SpawnOrder = record.SpawnOrder;
             _sessions[session.Agent.Id] = session;
-            if (record.ProfileId == "director" && DirectorId is null)
+
+            // D-6 (волна 4): восстановленный inbox должен быть обработан, а не
+            // лежать мёртвым грузом до внешнего события. Wake безопасен и до
+            // запуска wake-цикла: _wakeQueue — unbounded Channel, запись буферизуется.
+            if (session.Inbox.Count > 0)
             {
-                DirectorId = session.Agent.Id;
+                Wake(session.Agent.Id);
+            }
+
+            if (record.ProfileId == "director")
+            {
+                lock (_directorLock)
+                {
+                    if (DirectorId is null)
+                    {
+                        DirectorId = session.Agent.Id;
+                    }
+                }
             }
 
             restored++;
         }
 
+        // Счётчик спавна продолжает с макс. восстановленного порядка (W3-5):
+        // новые спавны не получат «меньший» порядок, чем восстановленные.
+        foreach (var session in _sessions.Values)
+        {
+            _spawnCounter = Math.Max(_spawnCounter, session.SpawnOrder);
+        }
+
         return restored;
     }
 
-    private ILlmClient ResolveLlm(AgentSession session)
+    private (ILlmClient Client, string? Model) ResolveLlm(AgentSession session)
     {
         var pinned = session.Agent.ServerId ?? session.Profile.ServerId;
-        return _slots.Resolve(pinned, session.Agent.SlotPriority);
+        var (endpoint, client) =
+            _slots.ResolveWithEndpoint(pinned, session.Agent.SlotPriority);
+
+        // D-10 (волна 4): пустая модель (одномодельный сервер) — не отправляем.
+        return (client, string.IsNullOrWhiteSpace(endpoint.Model) ? null : endpoint.Model);
     }
 
     /// <summary>
@@ -943,7 +1142,7 @@ public sealed class AgentSupervisor
 
         session.Agent.SlotPriority = priority;
         _store?.SaveState(ToRecord(session));
-        SessionsChanged?.Invoke();
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
         return true;
     }
 
@@ -990,7 +1189,23 @@ public sealed class AgentSupervisor
                 });
                 if (session.Agent.CurrentTaskId is { } taskId)
                 {
-                    _kanban.Move(taskId, TaskStatus.Review, actor);
+                    // W3-14: задачу могли закрыть, пока агент работал — report_done
+                    // не должен ронять ход недопустимым переходом Done → Review.
+                    // Отчёт всё равно остаётся в LastReport и событии выше.
+                    var card = _kanban.Find(taskId);
+                    if (card is not null &&
+                        KanbanService.IsTransitionAllowed(card.Status, TaskStatus.Review))
+                    {
+                        // D-19 (волна 4): если у карточки нет исполнителя, отчитавшийся
+                        // агент — фактический исполнитель; без назначения последующий
+                        // approve упал бы с «нет исполнителя — мерджить нечего».
+                        if (card.Assignee is null)
+                        {
+                            _kanban.Assign(taskId, session.Agent.Id, actor);
+                        }
+
+                        _kanban.Move(taskId, TaskStatus.Review, actor);
+                    }
                 }
                 break;
 
@@ -1015,7 +1230,7 @@ public sealed class AgentSupervisor
                 else
                 {
                     // Сам агент — директор (или директора нет): вопрос человеку.
-                    OnHumanAttention?.Invoke(question);
+                    SafeEvents.Invoke(OnHumanAttention, question, OnEventError);
                     _events.Append(new DomainEvent
                     {
                         Type = "agent.needs_human",
@@ -1030,6 +1245,13 @@ public sealed class AgentSupervisor
                 var to = ExtractString(called.ArgumentsJson, "to");
                 var text = ExtractString(called.ArgumentsJson, "text");
                 if (to is null || text is null)
+                {
+                    break;
+                }
+
+                // M-11: пустой/пробельный reference не должен матчить первого
+                // попавшегося агента — FindAgent("") → StartsWith("") истина для всех.
+                if (string.IsNullOrWhiteSpace(to))
                 {
                     break;
                 }
@@ -1073,7 +1295,7 @@ public sealed class AgentSupervisor
             PersistInbox(session);
         }
 
-        SessionsChanged?.Invoke();
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
         Wake(target);
     }
 
@@ -1191,10 +1413,11 @@ public sealed class AgentSupervisor
         string prompt,
         CancellationToken cancellationToken)
     {
-        var client = ResolveLlm(session);
+        var (client, model) = ResolveLlm(session);
         var request = new LlmRequest
         {
             Messages = [new ChatMessage { Role = ChatRole.User, Content = prompt }],
+            Model = model,
             Temperature = session.Profile.Limits.Temperature,
             MaxTokens = 2048,
         };
@@ -1222,6 +1445,7 @@ public sealed class AgentSupervisor
         SlotPriority = session.Agent.SlotPriority,
         SpawnedBy = session.Agent.SpawnedBy?.Value,
         State = session.Agent.State,
+        SpawnOrder = session.SpawnOrder,
         NextMessageId = session.MessageIds.Next,
         LastReport = session.LastReport,
         UpdatedAt = DateTimeOffset.UtcNow,

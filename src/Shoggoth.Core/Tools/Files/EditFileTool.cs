@@ -1,0 +1,156 @@
+using System.Text;
+using Shoggoth.Core.IO;
+using Shoggoth.Core.Llm;
+
+namespace Shoggoth.Core.Tools.Files;
+
+/// <summary>
+/// Точечная замена текста (порт QP EditFileTool) — самая ценная файловая тулза:
+/// через shell надёжно не делается (sed/PowerShell -replace — боль с многострочными
+/// строками, кавычками, regex-экранинением).
+///
+/// Контракт: old_string должен совпасть с содержимым файла РОВНО ОДИН РАЗ.
+/// Толерантность к EOL: при промахе точного матча обе стороны нормализуются к LF
+/// (CRLF/микс-окончания — реальная беда на Windows); результат пишется с
+/// доминирующим EOL файла. Запись атомарная.
+///
+/// Кодировка (W5-9, волна 5): BOM/UTF-16 исходного файла сохраняются — правка
+/// .csproj с BOM не снимает его молча (шум в git-diff), UTF-16 не конвертируется
+/// в UTF-8.
+/// </summary>
+public sealed class EditFileTool : ITool
+{
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = "edit_file",
+        Description =
+            "Заменить точный текст в файле. old_string должен совпасть с содержимым файла ровно " +
+            "один раз (иначе — ошибка с числом совпадений: расширь контекст). Окончания строк " +
+            "толерантны (CRLF/LF). Для создания нового файла — write_file.",
+        ParametersJsonSchema =
+            """{"type":"object","properties":{"path":{"type":"string","description":"Путь к файлу"},"old_string":{"type":"string","description":"Точный текст для замены (ровно одно совпадение)"},"new_string":{"type":"string","description":"Замена"}},"required":["path","old_string","new_string"]}""",
+    };
+
+    public async Task<string> ExecuteAsync(
+        string argumentsJson,
+        ToolContext context,
+        CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var path = ToolArguments.GetString(document, "path");
+        var (fullPath, error) = ToolPaths.Resolve(context, path);
+        if (fullPath is null)
+        {
+            return error!;
+        }
+
+        var oldString = ToolArguments.GetString(document, "old_string");
+        var newString = ToolArguments.GetString(document, "new_string");
+        if (string.IsNullOrEmpty(oldString))
+        {
+            return "Error: old_string обязателен и не может быть пустым";
+        }
+
+        if (!File.Exists(fullPath))
+        {
+            return $"Error: файл не найден: {ToolPaths.Display(context, fullPath)}";
+        }
+
+        var bytes = await File.ReadAllBytesAsync(fullPath, cancellationToken);
+        var (encoding, headerLength) = DetectEncoding(bytes);
+        var content = encoding.GetString(bytes, headerLength, bytes.Length - headerLength);
+        var display = ToolPaths.Display(context, fullPath);
+
+        var matches = CountOccurrences(content, oldString);
+        if (matches == 1)
+        {
+            AtomicFile.WriteAllText(
+                fullPath, content.Replace(oldString, newString, StringComparison.Ordinal), encoding);
+            return $"Отредактировано {display}";
+        }
+
+        if (matches > 1)
+        {
+            return $"Error: old_string встречается {matches} раз — расширь контекст, чтобы совпадение стало единственным";
+        }
+
+        // Точного совпадения нет: вероятно, файл с CRLF (или смешанные окончания),
+        // а old_string передан с LF. Повторяем с нормализацией к LF; запись —
+        // с доминирующим EOL файла (единые окончания в итоге).
+        var eol = DominantEol(content);
+        var normalizedContent = content.Replace("\r\n", "\n");
+        var normalizedOld = oldString.Replace("\r\n", "\n");
+        var normalizedNew = (newString ?? string.Empty).Replace("\r\n", "\n");
+
+        var normalizedMatches = CountOccurrences(normalizedContent, normalizedOld);
+        if (normalizedMatches == 0)
+        {
+            return "Error: old_string не найден в файле";
+        }
+
+        if (normalizedMatches > 1)
+        {
+            return $"Error: old_string (после нормализации окончаний) встречается {normalizedMatches} раз — расширь контекст";
+        }
+
+        var replaced = normalizedContent.Replace(normalizedOld, normalizedNew, StringComparison.Ordinal);
+        if (eol == "\r\n")
+        {
+            replaced = replaced.Replace("\n", "\r\n");
+        }
+
+        AtomicFile.WriteAllText(fullPath, replaced, encoding);
+        return $"Отредактировано {display} (нормализация окончаний строк)";
+    }
+
+    /// <summary>
+    /// Кодировка файла по BOM: UTF-8 BOM, UTF-16 LE/BE; иначе UTF-8 без BOM.
+    /// Возвращает кодировку и длину заголовка BOM (сколько байт пропустить).
+    /// </summary>
+    internal static (Encoding Encoding, int HeaderLength) DetectEncoding(byte[] bytes)
+    {
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+        {
+            return (new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), 3);
+        }
+
+        if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+        {
+            return (Encoding.Unicode, 2); // UTF-16 LE
+        }
+
+        if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+        {
+            return (Encoding.BigEndianUnicode, 2); // UTF-16 BE
+        }
+
+        return (new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), 0);
+    }
+
+    /// <summary>Доминирующее окончание строки: CRLF, если CRLF-строк не меньше одиночных LF.</summary>
+    private static string DominantEol(string content)
+    {
+        var crlf = CountOccurrences(content, "\r\n");
+        var lf = content.Length - content.Replace("\n", string.Empty).Length;
+        var bareLf = lf - crlf;
+        return crlf >= bareLf ? "\r\n" : "\n";
+    }
+
+    private static int CountOccurrences(string text, string value)
+    {
+        if (value.Length == 0)
+        {
+            return 0;
+        }
+
+        var count = 0;
+        var index = 0;
+        while ((index = text.IndexOf(value, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += value.Length;
+        }
+
+        return count;
+    }
+}

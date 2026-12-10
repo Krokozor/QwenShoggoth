@@ -63,7 +63,9 @@ public sealed class RebuildTool : ITool
                    "Новая версия поднимется при следующем рестарте.";
         }
 
+        // D-9 (волна 4): graceful — Request больше не убивает процесс мгновенно,
+        // а просит хост остановиться штатно (ход допишет персистентность в finally).
         RestartRequest.Request(_rebuild.RunDir);
-        return "unreachable"; // RestartRequest.Request завершает процесс
+        return $"Харнесс пересобран ({result.VersionId}), запрошен рестарт — хост выключается";
     }
 }

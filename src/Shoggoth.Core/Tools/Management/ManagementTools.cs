@@ -206,13 +206,13 @@ public sealed class SpawnAgentTool : ITool
             """{"type":"object","properties":{"profile_id":{"type":"string"},"name":{"type":"string"},"persistent":{"type":"boolean","description":"Персистентный (живёт между задачами)"},"task_id":{"type":"string","description":"Задача, с которой начинает агент"},"slot_priority":{"type":"integer","description":"Приоритет на серверные слоты: при нехватке слотов агенты с большим приоритетом обслуживаются раньше (0 — обычный)"}},"required":["profile_id"]}""",
     };
 
-    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
     {
         using var document = ToolArguments.Parse(argumentsJson);
         var profileId = ToolArguments.GetString(document, "profile_id");
         if (string.IsNullOrWhiteSpace(profileId))
         {
-            return Task.FromResult("Error: обязателен profile_id");
+            return "Error: обязателен profile_id";
         }
 
         var name = ToolArguments.GetString(document, "name") ?? profileId;
@@ -220,11 +220,30 @@ public sealed class SpawnAgentTool : ITool
         var taskId = ToolArguments.GetString(document, "task_id");
         var slotPriority = ToolArguments.GetInt(document, "slot_priority");
 
-        var id = _supervisor.Spawn(profileId, name, persistent, taskId, slotPriority, context.AgentId);
-        return Task.FromResult(
-            $"Агент '{name}' заспавнен: id={id.Value}" +
-            (taskId is null ? "" : $", задача {taskId}") +
-            (slotPriority != 0 ? $", приоритет слотов {slotPriority}" : ""));
+        // Spawn валидирует task_id по доске (D-19) — на несуществующую задачу
+        // или профиль бросает InvalidOperationException; тулзы по конвенции
+        // (§16.6) рапортуют явным "Error: ...", а не исключением.
+        AgentId id;
+        try
+        {
+            id = _supervisor.Spawn(profileId, name, persistent, taskId, slotPriority, context.AgentId);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return $"Error: {ex.Message}";
+        }
+
+        if (!string.IsNullOrWhiteSpace(taskId))
+        {
+            // D-19 (волна 4): назначаем задачу полностью — assignee на карточке,
+            // worktree агента, уведомление в inbox (иначе агент «работает над
+            // задачей», которой в канбане нет).
+            await _supervisor.AssignTask(id, taskId, context.Actor);
+        }
+
+        return $"Агент '{name}' заспавнен: id={id.Value}" +
+               (taskId is null ? "" : $", задача {taskId} назначена") +
+               (slotPriority != 0 ? $", приоритет слотов {slotPriority}" : "");
     }
 }
 
@@ -570,7 +589,10 @@ public sealed class DelegateTaskTool : ITool
             return $"Error: {ex.Message}";
         }
 
-        _supervisor.Send(id, task, context.Actor);
+        // W3-4: wake:false — ход исполняется напрямую сразу ниже. Иначе wake-цикл
+        // гонится с прямым ходом: проигравший гонку (Busy) убивает агента в
+        // finally посреди обработки делегированной задачи.
+        _supervisor.Send(id, task, context.Actor, wake: false);
         TurnOutcome outcome;
         string? report;
         try

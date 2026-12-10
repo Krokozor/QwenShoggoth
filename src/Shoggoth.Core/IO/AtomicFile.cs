@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Shoggoth.Core.IO;
 
 /// <summary>
@@ -14,6 +16,14 @@ public static class AtomicFile
     public static Action<string>? Warning { get; set; }
 
     public static void WriteAllText(string path, string contents)
+        => WriteAllText(path, contents, encoding: null);
+
+    /// <summary>
+    /// Запись с явной кодировкой (W5-9, волна 5): EditFileTool сохраняет BOM/
+    /// кодировку исходного файла (UTF-8 BOM, UTF-16 LE/BE), а не конвертирует
+    /// всё в UTF-8 без BOM. null — дефолт File.WriteAllText (UTF-8 без BOM).
+    /// </summary>
+    public static void WriteAllText(string path, string contents, Encoding? encoding)
     {
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(directory))
@@ -24,7 +34,14 @@ public static class AtomicFile
         var temp = $"{path}.{Guid.NewGuid().ToString("N")[..8]}.tmp";
         try
         {
-            File.WriteAllText(temp, contents);
+            if (encoding is null)
+            {
+                File.WriteAllText(temp, contents);
+            }
+            else
+            {
+                File.WriteAllText(temp, contents, encoding);
+            }
 
             var delays = new[] { 50, 150, 400, 900 };
             for (var attempt = 0; ; attempt++)

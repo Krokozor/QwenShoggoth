@@ -25,14 +25,35 @@ public sealed class AgentLoopRequest
     /// <summary>LLM-клиент (уже разрешён через SlotManager).</summary>
     public required ILlmClient Llm { get; init; }
 
+    /// <summary>
+    /// Имя модели с выбранного endpoint'а (D-10, волна 4). Null — серверная
+    /// дефолтная модель.
+    /// </summary>
+    public string? Model { get; init; }
+
     /// <summary>Тулзы, рекламируемые модели (реестр + терминальные).</summary>
     public IReadOnlyList<ToolDefinition> Tools { get; init; } = [];
 
     /// <summary>Исполнитель тулз для не-терминальных вызовов.</summary>
     public IToolRegistry? ToolRegistry { get; init; }
 
+    /// <summary>
+    /// Профиль агента — политика тулз применяется ПРИ ИСПОЛНЕНИИ (волна 2/v2 H-1):
+    /// DeniedTools/AllowedTools проверяются до ExecuteAsync, а не только при
+    /// рекламировании тулз в промпте. Иначе галлюцинация модели или prompt-инъекция
+    /// исполняет запрещённый тул. Null — проверки нет (прямой запуск цикла в тестах).
+    /// </summary>
+    public AgentProfile? Profile { get; init; }
+
     /// <summary>Контекст исполнения тулз (агент, рабочая директория, задача).</summary>
     public required ToolContext Context { get; init; }
+
+    /// <summary>
+    /// Автокаппинг вывода тулз (DESIGN.md §18): вывод крупнее порога сохраняется
+    /// в attachment (Context.SaveAttachment), в разговор идёт превью + тег.
+    /// Null — каппинг выключен (тесты/прямой запуск цикла).
+    /// </summary>
+    public AutoCapLimits? ToolOutputCaps { get; init; }
 
     /// <summary>Жёсткий лимит итераций цикла за ход.</summary>
     public int MaxIterations { get; init; } = 50;

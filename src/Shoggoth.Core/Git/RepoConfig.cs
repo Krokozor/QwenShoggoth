@@ -11,8 +11,8 @@ public sealed class RepoConfig
     public required string Path { get; init; }
 
     /// <summary>
-    /// Опорная ветка. В Phase 2 ветки задач создаются от HEAD; поле — под будущий
-    /// мердж в base (review flow).
+    /// Опорная ветка: от неё форкаются ветки задач (D-4, волна 4) и в неё
+    /// мерджится результат (review flow).
     /// </summary>
     public string BaseBranch { get; init; } = "main";
 }

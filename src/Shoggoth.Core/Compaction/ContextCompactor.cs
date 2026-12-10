@@ -91,12 +91,14 @@ public sealed class ContextCompactor
 
     /// <summary>
     /// Граница компакции: индекс первого сообщения, остающегося дословно.
-    /// conversation[0] — system (не сжимается). Возвращает conversation.Count,
+    /// D-13 (волна 4): НЕ предполагаем, что conversation[0] — system: профиль
+    /// без SystemPrompt легально начинает разговор с пользовательского хода,
+    /// и первое сообщение не должно молча теряться. Возвращает conversation.Count,
     /// если сжимать нечего.
     /// </summary>
     public static int FindBoundary(List<ChatMessage> conversation, CompactionOptions options)
     {
-        var total = conversation.Count - 1;
+        var total = conversation.Count - HeadSize(conversation);
         if (total < options.MinMessagesToCompact)
         {
             return conversation.Count;
@@ -106,6 +108,13 @@ public sealed class ContextCompactor
         keep = Math.Min(keep, total);
         return AlignToGroupStart(conversation, conversation.Count - keep);
     }
+
+    /// <summary>
+    /// Число ведущих сообщений, не сжимаемых компакцией: system, если он стоит
+    /// на индексе 0 (инвариант AgentSupervisor: system — всегда первый).
+    /// </summary>
+    private static int HeadSize(List<ChatMessage> conversation) =>
+        conversation.Count > 0 && conversation[0].Role == ChatRole.System ? 1 : 0;
 
     /// <summary>
     /// Граница не режет группу «assistant(tool_calls) → tool-ответы»: хвост не
@@ -172,7 +181,8 @@ public sealed class ContextCompactor
             return null;
         }
 
-        var transcript = BuildTranscript(conversation.GetRange(1, boundary - 1));
+        var head = HeadSize(conversation);
+        var transcript = BuildTranscript(conversation.GetRange(head, boundary - head));
         var summary = await complete(
             Render(SummarizeTemplate, new Dictionary<string, string> { ["transcript"] = transcript }),
             cancellationToken);

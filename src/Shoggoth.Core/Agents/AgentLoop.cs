@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Llm;
+using Shoggoth.Core.Tools;
 
 namespace Shoggoth.Core.Agents;
 
@@ -26,6 +27,7 @@ public sealed class AgentLoop
             var llmRequest = new LlmRequest
             {
                 Messages = conversation,
+                Model = request.Model,
                 Tools = request.Tools,
                 Temperature = request.Temperature,
                 MaxTokens = request.MaxTokens,
@@ -131,6 +133,17 @@ public sealed class AgentLoop
                 var call = toolCalls[i];
                 if (TerminalTools.IsTerminal(call.Name))
                 {
+                    // Новое finding (верификация волны 4): терминальные тулзы
+                    // тоже под политикой профиля — запрещённая DeniedTools не
+                    // должна маршрутизироваться (H-1 закрыт полностью).
+                    if (request.Profile is { } deniedProfile
+                        && !ToolPolicy.IsTerminalAllowed(deniedProfile, call.Name))
+                    {
+                        AddToolResponse(request, call.Id,
+                            $"Error: tool '{call.Name}' не разрешена профилем '{deniedProfile.Id}'");
+                        continue;
+                    }
+
                     // Плейсхолдер-ответ, чтобы разговор оставался well-formed
                     // (модель видит, что вызов маршрутизирован, а не повис).
                     // Добиваем ВСЕ оставшиеся вызовы батча (волна 2, P1-1):
@@ -170,32 +183,44 @@ public sealed class AgentLoop
 
                 yield return new ToolCallStartedEvent(call.Name, call.ArgumentsJson);
                 string result;
-                try
+                if (request.Profile is { } profile && !ToolPolicy.IsRegistryAllowed(profile, call.Name))
                 {
-                    result = request.ToolRegistry is null
-                        ? $"Error: tool '{call.Name}' is not available"
-                        : await request.ToolRegistry.ExecuteAsync(
-                            call.Name, call.ArgumentsJson, request.Context, cancellationToken);
+                    // H-1: политика профиля применяется ПРИ ИСПОЛНЕНИИ — запрещённый
+                    // тул не исполняется, даже если модель его «придумала»
+                    // (галлюцинация/prompt-инъекция). Разговор остаётся well-formed.
+                    result = $"Error: tool '{call.Name}' не разрешена профилем '{profile.Id}'";
                 }
-                catch (OperationCanceledException)
+                else
                 {
-                    // Ход отменён (кнопка «отменить»): заглушки на текущий вызов
-                    // и оставшиеся — разговор остаётся well-formed для следующего хода.
-                    AddToolResponse(request, call.Id, "(отменено)");
-                    for (var j = i + 1; j < toolCalls.Count; j++)
+                    try
                     {
-                        AddToolResponse(request, toolCalls[j].Id, "(отменено)");
+                        result = request.ToolRegistry is null
+                            ? $"Error: tool '{call.Name}' is not available"
+                            : await request.ToolRegistry.ExecuteAsync(
+                                call.Name, call.ArgumentsJson, request.Context, cancellationToken);
                     }
+                    catch (OperationCanceledException)
+                    {
+                        // Ход отменён (кнопка «отменить»): заглушки на текущий вызов
+                        // и оставшиеся — разговор остаётся well-formed для следующего хода.
+                        AddToolResponse(request, call.Id, "(отменено)");
+                        for (var j = i + 1; j < toolCalls.Count; j++)
+                        {
+                            AddToolResponse(request, toolCalls[j].Id, "(отменено)");
+                        }
 
-                    throw;
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        // Реестр сам превращает исключения в текст; сюда попадаем,
+                        // если кастомный реестр пробросил — фиксируем как ошибку тулзы,
+                        // чтобы не оставить tool_call без ответа.
+                        result = $"Error: {ex.Message}";
+                    }
                 }
-                catch (Exception ex)
-                {
-                    // Реестр сам превращает исключения в текст; сюда попадаем,
-                    // если кастомный реестр пробросил — фиксируем как ошибку тулзы,
-                    // чтобы не оставить tool_call без ответа.
-                    result = $"Error: {ex.Message}";
-                }
+
+                result = ApplyOutputCap(request, call.Name, result);
 
                 AddToolResponse(request, call.Id, result);
                 toolCallsExecuted++;
@@ -204,6 +229,58 @@ public sealed class AgentLoop
         }
 
         yield return new AgentErrorEvent($"reached iteration limit ({request.MaxIterations})");
+    }
+
+    /// <summary>
+    /// Автокаппинг tool-вывода (порт QP CapToolOutput, DESIGN.md §18): вывод крупнее
+    /// порога → attachment-файл, в разговор превью по границе строки + тег
+    /// &lt;attachment path&gt;. Контекст не раздувается, данные не теряются.
+    ///
+    /// Исключения и правила:
+    /// - read_file НЕ каппим: его вывод — сам файл проекта, копия в attachment
+    ///   бессмысленна (капы у него свои, внутри тулзы);
+    /// - каппинг никогда не бросает: сбой сохранения не ломает ход (вывод как есть);
+    /// - SaveAttachment нет (тесты/прямой запуск) — вывод остаётся полным.
+    /// </summary>
+    private static string ApplyOutputCap(AgentLoopRequest request, string toolName, string result)
+    {
+        var caps = request.ToolOutputCaps;
+        if (caps is not { Enabled: true } || toolName == "read_file")
+        {
+            return result;
+        }
+
+        if (result.Length <= caps.ThresholdChars)
+        {
+            return result;
+        }
+
+        var save = request.Context.SaveAttachment;
+        if (save is null)
+        {
+            return result;
+        }
+
+        try
+        {
+            var path = save(result);
+            var cut = Math.Min(caps.PreviewChars, result.Length);
+            var lastNewline = result.LastIndexOf('\n', cut);
+            if (lastNewline > caps.PreviewChars / 2)
+            {
+                cut = lastNewline;
+            }
+
+            var lines = result.Split('\n').Length;
+            return result[..cut]
+                + $"\n\n[Вывод обрезан — полный ({result.Length / 1024} КБ, {lines} строк) сохранён в файл.]"
+                + $"\n<attachment path=\"{path}\">";
+        }
+        catch
+        {
+            // Сбой каппинга не ломает ход: вывод остаётся как есть (урок QP).
+            return result;
+        }
     }
 
     private static void AddToolResponse(

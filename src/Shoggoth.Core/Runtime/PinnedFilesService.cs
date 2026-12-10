@@ -14,10 +14,12 @@ public sealed class PinnedFilesService
     private readonly object _gate = new();
     private readonly List<PinnedFile> _pins = [];
     private readonly string? _filePath;
+    private readonly Action<string>? _warning;
 
-    public PinnedFilesService(string? filePath = null)
+    public PinnedFilesService(string? filePath = null, Action<string>? warning = null)
     {
         _filePath = filePath;
+        _warning = warning;
         Load();
     }
 
@@ -80,9 +82,11 @@ public sealed class PinnedFilesService
                 _pins.AddRange(loaded);
             }
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
-            // Битый файл не роняет харнесс — начинаем с пустого списка.
+            // D-15 (волна 4): битый файл или сбой IO не должен ронять старт хоста
+            // (конструктор вызывается при разрешении DI) — начинаем с пустого списка.
+            _warning?.Invoke($"pinned-files.json: {ex.Message}");
         }
     }
 

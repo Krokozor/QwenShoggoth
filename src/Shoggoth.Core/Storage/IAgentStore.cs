@@ -35,6 +35,13 @@ public sealed class AgentStateRecord
 
     public AgentState State { get; set; } = AgentState.Idle;
 
+    /// <summary>
+    /// Порядок спавна (монотонный счётчик процесса). Персистится, чтобы
+    /// переизбрание директора после рестарта было детерминированным
+    /// (волна 3, W3-5): иначе у всех восстановленных сессий порядок == 0.
+    /// </summary>
+    public long SpawnOrder { get; set; }
+
     /// <summary>Следующий свободный id сообщения (монотонный, §16.16).</summary>
     public int NextMessageId { get; set; } = 1;
 
@@ -70,4 +77,16 @@ public interface IAgentStore
 
     /// <summary>Бэкап истории перед компакцией (§16.5: без бэкапа не сжимаем).</summary>
     void BackupHistory(string agentId);
+
+    /// <summary>
+    /// Абсолютный путь внутри каталога агента (agents/&lt;id&gt;/&lt;relativePath&gt;):
+    /// логи detach-процессов, артефакты. Каталог не создаётся — создатель отвечает.
+    /// </summary>
+    string ResolveAgentPath(string agentId, string relativePath);
+
+    /// <summary>
+    /// Сохранить артефакт вывода тулзы (attachments/&lt;auto&gt;.txt) и вернуть
+    /// абсолютный путь. Используется автокаппингом AgentLoop и grep-тулзой.
+    /// </summary>
+    string SaveAttachment(string agentId, string content);
 }

@@ -6,4 +6,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Внутренние хелперы тулз (BuildInputBytes, DetectEncoding) — под регрессионными тестами. -->
+    <InternalsVisibleTo Include="Shoggoth.Core.Tests" />
+  </ItemGroup>
+
 </Project>

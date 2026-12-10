@@ -87,6 +87,15 @@ public sealed class WatchdogLoop
             {
                 return 0;
             }
+            catch (Exception ex)
+            {
+                // M-16: сбой запуска (битый exe, access denied, гонка с prune
+                // между File.Exists и Process.Start) не должен убивать надзирателя
+                // — иначе некому поднимать хост. Считаем крашем в рамках политики
+                // (GiveUp после N подряд), а не роняем процесс.
+                _log?.Invoke($"не удалось запустить {exe}: {ex.Message}");
+                exitCode = -1;
+            }
 
             stopwatch.Stop();
             consecutiveCrashes = stopwatch.Elapsed >= _healthyRun

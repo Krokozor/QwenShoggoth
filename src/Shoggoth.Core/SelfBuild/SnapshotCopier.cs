@@ -25,6 +25,14 @@ public sealed class SnapshotCopier
         "config", "data", "run", "logs",
     ];
 
+    /// <summary>
+    /// Runtime-каталоги, исключаемые на ЛЮБОЙ глубине внутри src/ (волна 3, W3-13):
+    /// src/Shoggoth.Host/data — состояния/inbox/история агентов, не должна попадать
+    /// в снапшот. Вложенный "config" — наоборот, исходники (P3-20), поэтому
+    /// исключение только для "data" и только в дереве src/.
+    /// </summary>
+    private static readonly string[] SrcExcludedDirNames = ["data"];
+
     private static readonly string[] RootFilePatterns =
         ["*.slnx", "*.sln", "*.md", "*.props", "*.targets", "global.json"];
 
@@ -40,7 +48,8 @@ public sealed class SnapshotCopier
                 continue;
             }
 
-            CopyDirectory(source, Path.Combine(snapshotDir, dirName), isRoot: true);
+            var deepExcluded = dirName == "src" ? SrcExcludedDirNames : [];
+            CopyDirectory(source, Path.Combine(snapshotDir, dirName), isRoot: true, deepExcluded);
         }
 
         foreach (var pattern in RootFilePatterns)
@@ -52,7 +61,11 @@ public sealed class SnapshotCopier
         }
     }
 
-    private static void CopyDirectory(string source, string target, bool isRoot)
+    private static void CopyDirectory(
+        string source,
+        string target,
+        bool isRoot,
+        string[]? deepExcluded = null)
     {
         Directory.CreateDirectory(target);
 
@@ -74,7 +87,12 @@ public sealed class SnapshotCopier
                 continue;
             }
 
-            CopyDirectory(dir, Path.Combine(target, name), isRoot: false);
+            if (deepExcluded?.Contains(name, StringComparer.OrdinalIgnoreCase) == true)
+            {
+                continue;
+            }
+
+            CopyDirectory(dir, Path.Combine(target, name), isRoot: false, deepExcluded);
         }
     }
 }

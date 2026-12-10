@@ -1,6 +1,6 @@
-using System.Collections.Concurrent;
 using System.Text.Json;
 using Shoggoth.Core.Board;
+using Shoggoth.Core.Concurrency;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Git;
 using Shoggoth.Core.Runtime;
@@ -35,9 +35,9 @@ public sealed class ReviewService
     /// <summary>
     /// Гейт на задачу (волна 2, P2-9): параллельные ревью одной задачи
     /// (тулза директора + UI + API) не должны гнать мердж-цепочки одновременно.
+    /// D-11 (волна 4): рефнкаунтерный словарь — записи не копятся с каждой задачей.
     /// </summary>
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _reviewGates =
-        new(StringComparer.Ordinal);
+    private readonly RefCountedGates _reviewGates = new();
 
     public ReviewService(
         KanbanService kanban,
@@ -62,7 +62,7 @@ public sealed class ReviewService
     {
         // Гейт на задачу (волна 2, P2-9): второй конкурент после получения
         // гейта увидит уже изменённый статус и получит корректный отказ.
-        var gate = _reviewGates.GetOrAdd(taskId, _ => new SemaphoreSlim(1, 1));
+        var gate = _reviewGates.Acquire(taskId);
         await gate.WaitAsync(cancellationToken);
         try
         {
@@ -84,7 +84,7 @@ public sealed class ReviewService
         }
         finally
         {
-            gate.Release();
+            _reviewGates.Release(taskId, gate);
         }
     }
 
@@ -178,6 +178,7 @@ public sealed class ReviewService
         }
 
         _kanban.Move(card.Id, TaskStatus.Done, actor);
+        await CleanupDoneTaskAsync(repo, card.Id, actor, cancellationToken);
         _events.Append(new DomainEvent
         {
             Type = "review.approved",
@@ -186,6 +187,30 @@ public sealed class ReviewService
             Actor = actor,
         });
         return new ReviewResult(true, $"Задача {card.Id} смержена в base, статус Done");
+    }
+
+    /// <summary>
+    /// D-5 (волна 4): best-effort уборка задачи после Done — _task-worktree и
+    /// ветки task/agents. Сбой уборки не откатывает мердж (мердж уже состоялся,
+    /// задача уже Done) — фиксируем событием task.cleanup_failed.
+    /// </summary>
+    private async Task CleanupDoneTaskAsync(
+        RepoConfig repo,
+        string taskId,
+        string actor,
+        CancellationToken cancellationToken)
+    {
+        var cleanup = await _workspace.CleanupTaskAsync(repo, taskId, cancellationToken);
+        if (!cleanup.Success)
+        {
+            _events.Append(new DomainEvent
+            {
+                Type = "task.cleanup_failed",
+                PayloadJson = JsonSerializer.Serialize(
+                    new { task = taskId, output = cleanup.Combined }, DomainJson.Options),
+                Actor = actor,
+            });
+        }
     }
 
     /// <summary>
@@ -199,7 +224,7 @@ public sealed class ReviewService
     {
         // Гейт на задачу (волна 2, P2-9): параллельные мерджи не гонят
         // одну и ту же цепочку одновременно.
-        var gate = _reviewGates.GetOrAdd(taskId, _ => new SemaphoreSlim(1, 1));
+        var gate = _reviewGates.Acquire(taskId);
         await gate.WaitAsync(cancellationToken);
         try
         {
@@ -243,6 +268,7 @@ public sealed class ReviewService
             }
 
             _kanban.Move(taskId, TaskStatus.Done, actor);
+            await CleanupDoneTaskAsync(repo, taskId, actor, cancellationToken);
             _events.Append(new DomainEvent
             {
                 Type = "review.merged_manually",
@@ -254,7 +280,7 @@ public sealed class ReviewService
         }
         finally
         {
-            gate.Release();
+            _reviewGates.Release(taskId, gate);
         }
     }
 
@@ -372,6 +398,22 @@ public sealed class ReviewService
         {
             await _git.RunAsync(
                 repo.Path, ["worktree", "remove", "--force", tempWorktree], cancellationToken);
+
+            // W3-15: убрать опустевший _trial/<taskId> (иначе пустые каталоги
+            // копятся с каждым пробным мерджем).
+            try
+            {
+                var parent = Path.GetDirectoryName(tempWorktree);
+                if (parent is not null && Directory.Exists(parent) &&
+                    !Directory.EnumerateFileSystemEntries(parent).Any())
+                {
+                    Directory.Delete(parent);
+                }
+            }
+            catch (IOException)
+            {
+                // уборка best-effort
+            }
         }
     }
 

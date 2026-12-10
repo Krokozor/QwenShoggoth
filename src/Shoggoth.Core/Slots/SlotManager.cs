@@ -15,6 +15,7 @@ public sealed class SlotManager
     private readonly Dictionary<string, EndpointHealth> _health;
     private readonly Dictionary<string, PriorityGate> _gates;
     private readonly Func<string, ILlmClient> _clientFactory;
+    private readonly Action<string>? _onClientEvict;
     private readonly object _gate = new();
 
     /// <summary>Cooldown, по истечении Down endpoint'а пробуют снова (half-open).</summary>
@@ -42,10 +43,18 @@ public sealed class SlotManager
         TimeSpan? downCooldown = null,
         int failureThreshold = 3,
         TimeSpan? probeTimeout = null,
-        TimeSpan? slotWaitTimeout = null)
+        TimeSpan? slotWaitTimeout = null,
+        Action<string>? onClientEvict = null)
     {
-        _endpoints = endpoints.ToList();
         _clientFactory = clientFactory;
+        _onClientEvict = onClientEvict;
+
+        // W3-8: дубли Id в servers.json роняли хост на старте (ToDictionary
+        // бросает). Оставляем первое вхождение — дедупликация честнее краша;
+        // AddEndpoint дубликаты и так отвергает.
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        _endpoints = endpoints.Where(endpoint => seen.Add(endpoint.Id)).ToList();
+
         _health = _endpoints.ToDictionary(endpoint => endpoint.Id, _ => new EndpointHealth());
         _gates = _endpoints.ToDictionary(
             endpoint => endpoint.Id,
@@ -80,9 +89,20 @@ public sealed class SlotManager
     {
         lock (_gate)
         {
+            var endpoint = _endpoints.Find(e => e.Id == id);
             var removed = _endpoints.RemoveAll(e => e.Id == id) > 0;
             _health.Remove(id);
             _gates.Remove(id);
+
+            // W3-9: вытеснить из кэша клиентов baseUrl, который больше не занят
+            // ни одним endpoint'ом (иначе OpenAiLlmClient/HttpClient течёт при
+            // смене/удалении URL).
+            if (removed && endpoint is not null &&
+                !_endpoints.Any(e => e.BaseUrl == endpoint.BaseUrl))
+            {
+                _onClientEvict?.Invoke(endpoint.BaseUrl);
+            }
+
             return removed;
         }
     }
@@ -105,6 +125,7 @@ public sealed class SlotManager
                 return false;
             }
 
+            var oldBaseUrl = _endpoints[index].BaseUrl;
             _endpoints[index] = new ServerEndpoint
             {
                 Id = id,
@@ -119,6 +140,14 @@ public sealed class SlotManager
             if (_gates.TryGetValue(id, out var gate))
             {
                 gate.Capacity = Math.Max(1, maxParallel);
+            }
+
+            // W3-9: вытеснить кэш старого baseUrl, если его больше не использует
+            // ни один endpoint (иначе клиент с HttpClient течёт при смене URL).
+            if (!string.Equals(oldBaseUrl, baseUrl, StringComparison.Ordinal) &&
+                !_endpoints.Any(e => e.BaseUrl == oldBaseUrl))
+            {
+                _onClientEvict?.Invoke(oldBaseUrl);
             }
 
             return true;
@@ -161,6 +190,17 @@ public sealed class SlotManager
     /// </summary>
     public ILlmClient Resolve(string? pinnedServerId, int slotPriority) =>
         Wrap(ResolveEndpoint(pinnedServerId), slotPriority);
+
+    /// <summary>
+    /// Endpoint + клиент для агента (D-10, волна 4): вызывающему нужно имя модели
+    /// выбранного endpoint'а — оно уходит в тело LLM-запроса.
+    /// </summary>
+    public (ServerEndpoint Endpoint, ILlmClient Client) ResolveWithEndpoint(
+        string? pinnedServerId, int slotPriority)
+    {
+        var endpoint = ResolveEndpoint(pinnedServerId);
+        return (endpoint, Wrap(endpoint, slotPriority));
+    }
 
     /// <summary>Шлюз слотов endpoint'а (для тестов и дашборда: Active/WaitCount).</summary>
     public PriorityGate? GetGate(string serverId)
@@ -310,9 +350,20 @@ public sealed class SlotManager
             IAsyncEnumerator<LlmChunk>? enumerator = null;
             try
             {
-                enumerator = _inner
-                    .StreamAsync(request, cancellationToken)
-                    .GetAsyncEnumerator(cancellationToken);
+                try
+                {
+                    enumerator = _inner
+                        .StreamAsync(request, cancellationToken)
+                        .GetAsyncEnumerator(cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    // Синхронный бросок при создании стрима — реальный отказ
+                    // (клиент может бросить на вызове StreamAsync), а не
+                    // consumer-side; фиксируем для классификации здоровья (W3-3).
+                    streamError = ex;
+                    throw;
+                }
 
                 while (true)
                 {
@@ -339,23 +390,43 @@ public sealed class SlotManager
             }
             finally
             {
-                if (enumerator is not null)
+                // Освобождение слота и health — ДО dispose и в собственном
+                // try/finally (волна 3, W3-2/W3-3):
+                // - исключение из DisposeAsync не должно пропускать Release
+                //   (иначе слот течёт вечно и endpoint «насыщен» навсегда);
+                // - исключение dispose не должно маскировать исходное исключение хода;
+                // - отказ репортим ТОЛЬКО если исключение реально из стрима
+                //   (MoveNextAsync): брошенный потребителем стрим (consumer-side
+                //   исключение) нейтрален для здоровья endpoint'а (W3-3).
+                try
                 {
-                    await enumerator.DisposeAsync();
-                }
+                    _gate.Release();
 
-                _gate.Release();
-
-                if (completed)
-                {
-                    _manager.ReportSuccess(_serverId);
-                }
-                else if (!cancellationToken.IsCancellationRequested)
-                {
-                    // 4xx (кроме 408/429) — вина клиента, endpoint жив (P2-4).
-                    if (streamError is not LlmHttpStatusException { IsClientError: true })
+                    if (completed)
                     {
-                        _manager.ReportFailure(_serverId);
+                        _manager.ReportSuccess(_serverId);
+                    }
+                    else if (streamError is not null && !cancellationToken.IsCancellationRequested)
+                    {
+                        // 4xx (кроме 408/429) — вина клиента, endpoint жив (P2-4).
+                        if (streamError is not LlmHttpStatusException { IsClientError: true })
+                        {
+                            _manager.ReportFailure(_serverId);
+                        }
+                    }
+                }
+                finally
+                {
+                    if (enumerator is not null)
+                    {
+                        try
+                        {
+                            await enumerator.DisposeAsync();
+                        }
+                        catch (Exception)
+                        {
+                            // уборка best-effort: dispose стрима не ломает ход
+                        }
                     }
                 }
             }

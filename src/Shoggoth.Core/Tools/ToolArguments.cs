@@ -33,9 +33,23 @@ public static class ToolArguments
 
     public static IReadOnlyList<string>? GetStringArray(JsonDocument document, string property)
     {
-        if (document.RootElement.ValueKind == JsonValueKind.Object
-            && document.RootElement.TryGetProperty(property, out var value)
-            && value.ValueKind == JsonValueKind.Array)
+        if (document.RootElement.ValueKind != JsonValueKind.Object
+            || !document.RootElement.TryGetProperty(property, out var value))
+        {
+            return null;
+        }
+
+        // D-3 (волна 4): модели регулярно сериализуют один путь строкой
+        // ("paths": "src/Foo.cs") — принимаем её как массив из одного элемента.
+        // Иначе null означал бы «пути не заданы» → git add -A, и коммит молча
+        // захватил бы всё, что лежит в worktree.
+        if (value.ValueKind == JsonValueKind.String)
+        {
+            var single = value.GetString();
+            return string.IsNullOrWhiteSpace(single) ? null : [single];
+        }
+
+        if (value.ValueKind == JsonValueKind.Array)
         {
             var result = new List<string>();
             foreach (var item in value.EnumerateArray())

@@ -40,7 +40,16 @@ public sealed class GitWorkspace
     public GitWorkspace(IGitService git, IEnumerable<RepoConfig> repos, string workspaceRoot)
     {
         _git = git;
-        _repos = repos.ToDictionary(repo => repo.Name, StringComparer.OrdinalIgnoreCase);
+
+        // W3-8: дубли имён репозиториев (без учёта регистра) в repos.json роняли
+        // хост на старте (ToDictionary бросает ArgumentException). Оставляем
+        // первое вхождение — дедупликация честнее краша.
+        _repos = new Dictionary<string, RepoConfig>(StringComparer.OrdinalIgnoreCase);
+        foreach (var repo in repos)
+        {
+            _repos.TryAdd(repo.Name, repo);
+        }
+
         WorkspaceRoot = Path.GetFullPath(workspaceRoot);
     }
 
@@ -67,7 +76,7 @@ public sealed class GitWorkspace
         $"agents/{taskId}/{agentId}";
 
     /// <summary>
-    /// Гарантировать worktree агента: ветка задачи (от HEAD) → ветка агента
+    /// Гарантировать worktree агента: ветка задачи (от BaseBranch) → ветка агента
     /// (от ветки задачи) → worktree. Идемпотентно.
     /// </summary>
     public async Task<GitResult> EnsureWorktreeAsync(
@@ -91,10 +100,18 @@ public sealed class GitWorkspace
 
         if (!await _git.BranchExistsAsync(repo.Path, taskBranch, cancellationToken))
         {
-            var created = await _git.RunAsync(repo.Path, ["branch", taskBranch], cancellationToken);
+            // D-4 (волна 4): ветка задачи форкается ОТ BaseBranch, а не от текущего
+            // HEAD — иначе репозиторий, оставленный на feature-ветке, засоряет все
+            // задачи чужими коммитами. Если BaseBranch нет локально — явный отказ
+            // (конфиг репозитория нужно починить), а не тихий форк от HEAD.
+            var created = await _git.RunAsync(
+                repo.Path, ["branch", taskBranch, repo.BaseBranch], cancellationToken);
             if (!created.Success)
             {
-                return created;
+                return new GitResult(
+                    false, created.ExitCode, created.Output,
+                    $"Не удалось создать {taskBranch} от BaseBranch '{repo.BaseBranch}': " +
+                    created.Error);
             }
         }
 
@@ -153,5 +170,85 @@ public sealed class GitWorkspace
         }
 
         return await _git.WorktreeRemoveAsync(repo.Path, worktreePath, cancellationToken);
+    }
+
+    /// <summary>
+    /// Уборка задачи после Done (D-5, аудит волны 4): _task-worktree и ветки
+    /// task/&lt;id&gt; / agents/&lt;id&gt;/* больше не копятся вечно (диск + git worktree list).
+    ///
+    /// Ветки удаляются ТОЛЬКО безопасным <c>git branch -d</c>: неслитая работа
+    /// остаётся в git и видна оператору. Ветки, занятые живыми worktree'ами,
+    /// git тоже не отдаст — это нормально. Уборка best-effort: сбой не откатывает
+    /// мердж (вызывающий фиксирует событие task.cleanup_failed).
+    /// </summary>
+    public async Task<GitResult> CleanupTaskAsync(
+        RepoConfig repo,
+        string taskId,
+        CancellationToken cancellationToken = default)
+    {
+        var outputs = new List<string>();
+
+        // 1. _task-worktree (создаётся при мердже агента в ветку задачи).
+        var taskWorktree = GetTaskWorktreePath(taskId);
+        if (Directory.Exists(taskWorktree))
+        {
+            var removed = await _git.WorktreeRemoveAsync(repo.Path, taskWorktree, cancellationToken);
+            outputs.Add($"worktree _task: {removed.Combined}");
+            if (!removed.Success)
+            {
+                return new GitResult(
+                    false, removed.ExitCode, string.Join("\n", outputs), removed.Error);
+            }
+
+            // Опустевший каталог задачи убираем, если агентских worktree не осталось.
+            TryRemoveEmptyDirectory(Path.GetDirectoryName(taskWorktree)!);
+        }
+
+        // 2. Ветка задачи: -d — только если слита в base (после успешного мерджа — да).
+        var taskBranch = GetTaskBranch(taskId);
+        if (await _git.BranchExistsAsync(repo.Path, taskBranch, cancellationToken))
+        {
+            var deleted = await _git.RunAsync(
+                repo.Path, ["branch", "-d", taskBranch], cancellationToken);
+            outputs.Add($"branch {taskBranch}: {deleted.Combined}");
+            // Отказ -d (ветка не слита / занята worktree) — не ошибка уборки:
+            // работа остаётся в git, решение об удалении — за оператором.
+        }
+
+        // 3. Ветки агентов задачи: agents/<taskId>/*.
+        var list = await _git.RunAsync(
+            repo.Path, ["branch", "--list", $"agents/{taskId}/*"], cancellationToken);
+        if (list.Success)
+        {
+            foreach (var line in list.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var name = line.Trim().TrimStart('*', ' ');
+                if (name.Length == 0)
+                {
+                    continue;
+                }
+
+                var deleted = await _git.RunAsync(
+                    repo.Path, ["branch", "-d", name], cancellationToken);
+                outputs.Add($"branch {name}: {deleted.Combined}");
+            }
+        }
+
+        return new GitResult(true, 0, string.Join("\n", outputs), "");
+    }
+
+    private static void TryRemoveEmptyDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path) && !Directory.EnumerateFileSystemEntries(path).Any())
+            {
+                Directory.Delete(path);
+            }
+        }
+        catch (IOException)
+        {
+            // уборка best-effort
+        }
     }
 }

@@ -7,6 +7,12 @@ public sealed record LlmRequest
 {
     public required IReadOnlyList<ChatMessage> Messages { get; init; }
 
+    /// <summary>
+    /// Имя модели с выбранного endpoint'а (D-10, волна 4). Пусто/null — не
+    /// отправлять: сервер берёт дефолтную модель (одномодельный llama.cpp).
+    /// </summary>
+    public string? Model { get; init; }
+
     public IReadOnlyList<ToolDefinition> Tools { get; init; } = [];
 
     public double Temperature { get; init; } = 0.2;

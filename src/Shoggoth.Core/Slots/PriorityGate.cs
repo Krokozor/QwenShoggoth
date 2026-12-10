@@ -57,6 +57,10 @@ public sealed class PriorityGate
     /// </summary>
     public async Task AcquireAsync(int priority, CancellationToken cancellationToken = default)
     {
+        // Уже отменённый токен — аренду не потребляет (v2/W3-15): fast-path
+        // раньше игнорировал это и выдавал слот отменённому ходу.
+        cancellationToken.ThrowIfCancellationRequested();
+
         Waiter waiter;
         lock (_sync)
         {
