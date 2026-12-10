@@ -10,7 +10,7 @@
     <button class="btn" @onclick="FitAsync">Вписать</button>
     <button class="btn" @onclick="ResetLayoutAsync">Автоматическая раскладка</button>
     <span class="muted ws-hint">
-        колесо — зум, фон — панорама, заголовок ноды — перетащить
+        колесо — зум, фон — панорама, заголовок ноды — перетащить, правый нижний угол — растянуть
     </span>
 </div>
 
@@ -46,6 +46,7 @@
                             </button>
                         }
                     </div>
+                    <div class="ws-resize" title="потянуть — изменить размер"></div>
                 </div>
             }
             else
@@ -74,32 +75,95 @@
                     @if (!Collapsed.Contains(node.Id))
                     {
                         <div class="ws-node-body" @onclick:stopPropagation="true">
-                            @foreach (var msg in node.Tail)
+                            @if (node.Truncated)
                             {
-                                <div class="ws-msg ws-msg-@msg.Role.ToLowerInvariant()">
-                                    <span class="ws-msg-role">@msg.Role</span>
-                                    <span class="ws-msg-text">@msg.Text</span>
-                                </div>
+                                <p class="muted ws-empty">
+                                    …показаны последние @node.Messages.Count сообщений
+                                </p>
+                            }
+                            @foreach (var msg in node.Messages)
+                            {
+                                switch (msg.Role)
+                                {
+                                    case ChatRole.System:
+                                        <details class="chat-message msg-system">
+                                            <summary>system</summary>
+                                            <pre>@msg.Content</pre>
+                                        </details>
+                                        break;
+
+                                    case ChatRole.Tool:
+                                        <details class="chat-message role-tool">
+                                            <summary class="tool-call">← результат (@msg.ToolCallId)</summary>
+                                            <pre>@msg.Content</pre>
+                                        </details>
+                                        break;
+
+                                    default:
+                                        <div class="chat-message role-@msg.Role.ToString().ToLowerInvariant()">
+                                            @if (!string.IsNullOrWhiteSpace(msg.Reasoning))
+                                            {
+                                                <details class="reasoning">
+                                                    <summary>Думал(а)</summary>
+                                                    <pre>@msg.Reasoning</pre>
+                                                </details>
+                                            }
+                                            @if (!string.IsNullOrWhiteSpace(msg.Content))
+                                            {
+                                                <div class="chat-content markdown">
+                                                    @((MarkupString)AgentMarkdown.Render(msg.Content))
+                                                </div>
+                                            }
+                                            @foreach (var call in msg.ToolCalls)
+                                            {
+                                                <details class="tool-call">
+                                                    <summary>→ @call.Name</summary>
+                                                    <pre>@ToolCallText.UnescapeForDisplay(call.ArgumentsJson)</pre>
+                                                </details>
+                                            }
+                                        </div>
+                                        break;
+                                }
                             }
                             @if (node.LiveTail is { } live && (live.Content.Length > 0 || live.Reasoning.Length > 0))
                             {
-                                <div class="ws-msg ws-msg-assistant ws-live">
-                                    <span class="ws-msg-role">⇢</span>
-                                    <span class="ws-msg-text">
-                                        @if (live.Reasoning.Length > 0 && live.Content.Length == 0)
-                                        {
-                                            <em class="muted">думает…</em>
-                                        }
-                                        @live.Content
-                                    </span>
+                                <div class="chat-message role-assistant streaming">
+                                    @if (live.Reasoning.Length > 0 && live.Content.Length == 0)
+                                    {
+                                        <details class="reasoning" open>
+                                            <summary>Думает…</summary>
+                                            <pre>@live.Reasoning</pre>
+                                        </details>
+                                    }
+                                    <div class="chat-content markdown">
+                                        @((MarkupString)AgentMarkdown.Render(live.Content))
+                                        <span class="cursor">▍</span>
+                                    </div>
                                 </div>
                             }
-                            @if (node.Tail.Count == 0 && node.LiveTail is null)
+                            @if (node.CurrentTool is { } tool)
+                            {
+                                <div class="chat-message role-tool streaming-tool">
+                                    <span class="tool-running">→ @tool</span> <span class="muted">выполняется…</span>
+                                </div>
+                            }
+                            @if (node.Messages.Count == 0 && node.LiveTail is null && node.CurrentTool is null)
                             {
                                 <p class="muted ws-empty">Пусто.</p>
                             }
                         </div>
+
+                        <div class="ws-node-footer" @onclick:stopPropagation="true">
+                            <input value="@GetDraft(node.Id)"
+                                   @oninput="e => OnDraftInput(node.Id, e)"
+                                   @onkeydown="e => OnDraftKeyDown(node.Id, e)"
+                                   placeholder="Сообщение агенту (Enter — отправить)" />
+                            <button class="btn btn-primary" title="Отправить сообщение агенту"
+                                    @onclick="() => SendAsync(node.Id)">➤</button>
+                        </div>
                     }
+
+                    <div class="ws-resize" title="потянуть — изменить размер"></div>
                 </div>
             }
         }
@@ -130,15 +194,22 @@
         public required string Name { get; init; }
         public NodeKind Kind { get; init; }
         public string State { get; init; } = "";
-        public List<(string Role, string Text)> Tail { get; } = [];
+        public List<ChatMessage> Messages { get; set; } = [];
+        public bool Truncated { get; set; }
         public (string Content, string Reasoning)? LiveTail { get; set; }
+        public string? CurrentTool { get; set; }
         public double AutoX { get; set; }
         public double AutoY { get; set; }
     }
 
     private sealed record ReaderView(string AgentName, string Path, string Content);
 
+    /// <summary>Сколько последних сообщений рендерить в ноде (страховка от длинных историй).</summary>
+    private const int MaxMessages = 200;
+
     private readonly HashSet<string> Collapsed = [];
+    private readonly Dictionary<string, string> _drafts = [];
+    private DateTime _lastDraftSave = DateTime.MinValue;
     private ReaderView? reader;
     private List<NodeModel> Nodes = [];
     private DateTime lastStreamRender = DateTime.MinValue;
@@ -155,7 +226,36 @@
         if (firstRender)
         {
             await JS.InvokeVoidAsync("workspace.init", "ws-canvas");
+
+            // Драфты ввода — те же ключи, что у страницы чата агента:
+            // набранное в ноде переживает перезагрузку и видно на /agents/.../chat.
+            var loadedDraft = false;
+            foreach (var node in Nodes.Where(n => n.Kind == NodeKind.Agent))
+            {
+                try
+                {
+                    var saved = await JS.InvokeAsync<string?>("getItem", DraftKey(node.Id));
+                    if (!string.IsNullOrEmpty(saved))
+                    {
+                        _drafts[node.Id] = saved;
+                        loadedDraft = true;
+                    }
+                }
+                catch
+                {
+                    // localStorage недоступен — драфт не критичен.
+                }
+            }
+
+            if (loadedDraft)
+            {
+                StateHasChanged();
+            }
         }
+
+        // Залипание скролла нод к концу: при первой отрисовке — принудительно,
+        // дальше — только если пользователь не уехал читать историю.
+        await JS.InvokeVoidAsync("workspace.pinBodies", firstRender);
     }
 
     private void OnChanged() => InvokeAsync(() =>
@@ -191,15 +291,18 @@
                 Kind = NodeKind.Agent,
                 State = agent.State.ToString(),
                 LiveTail = Hub.GetStream(agent.Id),
+                CurrentTool = Hub.GetCurrentTool(agent.Id),
             };
-            foreach (var message in session.ConversationSnapshot()
-                         .Where(m => m.Role is ChatRole.User or ChatRole.Assistant)
-                         .TakeLast(4))
+
+            var conversation = session.ConversationSnapshot();
+            if (conversation.Count > MaxMessages)
             {
-                var text = string.IsNullOrWhiteSpace(message.Content)
-                    ? $"→ {string.Join(", ", message.ToolCalls.Select(c => c.Name))}"
-                    : message.Content;
-                model.Tail.Add((message.Role.ToString(), Truncate(text, 160)));
+                model.Truncated = true;
+                model.Messages = conversation.TakeLast(MaxMessages).ToList();
+            }
+            else
+            {
+                model.Messages = conversation.ToList();
             }
 
             nodes.Add(model);
@@ -227,7 +330,7 @@
     private static void Layout(List<NodeModel> nodes)
     {
         const double slotW = 380;
-        const double levelH = 340;
+        const double levelH = 480;
 
         var byId = nodes.ToDictionary(n => n.Id);
         var children = new Dictionary<string, List<NodeModel>>();
@@ -296,6 +399,76 @@
         }
     }
 
+    // — Ввод сообщения в ноде (драфт — тот же ключ, что у страницы чата) —
+
+    private static string DraftKey(string agentId) => "shoggoth.chat.draft." + agentId;
+
+    private string GetDraft(string agentId) =>
+        _drafts.TryGetValue(agentId, out var draft) ? draft : "";
+
+    private void OnDraftInput(string agentId, ChangeEventArgs e)
+    {
+        _drafts[agentId] = e.Value?.ToString() ?? "";
+
+        var now = DateTime.UtcNow;
+        if (now - _lastDraftSave < TimeSpan.FromSeconds(2))
+        {
+            return;
+        }
+
+        _lastDraftSave = now;
+        _ = SaveDraftAsync(agentId, _drafts[agentId]);
+    }
+
+    private async Task SaveDraftAsync(string agentId, string value)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("setItem", DraftKey(agentId), value);
+        }
+        catch
+        {
+            // сейв драфта — best-effort
+        }
+    }
+
+    private async Task OnDraftKeyDown(string agentId, KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            await SendAsync(agentId);
+        }
+    }
+
+    private async Task SendAsync(string agentId)
+    {
+        if (!_drafts.TryGetValue(agentId, out var text) || string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        var id = new AgentId(agentId);
+
+        // Агент мог быть убит между рендером и кликом.
+        if (Supervisor.FindSession(id) is null)
+        {
+            return;
+        }
+
+        Supervisor.Send(id, text, "human");
+        _drafts.Remove(agentId);
+
+        try
+        {
+            await JS.InvokeVoidAsync("removeItem", DraftKey(agentId));
+            await JS.InvokeVoidAsync("workspace.pinBodies", true);
+        }
+        catch
+        {
+            // best-effort
+        }
+    }
+
     private void OpenReader(PinnedFile pin, string agentName)
     {
         var (ok, content, error) = Files.Read(new AgentId(pin.AgentId), pin.Path);
@@ -316,9 +489,6 @@
     {
         await JS.InvokeVoidAsync("workspace.resetLayout");
     }
-
-    private static string Truncate(string text, int max) =>
-        string.IsNullOrEmpty(text) ? "" : text.Length <= max ? text : text[..max] + "…";
 
     public void Dispose()
     {

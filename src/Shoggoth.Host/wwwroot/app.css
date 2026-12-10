@@ -909,6 +909,19 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 
 .ws-canvas:active { cursor: grabbing; }
 
+/* Workspace is full-bleed: no dead space on the right (content max-width)
+   or at the bottom (fixed canvas height). Canvas fills all remaining space. */
+.content:has(.ws-canvas) {
+    max-width: none;
+    display: flex;
+    flex-direction: column;
+}
+
+.content:has(.ws-canvas) .ws-canvas {
+    flex: 1;
+    height: auto;
+}
+
 .ws-world {
     position: absolute;
     top: 0;
@@ -936,6 +949,9 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 .ws-node {
     position: absolute;
     width: 320px;
+    height: 420px;
+    display: flex;
+    flex-direction: column;
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 8px;
@@ -968,14 +984,18 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 
 .ws-node-body {
     padding: 8px 10px;
-    max-height: 220px;
+    flex: 1;
+    min-height: 0;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 6px;
 }
 
+.ws-node.collapsed { height: auto !important; }
 .ws-node.collapsed .ws-node-body { display: none; }
+.ws-node.collapsed .ws-node-footer { display: none; }
+.ws-node.collapsed .ws-resize { display: none; }
 
 .ws-msg {
     display: flex;
@@ -1003,7 +1023,7 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 
 .ws-empty { font-size: 12px; margin: 0; }
 
-.ws-node-files { border-color: var(--accent); }
+.ws-node-files { border-color: var(--accent); height: auto; }
 
 .ws-file {
     display: flex;
@@ -1025,6 +1045,53 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 .ws-file-agent { font-size: 11px; color: var(--accent); }
 
 .ws-file-path { font-family: var(--font-mono, monospace); font-size: 12px; }
+
+/* Resize handle (bottom-right corner) and message input in the node footer. */
+.ws-resize {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 16px;
+    height: 16px;
+    cursor: nwse-resize;
+    z-index: 2;
+}
+
+.ws-resize::after {
+    content: "";
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    width: 7px;
+    height: 7px;
+    border-right: 2px solid var(--muted);
+    border-bottom: 2px solid var(--muted);
+    opacity: 0.7;
+}
+
+.ws-resize:hover::after { border-color: var(--accent); opacity: 1; }
+
+.ws-node-footer {
+    display: flex;
+    gap: 6px;
+    padding: 6px 8px;
+    border-top: 1px solid var(--border);
+}
+
+.ws-node-footer input {
+    flex: 1;
+    min-width: 0;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    padding: 4px 8px;
+    font: inherit;
+    font-size: 12px;
+    user-select: text;
+}
+
+.ws-node-footer input:focus { outline: none; border-color: var(--accent); }
 
 .ws-reader-overlay {
     position: fixed;

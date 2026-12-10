@@ -15,8 +15,9 @@
         scale: 1,
         ox: 0,
         oy: 0,
-        saved: {},    // id -> {x, y} оверрайды из localStorage
+        saved: {},    // id -> {x, y, w, h} оверрайды из localStorage
         dragging: null,
+        resizing: null,
         panning: null,
     };
 
@@ -61,10 +62,11 @@
     function applySaved() {
         nodes().forEach(node => {
             const p = state.saved[node.dataset.agentId];
-            if (p) {
-                node.style.left = p.x + 'px';
-                node.style.top = p.y + 'px';
-            }
+            if (!p) return;
+            if (p.x !== undefined) node.style.left = p.x + 'px';
+            if (p.y !== undefined) node.style.top = p.y + 'px';
+            if (p.w) node.style.width = p.w + 'px';
+            if (p.h) node.style.height = p.h + 'px';
         });
     }
 
@@ -108,6 +110,8 @@
     function bind() {
         // Зум колесом к курсору.
         container.addEventListener('wheel', (e) => {
+            // Колесо над телом ноды скроллит чат, а не зумит канву.
+            if (e.target.closest('.ws-node-body')) return;
             e.preventDefault();
             const rect = container.getBoundingClientRect();
             const mx = e.clientX - rect.left;
@@ -121,6 +125,29 @@
         }, { passive: false });
 
         container.addEventListener('pointerdown', (e) => {
+            // Кнопки/ссылки внутри нод (свернуть, полный чат) не трогаем:
+            // setPointerCapture + preventDefault выше съедают их клик,
+            // и Blazor-обработчик (@onclick) никогда не срабатывает.
+            if (e.target.closest('button, a, input, select, textarea')) return;
+
+            // Правый нижний угол ноды — ресайз: тянем ширину/высоту,
+            // размеры уезжают в оверрайды вместе с позицией.
+            const handle = e.target.closest('.ws-resize');
+            if (handle) {
+                const node = handle.closest('.ws-node');
+                state.resizing = {
+                    id: node.dataset.agentId,
+                    node,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    startW: node.offsetWidth,
+                    startH: node.offsetHeight,
+                };
+                container.setPointerCapture(e.pointerId);
+                e.preventDefault();
+                return;
+            }
+
             const header = e.target.closest('.ws-node-header');
             if (header) {
                 const node = header.closest('.ws-node');
@@ -152,7 +179,16 @@
         });
 
         container.addEventListener('pointermove', (e) => {
-            if (state.dragging) {
+            if (state.resizing) {
+                const r = state.resizing;
+                const w = Math.max(260, r.startW + (e.clientX - r.startX) / state.scale);
+                const h = Math.max(140, r.startH + (e.clientY - r.startY) / state.scale);
+                r.w = w;
+                r.h = h;
+                r.node.style.width = w + 'px';
+                r.node.style.height = h + 'px';
+                drawEdges();
+            } else if (state.dragging) {
                 const dx = (e.clientX - state.dragging.startX) / state.scale;
                 const dy = (e.clientY - state.dragging.startY) / state.scale;
                 if (Math.abs(dx) > 2 || Math.abs(dy) > 2) state.dragging.moved = true;
@@ -160,7 +196,12 @@
                 const y = state.dragging.origY + dy;
                 state.dragging.node.style.left = x + 'px';
                 state.dragging.node.style.top = y + 'px';
-                state.saved[state.dragging.id] = { x, y };
+                // Оверрайды мержим: перетаскивание не должно стирать w/h.
+                state.saved[state.dragging.id] = {
+                    ...(state.saved[state.dragging.id] || {}),
+                    x,
+                    y,
+                };
                 drawEdges();
             } else if (state.panning) {
                 state.ox = state.panning.ox + (e.clientX - state.panning.startX);
@@ -171,6 +212,18 @@
 
         container.addEventListener('pointerup', () => {
             if (state.dragging && state.dragging.moved) saveSaved();
+            if (state.resizing) {
+                if (state.resizing.w) {
+                    const entry = state.saved[state.resizing.id] || {};
+                    state.saved[state.resizing.id] = {
+                        ...entry,
+                        w: state.resizing.w,
+                        h: state.resizing.h,
+                    };
+                    saveSaved();
+                }
+                state.resizing = null;
+            }
             state.dragging = null;
             state.panning = null;
         });
@@ -196,8 +249,20 @@
                 const a = autoPos(node);
                 node.style.left = a.x + 'px';
                 node.style.top = a.y + 'px';
+                node.style.width = '';
+                node.style.height = '';
             });
             drawEdges();
+        },
+        // Залипание скролла нод к концу: force — принудительно (первая
+        // отрисовка/отправка), иначе — только если пользователь у конца.
+        pinBodies(force) {
+            if (!world) return;
+            world.querySelectorAll('.ws-node-body').forEach(el => {
+                if (force || el.scrollHeight - el.scrollTop - el.clientHeight < 40) {
+                    el.scrollTop = el.scrollHeight;
+                }
+            });
         },
         fit() {
             const ns = nodes();
