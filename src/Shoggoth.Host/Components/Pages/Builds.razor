@@ -65,8 +65,26 @@ else
 
     private void Refresh()
     {
-        active = VersionPointer.Read(Rebuild.RunDir);
-        entries = BuildJournal.Read(Rebuild.RunDir);
+        // W3-10: current.txt/journal.json могут быть заняты/повреждены — IO-
+        // исключение в OnInitialized уронило бы цирквит страницы. Лаунчер-side
+        // починен (P3-18), хост-side — нет.
+        try
+        {
+            active = VersionPointer.Read(Rebuild.RunDir);
+        }
+        catch (Exception)
+        {
+            active = null;
+        }
+
+        try
+        {
+            entries = BuildJournal.Read(Rebuild.RunDir);
+        }
+        catch (Exception)
+        {
+            entries = [];
+        }
     }
 
     private async Task RebuildNow()
@@ -93,8 +111,11 @@ else
                 return;
             }
 
-            // Успех: как RebuildTool — маркер рестарта + exit 42 (watchdog поднимет
-            // новую версию по pointer). Процесс умрёт здесь же.
+            // Успех: как RebuildTool — запрос рестарта (маркер + graceful
+            // остановка хоста; watchdog поднимет новую версию по pointer).
+            // D-9 (волна 4): процесс больше не убивается мгновенно из потока
+            // запроса — хост штатно останавливается и выходит с кодом 42.
+            message = $"Харнесс пересобран ({result.VersionId}) — хост перезапускается...";
             RestartRequest.Request(Rebuild.RunDir);
         }
         catch (Exception ex)

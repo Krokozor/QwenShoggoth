@@ -147,6 +147,9 @@
     private bool loading;
     private bool fetching;
 
+    /// <summary>D-17 (волна 4): капаем число rev-list-запросов на репозиторий.</summary>
+    private const int MaxBranchStats = 50;
+
     protected override async Task OnInitializedAsync() => await RefreshAllAsync();
 
     private async Task FetchAsync(RepoConfig repo)
@@ -169,12 +172,17 @@
     private async Task RefreshAllAsync()
     {
         loading = true;
-        foreach (var repo in Workspace.Repos.ToList())
+        try
         {
-            await RefreshOneAsync(repo);
+            // D-17 (волна 4): репозитории не блокируют друг друга — раньше
+            // последовательный цикл; на инициализацию circuit'а приходились
+            // десятки git-процессов подряд (секунды пустого экрана).
+            await Task.WhenAll(Workspace.Repos.ToList().Select(RefreshOneAsync));
         }
-
-        loading = false;
+        finally
+        {
+            loading = false;
+        }
     }
 
     private async Task RefreshOneAsync(RepoConfig repo)
@@ -182,7 +190,22 @@
         var state = new RepoState();
         try
         {
-            var branch = await Git.RunAsync(repo.Path, ["rev-parse", "--abbrev-ref", "HEAD"]);
+            // D-17: пять независимых git-вызовов — параллельно (чтение репозитория
+            // конкурентно; гонка за index-lock только у status, он один).
+            var branchTask = Git.RunAsync(repo.Path, ["rev-parse", "--abbrev-ref", "HEAD"]);
+            var statusTask = Git.RunAsync(repo.Path, ["status", "--porcelain"]);
+            var logTask = Git.RunAsync(repo.Path, ["log", "--oneline", "-n", "10"]);
+            var worktreesTask = Git.RunAsync(repo.Path, ["worktree", "list", "--porcelain"]);
+            var branchesTask = Git.RunAsync(
+                repo.Path, ["branch", "--list", "task/*", "agents/*", "--format", "%(refname:short)"]);
+            await Task.WhenAll(branchTask, statusTask, logTask, worktreesTask, branchesTask);
+
+            var branch = await branchTask;
+            var status = await statusTask;
+            var log = await logTask;
+            var worktrees = await worktreesTask;
+            var branches = await branchesTask;
+
             if (!branch.Success)
             {
                 state.Ok = false;
@@ -193,7 +216,6 @@
 
             state.Branch = branch.Output.Trim();
 
-            var status = await Git.RunAsync(repo.Path, ["status", "--porcelain"]);
             if (status.Success)
             {
                 var lines = status.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
@@ -201,42 +223,50 @@
                 state.DirtyCount = lines.Length;
             }
 
-            var log = await Git.RunAsync(repo.Path, ["log", "--oneline", "-n", "10"]);
             if (log.Success)
             {
                 state.Commits.AddRange(log.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries));
             }
 
-            var worktrees = await Git.RunAsync(repo.Path, ["worktree", "list", "--porcelain"]);
             if (worktrees.Success)
             {
                 ParseWorktrees(worktrees.Output, state.Worktrees);
             }
 
-            var branches = await Git.RunAsync(
-                repo.Path, ["branch", "--list", "task/*", "agents/*", "--format", "%(refname:short)"]);
             if (branches.Success)
             {
                 state.Branches.AddRange(branches.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries));
             }
 
             // Ahead/behind каждой ветки задачи относительно base.
-            foreach (var taskBranch in state.Branches)
-            {
-                var counts = await Git.RunAsync(
-                    repo.Path, ["rev-list", "--left-right", "--count", $"{repo.BaseBranch}...{taskBranch}"]);
-                if (!counts.Success)
+            // D-17: параллельно + капаем число веток (репозиторий со сотней веток
+            // не должен запускать сотню процессов при открытии страницы).
+            var stats = state.Branches.Take(MaxBranchStats)
+                .Select(async taskBranch =>
                 {
-                    continue;
-                }
+                    var counts = await Git.RunAsync(
+                        repo.Path,
+                        ["rev-list", "--left-right", "--count", $"{repo.BaseBranch}...{taskBranch}"]);
+                    if (!counts.Success)
+                    {
+                        return null;
+                    }
 
-                var parts = counts.Output.Trim()
-                    .Split(['\t', ' '], StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length == 2
-                    && int.TryParse(parts[0], out var behind)
-                    && int.TryParse(parts[1], out var ahead))
+                    var parts = counts.Output.Trim()
+                        .Split(['\t', ' '], StringSplitOptions.RemoveEmptyEntries);
+                    return parts.Length == 2
+                        && int.TryParse(parts[0], out var behind)
+                        && int.TryParse(parts[1], out var ahead)
+                            ? new BranchStats(taskBranch, ahead, behind)
+                            : null;
+                })
+                .ToList();
+
+            foreach (var stat in await Task.WhenAll(stats))
+            {
+                if (stat is not null)
                 {
-                    state.BranchStats.Add(new BranchStats(taskBranch, ahead, behind));
+                    state.BranchStats.Add(stat);
                 }
             }
 

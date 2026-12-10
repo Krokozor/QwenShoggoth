@@ -4,7 +4,6 @@
 @inject AgentFileService Files
 @inject IJSRuntime JS
 @implements IDisposable
-@using Markdig
 @using Microsoft.AspNetCore.Components
 
 @if (session is null)
@@ -56,7 +55,7 @@ else
                     </details>
                 }
                 <div class="chat-content markdown">
-                    @((MarkupString)RenderMarkdown(stream.Content))<span class="cursor">▍</span>
+                    @((MarkupString)AgentMarkdown.Render(stream.Content))<span class="cursor">▍</span>
                 </div>
             </div>
         }
@@ -115,12 +114,6 @@ else
     private IReadOnlyList<string> fileList = [];
     private string? openFileContent;
 
-    /// <summary>Markdown без сырого HTML (UseHtml не включён — безопасно).</summary>
-    private static readonly MarkdownPipeline MarkdownPipeline =
-        new MarkdownPipelineBuilder()
-            .UseSoftlineBreakAsHardlineBreak()
-            .Build();
-
     protected override void OnInitialized()
     {
         session = FindSession();
@@ -150,19 +143,7 @@ else
         Supervisor.Sessions.FirstOrDefault(s =>
             s.Agent.Id.Value.Equals(AgentId, StringComparison.OrdinalIgnoreCase));
 
-    private void OnChanged() => InvokeAsync(async () =>
-    {
-        // Перерешаем сессию: если агента убили — страница покажет «не найден»,
-        // а не мёртвый stale-образ.
-        session = FindSession();
-        if (session is not null)
-        {
-            recentEvents = Hub.RecentEvents(session.Agent.Id);
-        }
-
-        StateHasChanged();
-        await ScrollToBottom();
-    });
+    private void OnChanged() => _ = InvokeAsync(RefreshAsync);
 
     private void OnStreamChanged(AgentId agentId)
     {
@@ -171,11 +152,46 @@ else
             return;
         }
 
-        _ = InvokeAsync(async () =>
+        _ = InvokeAsync(RepaintAsync);
+    }
+
+    /// <summary>
+    /// D-20 (волна 4): один InvokeAsync на событие + наблюдаемые исключения —
+    /// поздний пришедший после Dispose рендер не должен становиться unobserved
+    /// task exception (раньше было два вложенных fire-and-forget вызова).
+    /// </summary>
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            // Перерешаем сессию: если агента убили — страница покажет «не найден»,
+            // а не мёртвый stale-образ.
+            session = FindSession();
+            if (session is not null)
+            {
+                recentEvents = Hub.RecentEvents(session.Agent.Id);
+            }
+
+            StateHasChanged();
+            await ScrollToBottom();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Компонент уже disposed — событие пришло поздно (гонка с Dispose).
+        }
+    }
+
+    private async Task RepaintAsync()
+    {
+        try
         {
             StateHasChanged();
             await ScrollToBottom();
-        });
+        }
+        catch (ObjectDisposedException)
+        {
+            // Компонент уже disposed — событие пришло поздно (гонка с Dispose).
+        }
     }
 
     private async Task ScrollToBottom()
@@ -225,9 +241,6 @@ else
             Send();
         }
     }
-
-    private static string RenderMarkdown(string text) =>
-        string.IsNullOrWhiteSpace(text) ? "" : Markdig.Markdown.ToHtml(text, MarkdownPipeline);
 
     private RenderFragment RenderMessage(ChatMessage message) => builder =>
     {
@@ -283,7 +296,7 @@ else
                     builder.OpenElement(8, "div");
                     builder.AddAttribute(9, "class", "chat-content markdown");
                     builder.AddContent(10,
-                        (MarkupString)RenderMarkdown(message.Content));
+                        (MarkupString)AgentMarkdown.Render(message.Content));
                     builder.CloseElement();
                 }
 

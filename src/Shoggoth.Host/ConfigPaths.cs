@@ -9,4 +9,5 @@ public sealed record ConfigPaths(
     string ProfilesDirectory,
     string ServersFile,
     string ReposFile,
+    string ToolsFile,
     string DataDirectory);

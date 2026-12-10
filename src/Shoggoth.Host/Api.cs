@@ -91,7 +91,17 @@ public static class Api
                 return Results.NotFound($"Агент '{request.Agent}' не найден");
             }
 
-            await supervisor.AssignTask(session.Agent.Id, id);
+            try
+            {
+                await supervisor.AssignTask(session.Agent.Id, id);
+            }
+            catch (InvalidOperationException ex)
+            {
+                // W3-12: агент мог быть убит между FindAgent и AssignTask
+                // (Send → GetSession бросает). Раньше — необработанный 500.
+                return Results.BadRequest(new { message = ex.Message });
+            }
+
             return Results.Ok(board.Find(id));
         });
 
@@ -185,10 +195,19 @@ public static class Api
                 return Results.BadRequest("text обязателен");
             }
 
-            supervisor.Send(
-                session.Agent.Id,
-                request.Text,
-                string.IsNullOrWhiteSpace(request.From) ? "human" : request.From);
+            try
+            {
+                supervisor.Send(
+                    session.Agent.Id,
+                    request.Text,
+                    string.IsNullOrWhiteSpace(request.From) ? "human" : request.From);
+            }
+            catch (InvalidOperationException ex)
+            {
+                // W3-12: агент мог быть убит между FindAgent и Send.
+                return Results.NotFound(new { message = ex.Message });
+            }
+
             return Results.Ok(new { ok = true });
         });
 

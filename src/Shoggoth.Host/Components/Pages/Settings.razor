@@ -3,6 +3,7 @@
 @inject SlotManager Slots
 @inject AgentSupervisor Supervisor
 @inject GitWorkspace Workspace
+@inject ToolLimitsOptions Limits
 
 <h1>Настройки</h1>
 
@@ -15,6 +16,9 @@
     </button>
     <button class="btn @(Tab == TabRepos ? "btn-primary" : "")" @onclick="() => Tab = TabRepos">
         Репозитории
+    </button>
+    <button class="btn @(Tab == TabTools ? "btn-primary" : "")" @onclick="() => Tab = TabTools">
+        Инструменты
     </button>
 </div>
 
@@ -229,7 +233,7 @@ else if (Tab == TabProfiles)
         </div>
     }
 }
-else
+else if (Tab == TabRepos)
 {
     <table class="data-table">
         <thead>
@@ -275,11 +279,98 @@ else
         </div>
     </div>
 }
+else
+{
+    <p class="muted">
+        Лимиты вывода тулз (config/tools.json). Защита контекста: капы строк/совпадений,
+        порог автокаппинга в attachment. Крупная кодовая база — увеличивайте значения.
+        Сохранение действует немедленно (тулзы читают значения при каждом вызове).
+    </p>
+
+    <div class="panel">
+        <h2>read_file</h2>
+        <div class="form-grid">
+            <label>Макс. символов в строке
+                <input type="number" @bind="FormReadMaxLineChars" />
+            </label>
+            <label>Макс. символов на вывод
+                <input type="number" @bind="FormReadMaxOutputChars" />
+            </label>
+            <label>Строк по умолчанию (limit)
+                <input type="number" @bind="FormReadDefaultLimit" />
+            </label>
+            <label>Читать целиком до, КБ
+                <input type="number" @bind="FormReadWholeKb" />
+            </label>
+            <label>Жёсткий потолок файла, МБ
+                <input type="number" @bind="FormReadMaxFileMb" />
+            </label>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2>grep</h2>
+        <div class="form-grid">
+            <label>Макс. совпадений
+                <input type="number" @bind="FormGrepMaxMatches" />
+            </label>
+            <label>Макс. символов на вывод
+                <input type="number" @bind="FormGrepMaxOutputChars" />
+            </label>
+            <label>Макс. символов в строке
+                <input type="number" @bind="FormGrepMaxLineChars" />
+            </label>
+            <label>Пропускать файлы крупнее, МБ
+                <input type="number" @bind="FormGrepMaxFileMb" />
+            </label>
+            <label>Таймаут совпадения, с
+                <input type="number" @bind="FormGrepMatchTimeout" />
+            </label>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2>shell</h2>
+        <div class="form-grid">
+            <label>Таймаут по умолчанию, с
+                <input type="number" @bind="FormShellDefaultTimeout" />
+            </label>
+            <label>Потолок таймаута, с
+                <input type="number" @bind="FormShellMaxTimeout" />
+            </label>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2>Автокаппинг вывода</h2>
+        <p class="muted">
+            Вывод тулзы крупнее порога сохраняется в файл (data/agents/&lt;id&gt;/attachments/),
+            в разговор идёт превью + путь. read_file не каппится (его вывод — сам файл).
+        </p>
+        <div class="form-grid">
+            <label>
+                <input type="checkbox" @bind="FormAutoCapEnabled" /> Включить автокаппинг
+            </label>
+            <label>Порог, КБ
+                <input type="number" @bind="FormAutoCapThresholdKb" />
+            </label>
+            <label>Превью, КБ
+                <input type="number" @bind="FormAutoCapPreviewKb" />
+            </label>
+        </div>
+    </div>
+
+    <div class="toolbar">
+        <button class="btn btn-primary" @onclick="SaveToolLimits">Сохранить</button>
+        <button class="btn" @onclick="LoadToolLimits">Сбросить к сохранённым</button>
+    </div>
+}
 
 @code {
     private const int TabServers = 0;
     private const int TabProfiles = 1;
     private const int TabRepos = 2;
+    private const int TabTools = 3;
 
     private int Tab = TabServers;
     private string? status;
@@ -615,5 +706,86 @@ else
         Workspace.RemoveRepo(name);
         RepoConfigLoader.Save(Paths.ReposFile, Workspace.Repos.ToList());
         status = $"Репозиторий '{name}' удалён.";
+    }
+
+    // ── Инструменты (лимиты вывода тулз) ─────────────────────────────────
+
+    private int FormReadMaxLineChars;
+    private int FormReadMaxOutputChars;
+    private int FormReadDefaultLimit;
+    private int FormReadWholeKb;
+    private int FormReadMaxFileMb;
+    private int FormGrepMaxMatches;
+    private int FormGrepMaxOutputChars;
+    private int FormGrepMaxLineChars;
+    private int FormGrepMaxFileMb;
+    private int FormGrepMatchTimeout;
+    private int FormShellDefaultTimeout;
+    private int FormShellMaxTimeout;
+    private bool FormAutoCapEnabled;
+    private int FormAutoCapThresholdKb;
+    private int FormAutoCapPreviewKb;
+
+    protected override void OnInitialized() => LoadToolLimits();
+
+    private void LoadToolLimits()
+    {
+        FormReadMaxLineChars = Limits.ReadFile.MaxLineChars;
+        FormReadMaxOutputChars = Limits.ReadFile.MaxOutputChars;
+        FormReadDefaultLimit = Limits.ReadFile.DefaultLimit;
+        FormReadWholeKb = (int)(Limits.ReadFile.MaxWholeFileBytes / 1024);
+        FormReadMaxFileMb = (int)(Limits.ReadFile.MaxFileBytes / (1024 * 1024));
+        FormGrepMaxMatches = Limits.Grep.MaxMatches;
+        FormGrepMaxOutputChars = Limits.Grep.MaxOutputChars;
+        FormGrepMaxLineChars = Limits.Grep.MaxLineChars;
+        FormGrepMaxFileMb = (int)(Limits.Grep.MaxFileBytes / (1024 * 1024));
+        FormGrepMatchTimeout = Limits.Grep.MatchTimeoutSeconds;
+        FormShellDefaultTimeout = Limits.Shell.DefaultTimeoutSeconds;
+        FormShellMaxTimeout = Limits.Shell.MaxTimeoutSeconds;
+        FormAutoCapEnabled = Limits.AutoCap.Enabled;
+        FormAutoCapThresholdKb = Limits.AutoCap.ThresholdChars / 1024;
+        FormAutoCapPreviewKb = Limits.AutoCap.PreviewChars / 1024;
+    }
+
+    private void SaveToolLimits()
+    {
+        // Валидация: отрицательные/нулевые значения бессмысленны — не даём сохранить.
+        if (FormReadMaxLineChars <= 0 || FormReadMaxOutputChars <= 0 || FormReadDefaultLimit <= 0
+            || FormReadWholeKb <= 0 || FormReadMaxFileMb <= 0
+            || FormGrepMaxMatches <= 0 || FormGrepMaxOutputChars <= 0 || FormGrepMaxLineChars <= 0
+            || FormGrepMaxFileMb <= 0 || FormGrepMatchTimeout <= 0
+            || FormShellDefaultTimeout <= 0 || FormShellMaxTimeout <= 0
+            || FormAutoCapThresholdKb <= 0 || FormAutoCapPreviewKb <= 0)
+        {
+            status = "Ошибка: все лимиты должны быть положительными.";
+            return;
+        }
+
+        // W5-11 (волна 5): default > max — shell молча клампит до max,
+        // пользователь не видит, почему его таймаут «не работает».
+        if (FormShellDefaultTimeout > FormShellMaxTimeout)
+        {
+            status = "Ошибка: дефолтный таймаут shell не может превышать максимальный.";
+            return;
+        }
+
+        Limits.ReadFile.MaxLineChars = FormReadMaxLineChars;
+        Limits.ReadFile.MaxOutputChars = FormReadMaxOutputChars;
+        Limits.ReadFile.DefaultLimit = FormReadDefaultLimit;
+        Limits.ReadFile.MaxWholeFileBytes = FormReadWholeKb * 1024L;
+        Limits.ReadFile.MaxFileBytes = FormReadMaxFileMb * 1024L * 1024L;
+        Limits.Grep.MaxMatches = FormGrepMaxMatches;
+        Limits.Grep.MaxOutputChars = FormGrepMaxOutputChars;
+        Limits.Grep.MaxLineChars = FormGrepMaxLineChars;
+        Limits.Grep.MaxFileBytes = FormGrepMaxFileMb * 1024L * 1024L;
+        Limits.Grep.MatchTimeoutSeconds = FormGrepMatchTimeout;
+        Limits.Shell.DefaultTimeoutSeconds = FormShellDefaultTimeout;
+        Limits.Shell.MaxTimeoutSeconds = FormShellMaxTimeout;
+        Limits.AutoCap.Enabled = FormAutoCapEnabled;
+        Limits.AutoCap.ThresholdChars = FormAutoCapThresholdKb * 1024;
+        Limits.AutoCap.PreviewChars = FormAutoCapPreviewKb * 1024;
+
+        ToolLimitsStore.Save(Paths.ToolsFile, Limits);
+        status = "Лимиты сохранены (config/tools.json) — действуют немедленно.";
     }
 }

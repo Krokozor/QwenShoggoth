@@ -18,17 +18,26 @@
     }
 </div>
 
+@{
+    // D-12 (волна 4): одно чтение доски на рендер и группировка по колонкам.
+    // Раньше Board.List(status) вызывался дважды на колонку — 10 чтений
+    // tasks.json за рендер (рендер — на каждое событие Changed).
+    var byStatus = Board.List()
+        .GroupBy(card => card.Status)
+        .ToDictionary(g => g.Key, g => g.ToList());
+}
 <div class="board">
     @foreach (var status in Columns)
     {
+        var columnCards = byStatus.TryGetValue(status, out var cards) ? cards : [];
         <div class="column"
              @ondrop="() => DropCard(status)"
              @ondragover:preventDefault="true">
             <div class="column-header">
                 <span>@Header(status)</span>
-                <span class="count">@Board.List(status).Count</span>
+                <span class="count">@columnCards.Count</span>
             </div>
-            @foreach (var card in Board.List(status))
+            @foreach (var card in columnCards)
             {
                 <div class="card" draggable="true"
                      @ondragstart="() => dragging = card"

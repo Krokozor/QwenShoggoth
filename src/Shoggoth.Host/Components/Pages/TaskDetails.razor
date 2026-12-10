@@ -347,7 +347,7 @@ else
         }
     }
 
-    private void Assign()
+    private async Task Assign()
     {
         if (card is null || string.IsNullOrWhiteSpace(assigneeChoice))
         {
@@ -355,10 +355,22 @@ else
         }
 
         var session = Supervisor.FindAgent(assigneeChoice);
-        if (session is not null)
+        if (session is null)
         {
-            Supervisor.AssignTask(session.Agent.Id, card.Id, "human");
+            actionMessage = $"Агент '{assigneeChoice}' не найден";
+            return;
+        }
+
+        // W3-15: await вместо fire-and-forget — исключения наблюдаемы, а сообщение
+        // показывается только по факту завершения git-операций (раньше — до).
+        try
+        {
+            await Supervisor.AssignTask(session.Agent.Id, card.Id, "human");
             actionMessage = $"Задача назначена: {session.Agent.Name}";
+        }
+        catch (InvalidOperationException ex)
+        {
+            actionMessage = $"Не удалось назначить: {ex.Message}";
         }
     }
 

@@ -51,7 +51,17 @@ public sealed class LiveHub : IDisposable
         _supervisor.OnAgentEvent += OnAgentEvent;
         _supervisor.SessionsChanged += OnSessionsChanged;
         _supervisor.OnHumanAttention += OnHumanAttention;
+        _supervisor.TurnEnded += OnTurnEnded;
         _kanban.Changed += RaiseChanged;
+    }
+
+    private void OnTurnEnded(AgentId agentId)
+    {
+        // W3-1: ход завершился любым исходом — чистим live-буфер. Ход, упавший
+        // с исключением или отменённый, не эмитит AgentDone/Error, и буфер иначе
+        // прилипал бы к UI и дописывался следующим ходом.
+        ClearStream(agentId);
+        RaiseChanged();
     }
 
     private void OnSessionsChanged()
@@ -117,13 +127,20 @@ public sealed class LiveHub : IDisposable
         get { lock (_gate) return _attention.ToList(); }
     }
 
-    public void DismissAttention(int index)
+    public void DismissAttention(DateTimeOffset at)
     {
         lock (_gate)
         {
-            if (index >= 0 && index < _attention.Count)
+            // W3-11: dismiss по метке времени (стабильный идентификатор) — индекс
+            // съезжает при переполнении капа (RemoveAt(0)), и ✕ из старого рендера
+            // dismiss-ил бы не тот вопрос.
+            for (var i = 0; i < _attention.Count; i++)
             {
-                _attention[index] = _attention[index] with { Dismissed = true };
+                if (_attention[i].At == at)
+                {
+                    _attention[i] = _attention[i] with { Dismissed = true };
+                    break;
+                }
             }
         }
 
@@ -252,6 +269,7 @@ public sealed class LiveHub : IDisposable
         _supervisor.OnAgentEvent -= OnAgentEvent;
         _supervisor.SessionsChanged -= OnSessionsChanged;
         _supervisor.OnHumanAttention -= OnHumanAttention;
+        _supervisor.TurnEnded -= OnTurnEnded;
         _kanban.Changed -= RaiseChanged;
     }
 }

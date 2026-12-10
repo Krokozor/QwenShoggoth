@@ -1,5 +1,6 @@
 @inherits LayoutComponentBase
 @inject LiveHub Hub
+@inject StartupNotices Notices
 @implements IDisposable
 
 <div class="shell">
@@ -39,10 +40,26 @@
         </div>
     </aside>
     <main class="content">
+        @if (visibleNotices.Count > 0)
+        {
+            @* D-18 (волна 4): битые профили/конфиги видны сразу, а не только в консоли. *@
+            <div class="attention-banner">
+                @foreach (var notice in visibleNotices)
+                {
+                    <div class="attention-item">
+                        <span>
+                            <svg class="icon" aria-hidden="true"><use href="#i-bell" /></svg>
+                            @notice
+                        </span>
+                        <button class="btn" @onclick="() => DismissNotice(notice)">✕</button>
+                    </div>
+                }
+            </div>
+        }
         @if (attention.Count > 0)
         {
             <div class="attention-banner">
-                @foreach (var (index, item) in attention)
+                @foreach (var item in attention)
                 {
                     <div class="attention-item">
                         <span>
@@ -50,7 +67,7 @@
                             @item.Question
                         </span>
                         <span class="muted">@item.At.ToLocalTime().ToString("HH:mm:ss")</span>
-                        <button class="btn" @onclick="() => Dismiss(index)">✕</button>
+                        <button class="btn" @onclick="() => Dismiss(item.At)">✕</button>
                     </div>
                 }
             </div>
@@ -81,7 +98,17 @@
 </svg>
 
 @code {
-    private IReadOnlyList<(int Index, AttentionItem Item)> attention = [];
+    private IReadOnlyList<AttentionItem> attention = [];
+    private readonly HashSet<string> _dismissedNotices = new(StringComparer.Ordinal);
+
+    private IReadOnlyList<string> visibleNotices =>
+        Notices.Notices.Where(n => !_dismissedNotices.Contains(n)).ToList();
+
+    private void DismissNotice(string notice)
+    {
+        _dismissedNotices.Add(notice);
+        StateHasChanged();
+    }
 
     protected override void OnInitialized()
     {
@@ -97,11 +124,11 @@
 
     private void Refresh() =>
         attention = Hub.Attention
-            .Select((item, index) => (Index: index, Item: item))
-            .Where(x => !x.Item.Dismissed)
+            .Where(item => !item.Dismissed)
             .ToList();
 
-    private void Dismiss(int index) => Hub.DismissAttention(index);
+    // W3-11: dismiss по метке времени (стабильный id), а не по индексу рендера.
+    private void Dismiss(DateTimeOffset at) => Hub.DismissAttention(at);
 
     public void Dispose() => Hub.AttentionChanged -= OnAttentionChanged;
 }
