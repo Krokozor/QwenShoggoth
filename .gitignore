@@ -20,3 +20,6 @@ hangstack.txt
 
 # Tool caches
 .ruff_cache/
+
+# Local bug-hunting artifacts
+reports/
