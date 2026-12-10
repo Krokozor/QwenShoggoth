@@ -9,9 +9,13 @@ TestResults/
 data/
 run/
 
-# User-specific config (создаётся автоматически при первом запуске)
+# User-specific config (создаётся автоматически при первом запуске).
+# C-1: канонический config — в корне репозитория (config/), legacy — в src/.
+# Профили (config/profiles/) версионируются (DESIGN §11), user-конфиг — нет.
 src/Shoggoth.Host/config/servers.json
 src/Shoggoth.Host/config/repos.json
+/config/servers.json
+/config/repos.json
 
 # Logs and debug artifacts
 *.log
