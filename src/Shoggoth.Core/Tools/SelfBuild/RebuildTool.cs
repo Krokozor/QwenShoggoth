@@ -1,0 +1,69 @@
+using Shoggoth.Core.Llm;
+using Shoggoth.Core.SelfBuild;
+
+namespace Shoggoth.Core.Tools.SelfBuild;
+
+/// <summary>
+/// rebuild_harness — самосборка харнесса его же средствами (DESIGN.md §17).
+/// Только для директора: воркерам запрещена через DeniedTools профиля.
+/// Квота тишины проверяется RebuildService'ом; после успешного ребилда —
+/// запрос рестарта (маркер + exit 42, watchdog поднимет новую версию).
+/// </summary>
+public sealed class RebuildTool : ITool
+{
+    private readonly RebuildService _rebuild;
+    private readonly Action<string>? _restartHook;
+
+    /// <param name="rebuild">Сервис самосборки.</param>
+    /// <param name="restartHook">
+    /// Хук рестарта (для тестов: вместо Environment.Exit — записать вызов).
+    /// null — реальный рестарт: маркер + exit 42.
+    /// </param>
+    public RebuildTool(RebuildService rebuild, Action<string>? restartHook = null)
+    {
+        _rebuild = rebuild;
+        _restartHook = restartHook;
+    }
+
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = "rebuild_harness",
+        Description = "Пересобрать и задеплоить харнесс (самосборка, DESIGN.md §17). " +
+                      "Доступно только при квоте тишины: все агенты отчитались, задач " +
+                      "в работе нет. После успешной пересборки харнесс перезапуститься " +
+                      "на новой версии.",
+        ParametersJsonSchema = """{"type":"object","properties":{}}""",
+    };
+
+    public async Task<string> ExecuteAsync(
+        string argumentsJson,
+        ToolContext context,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _rebuild.RebuildAsync(cancellationToken);
+        if (!result.Success)
+        {
+            return $"Error: {result.Message}";
+        }
+
+        if (_restartHook is not null)
+        {
+            _restartHook(result.VersionId!);
+            return $"Харнесс пересобран ({result.VersionId}), запрошен рестарт";
+        }
+
+        // Квота тишины — point-in-time (волна 2, P2-7): проверялась в начале
+        // ребилда, пока шли publish+test, могло прийти сообщение. Перед выходом
+        // перепроверяем: не тихо — не выходим, новая версия поднимется при
+        // следующем удобном рестарте (pointer уже переключён).
+        var quota = _rebuild.CheckQuietQuota();
+        if (!quota.Ok)
+        {
+            return $"Харнесс пересобран ({result.VersionId}), но рестарт отложен: {quota.Reason}. " +
+                   "Новая версия поднимется при следующем рестарте.";
+        }
+
+        RestartRequest.Request(_rebuild.RunDir);
+        return "unreachable"; // RestartRequest.Request завершает процесс
+    }
+}

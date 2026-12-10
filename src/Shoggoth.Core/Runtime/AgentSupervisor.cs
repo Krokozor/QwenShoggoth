@@ -1,0 +1,1247 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Channels;
+using Shoggoth.Core.Agents;
+using Shoggoth.Core.Board;
+using Shoggoth.Core.Chat;
+using Shoggoth.Core.Compaction;
+using Shoggoth.Core.Events;
+using Shoggoth.Core.Git;
+using Shoggoth.Core.Llm;
+using Shoggoth.Core.Serialization;
+using Shoggoth.Core.Slots;
+using Shoggoth.Core.Storage;
+using Shoggoth.Core.Tools;
+using TaskStatus = Shoggoth.Core.Board.TaskStatus;
+
+namespace Shoggoth.Core.Runtime;
+
+/// <summary>Сессия агента: профиль + разговор + inbox + состояние хода.</summary>
+public sealed class AgentSession
+{
+    public required Agent Agent { get; init; }
+
+    /// <summary>
+    /// Профиль агента. Подтягивается в начале каждого хода из реестра
+    /// (DESIGN §16.1: правка в UI действует со СЛЕДУЮЩЕГО хода, волна 2, P3-22).
+    /// </summary>
+    public required AgentProfile Profile { get; set; }
+
+    public List<ChatMessage> Conversation { get; init; } = [];
+
+    public Queue<InboxMessage> Inbox { get; } = new();
+
+    public MessageIdState MessageIds { get; init; } = new();
+
+    /// <summary>Порядковый номер спавна (переизбрание директора, волна 2, P1-2).</summary>
+    internal long SpawnOrder;
+
+    private int _running;
+
+    /// <summary>Ход идёт (гвард «один ход на агента», DESIGN.md §16.1).</summary>
+    public bool Running => Volatile.Read(ref _running) != 0;
+
+    /// <summary>
+    /// Атомарный вход в ход (Interlocked): второй конкурентный вызов получает false —
+    /// гвард «один ход на агента» не check-then-act, а compare-and-swap.
+    /// </summary>
+    internal bool TryBeginTurn() => Interlocked.CompareExchange(ref _running, 1, 0) == 0;
+
+    internal void EndTurn() => Volatile.Write(ref _running, 0);
+
+    /// <summary>
+    /// Агента убили во время хода: ход не имеет права возвращать сессию в Idle
+    /// и персистить состояние (иначе убитый агент «восстаёт» после рестарта).
+    /// Читается/пишется под lock (см. AgentSupervisor.Kill / RunTurnAsync finally).
+    /// </summary>
+    internal bool Killed;
+
+    /// <summary>
+    /// Сериализация inbox-операций (Send / dequeue в ходе / RouteTerminal):
+    /// очередь и её персистентность в сторе меняются атомарно.
+    /// </summary>
+    internal readonly object InboxGate = new();
+
+    /// <summary>
+    /// Сериализация мутаций разговора (AgentLoop, dequeue inbox, компакция)
+    /// и снимков для читателей (волна 2, P1-3). Порядок локов: InboxGate →
+    /// ConversationGate (обратного порядка нигде нет).
+    /// </summary>
+    internal readonly object ConversationGate = new();
+
+    /// <summary>
+    /// Снимок разговора для читателей (UI/тулзы): под тем же локом, что и
+    /// мутации, иначе перечисление List падает на конкурентной мутации
+    /// (волна 2, P1-3).
+    /// </summary>
+    public IReadOnlyList<ChatMessage> ConversationSnapshot()
+    {
+        lock (ConversationGate)
+        {
+            return Conversation.ToList();
+        }
+    }
+
+    /// <summary>Worktree агента (git-сегрегация, §9.1); null — не настроен.</summary>
+    public string? WorkDir { get; set; }
+
+    /// <summary>Последний отчёт (report_done).</summary>
+    public string? LastReport { get; set; }
+
+    /// <summary>
+    /// Ошибка последнего хода (null — ошибок нет). Видимость отказов (P0):
+    /// UI показывает бейдж, ошибка не глотается молча.
+    /// </summary>
+    public string? LastError { get; set; }
+
+    public DateTimeOffset? LastErrorAt { get; set; }
+
+    /// <summary>
+    /// Накопленный расход токенов (статистика сессии; сбрасывается при рестарте).
+    /// </summary>
+    public long PromptTokens { get; set; }
+
+    public long CompletionTokens { get; set; }
+}
+
+/// <summary>
+/// Итог хода (DESIGN.md §16.1): частичная статистика несётся и при отмене/ошибке —
+/// это данные для постмортема.
+/// </summary>
+public sealed class TurnOutcome
+{
+    /// <summary>Ход не стартовал: агент занят.</summary>
+    public bool Busy { get; set; }
+
+    public bool Canceled { get; set; }
+
+    public string? Error { get; set; }
+
+    /// <summary>Какая терминальная тулза вызвана (report_done / ask_director / send_message).</summary>
+    public string? TerminalTool { get; set; }
+
+    public string? TerminalArguments { get; set; }
+
+    /// <summary>Финальный текст, если модель закончила текстом (не терминальной тулзой).</summary>
+    public string? FinalText { get; set; }
+
+    public int Iterations { get; set; }
+
+    public int ToolCalls { get; set; }
+
+    /// <summary>Токены этого хода (из Final-чанков, DESIGN.md §16.1).</summary>
+    public int PromptTokens { get; set; }
+
+    public int CompletionTokens { get; set; }
+
+    public TimeSpan Duration { get; set; }
+}
+
+/// <summary>
+/// Супервайзер агентов (DESIGN.md §3.3, §4): spawn/kill, исполнение ходов,
+/// маршрутизация терминальных тулз, inbox, персистентность и восстановление
+/// после рестарта (§8.3). Директор — обычный агент с профилем "director"
+/// (первый заспавненный получает роль). Ходы запускаются явно
+/// (RunTurnAsync/RunUntilIdleAsync) — фоновый цикл и wake-каналы подключит Host.
+/// </summary>
+public sealed class AgentSupervisor
+{
+    private readonly IToolRegistry _tools;
+    private readonly IEventLog _events;
+    private readonly KanbanService _kanban;
+    private readonly SlotManager _slots;
+    private readonly IAgentStore? _store;
+    private readonly CompactionOptions? _compaction;
+    private readonly GitWorkspace? _gitWorkspace;
+    private readonly ContextCompactor _compactor = new();
+    private readonly AgentLoop _loop = new();
+    private readonly Channel<AgentId> _wakeQueue = Channel.CreateUnbounded<AgentId>();
+    private readonly ConcurrentDictionary<AgentId, SemaphoreSlim> _turnGates = new();
+    private readonly ConcurrentDictionary<AgentId, CancellationTokenSource> _turnCts = new();
+
+    // Сессии и профили читаются из UI-потоков, wake-задач и тулз одновременно —
+    // только конкурентные коллекции (иначе гонки и «collection was modified»).
+    private ConcurrentDictionary<string, AgentProfile> _profiles = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<AgentId, AgentSession> _sessions = new();
+
+    // Порядок спавна — для детерминированного переизбрания директора (P1-2).
+    private long _spawnCounter;
+
+    public AgentSupervisor(
+        IToolRegistry tools,
+        IEventLog events,
+        KanbanService kanban,
+        SlotManager slots,
+        IAgentStore? store = null,
+        CompactionOptions? compactionOptions = null,
+        GitWorkspace? gitWorkspace = null)
+    {
+        _tools = tools;
+        _events = events;
+        _kanban = kanban;
+        _slots = slots;
+        _store = store;
+        _compaction = compactionOptions;
+        _gitWorkspace = gitWorkspace;
+    }
+
+    /// <summary>Срабатывает на каждое событие каждого хода агентов (UI/харнесс).</summary>
+    public event Action<AgentId, AgentEvent>? OnAgentEvent;
+
+    /// <summary>Состав сессий изменился (spawn/kill/send/assign/конец хода) — для live-UI.</summary>
+    public event Action? SessionsChanged;
+
+    /// <summary>Агенту нужен человек (ask_director, когда директора нет).</summary>
+    public event Action<string>? OnHumanAttention;
+
+    public AgentId? DirectorId { get; private set; }
+
+    // Снимки, а не живые виды: перечисление UI/тулз не должно падать на
+    // конкурентной мутации (spawn/kill из wake-задач).
+    public IReadOnlyCollection<AgentSession> Sessions => _sessions.Values.ToList();
+
+    public IReadOnlyCollection<string> ProfileIds => _profiles.Keys.ToList();
+
+    public void RegisterProfile(AgentProfile profile) => _profiles[profile.Id] = profile;
+
+    /// <summary>Все зарегистрированные профили (UI: каталог тулз, форма спавна).</summary>
+    public IReadOnlyDictionary<string, AgentProfile> Profiles => _profiles;
+
+    /// <summary>Полная замена профилей (горячая перезагрузка из конфига).</summary>
+    public void SyncProfiles(IEnumerable<AgentProfile> profiles)
+    {
+        // Атомарная подмена: читатели видят либо старый, либо новый полный набор.
+        var next = new ConcurrentDictionary<string, AgentProfile>(StringComparer.Ordinal);
+        foreach (var profile in profiles)
+        {
+            next[profile.Id] = profile;
+        }
+
+        _profiles = next;
+    }
+
+    public bool UnregisterProfile(string profileId) => _profiles.TryRemove(profileId, out _);
+
+    public AgentId Spawn(
+        string profileId,
+        string name,
+        bool persistent = false,
+        string? taskId = null,
+        int slotPriority = 0,
+        AgentId? spawnedBy = null)
+    {
+        if (!_profiles.TryGetValue(profileId, out var profile))
+        {
+            throw new InvalidOperationException($"Профиль '{profileId}' не зарегистрирован");
+        }
+
+        // AgentId — 32 бита: коллизия маловероятна, но молча перезаписать
+        // сессию дороже, чем перепроверить.
+        AgentId id;
+        do
+        {
+            id = AgentId.New();
+        }
+        while (_sessions.ContainsKey(id));
+
+        var session = new AgentSession
+        {
+            Agent = new Agent
+            {
+                Id = id,
+                Name = name,
+                ProfileId = profileId,
+                Persistent = persistent,
+                CurrentTaskId = taskId,
+                SlotPriority = slotPriority,
+                SpawnedBy = spawnedBy,
+            },
+            Profile = profile,
+        };
+        session.SpawnOrder = Interlocked.Increment(ref _spawnCounter);
+
+        if (!string.IsNullOrWhiteSpace(profile.SystemPrompt))
+        {
+            session.Conversation.Add(new ChatMessage
+            {
+                Id = session.MessageIds.Next++,
+                Role = ChatRole.System,
+                Content = profile.SystemPrompt,
+            });
+        }
+
+        _sessions[id] = session;
+        SessionsChanged?.Invoke();
+        _store?.SaveState(ToRecord(session));
+        _events.Append(new DomainEvent
+        {
+            Type = "agent.spawned",
+            PayloadJson = JsonSerializer.Serialize(
+                new { id = id.Value, name, profileId, persistent, taskId, slotPriority, spawnedBy = spawnedBy?.Value },
+                DomainJson.Options),
+            Actor = "system",
+        });
+
+        if (profileId == "director" && DirectorId is null)
+        {
+            DirectorId = id;
+        }
+
+        return id;
+    }
+
+    public async Task<bool> Kill(AgentId id, CancellationToken cancellationToken = default)
+    {
+        if (!_sessions.TryGetValue(id, out var session))
+        {
+            return false;
+        }
+
+        // Сначала флаг убитости, потом отмена хода (волна 2, P3-10): ход,
+        // стартующий одновременно, проверяет Killed под тем же локом после
+        // регистрации CTS — CancelTurn уже не может промахнуться мимо хода.
+        lock (session)
+        {
+            session.Killed = true;
+            session.Agent.State = AgentState.Dead;
+        }
+
+        // Останавливаем идущий ход: иначе LLM-вызовы продолжают жечь токены,
+        // worktree удаляется из-под работающего хода, а finally хода
+        // воскресил бы сессию в Idle на диске (см. RunTurnAsync).
+        CancelTurn(id);
+
+        // CancelTurn — лишь запрос отмены: ход мог быть в середине git-тулзы.
+        // Ждём фактической остановки (ограниченно), чтобы не удалять worktree
+        // из-под живого хода (волна 2, P3-11).
+        await WaitForTurnEndAsync(session, TimeSpan.FromSeconds(5));
+
+        _sessions.TryRemove(id, out _);
+
+        // Директор убит — сбрасываем и переизбираем (волна 2, P1-2): иначе
+        // ask_director воркеров уходит в мёртвую сессию и теряется молча.
+        if (DirectorId == id)
+        {
+            DirectorId = null;
+            ReelectDirector();
+        }
+
+        SessionsChanged?.Invoke();
+        if (_store is not null)
+        {
+            // Под тем же локом, что и finally хода: Dead не будет перетёрт
+            // ни записью хода, ни наоборот.
+            lock (session)
+            {
+                _store.SaveState(ToRecord(session));
+            }
+        }
+
+        // Уборка worktree: ветки сохраняются (работа остаётся в git), каталог снимается.
+        if (_gitWorkspace is not null && session.WorkDir is not null)
+        {
+            await TryRemoveWorktreeAsync(session, cancellationToken);
+        }
+
+        _events.Append(new DomainEvent
+        {
+            Type = "agent.killed",
+            PayloadJson = JsonSerializer.Serialize(
+                new { id = id.Value, name = session.Agent.Name }, DomainJson.Options),
+            Actor = "system",
+        });
+        return true;
+    }
+
+    /// <summary>
+    /// Ждёт фактической остановки хода (CancelTurn — лишь запрос отмены).
+    /// Ограничен таймаутом: уборка best-effort и не должна висеть вечно
+    /// (волна 2, P3-11).
+    /// </summary>
+    private static async Task WaitForTurnEndAsync(AgentSession session, TimeSpan timeout)
+    {
+        var deadline = DateTimeOffset.UtcNow + timeout;
+        while (session.Running && DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(50);
+        }
+    }
+
+    /// <summary>
+    /// Переизбрание директора после убийства (волна 2, P1-2): самый старый
+    /// живой агент с профилем director. Если не осталось — DirectorId остаётся
+    /// null: ask_director уходит человеку (RouteTerminal), а новый
+    /// Spawn("director") займёт роль.
+    /// </summary>
+    private void ReelectDirector()
+    {
+        var candidate = _sessions.Values
+            .Where(session => session.Agent.ProfileId == "director")
+            .OrderBy(session => session.SpawnOrder)
+            .FirstOrDefault();
+        if (candidate is not null)
+        {
+            DirectorId = candidate.Agent.Id;
+        }
+    }
+
+    private async Task TryRemoveWorktreeAsync(AgentSession session, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (session.Agent.CurrentTaskId is not { } taskId)
+            {
+                return;
+            }
+
+            var card = _kanban.Find(taskId);
+            var repo = _gitWorkspace!.ResolveRepo(card?.Repo);
+            if (repo is null)
+            {
+                return;
+            }
+
+            var result = await _gitWorkspace.RemoveWorktreeAsync(
+                repo, taskId, session.Agent.Id.Value, cancellationToken);
+            _events.Append(new DomainEvent
+            {
+                Type = result.Success ? "worktree.removed" : "worktree.remove_failed",
+                PayloadJson = JsonSerializer.Serialize(
+                    new { task = taskId, agent = session.Agent.Id.Value, output = result.Combined },
+                    DomainJson.Options),
+                Actor = "system",
+            });
+        }
+        catch (Exception)
+        {
+            // уборка best-effort: kill не должен падать из-за неё
+        }
+    }
+
+    /// <summary>
+    /// Положить сообщение в inbox агента (DESIGN.md §7). Сначала файл (источник
+    /// истины), потом зеркало в сессии — при крахе сообщение не потеряется.
+    /// Разбуживание — явным ходом.
+    /// </summary>
+    public void Send(AgentId id, string text, string from = "human")
+    {
+        var session = GetSession(id);
+        var message = new InboxMessage(text, from, DateTimeOffset.UtcNow);
+
+        // Очередь и её персистентность меняются атомарно (иначе гонка с dequeue
+        // хода: сообщение могло бы потеряться или продублироваться).
+        lock (session.InboxGate)
+        {
+            session.Inbox.Enqueue(message);
+            PersistInbox(session);
+        }
+
+        SessionsChanged?.Invoke();
+        _events.Append(new DomainEvent
+        {
+            Type = "message.enqueued",
+            PayloadJson = JsonSerializer.Serialize(
+                new { to = id.Value, from, text }, DomainJson.Options),
+            Actor = from,
+        });
+        Wake(id);
+    }
+
+    /// <summary>Записать очередь inbox в стор (вызывается под InboxGate).</summary>
+    private void PersistInbox(AgentSession session)
+    {
+        if (_store is not null)
+        {
+            _store.SaveInbox(session.Agent.Id.Value, session.Inbox.ToList());
+        }
+    }
+
+    /// <summary>Поставить агента в очередь пробуждения (wake-цикл крутит ходы).</summary>
+    public void Wake(AgentId id) => _wakeQueue.Writer.TryWrite(id);
+
+    /// <summary>
+    /// Wake-цикл: потребляет очередь пробуждений, крутит агентов до простоя.
+    /// Каждое пробуждение — независимая задача; сериализация на агента — через
+    /// _turnGates. Параллелизм между агентами не ограничен (ограничит SlotManager).
+    /// </summary>
+    public async Task RunWakeLoopAsync(CancellationToken cancellationToken = default)
+    {
+        await foreach (var id in _wakeQueue.Reader.ReadAllAsync(cancellationToken))
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await RunUntilIdleAsync(id, cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    // shutdown — штатно
+                }
+                catch (Exception)
+                {
+                    // Ошибка пробуждения не убивает цикл. Состояние персистентно;
+                    // следующее событие (Send/assign/wake) снова разбудит агента.
+                }
+            }, CancellationToken.None);
+        }
+    }
+
+    public AgentSession GetSession(AgentId id) =>
+        _sessions.TryGetValue(id, out var session)
+            ? session
+            : throw new InvalidOperationException($"Агент {id} не найден");
+
+    /// <summary>
+    /// Сессия по id без исключения (волна 2, P3-23): UI проверяет живость
+    /// агента перед действием, между рендером и кликом его могли убить.
+    /// </summary>
+    public AgentSession? FindSession(AgentId id) =>
+        _sessions.TryGetValue(id, out var session) ? session : null;
+
+    /// <summary>Агент жив — точное совпадение id (волна 2, P2-8).</summary>
+    public bool IsAgentAlive(AgentId id) => _sessions.ContainsKey(id);
+
+    /// <summary>
+    /// Провести один ход: inbox → conversation, цикл агента, маршрутизация терминалов,
+    /// компакция при необходимости, персистентность. Гвард «один ход на агента»:
+    /// второй вызов во время Running → Busy (паттерн QP, §16.1).
+    /// </summary>
+    public async Task<TurnOutcome> RunTurnAsync(AgentId id, CancellationToken cancellationToken = default)
+    {
+        var session = GetSession(id);
+        if (!session.TryBeginTurn())
+        {
+            return new TurnOutcome { Busy = true };
+        }
+
+        var stopwatch = Stopwatch.StartNew();
+        var outcome = new TurnOutcome();
+
+        // Отмена хода (P1): внешний токен + внутренний CTS для CancelTurn.
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _turnCts[id] = linkedCts;
+
+        // Kill между TryBeginTurn и регистрацией CTS был невидим для CancelTurn
+        // (волна 2, P3-10): проверяем Killed под тем же локом, что и Kill. Либо
+        // CancelTurn catches зарегистрированный CTS, либо мы здесь видим Killed.
+        lock (session)
+        {
+            if (session.Killed)
+            {
+                _turnCts.TryRemove(id, out _);
+                session.EndTurn();
+                return new TurnOutcome { Canceled = true };
+            }
+
+            session.Agent.State = AgentState.Running;
+        }
+
+        try
+        {
+            // Профиль подтягивается в начале хода (DESIGN §16.1: правка в UI
+            // действует со СЛЕДУЮЩЕГО хода, волна 2, P3-22).
+            if (_profiles.TryGetValue(session.Agent.ProfileId, out var currentProfile)
+                && !ReferenceEquals(currentProfile, session.Profile))
+            {
+                session.Profile = currentProfile;
+            }
+
+            // Inbox → conversation как user-сообщения (паттерн QP «отправить при
+            // следующей возможности», §16.1). Под InboxGate: Send и dequeue
+            // не должны перепутаться (иначе потеря/дубли сообщения). Мутация
+            // разговора — под ConversationGate (волна 2, P1-3).
+            lock (session.InboxGate)
+            {
+                while (session.Inbox.TryDequeue(out var message))
+                {
+                    lock (session.ConversationGate)
+                    {
+                        session.Conversation.Add(new ChatMessage
+                        {
+                            Id = session.MessageIds.Next++,
+                            Role = ChatRole.User,
+                            Content = $"[сообщение от {message.From}] {message.Text}",
+                        });
+                    }
+                }
+
+                PersistInbox(session);
+            }
+
+            var request = new AgentLoopRequest
+            {
+                Conversation = session.Conversation,
+                ConversationGate = session.ConversationGate,
+                MessageIds = session.MessageIds,
+                Llm = ResolveLlm(session),
+                Tools = BuildToolDefinitions(session),
+                ToolRegistry = _tools,
+                Context = new ToolContext
+                {
+                    AgentId = session.Agent.Id,
+                    TaskId = session.Agent.CurrentTaskId,
+                    WorkDir = session.WorkDir,
+                },
+                MaxIterations = session.Profile.Limits.MaxTurns,
+                MaxToolCalls = session.Profile.Limits.MaxToolCallsPerTurn,
+                Temperature = session.Profile.Limits.Temperature,
+                MaxTokens = session.Profile.Limits.MaxTokens,
+                TopP = session.Profile.Limits.TopP,
+                TopK = session.Profile.Limits.TopK,
+                PresencePenalty = session.Profile.Limits.PresencePenalty,
+                FrequencyPenalty = session.Profile.Limits.FrequencyPenalty,
+                RepetitionPenalty = session.Profile.Limits.RepetitionPenalty,
+                MinP = session.Profile.Limits.MinP,
+                Seed = session.Profile.Limits.Seed,
+                ReasoningEffort = session.Profile.Limits.ReasoningEffort,
+                EnableThinking = session.Profile.Limits.EnableThinking,
+                PreserveThinking = session.Profile.Limits.PreserveThinking,
+            };
+
+            // Overflow-retry строго один (DESIGN §16.1, волна 2, P2-5): 400 с
+            // сигнатурой переполнения контекста → принудительная компакция →
+            // повтор цикла. Флаг исключает зацикливание.
+            var overflowRetried = false;
+            while (true)
+            {
+                try
+                {
+                    await foreach (var agentEvent in _loop.RunAsync(request, linkedCts.Token))
+                    {
+                        switch (agentEvent)
+                        {
+                            case AssistantMessageEvent:
+                                outcome.Iterations++;
+                                break;
+                            case ToolCallStartedEvent:
+                                outcome.ToolCalls++;
+                                break;
+                            case TokenUsageEvent usage:
+                                outcome.PromptTokens += usage.Usage.PromptTokens;
+                                outcome.CompletionTokens += usage.Usage.CompletionTokens;
+                                session.PromptTokens += usage.Usage.PromptTokens;
+                                session.CompletionTokens += usage.Usage.CompletionTokens;
+                                break;
+                            case AgentDoneEvent done:
+                                outcome.FinalText = done.FinalText;
+                                break;
+                            case TerminalToolCalledEvent terminal:
+                                outcome.TerminalTool = terminal.Name;
+                                outcome.TerminalArguments = terminal.ArgumentsJson;
+                                RouteTerminal(session, terminal);
+                                break;
+                            case AgentErrorEvent error:
+                                outcome.Error ??= error.Message;
+                                break;
+                        }
+
+                        OnAgentEvent?.Invoke(id, agentEvent);
+                    }
+
+                    break;
+                }
+                catch (LlmHttpStatusException ex) when (ex.IsContextOverflow && !overflowRetried)
+                {
+                    overflowRetried = true;
+                    await ForceCompactAsync(session, linkedCts.Token);
+                }
+            }
+
+            // Компакция после хода (ошибки компакции ход не ломают, §16.5).
+            // linkedCts — чтобы CancelTurn/Kill прерывали и её.
+            await MaybeCompactAsync(session, linkedCts.Token);
+        }
+        catch (OperationCanceledException) when (!linkedCts.IsCancellationRequested)
+        {
+            // Таймаут HttpClient (TaskCanceledException) — не отмена пользователя
+            // (волна 2, P3-13): фиксируем как ошибку, UI покажет бейдж, а не
+            // «кто-то нажал отмену».
+            outcome.Error = "Таймаут запроса к LLM-серверу";
+        }
+        catch (OperationCanceledException)
+        {
+            outcome.Canceled = true;
+        }
+        catch (Exception ex)
+        {
+            outcome.Error = ex.Message;
+        }
+        finally
+        {
+            _turnCts.TryRemove(id, out _);
+            session.EndTurn();
+
+            // Убитый во время хода — не возвращаем сессию в Idle (Kill уже
+            // записал Dead); решение о записи состояния принимается под локом
+            // в момент SaveState ниже.
+            lock (session)
+            {
+                if (!session.Killed)
+                {
+                    session.Agent.State = AgentState.Idle;
+                }
+            }
+
+            // Видимость отказов (P0): ошибка хода оседает на сессии — UI показывает бейдж.
+            if (outcome.Error is not null)
+            {
+                session.LastError = outcome.Error;
+                session.LastErrorAt = DateTimeOffset.UtcNow;
+            }
+            else
+            {
+                session.LastError = null;
+                session.LastErrorAt = null;
+            }
+
+            if (_store is not null)
+            {
+                _store.SaveHistory(id.Value, session.ConversationSnapshot());
+                lock (session)
+                {
+                    // Флаг Killed проверяется под локом в момент записи:
+                    // если агента убили между сбросом Running и этой строкой —
+                    // Dead на диске не перетирается.
+                    if (!session.Killed)
+                    {
+                        _store.SaveState(ToRecord(session));
+                    }
+                }
+            }
+
+            outcome.Duration = stopwatch.Elapsed;
+            SessionsChanged?.Invoke();
+        }
+
+        return outcome;
+    }
+
+    /// <summary>
+    /// Отменить текущий ход агента (P1: кнопка «отменить ход» в UI).
+    /// Возвращает true, если запрос отмены отправлен.
+    /// </summary>
+    public bool CancelTurn(AgentId id)
+    {
+        if (!_turnCts.TryGetValue(id, out var cts))
+        {
+            return false;
+        }
+
+        try
+        {
+            cts.Cancel();
+            return true;
+        }
+        catch (ObjectDisposedException)
+        {
+            // Ход уже завершился — отмена не нужна.
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Крутить ходы, пока inbox непуст (семантика директора, DESIGN.md §4.5:
+    /// очередь обрабатывается, пока не пуста). Сериализация на агента через
+    /// семафор: конкурентные пробуждения не конфликтуют. Если inbox пуст на
+    /// входе — ходы не крутятся.
+    /// </summary>
+    public async Task RunUntilIdleAsync(AgentId id, CancellationToken cancellationToken = default)
+    {
+        var gate = _turnGates.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            while (true)
+            {
+                // Агент мог быть убит, пока ждали шлюз — тогда молча выходим.
+                if (!_sessions.TryGetValue(id, out var session))
+                {
+                    break;
+                }
+
+                int pending;
+                lock (session.InboxGate)
+                {
+                    pending = session.Inbox.Count;
+                }
+
+                if (pending == 0)
+                {
+                    break;
+                }
+
+                var outcome = await RunTurnAsync(id, cancellationToken);
+                if (outcome.Busy || outcome.Error is not null || outcome.Canceled)
+                {
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Назначить задачу агенту: CurrentTaskId + канбан + worktree (если настроен
+    /// git-воркспейс) + уведомление (со wake).
+    /// </summary>
+    public async Task AssignTask(
+        AgentId id,
+        string taskId,
+        string actor = "human",
+        CancellationToken cancellationToken = default)
+    {
+        var session = GetSession(id);
+        var card = _kanban.Find(taskId)
+            ?? throw new InvalidOperationException($"Задача {taskId} не найдена");
+
+        session.Agent.CurrentTaskId = taskId;
+        _store?.SaveState(ToRecord(session));
+        SessionsChanged?.Invoke();
+        _kanban.Assign(taskId, id, actor);
+
+        if (_gitWorkspace is not null)
+        {
+            var repo = _gitWorkspace.ResolveRepo(card.Repo);
+            if (repo is not null)
+            {
+                var result = await _gitWorkspace.EnsureWorktreeAsync(
+                    repo, taskId, id.Value, cancellationToken);
+                session.WorkDir = result.Success
+                    ? _gitWorkspace.GetWorktreePath(taskId, id.Value)
+                    : null;
+                _events.Append(new DomainEvent
+                {
+                    Type = result.Success ? "worktree.ready" : "worktree.failed",
+                    PayloadJson = JsonSerializer.Serialize(
+                        new { task = taskId, agent = id.Value, output = result.Combined },
+                        DomainJson.Options),
+                    Actor = actor,
+                });
+            }
+        }
+
+        Send(id, $"Назначена задача {taskId}: {card.Title}. Статус: {card.Status}.", from: actor);
+    }
+
+    /// <summary>
+    /// Восстановление сессий после рестарта (DESIGN.md §8.3): state.json → сессии,
+    /// history.jsonl → разговоры, inbox.jsonl → inbox. Running → Idle (сирота
+    /// сбрасывается). Профили должны быть зарегистрированы ДО вызова.
+    /// Возвращает число восстановленных сессий.
+    /// </summary>
+    public int RestoreSessions()
+    {
+        if (_store is null)
+        {
+            return 0;
+        }
+
+        var restored = 0;
+
+        // Детерминированный порядок: директор — самый старый (первый заспавненный),
+        // иначе выбор зависел от порядка перечисления каталогов ФС.
+        foreach (var record in _store.LoadAllStates()
+                     .OrderBy(r => r.UpdatedAt)
+                     .ThenBy(r => r.Id, StringComparer.Ordinal))
+        {
+            if (record.State == AgentState.Dead)
+            {
+                continue;
+            }
+
+            if (!_profiles.TryGetValue(record.ProfileId, out var profile))
+            {
+                continue; // профиль исчез — сессию не восстанавливаем
+            }
+
+            var conversation = _store.LoadHistory(record.Id).ToList();
+            if (conversation.Count == 0 && !string.IsNullOrWhiteSpace(profile.SystemPrompt))
+            {
+                conversation.Add(new ChatMessage
+                {
+                    Id = 1,
+                    Role = ChatRole.System,
+                    Content = profile.SystemPrompt,
+                });
+            }
+
+            var session = new AgentSession
+            {
+                Agent = new Agent
+                {
+                    Id = new AgentId(record.Id),
+                    Name = record.Name,
+                    ProfileId = record.ProfileId,
+                    Persistent = record.Persistent,
+                    CurrentTaskId = record.CurrentTaskId,
+                    ServerId = record.ServerId,
+                    SlotPriority = record.SlotPriority,
+                    SpawnedBy = record.SpawnedBy is null
+                        ? null
+                        : new AgentId(record.SpawnedBy),
+                    State = AgentState.Idle, // сирота: сброс в idle (§8.3)
+                },
+                Profile = profile,
+                Conversation = conversation,
+                MessageIds = new MessageIdState
+                {
+                    Next = Math.Max(
+                        record.NextMessageId,
+                        conversation.Count > 0 ? conversation.Max(m => m.Id) + 1 : 1),
+                },
+                LastReport = record.LastReport,
+            };
+
+            foreach (var message in _store.LoadInbox(record.Id))
+            {
+                session.Inbox.Enqueue(message);
+            }
+
+            // WorkDir пересчитывается детерминированно (путь — конвенция, §9.1);
+            // если worktree на диске отсутствует — агент работает без него.
+            if (session.Agent.CurrentTaskId is { } restoredTaskId && _gitWorkspace is not null)
+            {
+                var worktreePath = _gitWorkspace.GetWorktreePath(
+                    restoredTaskId, session.Agent.Id.Value);
+                session.WorkDir = Directory.Exists(worktreePath) ? worktreePath : null;
+            }
+
+            _sessions[session.Agent.Id] = session;
+            if (record.ProfileId == "director" && DirectorId is null)
+            {
+                DirectorId = session.Agent.Id;
+            }
+
+            restored++;
+        }
+
+        return restored;
+    }
+
+    private ILlmClient ResolveLlm(AgentSession session)
+    {
+        var pinned = session.Agent.ServerId ?? session.Profile.ServerId;
+        return _slots.Resolve(pinned, session.Agent.SlotPriority);
+    }
+
+    /// <summary>
+    /// Изменить приоритет агента на серверные слоты (горячо, DESIGN.md §5.2).
+    /// Возвращает false, если агент не найден.
+    /// </summary>
+    public bool SetSlotPriority(AgentId id, int priority)
+    {
+        if (!_sessions.TryGetValue(id, out var session))
+        {
+            return false;
+        }
+
+        session.Agent.SlotPriority = priority;
+        _store?.SaveState(ToRecord(session));
+        SessionsChanged?.Invoke();
+        return true;
+    }
+
+    private IReadOnlyList<ToolDefinition> BuildToolDefinitions(AgentSession session)
+    {
+        var profile = session.Profile;
+        var definitions = new List<ToolDefinition>();
+        foreach (var definition in _tools.Definitions)
+        {
+            if (ToolPolicy.IsRegistryAllowed(profile, definition.Name))
+            {
+                definitions.Add(definition);
+            }
+        }
+
+        // Терминальные тулзы — примитивы коммуникации: рекламируются всегда,
+        // кроме явно запрещённых DeniedTools (AllowedTools их не фильтрует).
+        foreach (var definition in TerminalTools.Definitions)
+        {
+            if (ToolPolicy.IsTerminalAllowed(profile, definition.Name))
+            {
+                definitions.Add(definition);
+            }
+        }
+
+        return definitions;
+    }
+
+    /// <summary>Маршрутизация терминальных тулз (DESIGN.md §4.3, §7).</summary>
+    private void RouteTerminal(AgentSession session, TerminalToolCalledEvent called)
+    {
+        var actor = $"agent:{session.Agent.Id.Value}";
+        switch (called.Name)
+        {
+            case TerminalTools.ReportDone:
+                session.LastReport = ExtractString(called.ArgumentsJson, "result");
+                _events.Append(new DomainEvent
+                {
+                    Type = "agent.report_done",
+                    PayloadJson = JsonSerializer.Serialize(
+                        new { agent = session.Agent.Id.Value, report = session.LastReport },
+                        DomainJson.Options),
+                    Actor = actor,
+                });
+                if (session.Agent.CurrentTaskId is { } taskId)
+                {
+                    _kanban.Move(taskId, TaskStatus.Review, actor);
+                }
+                break;
+
+            case TerminalTools.AskDirector:
+                var question = ExtractString(called.ArgumentsJson, "question");
+                if (question is null)
+                {
+                    break;
+                }
+
+                if (DirectorId is { } directorId && directorId != session.Agent.Id)
+                {
+                    EnqueueToAgent(directorId, new InboxMessage(question, actor, DateTimeOffset.UtcNow));
+                    _events.Append(new DomainEvent
+                    {
+                        Type = "agent.asked_director",
+                        PayloadJson = JsonSerializer.Serialize(
+                            new { agent = session.Agent.Id.Value, question }, DomainJson.Options),
+                        Actor = actor,
+                    });
+                }
+                else
+                {
+                    // Сам агент — директор (или директора нет): вопрос человеку.
+                    OnHumanAttention?.Invoke(question);
+                    _events.Append(new DomainEvent
+                    {
+                        Type = "agent.needs_human",
+                        PayloadJson = JsonSerializer.Serialize(
+                            new { agent = session.Agent.Id.Value, question }, DomainJson.Options),
+                        Actor = actor,
+                    });
+                }
+                break;
+
+            case TerminalTools.SendMessage:
+                var to = ExtractString(called.ArgumentsJson, "to");
+                var text = ExtractString(called.ArgumentsJson, "text");
+                if (to is null || text is null)
+                {
+                    break;
+                }
+
+                var target = FindAgent(to);
+                if (target is null)
+                {
+                    break; // неизвестный получатель — молча пропускаем (инцидент позже)
+                }
+
+                EnqueueToAgent(
+                    target.Agent.Id,
+                    new InboxMessage(text, actor, DateTimeOffset.UtcNow));
+                _events.Append(new DomainEvent
+                {
+                    Type = "agent.sent_message",
+                    PayloadJson = JsonSerializer.Serialize(
+                        new { from = session.Agent.Id.Value, to = target.Agent.Id.Value, text },
+                        DomainJson.Options),
+                    Actor = actor,
+                });
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Положить сообщение в inbox цели: под InboxGate (гонка с Send/dequeue),
+    /// с персистентностью (иначе сообщение теряется при рестарте — в отличие
+    /// от Send) и с пробуждением цели.
+    /// </summary>
+    private void EnqueueToAgent(AgentId target, InboxMessage message)
+    {
+        if (!_sessions.TryGetValue(target, out var session))
+        {
+            return; // получатель убит — сообщению некуда
+        }
+
+        lock (session.InboxGate)
+        {
+            session.Inbox.Enqueue(message);
+            PersistInbox(session);
+        }
+
+        SessionsChanged?.Invoke();
+        Wake(target);
+    }
+
+    /// <summary>Поиск агента по id (точному или префиксу) либо по имени.</summary>
+    public AgentSession? FindAgent(string reference)
+    {
+        foreach (var session in _sessions.Values)
+        {
+            if (string.Equals(session.Agent.Id.Value, reference, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(session.Agent.Name, reference, StringComparison.OrdinalIgnoreCase))
+            {
+                return session;
+            }
+        }
+
+        foreach (var session in _sessions.Values)
+        {
+            if (session.Agent.Id.Value.StartsWith(reference, StringComparison.OrdinalIgnoreCase))
+            {
+                return session;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Минимальная компакция L1/L2/L3 (§16.5): бэкап → слоистый конвейер →
+    /// перезапись разговора. Ошибки наружу не бросаются — компакция не ломает ход.
+    /// </summary>
+    private async Task MaybeCompactAsync(AgentSession session, CancellationToken cancellationToken)
+    {
+        if (_store is null || _compaction is null)
+        {
+            return;
+        }
+
+        var snapshot = session.ConversationSnapshot();
+        if (ContextCompactor.EstimateTokens(snapshot) < _compaction.MaxEstimatedTokens)
+        {
+            return;
+        }
+
+        await CompactCoreAsync(session, cancellationToken);
+    }
+
+    /// <summary>
+    /// Принудительная компакция для overflow-retry (DESIGN §16.1, волна 2, P2-5):
+    /// сервер отказал с «context exceeded» — сжимаем разговор и повторяем ход.
+    /// </summary>
+    private Task ForceCompactAsync(AgentSession session, CancellationToken cancellationToken) =>
+        _store is null || _compaction is null
+            ? Task.CompletedTask
+            : CompactCoreAsync(session, cancellationToken);
+
+    private async Task CompactCoreAsync(AgentSession session, CancellationToken cancellationToken)
+    {
+        if (_store is null || _compaction is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var agentId = session.Agent.Id.Value;
+            var layers = _store.LoadLayers(agentId) ?? new AgentLayers();
+            var result = await _compactor.CompactAsync(
+                session.ConversationSnapshot().ToList(),
+                layers,
+                session.Profile.SystemPrompt,
+                (prompt, ct) => SummarizeAsync(session, prompt, ct),
+                _compaction,
+                cancellationToken);
+            if (result is null)
+            {
+                return;
+            }
+
+            // Без бэкапа не сжимаем (§16.5).
+            _store.BackupHistory(agentId);
+            _store.SaveLayers(agentId, result.Layers);
+
+            // In-place замена разговора (ссылки на список остаются валидными) —
+            // под ConversationGate: читатели берут снимки (волна 2, P1-3).
+            lock (session.ConversationGate)
+            {
+                session.Conversation.Clear();
+                foreach (var message in result.Conversation)
+                {
+                    session.Conversation.Add(message);
+                }
+            }
+
+            _store.SaveHistory(agentId, session.ConversationSnapshot());
+            _events.Append(new DomainEvent
+            {
+                Type = "context.compacted",
+                PayloadJson = JsonSerializer.Serialize(new { agent = agentId }, DomainJson.Options),
+                Actor = "system",
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // Ошибка компакции — не ломаем ход (бэкап/история целы, §16.5).
+        }
+    }
+
+    /// <summary>Одиночный LLM-вызов для сервисных нужд (суммаризация компакции).</summary>
+    private async Task<string> SummarizeAsync(
+        AgentSession session,
+        string prompt,
+        CancellationToken cancellationToken)
+    {
+        var client = ResolveLlm(session);
+        var request = new LlmRequest
+        {
+            Messages = [new ChatMessage { Role = ChatRole.User, Content = prompt }],
+            Temperature = session.Profile.Limits.Temperature,
+            MaxTokens = 2048,
+        };
+
+        var text = new StringBuilder();
+        await foreach (var chunk in client.StreamAsync(request, cancellationToken))
+        {
+            if (chunk.Kind == LlmChunkKind.ContentDelta)
+            {
+                text.Append(chunk.Text);
+            }
+        }
+
+        return text.ToString();
+    }
+
+    private static AgentStateRecord ToRecord(AgentSession session) => new()
+    {
+        Id = session.Agent.Id.Value,
+        Name = session.Agent.Name,
+        ProfileId = session.Agent.ProfileId,
+        Persistent = session.Agent.Persistent,
+        CurrentTaskId = session.Agent.CurrentTaskId,
+        ServerId = session.Agent.ServerId,
+        SlotPriority = session.Agent.SlotPriority,
+        SpawnedBy = session.Agent.SpawnedBy?.Value,
+        State = session.Agent.State,
+        NextMessageId = session.MessageIds.Next,
+        LastReport = session.LastReport,
+        UpdatedAt = DateTimeOffset.UtcNow,
+    };
+
+    private static string? ExtractString(string argumentsJson, string property)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(
+                string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                   && document.RootElement.TryGetProperty(property, out var value)
+                   && value.ValueKind == JsonValueKind.String
+                ? value.GetString()
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+}

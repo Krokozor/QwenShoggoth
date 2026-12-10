@@ -1,0 +1,124 @@
+@page "/"
+@inject KanbanService Board
+@inject LiveHub Hub
+@implements IDisposable
+
+<h1>Канбан</h1>
+
+<div class="toolbar">
+    <button class="btn" @onclick="ToggleNewForm">+ Новая задача</button>
+    @if (showNewForm)
+    {
+        <div class="inline-form">
+            <input @bind="newTitle" placeholder="Название" />
+            <input @bind="newDescription" placeholder="Описание" />
+            <input type="number" @bind="newPriority" placeholder="Приоритет" />
+            <button class="btn btn-primary" @onclick="CreateTask">Создать</button>
+        </div>
+    }
+</div>
+
+<div class="board">
+    @foreach (var status in Columns)
+    {
+        <div class="column"
+             @ondrop="() => DropCard(status)"
+             @ondragover:preventDefault="true">
+            <div class="column-header">
+                <span>@Header(status)</span>
+                <span class="count">@Board.List(status).Count</span>
+            </div>
+            @foreach (var card in Board.List(status))
+            {
+                <div class="card" draggable="true"
+                     @ondragstart="() => dragging = card"
+                     @ondragend="() => dragging = null">
+                    <div class="card-title">
+                        <a href=@($"/tasks/{card.Id}")>@card.Title</a>
+                    </div>
+                    <div class="card-meta">
+                        <span class="badge">@card.Id</span>
+                        @if (card.Assignee is { } assignee)
+                        {
+                            <span class="badge badge-agent" title="@assignee.Value">@assignee.Value</span>
+                        }
+                        @if (card.Priority != 0)
+                        {
+                            <span class="badge">P@card.Priority</span>
+                        }
+                        @if (card.MergePolicy != MergePolicy.Director)
+                        {
+                            <span class="badge">@card.MergePolicy</span>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly TaskStatus[] Columns =
+    [
+        TaskStatus.Backlog,
+        TaskStatus.InProgress,
+        TaskStatus.Review,
+        TaskStatus.Done,
+        TaskStatus.Blocked,
+    ];
+
+    private TaskCard? dragging;
+    private bool showNewForm;
+    private string newTitle = "";
+    private string newDescription = "";
+    private int newPriority;
+
+    protected override void OnInitialized() => Hub.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Hub.Changed -= OnChanged;
+
+    private static string Header(TaskStatus status) => status switch
+    {
+        TaskStatus.Backlog => "Бэклог",
+        TaskStatus.InProgress => "В работе",
+        TaskStatus.Review => "Ревью",
+        TaskStatus.Done => "Готово",
+        TaskStatus.Blocked => "Заблокировано",
+        _ => status.ToString(),
+    };
+
+    private void ToggleNewForm() => showNewForm = !showNewForm;
+
+    private void CreateTask()
+    {
+        if (string.IsNullOrWhiteSpace(newTitle))
+        {
+            return;
+        }
+
+        Board.Create(newTitle, "human", newDescription, priority: newPriority);
+        newTitle = "";
+        newDescription = "";
+        newPriority = 0;
+        showNewForm = false;
+    }
+
+    private void DropCard(TaskStatus status)
+    {
+        if (dragging is { } card && card.Status != status)
+        {
+            try
+            {
+                Board.Move(card.Id, status, "human");
+            }
+            catch (InvalidOperationException)
+            {
+                // Недопустимый переход (волна 2, P3-16): карточка остаётся на месте.
+            }
+        }
+
+        dragging = null;
+    }
+}

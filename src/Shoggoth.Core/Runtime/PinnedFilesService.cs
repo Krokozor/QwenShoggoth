@@ -1,0 +1,106 @@
+using Shoggoth.Core.IO;
+using Shoggoth.Core.Serialization;
+using System.Text.Json;
+
+namespace Shoggoth.Core.Runtime;
+
+/// <summary>
+/// Закреплённые файлы отчётов (WORKSPACE_V2): директор (или человек) пинит
+/// файлы, которые важно держать на виду; панель закреплённых файлов рендерит
+/// их и открывает ридером. Персистится в JSON (data/pinned-files.json).
+/// </summary>
+public sealed class PinnedFilesService
+{
+    private readonly object _gate = new();
+    private readonly List<PinnedFile> _pins = [];
+    private readonly string? _filePath;
+
+    public PinnedFilesService(string? filePath = null)
+    {
+        _filePath = filePath;
+        Load();
+    }
+
+    public IReadOnlyList<PinnedFile> List()
+    {
+        lock (_gate)
+        {
+            return _pins.ToList();
+        }
+    }
+
+    /// <summary>Закрепить файл. Дубликат (тот же агент+путь) игнорируется.</summary>
+    public bool Pin(string agentId, string path, string actor)
+    {
+        if (string.IsNullOrWhiteSpace(agentId) || string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            if (_pins.Any(p => p.AgentId == agentId && p.Path == path))
+            {
+                return false;
+            }
+
+            _pins.Add(new PinnedFile(agentId, path, actor, DateTimeOffset.UtcNow));
+            Save();
+            return true;
+        }
+    }
+
+    public bool Unpin(string agentId, string path)
+    {
+        lock (_gate)
+        {
+            var removed = _pins.RemoveAll(p => p.AgentId == agentId && p.Path == path) > 0;
+            if (removed)
+            {
+                Save();
+            }
+
+            return removed;
+        }
+    }
+
+    private void Load()
+    {
+        if (_filePath is null || !File.Exists(_filePath))
+        {
+            return;
+        }
+
+        try
+        {
+            var loaded = JsonSerializer.Deserialize<List<PinnedFile>>(
+                File.ReadAllText(_filePath), DomainJson.Options);
+            if (loaded is not null)
+            {
+                _pins.AddRange(loaded);
+            }
+        }
+        catch (JsonException)
+        {
+            // Битый файл не роняет харнесс — начинаем с пустого списка.
+        }
+    }
+
+    private void Save()
+    {
+        if (_filePath is null)
+        {
+            return;
+        }
+
+        AtomicFile.WriteAllText(
+            _filePath, JsonSerializer.Serialize(_pins, DomainJson.Options));
+    }
+}
+
+/// <summary>Закреплённый файл отчёта.</summary>
+public sealed record PinnedFile(
+    string AgentId,
+    string Path,
+    string Actor,
+    DateTimeOffset PinnedAt);

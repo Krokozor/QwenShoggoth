@@ -1,0 +1,57 @@
+using System.Text.Json;
+using Shoggoth.Core.IO;
+using Shoggoth.Core.Serialization;
+
+namespace Shoggoth.Core.SelfBuild;
+
+/// <summary>Запись журнала сборок (run/journal.json — паттерн QP: «последняя сборка»).</summary>
+public sealed class BuildJournalEntry
+{
+    public required string Id { get; set; }
+
+    public DateTimeOffset Timestamp { get; set; } = DateTimeOffset.UtcNow;
+
+    /// <summary>deployed | failed_build | failed_tests | failed_gate.</summary>
+    public required string Status { get; set; }
+}
+
+/// <summary>Журнал сборок: append-only список с капом (старые записи выпадают).</summary>
+public static class BuildJournal
+{
+    private const string FileName = "journal.json";
+    private const int MaxEntries = 50;
+
+    public static IReadOnlyList<BuildJournalEntry> Read(string runDir)
+    {
+        var path = Path.Combine(runDir, FileName);
+        if (!File.Exists(path))
+        {
+            return [];
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<List<BuildJournalEntry>>(
+                File.ReadAllText(path), DomainJson.Options) ?? [];
+        }
+        catch (JsonException)
+        {
+            // Битый журнал не роняет самосборку (§16.16).
+            return [];
+        }
+    }
+
+    public static void Append(string runDir, BuildJournalEntry entry)
+    {
+        var entries = Read(runDir).ToList();
+        entries.Add(entry);
+        if (entries.Count > MaxEntries)
+        {
+            entries = entries.TakeLast(MaxEntries).ToList();
+        }
+
+        AtomicFile.WriteAllText(
+            Path.Combine(runDir, FileName),
+            JsonSerializer.Serialize(entries, DomainJson.Options));
+    }
+}

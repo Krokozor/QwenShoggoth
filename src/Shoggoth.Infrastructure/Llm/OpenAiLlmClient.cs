@@ -1,0 +1,349 @@
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Shoggoth.Core.Chat;
+using Shoggoth.Core.Llm;
+
+namespace Shoggoth.Infrastructure.Llm;
+
+/// <summary>
+/// Клиент v1/chat/completions (OpenAI-compatible), SSE-стриминг (DESIGN.md §5.1).
+/// Единственный эндпоинт — chat/completions; никаких /tokenize, /props.
+/// Шов для тестов: инъекция HttpMessageHandler (паттерн ICompletionSource, §16.2).
+/// </summary>
+public sealed class OpenAiLlmClient : ILlmClient, IDisposable
+{
+    /// <summary>Дефолтный idle-таймаут стрима: нет данных 120с — обрыв (волна 2, P2-6).</summary>
+    public static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromSeconds(120);
+
+    private readonly HttpClient _http;
+    private readonly bool _disposeHttp;
+    private readonly TimeSpan _idleTimeout;
+
+    public OpenAiLlmClient(
+        string baseUrl,
+        HttpMessageHandler? handler = null,
+        TimeSpan? timeout = null,
+        TimeSpan? idleTimeout = null)
+    {
+        _http = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
+        _disposeHttp = handler is null;
+        _http.BaseAddress = new Uri(baseUrl.TrimEnd('/') + "/");
+        if (timeout.HasValue)
+        {
+            _http.Timeout = timeout.Value;
+        }
+
+        _idleTimeout = idleTimeout ?? DefaultIdleTimeout;
+    }
+
+    public async IAsyncEnumerable<LlmChunk> StreamAsync(
+        LlmRequest request,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "chat/completions")
+        {
+            Content = new StringContent(
+                JsonSerializer.Serialize(BuildPayload(request)),
+                Encoding.UTF8,
+                "application/json"),
+        };
+
+        using var response = await _http.SendAsync(
+            httpRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            // Тело ошибки сервера — ценная диагностика (400 с описанием проблемы
+            // запроса); без него остаётся только «StatusCode: 400».
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            var snippet = body.Length > 500 ? body[..500] : body;
+            throw new LlmHttpStatusException(
+                (int)response.StatusCode,
+                $"LLM-сервер вернул HTTP {(int)response.StatusCode}: {snippet}");
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var reader = new StreamReader(stream);
+
+        // Idle-таймаут стрима (волна 2, P2-6): HttpClient.Timeout с
+        // ResponseHeadersRead покрывает только получение заголовков — зависший
+        // SSE-стрим после заголовков висел бы вечно, удерживая слот.
+        var sawDone = false;
+        var sawFinishReason = false;
+        while (true)
+        {
+            string? line;
+            try
+            {
+                using var idleCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                idleCts.CancelAfter(_idleTimeout);
+                line = await reader.ReadLineAsync(idleCts.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new LlmStreamTimeoutException(
+                    $"LLM-стрим молчит {_idleTimeout.TotalSeconds:F0}с — соединение оборвано");
+            }
+
+            if (line is null)
+            {
+                break; // EOF
+            }
+
+            if (!line.StartsWith("data: ", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var data = line["data: ".Length..];
+            if (data == "[DONE]")
+            {
+                sawDone = true;
+                break;
+            }
+
+            foreach (var chunk in ParseChunks(data))
+            {
+                if (chunk.Kind == LlmChunkKind.Final && chunk.FinishReason is not null)
+                {
+                    sawFinishReason = true;
+                }
+
+                yield return chunk;
+            }
+        }
+
+        // Детекция обрыва стрима (волна 2, P2-5): EOF без [DONE] и без
+        // finish_reason — частичный ответ не должен молча становиться «финальным».
+        if (!sawDone && !sawFinishReason)
+        {
+            throw new LlmStreamTruncatedException(
+                "LLM-стрим оборвался без finish_reason (EOF без [DONE])");
+        }
+    }
+
+    private static JsonObject BuildPayload(LlmRequest request)
+    {
+        var payload = new JsonObject
+        {
+            ["stream"] = true,
+            ["stream_options"] = new JsonObject { ["include_usage"] = true },
+            ["temperature"] = request.Temperature,
+            ["max_tokens"] = request.MaxTokens,
+        };
+
+        // Семплер: отправляем только заданное (null = дефолт сервера).
+        if (request.TopP is { } topP) payload["top_p"] = topP;
+        if (request.TopK is { } topK) payload["top_k"] = topK;
+        if (request.PresencePenalty is { } pp) payload["presence_penalty"] = pp;
+        if (request.FrequencyPenalty is { } fp) payload["frequency_penalty"] = fp;
+        if (request.RepetitionPenalty is { } rp) payload["repetition_penalty"] = rp;
+        if (request.MinP is { } minP) payload["min_p"] = minP;
+        if (request.Seed is { } seed) payload["seed"] = seed;
+        if (request.ReasoningEffort is { } effort) payload["reasoning_effort"] = effort;
+
+        if (request.ChatTemplateKwargs is { Count: > 0 } kwargs)
+        {
+            var template = new JsonObject();
+            foreach (var (key, value) in kwargs)
+            {
+                template[key] = value is bool b
+                    ? JsonValue.Create(b)
+                    : JsonValue.Create(value.ToString() ?? string.Empty);
+            }
+
+            payload["chat_template_kwargs"] = template;
+        }
+
+        var messages = new JsonArray();
+        foreach (var message in request.Messages)
+        {
+            messages.Add(BuildMessage(message));
+        }
+
+        payload["messages"] = messages;
+
+        if (request.Tools.Count > 0)
+        {
+            var tools = new JsonArray();
+            foreach (var tool in request.Tools)
+            {
+                tools.Add(new JsonObject
+                {
+                    ["type"] = "function",
+                    ["function"] = new JsonObject
+                    {
+                        ["name"] = tool.Name,
+                        ["description"] = tool.Description,
+                        ["parameters"] = JsonNode.Parse(tool.ParametersJsonSchema),
+                    },
+                });
+            }
+
+            payload["tools"] = tools;
+        }
+
+        return payload;
+    }
+
+    private static JsonObject BuildMessage(ChatMessage message)
+    {
+        var obj = new JsonObject { ["role"] = RoleName(message.Role) };
+
+        if (message.Role == ChatRole.Tool)
+        {
+            obj["tool_call_id"] = message.ToolCallId;
+            obj["content"] = message.Content;
+            return obj;
+        }
+
+        obj["content"] = message.Content;
+
+        if (message.ToolCalls.Count > 0)
+        {
+            var calls = new JsonArray();
+            foreach (var call in message.ToolCalls)
+            {
+                calls.Add(new JsonObject
+                {
+                    ["id"] = call.Id,
+                    ["type"] = "function",
+                    ["function"] = new JsonObject
+                    {
+                        ["name"] = call.Name,
+                        ["arguments"] = call.ArgumentsJson,
+                    },
+                });
+            }
+
+            obj["tool_calls"] = calls;
+        }
+
+        return obj;
+    }
+
+    private static string RoleName(ChatRole role) => role switch
+    {
+        ChatRole.System => "system",
+        ChatRole.User => "user",
+        ChatRole.Assistant => "assistant",
+        ChatRole.Tool => "tool",
+        _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
+    };
+
+    private static IEnumerable<LlmChunk> ParseChunks(string json)
+    {
+        JsonNode? node;
+        try
+        {
+            node = JsonNode.Parse(json);
+        }
+        catch (JsonException)
+        {
+            yield break; // не-JSON в стриме — пропускаем
+        }
+
+        if (node is not JsonObject obj)
+        {
+            yield break;
+        }
+
+        var usageNode = obj["usage"] as JsonObject;
+
+        if (obj["choices"] is not JsonArray choices || choices.Count == 0)
+        {
+            // Чанк только с usage (приходит после последнего choice при include_usage).
+            if (usageNode is not null)
+            {
+                yield return new LlmChunk
+                {
+                    Kind = LlmChunkKind.Final,
+                    Usage = ParseUsage(usageNode),
+                    FinishReason = "stop",
+                };
+            }
+
+            yield break;
+        }
+
+        if (choices[0] is not JsonObject choice)
+        {
+            yield break;
+        }
+
+        var finishReason = choice["finish_reason"]?.GetValue<string>();
+        var delta = choice["delta"] as JsonObject;
+
+        if (delta?["tool_calls"] is JsonArray toolCalls)
+        {
+            // Все элементы дельты, а не только первый: некоторые серверы пачкают
+            // несколько tool-вызовов (или id+аргументы одного) в один chunk.
+            foreach (var item in toolCalls.OfType<JsonObject>())
+            {
+                var index = item["index"]?.GetValue<int>() ?? 0;
+                var id = item["id"]?.GetValue<string>();
+                var name = item["function"]?["name"]?.GetValue<string>();
+                var arguments = item["function"]?["arguments"]?.GetValue<string>();
+
+                if (id is not null || name is not null)
+                {
+                    yield return new LlmChunk
+                    {
+                        Kind = LlmChunkKind.ToolCallStart,
+                        ToolCallIndex = index,
+                        ToolCallId = id,
+                        ToolCallName = name,
+                    };
+                }
+
+                if (arguments is not null)
+                {
+                    yield return new LlmChunk
+                    {
+                        Kind = LlmChunkKind.ToolCallArguments,
+                        ToolCallIndex = index,
+                        ArgumentsDelta = arguments,
+                    };
+                }
+            }
+        }
+
+        var content = delta?["content"]?.GetValue<string>();
+        if (content is not null)
+        {
+            yield return new LlmChunk { Kind = LlmChunkKind.ContentDelta, Text = content };
+        }
+
+        // Размышления: llama.cpp/vLLM шлют reasoning_content (OpenAI-совместимо);
+        // некоторые серверы — reasoning. Нет поля — чанк просто отсутствует.
+        var reasoning = delta?["reasoning_content"]?.GetValue<string>()
+                        ?? delta?["reasoning"]?.GetValue<string>();
+        if (!string.IsNullOrEmpty(reasoning))
+        {
+            yield return new LlmChunk { Kind = LlmChunkKind.ReasoningDelta, Text = reasoning };
+        }
+
+        if (finishReason is not null || usageNode is not null)
+        {
+            yield return new LlmChunk
+            {
+                Kind = LlmChunkKind.Final,
+                FinishReason = finishReason,
+                Usage = usageNode is not null ? ParseUsage(usageNode) : null,
+            };
+        }
+    }
+
+    private static LlmUsage ParseUsage(JsonObject obj) => new(
+        obj["prompt_tokens"]?.GetValue<int>() ?? 0,
+        obj["completion_tokens"]?.GetValue<int>() ?? 0);
+
+    public void Dispose()
+    {
+        if (_disposeHttp)
+        {
+            _http.Dispose();
+        }
+    }
+}

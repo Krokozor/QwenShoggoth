@@ -1,0 +1,103 @@
+using Shoggoth.Core.Agents;
+using Shoggoth.Core.Board;
+using Shoggoth.Infrastructure.Storage;
+using Xunit;
+using TaskStatus = Shoggoth.Core.Board.TaskStatus;
+
+namespace Shoggoth.Core.Tests;
+
+public class KanbanServiceTests : IDisposable
+{
+    private readonly string _root =
+        Path.Combine(Path.GetTempPath(), "shoggoth_kanban_" + Guid.NewGuid().ToString("N")[..8]);
+
+    private KanbanService CreateService(out JsonFileStore store)
+    {
+        store = new JsonFileStore(_root);
+        return new KanbanService(new JsonTaskBoard(store), new FileEventLog(store));
+    }
+
+    [Fact]
+    public void Create_AssignsSequentialIds_AndLogsEvents()
+    {
+        var service = CreateService(out var store);
+
+        var first = service.Create("Задача 1");
+        var second = service.Create("Задача 2");
+
+        Assert.Equal("T-1", first.Id);
+        Assert.Equal("T-2", second.Id);
+        Assert.Equal(TaskStatus.Backlog, first.Status);
+
+        var events = new FileEventLog(store).Read();
+        Assert.Equal(2, events.Count);
+        Assert.All(events, e => Assert.Equal("task.created", e.Type));
+        Assert.Equal(1, events[0].Seq);
+        Assert.Equal(2, events[1].Seq);
+    }
+
+    [Fact]
+    public void IdCounter_SurvivesRestart()
+    {
+        CreateService(out _).Create("Задача 1");
+        CreateService(out _).Create("Задача 2");
+
+        // «рестарт»: новый сервис на той же доске
+        var restarted = CreateService(out _);
+        Assert.Equal("T-3", restarted.Create("Задача 3").Id);
+    }
+
+    [Fact]
+    public void Move_ChangesStatus_AndLogsEvent()
+    {
+        var service = CreateService(out var store);
+        var card = service.Create("Задача");
+
+        service.Move(card.Id, TaskStatus.InProgress, "director");
+
+        Assert.Equal(TaskStatus.InProgress, service.Find(card.Id)!.Status);
+        Assert.Contains(new FileEventLog(store).Read(),
+            e => e.Type == "task.status_changed" && e.Actor == "director");
+    }
+
+    [Fact]
+    public void Assign_SetsAssignee()
+    {
+        var service = CreateService(out _);
+        var card = service.Create("Задача");
+        var agentId = AgentId.New();
+
+        service.Assign(card.Id, agentId, "director");
+
+        Assert.Equal(agentId, service.Find(card.Id)!.Assignee);
+    }
+
+    [Fact]
+    public void List_FiltersByStatus()
+    {
+        var service = CreateService(out _);
+        var a = service.Create("A");
+        service.Create("B");
+        // Легальный путь к Done: Backlog → Review → Done (машина состояний,
+        // волна 2 P3-16: Done достижим только из Review).
+        service.Move(a.Id, TaskStatus.Review, "director");
+        service.Move(a.Id, TaskStatus.Done, "director");
+
+        Assert.Single(service.List(TaskStatus.Done));
+        Assert.Single(service.List(TaskStatus.Backlog));
+        Assert.Equal(2, service.List().Count);
+    }
+
+    [Fact]
+    public void Move_UnknownTask_ReturnsNull()
+    {
+        var service = CreateService(out _);
+        Assert.Null(service.Move("T-999", TaskStatus.Done, "human"));
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, true); }
+        catch { /* уборка фикстуры — не критична */ }
+    }
+}

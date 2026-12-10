@@ -1,0 +1,90 @@
+@page "/tools"
+@inject IToolRegistry Registry
+@inject AgentSupervisor Supervisor
+
+<h1>Инструменты</h1>
+<p class="muted">
+    Каталог всех тулз и эффективный доступ по профилям.
+    Терминальные тулзы (*) — примитивы коммуникации: AllowedTools их не фильтрует,
+    только DeniedTools. Клик по строке — схема параметров.
+</p>
+
+<table class="data-table">
+    <thead>
+    <tr>
+        <th>Тулза</th>
+        <th>Описание</th>
+        @foreach (var profile in Profiles)
+        {
+            <th>@profile.Id</th>
+        }
+    </tr>
+    </thead>
+    <tbody>
+    @foreach (var tool in AllTools)
+    {
+        <tr @onclick="() => Toggle(tool.Definition.Name)" style="cursor: pointer;">
+            <td><code>@tool.Definition.Name</code>@(tool.IsTerminal ? " *" : "")</td>
+            <td class="truncate" title="@tool.Definition.Description">
+                @Truncate(tool.Definition.Description, 70)
+            </td>
+            @foreach (var profile in Profiles)
+            {
+                <td>
+                    <span class="@(IsAllowed(tool, profile) ? "mark-ok" : "mark-no")">
+                        @(IsAllowed(tool, profile) ? "✓" : "✗")
+                    </span>
+                </td>
+            }
+        </tr>
+        @if (expanded == tool.Definition.Name)
+        {
+            <tr>
+                <td colspan="@(2 + Profiles.Count)">
+                    <pre class="diff">@PrettySchema(tool.Definition.ParametersJsonSchema)</pre>
+                </td>
+            </tr>
+        }
+    }
+    </tbody>
+</table>
+
+@code {
+    private sealed record ToolEntry(ToolDefinition Definition, bool IsTerminal);
+
+    private string? expanded;
+
+    private IReadOnlyList<AgentProfile> Profiles =>
+        Supervisor.Profiles.Values.OrderBy(p => p.Id, StringComparer.Ordinal).ToList();
+
+    private IReadOnlyList<ToolEntry> AllTools =>
+        Registry.Definitions.Select(d => new ToolEntry(d, false))
+            .Concat(TerminalTools.Definitions.Select(d => new ToolEntry(d, true)))
+            .ToList();
+
+    private void Toggle(string name) =>
+        expanded = expanded == name ? null : name;
+
+    private static bool IsAllowed(ToolEntry tool, AgentProfile profile) =>
+        tool.IsTerminal
+            ? ToolPolicy.IsTerminalAllowed(profile, tool.Definition.Name)
+            : ToolPolicy.IsRegistryAllowed(profile, tool.Definition.Name);
+
+    private static string Truncate(string text, int max) =>
+        text.Length <= max ? text : text[..max] + "…";
+
+    private static string PrettySchema(string schema)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(schema);
+            return System.Text.Json.JsonSerializer.Serialize(
+                doc.RootElement,
+                new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+        }
+        catch
+        {
+            return schema;
+        }
+    }
+}

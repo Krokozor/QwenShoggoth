@@ -1,0 +1,352 @@
+@page "/agents"
+@inject AgentSupervisor Supervisor
+@inject LiveHub Hub
+@inject IJSRuntime JS
+@implements IDisposable
+
+<h1>Агенты</h1>
+
+<div class="toolbar">
+    <button class="btn" @onclick="ToggleSpawnForm">+ Новый агент</button>
+    @if (showSpawnForm)
+    {
+        <div class="inline-form">
+            <select @bind="spawnProfile">
+                @foreach (var id in Supervisor.ProfileIds)
+                {
+                    <option value="@id">@id</option>
+                }
+            </select>
+            <input @bind="spawnName" placeholder="Имя (пусто = id профиля)" />
+            <input type="number" @bind="spawnSlotPriority"
+                   title="Приоритет серверных слотов: при нехватке слотов агенты с большим приоритетом обслуживаются раньше"
+                   placeholder="Приоритет слотов" />
+            <button class="btn btn-primary" @onclick="SpawnAgent">Спавнить</button>
+        </div>
+    }
+</div>
+
+@if (Supervisor.Sessions.Count == 0)
+{
+    <p class="muted empty-state">Агентов нет. Заспавньте первого — например, директора.</p>
+}
+else
+{
+    <div class="agent-grid">
+        @foreach (var (session, depth) in Tree)
+        {
+            var id = session.Agent.Id.Value;
+            var isPinned = pinned.Contains(id);
+            var isCollapsed = collapsed.Contains(id);
+            var isFocused = focused == id;
+            <div class="agent-card @(isPinned ? "pinned" : "") @(isFocused ? "focused" : "")"
+                 style="margin-left: @(depth * 28)px">
+                <div class="agent-head">
+                    <span class="agent-name">
+                        <a href=@($"/agents/{id}/chat")>@session.Agent.Name</a>
+                        <small class="muted">@id</small>
+                    </span>
+                    <span class="badge state-@session.Agent.State">@session.Agent.State</span>
+                    @if (session.LastError is not null)
+                    {
+                        <span class="badge badge-down" title="@session.LastError">⚠ ошибка</span>
+                    }
+                    @if (session.Agent.CurrentTaskId is { } task)
+                    {
+                        <span class="badge" title="текущая задача">задача @task</span>
+                    }
+                    <span class="muted agent-tokens" title="prompt / completion">
+                        @session.PromptTokens.ToString("N0") / @session.CompletionTokens.ToString("N0")
+                    </span>
+                    <span class="spacer"></span>
+                    <input type="number" class="slot-priority-input"
+                           value="@session.Agent.SlotPriority"
+                           title="приоритет на серверные слоты (Enter — применить)"
+                           @onchange="e => OnPriorityChange(e, session)" />
+                    <button class="btn btn-icon" title="@(isPinned ? "открепить" : "закрепить сверху")"
+                            @onclick="() => TogglePin(id)">@(isPinned ? "📌" : "📍")</button>
+                    <button class="btn btn-icon" title="@(isCollapsed ? "развернуть" : "свернуть")"
+                            @onclick="() => ToggleCollapse(id)">@(isCollapsed ? "▸" : "▾")</button>
+                    <button class="btn btn-icon" title="@(isFocused ? "выйти из фокуса" : "фокус (во весь экран)")"
+                            @onclick="() => ToggleFocus(id)">@(isFocused ? "⤡" : "⤢")</button>
+                    @if (session.Agent.State == AgentState.Running)
+                    {
+                        <button class="btn btn-danger" title="отменить текущий ход"
+                                @onclick="() => CancelTurn(session.Agent.Id)">стоп</button>
+                    }
+                    <button class="btn btn-danger" title="убить агента"
+                            @onclick="() => KillAsync(session.Agent.Id)">убить</button>
+                </div>
+
+                @if (!isCollapsed)
+                {
+                    <div class="agent-body">
+                        <div class="agent-mini">
+                            @foreach (var message in LastMessages(session))
+                            {
+                                <div class="agent-mini-msg role-@message.Role">
+                                    <span class="agent-mini-role">@RoleLabel(message.Role)</span>
+                                    <span class="agent-mini-text">@Truncate(PreviewOf(message), 140)</span>
+                                </div>
+                            }
+
+                            @{
+                                var stream = Hub.GetStream(session.Agent.Id);
+                            }
+                            @if (stream is { } live && (live.Content.Length > 0 || live.Reasoning.Length > 0))
+                            {
+                                <div class="agent-mini-msg role-assistant streaming">
+                                    <span class="agent-mini-role">⇢ сейчас</span>
+                                    <span class="agent-mini-text">
+                                        @if (live.Reasoning.Length > 0 && live.Content.Length == 0)
+                                        {
+                                            <em class="muted">думает…</em>
+                                        }
+                                        @Truncate(live.Content.Length > 0 ? live.Content : live.Reasoning, 140)
+                                    </span>
+                                </div>
+                            }
+                        </div>
+
+                        <div class="agent-send">
+                            <input value="@drafts.GetValueOrDefault(id, "")"
+                                   @oninput="e => drafts[id] = e.Value?.ToString() ?? string.Empty"
+                                   @keydown="e => OnSendKey(e, session)"
+                                   placeholder="Сообщение агенту…" />
+                            <button class="btn" @onclick="() => Send(session)">→</button>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private const string PinStorageKey = "shoggoth.pinned-agents";
+
+    private bool showSpawnForm;
+    private string spawnProfile = "";
+    private string spawnName = "";
+    private int spawnSlotPriority;
+
+    private readonly HashSet<string> pinned = [];
+    private readonly HashSet<string> collapsed = [];
+    private readonly Dictionary<string, string> drafts = new();
+    private string? focused;
+
+    protected override void OnInitialized()
+    {
+        spawnProfile = Supervisor.ProfileIds.FirstOrDefault() ?? "";
+        Hub.Changed += OnChanged;
+        Hub.StreamChanged += OnStreamChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try
+            {
+                var stored = await JS.InvokeAsync<string[]>("getStoredSet", PinStorageKey);
+                foreach (var id in stored)
+                {
+                    pinned.Add(id);
+                }
+            }
+            catch
+            {
+                // localStorage недоступен — пины не критичны
+            }
+        }
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private void OnStreamChanged(AgentId agentId) =>
+        _ = InvokeAsync(StateHasChanged);
+
+    /// <summary>Дерево агентов: закреплённые сверху, затем иерархия спавна.</summary>
+    private List<(AgentSession Session, int Depth)> Tree
+    {
+        get
+        {
+            var sessions = Supervisor.Sessions;
+            var byId = sessions.ToDictionary(s => s.Agent.Id);
+            var children = new Dictionary<AgentId, List<AgentSession>>();
+            var roots = new List<AgentSession>();
+
+            foreach (var session in sessions)
+            {
+                if (session.Agent.SpawnedBy is { } parent
+                    && parent != session.Agent.Id
+                    && byId.ContainsKey(parent))
+                {
+                    if (!children.TryGetValue(parent, out var list))
+                    {
+                        children[parent] = list = [];
+                    }
+
+                    list.Add(session);
+                }
+                else
+                {
+                    roots.Add(session);
+                }
+            }
+
+            var result = new List<(AgentSession, int)>();
+
+            void Walk(AgentSession session, int depth)
+            {
+                result.Add((session, depth));
+                if (children.TryGetValue(session.Agent.Id, out var kids))
+                {
+                    foreach (var kid in kids.OrderBy(k => k.Agent.Name, StringComparer.Ordinal))
+                    {
+                        Walk(kid, depth + 1);
+                    }
+                }
+            }
+
+            foreach (var pinnedSession in sessions
+                         .Where(s => pinned.Contains(s.Agent.Id.Value))
+                         .OrderBy(s => s.Agent.Name, StringComparer.Ordinal))
+            {
+                Walk(pinnedSession, 0);
+            }
+
+            foreach (var root in roots
+                         .Where(r => !pinned.Contains(r.Agent.Id.Value))
+                         .OrderBy(r => r.Agent.Name, StringComparer.Ordinal))
+            {
+                Walk(root, 0);
+            }
+
+            return result;
+        }
+    }
+
+    private static IEnumerable<ChatMessage> LastMessages(AgentSession session) =>
+        // Снимок под ConversationGate (волна 2, P1-3): живое перечисление
+        // падает на конкурентной мутации AgentLoop.
+        session.ConversationSnapshot()
+            .Where(m => m.Role is ChatRole.User or ChatRole.Assistant)
+            .TakeLast(4);
+
+    private static string RoleLabel(ChatRole role) => role switch
+    {
+        ChatRole.User => "вы",
+        ChatRole.Assistant => "агент",
+        _ => role.ToString().ToLowerInvariant(),
+    };
+
+    private static string PreviewOf(ChatMessage message)
+    {
+        if (!string.IsNullOrWhiteSpace(message.Content))
+        {
+            return message.Content;
+        }
+
+        return message.ToolCalls.Count > 0
+            ? $"→ {string.Join(", ", message.ToolCalls.Select(c => c.Name))}"
+            : "(пусто)";
+    }
+
+    private void TogglePin(string id)
+    {
+        if (!pinned.Remove(id))
+        {
+            pinned.Add(id);
+        }
+
+        _ = SavePins();
+    }
+
+    private void ToggleCollapse(string id)
+    {
+        if (!collapsed.Remove(id))
+        {
+            collapsed.Add(id);
+        }
+    }
+
+    private void ToggleFocus(string id) =>
+        focused = focused == id ? null : id;
+
+    private async Task SavePins()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("setStoredSet", PinStorageKey, pinned.ToArray());
+        }
+        catch
+        {
+            // localStorage недоступен — не критично
+        }
+    }
+
+    private void OnPriorityChange(ChangeEventArgs e, AgentSession session)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var priority))
+        {
+            Supervisor.SetSlotPriority(session.Agent.Id, priority);
+        }
+    }
+
+    private void OnSendKey(KeyboardEventArgs e, AgentSession session)
+    {
+        if (e.Key == "Enter")
+        {
+            Send(session);
+        }
+    }
+
+    private void Send(AgentSession session)
+    {
+        var key = session.Agent.Id.Value;
+        if (!drafts.TryGetValue(key, out var text) || string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        // Агент мог быть убит между рендером и кликом (волна 2, P3-23):
+        // Send бросил бы необработанное исключение в обработчике.
+        if (Supervisor.FindSession(session.Agent.Id) is null)
+        {
+            return;
+        }
+
+        Supervisor.Send(session.Agent.Id, text, "human");
+        drafts[key] = "";
+    }
+
+    private void ToggleSpawnForm() => showSpawnForm = !showSpawnForm;
+
+    private void SpawnAgent()
+    {
+        if (string.IsNullOrWhiteSpace(spawnProfile))
+        {
+            return;
+        }
+
+        var name = string.IsNullOrWhiteSpace(spawnName) ? spawnProfile : spawnName;
+        Supervisor.Spawn(spawnProfile, name, slotPriority: spawnSlotPriority);
+        showSpawnForm = false;
+        spawnName = "";
+        spawnSlotPriority = 0;
+    }
+
+    private async Task KillAsync(AgentId id) => await Supervisor.Kill(id);
+
+    private void CancelTurn(AgentId id) => Supervisor.CancelTurn(id);
+
+    private static string Truncate(string text, int max) =>
+        string.IsNullOrEmpty(text) ? "" : text.Length <= max ? text : text[..max] + "…";
+
+    public void Dispose()
+    {
+        Hub.Changed -= OnChanged;
+        Hub.StreamChanged -= OnStreamChanged;
+    }
+}

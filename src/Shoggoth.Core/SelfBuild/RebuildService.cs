@@ -1,0 +1,227 @@
+using Shoggoth.Core.Board;
+using Shoggoth.Core.Runtime;
+
+namespace Shoggoth.Core.SelfBuild;
+
+/// <summary>
+/// Самосборка харнесса (DESIGN.md §17): квота тишины → снапшот → publish в
+/// run/<id> → тест-гейт → pointer → журнал. При провале pointer НЕ переключается
+/// (старая версия продолжает работать). Рестарт — забота вызывающего
+/// (RestartRequest + watchdog).
+/// </summary>
+public sealed class RebuildService
+{
+    private readonly string _repoRoot;
+    private readonly IProcessRunner _runner;
+    private readonly AgentSupervisor? _supervisor;
+    private readonly KanbanService? _kanban;
+    private readonly SnapshotCopier _snapshots = new();
+    private readonly SemaphoreSlim _rebuildLock = new(1, 1);
+
+    public string RunDir { get; }
+
+    /// <summary>
+    /// Сколько версий и снапшотов хранить (старшие вычищаются после ребилда).
+    /// </summary>
+    public int KeepVersions { get; }
+
+    /// <param name="supervisor">
+    /// Для агентского ребилда: квота тишины проверяется по рантайму.
+    /// null — ручной ребилд (лаунчер): человек решает, квота не проверяется.
+    /// </param>
+    /// <param name="keepVersions">Сколько версий/снапшотов хранить (старше — prune).</param>
+    public RebuildService(
+        string repoRoot,
+        string runDir,
+        IProcessRunner runner,
+        AgentSupervisor? supervisor = null,
+        KanbanService? kanban = null,
+        int keepVersions = 5)
+    {
+        _repoRoot = Path.GetFullPath(repoRoot);
+        RunDir = Path.GetFullPath(runDir);
+        _runner = runner;
+        _supervisor = supervisor;
+        _kanban = kanban;
+        KeepVersions = Math.Max(1, keepVersions);
+        Directory.CreateDirectory(RunDir);
+    }
+
+    public async Task<RebuildResult> RebuildAsync(CancellationToken cancellationToken = default)
+    {
+        // Один ребилд за раз: параллельные publish/test/pointer-переключения
+        // (агентский rebuild_harness + лаунчер/UI) перепутали бы версии.
+        if (!await _rebuildLock.WaitAsync(TimeSpan.Zero, cancellationToken))
+        {
+            return RebuildResult.Fail("Ребилд уже выполняется — дождитесь завершения");
+        }
+
+        try
+        {
+            var result = await RebuildCoreAsync(cancellationToken);
+
+            // Гигиена не зависит от исхода: неудачные сборки тоже оставляют каталоги.
+            PruneOldArtifacts();
+            return result;
+        }
+        finally
+        {
+            _rebuildLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Перепроверка квоты тишины перед рестартом (волна 2, P2-7): квота
+    /// проверяется в начале ребилда, а до рестарта проходят минуты
+    /// (publish+test) — за это время могло прийти сообщение и стартовать ход.
+    /// Для ручного ребилда (супервайзер не задан) квота не применяется.
+    /// </summary>
+    public GateResult CheckQuietQuota() =>
+        _supervisor is not null && _kanban is not null
+            ? RebuildGate.Check(_supervisor, _kanban)
+            : new GateResult(true, "ручной ребилд — квота не применяется");
+
+    private async Task<RebuildResult> RebuildCoreAsync(CancellationToken cancellationToken)
+    {
+        // 1. Квота тишины (§17.1) — только для агентского ребилда.
+        if (_supervisor is not null && _kanban is not null)
+        {
+            var gate = RebuildGate.Check(_supervisor, _kanban);
+            if (!gate.Ok)
+            {
+                Journal("-", "failed_gate");
+                return RebuildResult.Fail(gate.Reason);
+            }
+        }
+
+        // 2. Версия: timestamp+hex (коллизия в одну секунду невозможна).
+        var versionId = $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..8]}";
+        var versionDir = Path.Combine(RunDir, versionId);
+
+        // 3. Снапшот (точка возврата).
+        try
+        {
+            _snapshots.Snapshot(_repoRoot, Path.Combine(RunDir, "snapshots", versionId));
+        }
+        catch (Exception ex)
+        {
+            return RebuildResult.Fail($"Снапшот не удался: {ex.Message}");
+        }
+
+        // 4. Сборка (publish в run/<id>).
+        var build = await _runner.RunAsync(
+            "dotnet",
+            ["publish", "src/Shoggoth.Host/Shoggoth.Host.csproj", "-c", "Release", "-o", versionDir],
+            _repoRoot, cancellationToken, timeoutSeconds: 600);
+        if (!build.Success)
+        {
+            Journal(versionId, "failed_build");
+            return RebuildResult.Fail($"Сборка не удалась:\n{Tail(build.Output + "\n" + build.Error)}");
+        }
+
+        // 5. Тест-гейт: не деплоим версию, не прошедшую тесты.
+        var tests = await _runner.RunAsync(
+            "dotnet",
+            ["test", "Shoggoth.slnx", "-c", "Release"],
+            _repoRoot, cancellationToken, timeoutSeconds: 900);
+        if (!tests.Success)
+        {
+            Journal(versionId, "failed_tests");
+            return RebuildResult.Fail(
+                $"Тест-гейт не пройден — версия {versionId} не задеплоен:\n{Tail(tests.Output + "\n" + tests.Error)}");
+        }
+
+        // 6. Pointer + журнал.
+        VersionPointer.Write(RunDir, versionId);
+        Journal(versionId, "deployed");
+        return RebuildResult.Ok(versionId);
+    }
+
+    private void Journal(string versionId, string status) =>
+        BuildJournal.Append(RunDir, new BuildJournalEntry { Id = versionId, Status = status });
+
+    /// <summary>
+    /// Вычистка старых версий и снапшотов (P2-гигиена): храним последние
+    /// KeepVersions + версию, на которую указывает pointer. Id версии начинается
+    /// с таймстампа — лексикографический порядок равен хронологическому.
+    /// Ошибки удаления (файл занят старой работающей версией) терпимы —
+    /// следующая чистка повторит.
+    /// </summary>
+    private void PruneOldArtifacts()
+    {
+        string? active;
+        try
+        {
+            active = VersionPointer.Read(RunDir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Pointer недоступен (занят/блокировка) — не чистим ничего,
+            // следующая чистка повторит (волна 2, P3-21).
+            return;
+        }
+
+        var versions = Directory.EnumerateDirectories(RunDir)
+            .Select(d => Path.GetFileName(d)!)
+            .Where(n => IsVersionDirName(n))
+            .Where(name => active is null || name != active)
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToList();
+        foreach (var name in versions.Take(Math.Max(0, versions.Count - KeepVersions)))
+        {
+            TryDeleteDirectory(Path.Combine(RunDir, name));
+        }
+
+        var snapshotsDir = Path.Combine(RunDir, "snapshots");
+        if (!Directory.Exists(snapshotsDir))
+        {
+            return;
+        }
+
+        var snapshots = Directory.EnumerateDirectories(snapshotsDir)
+            .Select(d => Path.GetFileName(d)!)
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToList();
+        foreach (var name in snapshots.Take(Math.Max(0, snapshots.Count - KeepVersions)))
+        {
+            TryDeleteDirectory(Path.Combine(snapshotsDir, name));
+        }
+    }
+
+    /// <summary>Каталог версии: run/<yyyyMMdd-HHmmss>-<8hex> (формат RebuildService).</summary>
+    private static bool IsVersionDirName(string name) =>
+        name.Length == 24
+        && name[8] == '-' && name[15] == '-'
+        && name[..8].All(char.IsDigit)
+        && name[9..15].All(char.IsDigit)
+        && name[16..].All(Uri.IsHexDigit);
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
+            }
+        }
+        catch (IOException)
+        {
+            // Каталог занят (старая версия ещё работает) — пропускаем.
+        }
+    }
+
+    private static string Tail(string text, int lines = 25)
+    {
+        var all = text.Split('\n');
+        return string.Join('\n', all.TakeLast(lines));
+    }
+}
+
+public sealed record RebuildResult(bool Success, string? VersionId, string Message)
+{
+    public static RebuildResult Ok(string versionId) =>
+        new(true, versionId, $"Версия {versionId} задеплоена");
+
+    public static RebuildResult Fail(string message) => new(false, null, message);
+}

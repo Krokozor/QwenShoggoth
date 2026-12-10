@@ -1,0 +1,86 @@
+using Shoggoth.Core.Llm;
+using Shoggoth.Core.Slots;
+using Xunit;
+
+namespace Shoggoth.Core.Tests;
+
+public class SlotManagerMutationTests
+{
+    private static SlotManager CreateManager(params ServerEndpoint[] endpoints) =>
+        new(endpoints, _ => new StubLlmClient());
+
+    private static ServerEndpoint Endpoint(string id, string url = "http://stub/v1") =>
+        new() { Id = id, BaseUrl = url };
+
+    [Fact]
+    public void AddEndpoint_MakesItResolvable()
+    {
+        var manager = CreateManager();
+        manager.AddEndpoint(Endpoint("a"));
+
+        Assert.Equal("a", manager.ResolveEndpoint(null).Id);
+        Assert.Contains(manager.Endpoints, e => e.Id == "a");
+    }
+
+    [Fact]
+    public void AddDuplicate_Throws()
+    {
+        var manager = CreateManager(Endpoint("a"));
+
+        Assert.Throws<InvalidOperationException>(() => manager.AddEndpoint(Endpoint("a")));
+    }
+
+    [Fact]
+    public void RemoveEndpoint_DropsIt()
+    {
+        var manager = CreateManager(Endpoint("a"), Endpoint("b"));
+
+        Assert.True(manager.RemoveEndpoint("a"));
+        Assert.False(manager.RemoveEndpoint("a"));
+        Assert.Equal("b", manager.ResolveEndpoint(null).Id);
+    }
+
+    [Fact]
+    public void RemoveAllEndpoints_ResolveThrows()
+    {
+        var manager = CreateManager(Endpoint("a"));
+        manager.RemoveEndpoint("a");
+
+        Assert.Throws<InvalidOperationException>(() => manager.ResolveEndpoint(null));
+    }
+
+    [Fact]
+    public void UpdateEndpoint_ChangesParams_KeepsHealth()
+    {
+        var manager = CreateManager(Endpoint("a"));
+        manager.ReportFailure("a");
+        Assert.Equal(EndpointState.Up, manager.GetState("a")); // 1 отказ < порога 3
+
+        Assert.True(manager.UpdateEndpoint("a", "http://new/v1", "model-x", 8, 5));
+
+        var endpoint = Assert.Single(manager.Endpoints, e => e.Id == "a");
+        Assert.Equal("http://new/v1", endpoint.BaseUrl);
+        Assert.Equal("model-x", endpoint.Model);
+        Assert.Equal(8, endpoint.MaxParallel);
+        Assert.Equal(5, endpoint.Priority);
+
+        // Здоровье сохранено (ключ — id, объект заменён).
+        Assert.Equal(EndpointState.Up, manager.GetState("a"));
+    }
+
+    [Fact]
+    public void UpdateUnknown_ReturnsFalse()
+    {
+        var manager = CreateManager();
+
+        Assert.False(manager.UpdateEndpoint("nope", "http://x/v1", "", 1, 0));
+    }
+
+    private sealed class StubLlmClient : ILlmClient
+    {
+        public IAsyncEnumerable<LlmChunk> StreamAsync(
+            LlmRequest request,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException("Стаб для мутационных тестов — стримы не нужны.");
+    }
+}

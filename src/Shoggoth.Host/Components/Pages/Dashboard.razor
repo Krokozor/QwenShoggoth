@@ -1,0 +1,118 @@
+@page "/dashboard"
+@inject KanbanService Board
+@inject AgentSupervisor Supervisor
+@inject SlotManager Slots
+@inject IEventLog Events
+
+<h1>Дашборд</h1>
+
+<div class="stat-grid">
+    <div class="stat-card">
+        <div class="stat-value">@Board.List().Count</div>
+        <div class="stat-label">задач всего</div>
+    </div>
+    @foreach (var status in Statuses)
+    {
+        <div class="stat-card">
+            <div class="stat-value">@Board.List(status).Count</div>
+            <div class="stat-label">@Ru(status)</div>
+        </div>
+    }
+    <div class="stat-card">
+        <div class="stat-value">@Supervisor.Sessions.Count</div>
+        <div class="stat-label">агентов</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-value">
+            @Supervisor.Sessions.Count(s => s.Agent.State == AgentState.Running)
+        </div>
+        <div class="stat-label">в работе</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-value">
+            @Supervisor.Sessions.Count(s => s.LastError is not null)
+        </div>
+        <div class="stat-label">с ошибками</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-value">
+            @Slots.Endpoints.Count(e => Slots.GetState(e.Id) == EndpointState.Up)/@Slots.Endpoints.Count
+        </div>
+        <div class="stat-label">эндпоинтов Up</div>
+    </div>
+</div>
+
+<h2>Серверные слоты</h2>
+<p class="muted">Ресурсы для агентов: слоты endpoint'ов (ёмкость = -np), занятые и в очереди.</p>
+<table class="data-table">
+    <thead>
+        <tr>
+            <th>Endpoint</th>
+            <th>Модель</th>
+            <th>Занято / ёмкость</th>
+            <th>В очереди</th>
+            <th>Статус</th>
+        </tr>
+    </thead>
+    <tbody>
+        @foreach (var endpoint in Slots.Endpoints)
+        {
+            var gate = Slots.GetGate(endpoint.Id);
+            <tr>
+                <td><code>@endpoint.Id</code></td>
+                <td class="muted">@(string.IsNullOrEmpty(endpoint.Model) ? "—" : endpoint.Model)</td>
+                <td>
+                    <strong>@(gate?.Active ?? 0)</strong> / @(gate?.Capacity ?? endpoint.MaxParallel)
+                </td>
+                <td>@(gate?.WaitCount ?? 0)</td>
+                <td>
+                    <span class="badge @(Slots.GetState(endpoint.Id) == EndpointState.Up ? "badge-ok" : "badge-down")">
+                        @(Slots.GetState(endpoint.Id) == EndpointState.Up ? "Up" : "Down")
+                    </span>
+                </td>
+            </tr>
+        }
+    </tbody>
+</table>
+
+<h2>Последние события</h2>
+@if (RecentEvents.Count == 0)
+{
+    <p class="muted">Событий пока нет.</p>
+}
+else
+{
+    <ul class="event-list">
+        @foreach (var domainEvent in RecentEvents)
+        {
+            <li>
+                <code>@domainEvent.Type</code>
+                <span class="muted">@domainEvent.Actor</span>
+                <span class="muted">@domainEvent.Timestamp.LocalDateTime.ToString("HH:mm:ss")</span>
+            </li>
+        }
+    </ul>
+}
+
+@code {
+    private static readonly TaskStatus[] Statuses =
+    [
+        TaskStatus.Backlog, TaskStatus.InProgress, TaskStatus.Review, TaskStatus.Done, TaskStatus.Blocked,
+    ];
+
+    private IReadOnlyList<DomainEvent> RecentEvents =>
+        Events.Read()
+            .OrderByDescending(e => e.Seq)
+            .Take(15)
+            .ToList();
+
+    private static string Ru(TaskStatus status) => status switch
+    {
+        TaskStatus.Backlog => "бэклог",
+        TaskStatus.InProgress => "в работе",
+        TaskStatus.Review => "ревью",
+        TaskStatus.Done => "готово",
+        TaskStatus.Blocked => "заблокировано",
+        _ => status.ToString(),
+    };
+}

@@ -1,0 +1,933 @@
+:root {
+    --bg: #14161a;
+    --panel: #1d2026;
+    --panel-2: #23262e;
+    --border: #2e323b;
+    --text: #e6e8ec;
+    --muted: #9aa0ab;
+    --accent: #6ea8fe;
+    --ok: #5cb87a;
+    --warn: #e0a44c;
+    --err: #e06c6c;
+}
+
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+a { color: var(--accent); }
+
+.shell { display: flex; min-height: 100vh; }
+
+.sidebar {
+    width: 200px;
+    flex-shrink: 0;
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    padding: 16px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.logo {
+    font-weight: 700;
+    font-size: 18px;
+    margin-bottom: 16px;
+    color: var(--accent);
+    letter-spacing: 0.5px;
+}
+
+.sidebar a {
+    color: var(--muted);
+    text-decoration: none;
+    padding: 8px 10px;
+    border-radius: 6px;
+}
+
+.sidebar a:hover { background: var(--panel-2); color: var(--text); }
+.sidebar a.active { background: var(--panel-2); color: var(--accent); }
+
+.content { flex: 1; padding: 24px; max-width: 1500px; }
+
+h1 { font-size: 22px; margin: 0 0 16px; }
+h1 small { color: var(--muted); font-weight: 400; font-size: 14px; margin-left: 8px; }
+h2 { font-size: 15px; margin: 24px 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+
+.muted { color: var(--muted); }
+
+/* ── Кнопки и формы ─────────────────────────────── */
+
+.btn {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 12px;
+    cursor: pointer;
+    font: inherit;
+}
+
+.btn:hover { border-color: var(--accent); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+
+.btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #10131a;
+    font-weight: 600;
+}
+
+.btn-danger { color: var(--err); }
+.btn-danger:hover { border-color: var(--err); }
+
+input, textarea, select {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font: inherit;
+}
+
+textarea { resize: vertical; min-height: 60px; }
+
+.toolbar {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+}
+
+.inline-form {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    width: 100%;
+    margin-top: 8px;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+
+.inline-form input[type="number"] { width: 90px; }
+
+/* ── Канбан ─────────────────────────────────────── */
+
+.board {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    overflow-x: auto;
+    padding-bottom: 12px;
+}
+
+.column {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    min-width: 250px;
+    width: 250px;
+    flex-shrink: 0;
+    padding: 8px;
+    min-height: 120px;
+}
+
+.column-header {
+    font-weight: 600;
+    padding: 4px 6px 10px;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+}
+
+.card {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    cursor: grab;
+}
+
+.card:hover { border-color: var(--accent); }
+.card:active { cursor: grabbing; }
+
+.card-title a {
+    color: var(--text);
+    text-decoration: none;
+    font-weight: 500;
+}
+
+.card-title a:hover { color: var(--accent); }
+
+.card-meta {
+    margin-top: 6px;
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.badge {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    border-radius: 10px;
+    padding: 1px 8px;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.badge-agent { color: var(--accent); }
+.badge-ok { color: var(--ok); }
+.badge-down { color: var(--err); }
+
+.state-Idle { color: var(--muted); }
+.state-Running { color: var(--warn); }
+.state-Waiting { color: var(--accent); }
+.state-Dead { color: var(--err); }
+
+/* ── Таблицы ───────────────────────────────────── */
+
+.data-table {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.data-table th {
+    text-align: left;
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel-2);
+}
+
+.data-table td {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+}
+
+.data-table tr:last-child td { border-bottom: none; }
+.data-table tr:hover td { background: rgba(110, 168, 254, 0.04); }
+
+.truncate {
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ── Чат ───────────────────────────────────────── */
+
+.chat-log {
+    height: 62vh;
+    overflow-y: auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.chat-message {
+    border-left: 3px solid var(--border);
+    padding: 6px 10px;
+    border-radius: 0 6px 6px 0;
+    background: var(--panel-2);
+}
+
+.chat-message.role-system { border-left-color: var(--muted); }
+.chat-message.role-user { border-left-color: var(--accent); }
+.chat-message.role-assistant { border-left-color: var(--ok); }
+.chat-message.role-tool { border-left-color: var(--warn); }
+
+.chat-role {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--muted);
+    margin-bottom: 4px;
+}
+
+.chat-content { white-space: pre-wrap; word-break: break-word; }
+
+.chat-input {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.chat-input input { flex: 1; }
+
+/* ── Задача ────────────────────────────────────── */
+
+.description { white-space: pre-wrap; color: var(--text); }
+
+.message {
+    margin: 12px 0;
+    padding: 10px 12px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 6px;
+    white-space: pre-wrap;
+}
+
+.diff {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    overflow-x: auto;
+    font-size: 12px;
+    max-height: 400px;
+    overflow-y: auto;
+}
+
+.diff-file {
+    margin-bottom: 8px;
+}
+
+.diff-file > summary {
+    cursor: pointer;
+    padding: 6px 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+}
+
+.diff-file > summary code {
+    font-size: 12px;
+}
+
+.search-hit {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.slot-priority-input {
+    width: 64px;
+    padding: 2px 6px;
+}
+
+.event-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.event-list li {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+    padding: 6px 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 13px;
+}
+
+.event-list code { color: var(--accent); }
+
+/* ── P0: панели, формы, матрицы, баннеры ─────────────────── */
+
+.panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px;
+    margin: 12px 0;
+}
+
+.panel h2 { margin-top: 0; }
+
+h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); }
+
+.form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+.form-grid label,
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 13px;
+    color: var(--muted);
+    margin-bottom: 10px;
+}
+
+.form-grid input,
+.form-grid select,
+.form-grid textarea,
+.field textarea { width: 100%; }
+
+.error { color: var(--err); }
+
+.mark-ok { color: var(--ok); font-weight: 700; }
+.mark-no { color: var(--err); font-weight: 700; }
+
+.badge-cloud { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.attention-banner {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+
+.attention-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: rgba(224, 164, 76, 0.12);
+    border: 1px solid var(--warn);
+    border-radius: 8px;
+    padding: 8px 12px;
+}
+
+.attention-item > span:first-child { flex: 1; }
+
+/* ── P1: дашборд ─────────────────────────────────────────── */
+
+.stat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 10px;
+    margin-bottom: 16px;
+}
+
+.stat-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    text-align: center;
+}
+
+.stat-value { font-size: 24px; font-weight: 700; }
+
+.stat-label {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 4px;
+}
+/* ── Чат: markdown, reasoning, карточки тулзов (UI_PLAN фаза A) ───────── */
+
+.chat-content.markdown { line-height: 1.5; }
+.chat-content.markdown p { margin: 0 0 8px; }
+.chat-content.markdown p:last-child { margin-bottom: 0; }
+.chat-content.markdown code {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1px 5px;
+    font-size: 12px;
+}
+.chat-content.markdown pre {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px;
+    overflow-x: auto;
+}
+.chat-content.markdown pre code { border: none; padding: 0; background: none; }
+.chat-content.markdown ul, .chat-content.markdown ol { margin: 0 0 8px; padding-left: 20px; }
+.chat-content.markdown h1, .chat-content.markdown h2, .chat-content.markdown h3 {
+    font-size: 14px; margin: 10px 0 6px;
+}
+.chat-content.markdown table { border-collapse: collapse; margin-bottom: 8px; }
+.chat-content.markdown th, .chat-content.markdown td {
+    border: 1px solid var(--border); padding: 4px 8px; font-size: 12px;
+}
+
+.reasoning { margin-bottom: 8px; }
+.reasoning > summary {
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 12px;
+    user-select: none;
+}
+.reasoning > summary:hover { color: var(--text); }
+.reasoning pre {
+    white-space: pre-wrap;
+    color: var(--muted);
+    font-size: 12px;
+    border-left: 2px solid var(--border);
+    padding: 6px 10px;
+    margin: 6px 0 0;
+    max-height: 300px;
+    overflow-y: auto;
+}
+
+.tool-call { margin: 6px 0; }
+.tool-call > summary {
+    cursor: pointer;
+    font-family: monospace;
+    font-size: 12px;
+    color: var(--accent);
+    user-select: none;
+}
+.tool-call pre {
+    white-space: pre-wrap;
+    font-size: 12px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px;
+    margin: 4px 0 0;
+    max-height: 240px;
+    overflow-y: auto;
+}
+
+.chat-message.msg-system pre {
+    white-space: pre-wrap;
+    color: var(--muted);
+    font-size: 12px;
+    margin: 6px 0 0;
+}
+
+.cursor {
+    display: inline-block;
+    color: var(--accent);
+    animation: cursor-blink 1s step-end infinite;
+}
+@keyframes cursor-blink { 50% { opacity: 0; } }
+
+.btn-copy {
+    margin-top: 6px;
+    font-size: 11px;
+    padding: 2px 8px;
+    opacity: 0.6;
+}
+.btn-copy:hover { opacity: 1; }
+
+.events-block { margin-top: 20px; }
+.events-block > summary { cursor: pointer; color: var(--muted); }
+
+/* ── Рабочее место агентов: карточки (UI_PLAN фаза B) ─────────────────── */
+
+.agent-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.agent-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+}
+
+.agent-card.pinned { border-color: var(--accent); }
+
+.agent-card.focused {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+}
+
+.agent-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.agent-name { font-weight: 600; }
+.agent-name small { font-weight: 400; margin-left: 6px; }
+
+.agent-tokens { font-size: 12px; }
+
+.agent-head .spacer { flex: 1; }
+
+.btn-icon {
+    padding: 2px 8px;
+    font-size: 13px;
+    line-height: 1.4;
+}
+
+.agent-body { margin-top: 10px; }
+
+.agent-mini {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 220px;
+    overflow-y: auto;
+    border-left: 2px solid var(--border);
+    padding-left: 10px;
+}
+
+.agent-mini-msg {
+    display: flex;
+    gap: 8px;
+    font-size: 13px;
+    align-items: baseline;
+}
+
+.agent-mini-role {
+    flex-shrink: 0;
+    min-width: 52px;
+    font-size: 11px;
+    color: var(--muted);
+    text-transform: uppercase;
+}
+
+.agent-mini-msg.role-user .agent-mini-role { color: var(--accent); }
+
+.agent-mini-text {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.agent-send {
+    display: flex;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.agent-send input { flex: 1; }
+
+.empty-state {
+    padding: 24px;
+    text-align: center;
+    border: 1px dashed var(--border);
+    border-radius: 8px;
+}
+
+/* Файлы агента (UI_PLAN B4) */
+.agent-files { margin-top: 12px; }
+.agent-files > summary { cursor: pointer; color: var(--muted); }
+.agent-files-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 8px 0;
+    max-height: 240px;
+    overflow-y: auto;
+}
+.agent-files-list button {
+    text-align: left;
+    background: none;
+    border: none;
+    color: var(--accent);
+    cursor: pointer;
+    font-family: monospace;
+    font-size: 12px;
+    padding: 2px 4px;
+}
+.agent-files-list button:hover { background: var(--panel-2); }
+.agent-file-content {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px;
+    max-height: 320px;
+    overflow: auto;
+    white-space: pre-wrap;
+    font-size: 12px;
+}
+
+/* ── Дизайн-система (UI_PLAN фаза D) ──────────────────────────────────── */
+
+/* D1: шкала отступов и типографики. */
+:root {
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 24px;
+    --space-6: 32px;
+    --radius: 8px;
+    --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+}
+
+h1 { font-size: 22px; margin: 0 0 var(--space-4); }
+h2 { font-size: 15px; margin: var(--space-5) 0 var(--space-2); }
+h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
+
+/* D2: иконки. */
+.icon {
+    width: 14px;
+    height: 14px;
+    vertical-align: -2px;
+    margin-right: 6px;
+}
+
+/* D4: группы навигации. */
+.nav-group { margin-bottom: var(--space-4); }
+
+.nav-group-title {
+    display: flex;
+    align-items: center;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: var(--muted);
+    padding: var(--space-1) 10px;
+    margin-bottom: 2px;
+}
+
+.nav-group-title .icon { margin-right: 6px; }
+
+.sidebar .nav-group a { display: block; }
+
+/* D3: пустые состояния. */
+.empty-state {
+    padding: var(--space-5);
+    text-align: center;
+    color: var(--muted);
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+    margin: var(--space-3) 0;
+}
+
+/* D5: адаптив. */
+@media (max-width: 900px) {
+    .shell { grid-template-columns: 1fr; }
+    .sidebar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 2px;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+    }
+    .sidebar .logo { width: 100%; }
+    .nav-group { margin-bottom: 0; display: flex; flex-wrap: wrap; gap: 2px; }
+    .nav-group-title { display: none; }
+    .stat-grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
+    .form-grid { grid-template-columns: 1fr; }
+    .agent-card { margin-left: 0 !important; }
+}
+
+@media (max-width: 600px) {
+    .content { padding: var(--space-3); }
+    table.data-table { font-size: 12px; }
+    .toolbar { flex-wrap: wrap; }
+}
+
+/* Коммит-списки (TaskDetails git). */
+.commit-list {
+    list-style: none;
+    padding: 0;
+    margin: 0 0 var(--space-3);
+    font-family: var(--font-mono);
+    font-size: 12px;
+}
+
+.commit-list li {
+    padding: 3px 8px;
+    border-bottom: 1px solid var(--border);
+    word-break: break-all;
+}
+
+/* ── Рабочее пространство V2: граф чатов (WORKSPACE_V2.md) ────────────── */
+
+.ws-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.ws-hint { font-size: 12px; }
+
+.ws-canvas {
+    position: relative;
+    height: calc(100vh - 180px);
+    min-height: 420px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background:
+        radial-gradient(circle, var(--border) 1px, transparent 1px) 0 0 / 24px 24px,
+        var(--bg);
+    cursor: grab;
+    touch-action: none;
+}
+
+.ws-canvas:active { cursor: grabbing; }
+
+.ws-world {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+    will-change: transform;
+}
+
+.ws-edges {
+    position: absolute;
+    top: 0;
+    left: 0;
+    overflow: visible;
+    pointer-events: none;
+    width: 1px;
+    height: 1px;
+}
+
+.ws-edge {
+    stroke: var(--accent);
+    stroke-width: 2;
+    opacity: 0.5;
+}
+
+.ws-node {
+    position: absolute;
+    width: 320px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+    user-select: none;
+}
+
+.ws-node-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    cursor: grab;
+}
+
+.ws-node-header:active { cursor: grabbing; }
+
+.ws-node-title {
+    font-weight: 600;
+    flex: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ws-node-title small { font-weight: 400; margin-left: 6px; }
+
+.ws-header-actions { display: flex; gap: 4px; }
+
+.ws-node-body {
+    padding: 8px 10px;
+    max-height: 220px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ws-node.collapsed .ws-node-body { display: none; }
+
+.ws-msg {
+    display: flex;
+    gap: 8px;
+    font-size: 12px;
+    align-items: baseline;
+}
+
+.ws-msg-role {
+    flex-shrink: 0;
+    min-width: 60px;
+    font-size: 10px;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.ws-msg-user .ws-msg-role { color: var(--accent); }
+
+.ws-msg-text {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.ws-live .ws-msg-text { color: var(--accent); }
+
+.ws-empty { font-size: 12px; margin: 0; }
+
+.ws-node-files { border-color: var(--accent); }
+
+.ws-file {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: none;
+    border-bottom: 1px solid var(--border);
+    padding: 6px 4px;
+    cursor: pointer;
+    color: var(--text);
+}
+
+.ws-file:hover { background: var(--panel-2); }
+
+.ws-file-agent { font-size: 11px; color: var(--accent); }
+
+.ws-file-path { font-family: var(--font-mono, monospace); font-size: 12px; }
+
+.ws-reader-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+}
+
+.ws-reader {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    width: min(860px, 92vw);
+    max-height: 84vh;
+    display: flex;
+    flex-direction: column;
+}
+
+.ws-reader-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+}
+
+.ws-reader-head code { flex: 1; }
+
+.ws-reader-body {
+    margin: 0;
+    padding: 14px;
+    overflow: auto;
+    white-space: pre-wrap;
+    font-size: 13px;
+}

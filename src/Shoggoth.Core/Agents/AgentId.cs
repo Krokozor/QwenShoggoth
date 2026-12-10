@@ -1,0 +1,12 @@
+namespace Shoggoth.Core.Agents;
+
+/// <summary>
+/// Идентификатор агента — короткий guid (8 hex-символов). Тулзы и сообщения
+/// ссылаются на агентов по id (решение 2026-12-10, DESIGN.md §15).
+/// </summary>
+public readonly record struct AgentId(string Value)
+{
+    public static AgentId New() => new(Guid.NewGuid().ToString("N")[..8]);
+
+    public override string ToString() => Value;
+}

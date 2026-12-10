@@ -1,0 +1,59 @@
+using Shoggoth.Core.Agents;
+
+namespace Shoggoth.Core.Board;
+
+/// <summary>Колонки канбана (DESIGN.md §6.1).</summary>
+public enum TaskStatus
+{
+    Backlog,
+    InProgress,
+    Review,
+    Done,
+    Blocked,
+}
+
+/// <summary>Политика слияния задачи (DESIGN.md §9.2).</summary>
+public enum MergePolicy
+{
+    /// <summary>Директор мерджит сам.</summary>
+    Auto,
+
+    /// <summary>Директор мерджит, человек может veto.</summary>
+    Director,
+
+    /// <summary>Только человек мерджит через UI.</summary>
+    Human,
+}
+
+/// <summary>
+/// Карточка канбана (DESIGN.md §6.1). Изменения идут через события (§6.2):
+/// tasks.json — материализованный кэш, events.jsonl — source of truth.
+/// </summary>
+public sealed class TaskCard
+{
+    public required string Id { get; init; }
+
+    public string Title { get; set; } = "";
+
+    public string Description { get; set; } = "";
+
+    public TaskStatus Status { get; set; } = TaskStatus.Backlog;
+
+    public AgentId? Assignee { get; set; }
+
+    /// <summary>Id репозитория из harness.json (настраиваемый, DESIGN.md §15).</summary>
+    public string? Repo { get; set; }
+
+    public int Priority { get; set; }
+
+    /// <summary>"human" | "director" | "agent:&lt;id&gt;" — кто создал.</summary>
+    public string CreatedBy { get; set; } = "human";
+
+    public MergePolicy MergePolicy { get; set; } = MergePolicy.Director;
+
+    public string AcceptanceCriteria { get; set; } = "";
+
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+
+    public DateTimeOffset? UpdatedAt { get; set; }
+}

@@ -1,0 +1,124 @@
+@page "/builds"
+@inject RebuildService Rebuild
+
+<h1>Сборки</h1>
+
+<p class="muted">
+    Каталог версий: <code>@Rebuild.RunDir</code> ·
+    активная: <strong>@(active ?? "—")</strong> ·
+    хранится версий: @Rebuild.KeepVersions
+</p>
+
+<div class="toolbar">
+    <button class="btn btn-primary" disabled="@rebuilding" @onclick="RebuildNow">
+        @(rebuilding ? "Пересборка…" : "Пересобрать и перезапустить")
+    </button>
+    <button class="btn" @onclick="Refresh">Обновить</button>
+</div>
+
+<p class="muted">
+    Самосборка (DESIGN.md §17): снапшот → publish в run/&lt;id&gt; → тест-гейт →
+    pointer → журнал. При провале гейта pointer не переключается. После успешной
+    пересборки процесс завершится (код 42), watchdog поднимет новую версию.
+    Квота тишины: пересборка доступна, когда все агенты отчитались и задач в
+    работе нет.
+</p>
+
+@if (message is not null)
+{
+    <div class="message">@message</div>
+}
+
+<h2>Журнал сборок</h2>
+@if (entries.Count == 0)
+{
+    <p class="muted">Сборок ещё не было.</p>
+}
+else
+{
+    <table class="data-table">
+        <thead>
+            <tr><th>Версия</th><th>Время</th><th>Статус</th></tr>
+        </thead>
+        <tbody>
+            @foreach (var entry in entries.OrderByDescending(e => e.Timestamp))
+            {
+                <tr>
+                    <td><code>@entry.Id</code></td>
+                    <td>@entry.Timestamp.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                    <td>
+                        <span class="badge @StatusClass(entry.Status)">@RuStatus(entry.Status)</span>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private string? active;
+    private IReadOnlyList<BuildJournalEntry> entries = [];
+    private string? message;
+    private bool rebuilding;
+
+    protected override void OnInitialized() => Refresh();
+
+    private void Refresh()
+    {
+        active = VersionPointer.Read(Rebuild.RunDir);
+        entries = BuildJournal.Read(Rebuild.RunDir);
+    }
+
+    private async Task RebuildNow()
+    {
+        rebuilding = true;
+        message = null;
+        StateHasChanged();
+        try
+        {
+            var result = await Rebuild.RebuildAsync();
+            if (!result.Success)
+            {
+                message = $"Сборка не удалась: {result.Message}";
+                return;
+            }
+
+            // Квота тишины — point-in-time (волна 2, P2-7): перепроверяем перед
+            // выходом, за publish+test могло прийти сообщение.
+            var quota = Rebuild.CheckQuietQuota();
+            if (!quota.Ok)
+            {
+                message = $"Сборка успешна ({result.VersionId}), но рестарт отложен: " +
+                          $"{quota.Reason}. Новая версия поднимется при следующем рестарте.";
+                return;
+            }
+
+            // Успех: как RebuildTool — маркер рестарта + exit 42 (watchdog поднимет
+            // новую версию по pointer). Процесс умрёт здесь же.
+            RestartRequest.Request(Rebuild.RunDir);
+        }
+        catch (Exception ex)
+        {
+            message = $"Исключение: {ex.Message}";
+        }
+        finally
+        {
+            rebuilding = false;
+        }
+    }
+
+    private static string RuStatus(string status) => status switch
+    {
+        "deployed" => "задеплоена",
+        "failed_build" => "сборка упала",
+        "failed_tests" => "тесты упали",
+        "failed_gate" => "квота не пройдена",
+        _ => status,
+    };
+
+    private static string StatusClass(string status) => status switch
+    {
+        "deployed" => "badge-ok",
+        _ => "badge-down",
+    };
+}

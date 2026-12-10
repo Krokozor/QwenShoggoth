@@ -1,0 +1,144 @@
+using Shoggoth.Core.Agents;
+using Shoggoth.Core.Chat;
+using Shoggoth.Core.Storage;
+using Shoggoth.Infrastructure.Storage;
+using Xunit;
+
+namespace Shoggoth.Core.Tests;
+
+public class FileAgentStoreTests : IDisposable
+{
+    private readonly string _root =
+        Path.Combine(Path.GetTempPath(), "shoggoth_store_" + Guid.NewGuid().ToString("N")[..8]);
+
+    private FileAgentStore CreateStore() => new(new JsonFileStore(_root));
+
+    [Fact]
+    public void State_RoundTrip()
+    {
+        var store = CreateStore();
+        store.SaveState(new AgentStateRecord
+        {
+            Id = "abc12345",
+            Name = "Worker-1",
+            ProfileId = "worker",
+            Persistent = true,
+            CurrentTaskId = "T-1",
+            State = AgentState.Idle,
+            NextMessageId = 7,
+            LastReport = "готово",
+        });
+
+        var loaded = store.LoadState("abc12345");
+
+        Assert.NotNull(loaded);
+        Assert.Equal("abc12345", loaded!.Id);
+        Assert.Equal("Worker-1", loaded.Name);
+        Assert.True(loaded.Persistent);
+        Assert.Equal("T-1", loaded.CurrentTaskId);
+        Assert.Equal(AgentState.Idle, loaded.State);
+        Assert.Equal(7, loaded.NextMessageId);
+        Assert.Equal("готово", loaded.LastReport);
+    }
+
+    [Fact]
+    public void LoadAllStates_FindsAllAgents()
+    {
+        var store = CreateStore();
+        store.SaveState(new AgentStateRecord { Id = "aaa11111", ProfileId = "worker" });
+        store.SaveState(new AgentStateRecord { Id = "bbb22222", ProfileId = "worker" });
+
+        var all = store.LoadAllStates();
+
+        Assert.Equal(2, all.Count);
+        Assert.Contains(all, record => record.Id == "aaa11111");
+        Assert.Contains(all, record => record.Id == "bbb22222");
+    }
+
+    [Fact]
+    public void History_RoundTrip_WithToolCalls()
+    {
+        var store = CreateStore();
+        var messages = new List<ChatMessage>
+        {
+            new() { Id = 1, Role = ChatRole.System, Content = "Ты — исполнитель." },
+            new() { Id = 2, Role = ChatRole.User, Content = "Сделай задачу" },
+            new()
+            {
+                Id = 3,
+                Role = ChatRole.Assistant,
+                Content = "",
+                ToolCalls =
+                [
+                    new ToolCall { Id = "call_1", Name = "read_file", ArgumentsJson = "{\"path\":\"a.txt\"}" },
+                ],
+            },
+            new() { Id = 4, Role = ChatRole.Tool, Content = "содержимое файла", ToolCallId = "call_1" },
+        };
+
+        store.SaveHistory("agent1", messages);
+        var loaded = store.LoadHistory("agent1");
+
+        Assert.Equal(4, loaded.Count);
+        Assert.Equal(ChatRole.System, loaded[0].Role);
+        Assert.Single(loaded[2].ToolCalls);
+        Assert.Equal("read_file", loaded[2].ToolCalls[0].Name);
+        Assert.Equal("call_1", loaded[3].ToolCallId);
+    }
+
+    [Fact]
+    public void History_CorruptedLine_Skipped()
+    {
+        var store = CreateStore();
+        store.SaveHistory("agent1",
+        [
+            new ChatMessage { Id = 1, Role = ChatRole.User, Content = "first" },
+            new ChatMessage { Id = 2, Role = ChatRole.User, Content = "second" },
+        ]);
+
+        // Бьём файл: дописываем битую строку (§16.16 — битое не роняет).
+        var path = Path.Combine(_root, "agents", "agent1", "history.jsonl");
+        File.AppendAllText(path, "{broken json\n");
+
+        var loaded = store.LoadHistory("agent1");
+
+        Assert.Equal(2, loaded.Count);
+    }
+
+    [Fact]
+    public void Inbox_RoundTrip()
+    {
+        var store = CreateStore();
+        var now = DateTimeOffset.UtcNow;
+        store.SaveInbox("agent1",
+        [
+            new InboxMessage("hello", "human", now),
+            new InboxMessage("world", "agent:abc", now),
+        ]);
+
+        var loaded = store.LoadInbox("agent1");
+
+        Assert.Equal(2, loaded.Count);
+        Assert.Equal("hello", loaded[0].Text);
+        Assert.Equal("agent:abc", loaded[1].From);
+    }
+
+    [Fact]
+    public void BackupHistory_CopiesFile()
+    {
+        var store = CreateStore();
+        store.SaveHistory("agent1",
+            [new ChatMessage { Id = 1, Role = ChatRole.User, Content = "x" }]);
+
+        store.BackupHistory("agent1");
+
+        var backup = Path.Combine(_root, "agents", "agent1", "history.backup.jsonl");
+        Assert.True(File.Exists(backup));
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, true); }
+        catch { /* уборка фикстуры — не критична */ }
+    }
+}

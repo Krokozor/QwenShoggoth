@@ -1,0 +1,619 @@
+@page "/settings"
+@inject ConfigPaths Paths
+@inject SlotManager Slots
+@inject AgentSupervisor Supervisor
+@inject GitWorkspace Workspace
+
+<h1>Настройки</h1>
+
+<div class="toolbar">
+    <button class="btn @(Tab == TabServers ? "btn-primary" : "")" @onclick="() => Tab = TabServers">
+        Серверы (LLM)
+    </button>
+    <button class="btn @(Tab == TabProfiles ? "btn-primary" : "")" @onclick="() => Tab = TabProfiles">
+        Профили агентов
+    </button>
+    <button class="btn @(Tab == TabRepos ? "btn-primary" : "")" @onclick="() => Tab = TabRepos">
+        Репозитории
+    </button>
+</div>
+
+@if (status is not null)
+{
+    <div class="message">@status</div>
+}
+
+@if (Tab == TabServers)
+{
+    <table class="data-table">
+        <thead>
+        <tr>
+            <th>Id</th><th>Base URL</th><th>Модель</th><th>Приоритет</th>
+            <th>Слотов</th><th>Лимиты (ctx/out)</th><th>Статус</th><th></th>
+        </tr>
+        </thead>
+        <tbody>
+        @foreach (var endpoint in Slots.Endpoints)
+        {
+            <tr>
+                <td><code>@endpoint.Id</code></td>
+                <td>@endpoint.BaseUrl</td>
+                <td>@(string.IsNullOrEmpty(endpoint.Model) ? "—" : endpoint.Model)</td>
+                <td>@endpoint.Priority</td>
+                <td>@endpoint.MaxParallel</td>
+                <td class="muted">
+                    @(endpoint.ContextLimit > 0 ? endpoint.ContextLimit.ToString("N0") : "—")
+                    /
+                    @(endpoint.OutputLimit > 0 ? endpoint.OutputLimit.ToString("N0") : "—")
+                </td>
+                <td>
+                    <span class="badge @(Slots.GetState(endpoint.Id) == EndpointState.Up ? "badge-ok" : "badge-down")">
+                        @(Slots.GetState(endpoint.Id) == EndpointState.Up ? "Up" : "Down")
+                    </span>
+                    @if (pingResults.TryGetValue(endpoint.Id, out var ping))
+                    {
+                        <span class="muted" title="@(ping.Error ?? ping.Model)">
+                            @(ping.Success ? $"{ping.LatencyMs} ms" : "ping ✗")
+                        </span>
+                    }
+                </td>
+                <td>
+                    <button class="btn" @onclick="() => PingAsync(endpoint)">ping</button>
+                    <button class="btn" @onclick="() => StartEditServer(endpoint)">править</button>
+                    <button class="btn btn-danger" @onclick="() => DeleteServer(endpoint.Id)">удалить</button>
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+
+    <div class="panel">
+        <h2>@(EditingServerId is null ? "Добавить endpoint" : $"Правка endpoint'а: {EditingServerId}")</h2>
+        <div class="form-grid">
+            <label>Id
+                <input @bind="ServerFormId" disabled="@(EditingServerId is not null)" placeholder="qwen-main" />
+            </label>
+            <label>Base URL
+                <input @bind="ServerFormUrl" placeholder="http://127.0.0.1:8000/v1" />
+            </label>
+            <label>Модель
+                <input @bind="ServerFormModel" placeholder="(опционально)" />
+            </label>
+            <label>Приоритет
+                <input type="number" @bind="ServerFormPriority" />
+            </label>
+            <label>MaxParallel (слоты, -np)
+                <input type="number" @bind="ServerFormMaxParallel" />
+            </label>
+            <label>Контекст (токенов, 0 = неизвестен)
+                <input type="number" @bind="ServerFormContextLimit" />
+            </label>
+            <label>Выход (токенов, 0 = неизвестен)
+                <input type="number" @bind="ServerFormOutputLimit" />
+            </label>
+        </div>
+        <div class="toolbar">
+            <button class="btn btn-primary" @onclick="SaveServer">
+                @(EditingServerId is null ? "Добавить" : "Сохранить")
+            </button>
+            @if (EditingServerId is not null)
+            {
+                <button class="btn" @onclick="CancelServerEdit">Отмена</button>
+            }
+        </div>
+    </div>
+}
+else if (Tab == TabProfiles)
+{
+    <div class="toolbar">
+        <button class="btn btn-primary" @onclick="StartNewProfile">+ Новый профиль</button>
+        <button class="btn" @onclick="ReloadProfiles">Перечитать с диска</button>
+    </div>
+
+    <table class="data-table">
+        <thead>
+        <tr><th>Id</th><th>Имя</th><th>Тулзы</th><th>Лимиты</th><th></th></tr>
+        </thead>
+        <tbody>
+        @foreach (var profile in Supervisor.Profiles.Values.OrderBy(p => p.Id, StringComparer.Ordinal))
+        {
+            <tr>
+                <td><code>@profile.Id</code></td>
+                <td>@profile.Name</td>
+                <td class="muted">
+                    @(profile.AllowedTools.Count == 0
+                        ? "все"
+                        : string.Join(", ", profile.AllowedTools))
+                    @(profile.DeniedTools.Count > 0
+                        ? $" | denied: {string.Join(", ", profile.DeniedTools)}"
+                        : "")
+                </td>
+                <td class="muted">@profile.Limits.MaxTurns ходов / @profile.Limits.MaxToolCallsPerTurn тулз</td>
+                <td>
+                    <button class="btn" @onclick="() => StartEditProfile(profile)">править</button>
+                    <button class="btn btn-danger" @onclick="() => DeleteProfile(profile.Id)">удалить</button>
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+
+    @if (EditingProfile)
+    {
+        <div class="panel">
+            <h2>@(OriginalProfileId is null ? "Новый профиль" : $"Профиль: {OriginalProfileId}")</h2>
+            <div class="form-grid">
+                <label>Id (латиница, без пробелов)
+                    <input @bind="ProfileFormId" disabled="@(OriginalProfileId is not null)" />
+                </label>
+                <label>Имя
+                    <input @bind="ProfileFormName" />
+                </label>
+                <label>Пиннутый сервер (id или пусто)
+                    <input @bind="ProfileFormServerId" />
+                </label>
+                <label>Макс. ходов на задачу
+                    <input type="number" @bind="ProfileFormMaxTurns" />
+                </label>
+                <label>Макс. тулзов за ход
+                    <input type="number" @bind="ProfileFormMaxToolCalls" />
+                </label>
+                <label>Температура
+                    <input type="number" step="0.1" @bind="ProfileFormTemperature" />
+                </label>
+                <label>Max tokens
+                    <input type="number" @bind="ProfileFormMaxTokens" />
+                </label>
+            </div>
+            <h3>Семплер (пусто = дефолт сервера)</h3>
+            <div class="form-grid">
+                <label>Top P
+                    <input type="number" step="0.05" @bind="ProfileFormTopP" />
+                </label>
+                <label>Top K
+                    <input type="number" @bind="ProfileFormTopK" />
+                </label>
+                <label>Presence penalty
+                    <input type="number" step="0.1" @bind="ProfileFormPresencePenalty" />
+                </label>
+                <label>Frequency penalty
+                    <input type="number" step="0.1" @bind="ProfileFormFrequencyPenalty" />
+                </label>
+                <label>Repetition penalty
+                    <input type="number" step="0.1" @bind="ProfileFormRepetitionPenalty" />
+                </label>
+                <label>Min P
+                    <input type="number" step="0.05" @bind="ProfileFormMinP" />
+                </label>
+                <label>Seed
+                    <input type="number" @bind="ProfileFormSeed" />
+                </label>
+                <label>Reasoning effort (low/medium/high)
+                    <input @bind="ProfileFormReasoningEffort" placeholder="пусто = выкл" />
+                </label>
+            </div>
+            <div class="toolbar">
+                <label>Thinking
+                    <select @bind="ProfileFormEnableThinkingStr">
+                        <option value="">— серверный дефолт —</option>
+                        <option value="true">включить</option>
+                        <option value="false">выключить</option>
+                    </select>
+                </label>
+                <label>Preserve thinking
+                    <select @bind="ProfileFormPreserveThinkingStr">
+                        <option value="">— серверный дефолт —</option>
+                        <option value="true">сохранять</option>
+                        <option value="false">не сохранять</option>
+                    </select>
+                </label>
+            </div>
+            <label class="field">Системный промпт
+                <textarea rows="6" @bind="ProfileFormSystemPrompt"></textarea>
+            </label>
+            <label class="field">Контракт результата
+                <textarea rows="3" @bind="ProfileFormResultContract"></textarea>
+            </label>
+            <div class="form-grid">
+                <label class="field">Разрешённые тулзы (через запятую; пусто = все)
+                    <textarea rows="3" @bind="ProfileFormAllowed"></textarea>
+                </label>
+                <label class="field">Запрещённые тулзы (через запятую)
+                    <textarea rows="3" @bind="ProfileFormDenied"></textarea>
+                </label>
+            </div>
+            <div class="toolbar">
+                <button class="btn btn-primary" @onclick="SaveProfile">Сохранить</button>
+                <button class="btn" @onclick="CancelProfileEdit">Отмена</button>
+            </div>
+        </div>
+    }
+}
+else
+{
+    <table class="data-table">
+        <thead>
+        <tr><th>Имя</th><th>Путь</th><th>Base branch</th><th></th></tr>
+        </thead>
+        <tbody>
+        @foreach (var repo in Workspace.Repos.OrderBy(r => r.Name, StringComparer.Ordinal))
+        {
+            <tr>
+                <td><code>@repo.Name</code></td>
+                <td>@repo.Path</td>
+                <td>@repo.BaseBranch</td>
+                <td>
+                    <button class="btn" @onclick="() => StartEditRepo(repo)">править</button>
+                    <button class="btn btn-danger" @onclick="() => DeleteRepo(repo.Name)">удалить</button>
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+
+    <div class="panel">
+        <h2>@(EditingRepoName is null ? "Добавить репозиторий" : $"Правка репозитория: {EditingRepoName}")</h2>
+        <div class="form-grid">
+            <label>Имя (латиница)
+                <input @bind="RepoFormName" disabled="@(EditingRepoName is not null)" />
+            </label>
+            <label>Путь к репозиторию
+                <input @bind="RepoFormPath" placeholder="V:\my-repo" />
+            </label>
+            <label>Base branch
+                <input @bind="RepoFormBaseBranch" placeholder="main" />
+            </label>
+        </div>
+        <div class="toolbar">
+            <button class="btn btn-primary" @onclick="SaveRepo">
+                @(EditingRepoName is null ? "Добавить" : "Сохранить")
+            </button>
+            @if (EditingRepoName is not null)
+            {
+                <button class="btn" @onclick="CancelRepoEdit">Отмена</button>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private const int TabServers = 0;
+    private const int TabProfiles = 1;
+    private const int TabRepos = 2;
+
+    private int Tab = TabServers;
+    private string? status;
+
+    // ── Серверы ───────────────────────────────────────────────────────────
+
+    private readonly Dictionary<string, PingResult> pingResults = new();
+    private string? EditingServerId;
+    private string ServerFormId = "";
+    private string ServerFormUrl = "";
+    private string ServerFormModel = "";
+    private int ServerFormPriority;
+    private int ServerFormMaxParallel = 4;
+    private int ServerFormContextLimit;
+    private int ServerFormOutputLimit;
+
+    private async Task PingAsync(ServerEndpoint endpoint)
+    {
+        pingResults[endpoint.Id] = await LlmPing.PingAsync(endpoint.BaseUrl, endpoint.Model);
+    }
+
+    private void StartEditServer(ServerEndpoint endpoint)
+    {
+        EditingServerId = endpoint.Id;
+        ServerFormId = endpoint.Id;
+        ServerFormUrl = endpoint.BaseUrl;
+        ServerFormModel = endpoint.Model;
+        ServerFormPriority = endpoint.Priority;
+        ServerFormMaxParallel = endpoint.MaxParallel;
+        ServerFormContextLimit = endpoint.ContextLimit;
+        ServerFormOutputLimit = endpoint.OutputLimit;
+    }
+
+    private void CancelServerEdit()
+    {
+        EditingServerId = null;
+        ServerFormId = "";
+        ServerFormUrl = "";
+        ServerFormModel = "";
+        ServerFormPriority = 0;
+        ServerFormMaxParallel = 4;
+        ServerFormContextLimit = 0;
+        ServerFormOutputLimit = 0;
+    }
+
+    private void SaveServer()
+    {
+        if (string.IsNullOrWhiteSpace(ServerFormId) || string.IsNullOrWhiteSpace(ServerFormUrl))
+        {
+            status = "Ошибка: Id и Base URL обязательны.";
+            return;
+        }
+
+        var id = ServerFormId.Trim();
+        var url = ServerFormUrl.Trim();
+
+        if (EditingServerId is null && Slots.Endpoints.Any(e => e.Id == id))
+        {
+            status = $"Ошибка: endpoint '{id}' уже существует.";
+            return;
+        }
+
+        if (EditingServerId is null)
+        {
+            Slots.AddEndpoint(new ServerEndpoint
+            {
+                Id = id,
+                BaseUrl = url,
+                Model = ServerFormModel.Trim(),
+                MaxParallel = Math.Max(1, ServerFormMaxParallel),
+                Priority = ServerFormPriority,
+                ContextLimit = ServerFormContextLimit,
+                OutputLimit = ServerFormOutputLimit,
+            });
+        }
+        else
+        {
+            Slots.UpdateEndpoint(
+                EditingServerId, url, ServerFormModel.Trim(),
+                Math.Max(1, ServerFormMaxParallel), ServerFormPriority,
+                ServerFormContextLimit, ServerFormOutputLimit);
+        }
+
+        ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
+        status = $"Endpoint '{id}' сохранён.";
+        CancelServerEdit();
+    }
+
+    private void DeleteServer(string id)
+    {
+        Slots.RemoveEndpoint(id);
+        ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
+        pingResults.Remove(id);
+        status = $"Endpoint '{id}' удалён.";
+    }
+
+    // ── Профили ───────────────────────────────────────────────────────────
+
+    private bool EditingProfile;
+    private string? OriginalProfileId;
+    private string ProfileFormId = "";
+    private string ProfileFormName = "";
+    private string ProfileFormSystemPrompt = "";
+    private string ProfileFormResultContract = "";
+    private string ProfileFormAllowed = "";
+    private string ProfileFormDenied = "";
+    private string ProfileFormServerId = "";
+    private int ProfileFormMaxTurns = 200;
+    private int ProfileFormMaxToolCalls = 50;
+    private double ProfileFormTemperature = 0.2;
+    private int ProfileFormMaxTokens = 4096;
+    private double? ProfileFormTopP;
+    private int? ProfileFormTopK;
+    private double? ProfileFormPresencePenalty;
+    private double? ProfileFormFrequencyPenalty;
+    private double? ProfileFormRepetitionPenalty;
+    private double? ProfileFormMinP;
+    private int? ProfileFormSeed;
+    private string ProfileFormReasoningEffort = "";
+    private string ProfileFormEnableThinkingStr = "";
+    private string ProfileFormPreserveThinkingStr = "";
+
+    private void StartNewProfile()
+    {
+        EditingProfile = true;
+        OriginalProfileId = null;
+        ProfileFormId = "";
+        ProfileFormName = "";
+        ProfileFormSystemPrompt = "";
+        ProfileFormResultContract = "";
+        ProfileFormAllowed = "";
+        ProfileFormDenied = "";
+        ProfileFormServerId = "";
+        ProfileFormMaxTurns = 200;
+        ProfileFormMaxToolCalls = 50;
+        ProfileFormTemperature = 0.2;
+        ProfileFormMaxTokens = 4096;
+        ProfileFormTopP = null;
+        ProfileFormTopK = null;
+        ProfileFormPresencePenalty = null;
+        ProfileFormFrequencyPenalty = null;
+        ProfileFormRepetitionPenalty = null;
+        ProfileFormMinP = null;
+        ProfileFormSeed = null;
+        ProfileFormReasoningEffort = "";
+        ProfileFormEnableThinkingStr = "";
+        ProfileFormPreserveThinkingStr = "";
+    }
+
+    private void StartEditProfile(AgentProfile profile)
+    {
+        EditingProfile = true;
+        OriginalProfileId = profile.Id;
+        ProfileFormId = profile.Id;
+        ProfileFormName = profile.Name;
+        ProfileFormSystemPrompt = profile.SystemPrompt;
+        ProfileFormResultContract = profile.ResultContract;
+        ProfileFormAllowed = string.Join(", ", profile.AllowedTools);
+        ProfileFormDenied = string.Join(", ", profile.DeniedTools);
+        ProfileFormServerId = profile.ServerId ?? "";
+        ProfileFormMaxTurns = profile.Limits.MaxTurns;
+        ProfileFormMaxToolCalls = profile.Limits.MaxToolCallsPerTurn;
+        ProfileFormTemperature = profile.Limits.Temperature;
+        ProfileFormMaxTokens = profile.Limits.MaxTokens;
+        ProfileFormTopP = profile.Limits.TopP;
+        ProfileFormTopK = profile.Limits.TopK;
+        ProfileFormPresencePenalty = profile.Limits.PresencePenalty;
+        ProfileFormFrequencyPenalty = profile.Limits.FrequencyPenalty;
+        ProfileFormRepetitionPenalty = profile.Limits.RepetitionPenalty;
+        ProfileFormMinP = profile.Limits.MinP;
+        ProfileFormSeed = profile.Limits.Seed;
+        ProfileFormReasoningEffort = profile.Limits.ReasoningEffort ?? "";
+        ProfileFormEnableThinkingStr = profile.Limits.EnableThinking is null
+            ? ""
+            : profile.Limits.EnableThinking.Value ? "true" : "false";
+        ProfileFormPreserveThinkingStr = profile.Limits.PreserveThinking is null
+            ? ""
+            : profile.Limits.PreserveThinking.Value ? "true" : "false";
+    }
+
+    private void CancelProfileEdit() => EditingProfile = false;
+
+    private void SaveProfile()
+    {
+        var id = (OriginalProfileId ?? ProfileFormId).Trim();
+        if (id.Length == 0 || id.Any(char.IsWhiteSpace))
+        {
+            status = "Ошибка: Id профиля обязателен (без пробелов).";
+            return;
+        }
+
+        if (!ProfileStore.IsValidId(id))
+        {
+            status = "Ошибка: Id профиля — только латиница, цифры, '-' и '_' (используется как имя файла).";
+            return;
+        }
+
+        if (OriginalProfileId is null && Supervisor.Profiles.ContainsKey(id))
+        {
+            status = $"Ошибка: профиль '{id}' уже существует.";
+            return;
+        }
+
+        var profile = new AgentProfile
+        {
+            Id = id,
+            Name = string.IsNullOrWhiteSpace(ProfileFormName) ? id : ProfileFormName.Trim(),
+            SystemPrompt = ProfileFormSystemPrompt,
+            ResultContract = ProfileFormResultContract,
+            AllowedTools = ParseToolList(ProfileFormAllowed),
+            DeniedTools = ParseToolList(ProfileFormDenied),
+            ServerId = string.IsNullOrWhiteSpace(ProfileFormServerId) ? null : ProfileFormServerId.Trim(),
+            Limits = new AgentLimits
+            {
+                MaxTurns = Math.Max(1, ProfileFormMaxTurns),
+                MaxToolCallsPerTurn = Math.Max(1, ProfileFormMaxToolCalls),
+                Temperature = ProfileFormTemperature,
+                MaxTokens = Math.Max(1, ProfileFormMaxTokens),
+                TopP = ProfileFormTopP,
+                TopK = ProfileFormTopK,
+                PresencePenalty = ProfileFormPresencePenalty,
+                FrequencyPenalty = ProfileFormFrequencyPenalty,
+                RepetitionPenalty = ProfileFormRepetitionPenalty,
+                MinP = ProfileFormMinP,
+                Seed = ProfileFormSeed,
+                ReasoningEffort = string.IsNullOrWhiteSpace(ProfileFormReasoningEffort)
+                    ? null
+                    : ProfileFormReasoningEffort.Trim(),
+                EnableThinking = ParseTriState(ProfileFormEnableThinkingStr),
+                PreserveThinking = ParseTriState(ProfileFormPreserveThinkingStr),
+            },
+        };
+
+        ProfileStore.Save(Paths.ProfilesDirectory, profile);
+        Supervisor.RegisterProfile(profile);
+        status = $"Профиль '{id}' сохранён.";
+        EditingProfile = false;
+    }
+
+    private void DeleteProfile(string id)
+    {
+        ProfileStore.Delete(Paths.ProfilesDirectory, id);
+        Supervisor.UnregisterProfile(id);
+        status = $"Профиль '{id}' удалён (запущенные агенты сохраняют профиль до рестарта).";
+    }
+
+    private void ReloadProfiles()
+    {
+        var loaded = ProfileLoader.Load(
+            Paths.ProfilesDirectory, message => status = $"Предупреждение: {message}");
+        Supervisor.SyncProfiles(loaded);
+        status = $"С диска загружено профилей: {loaded.Count}.";
+    }
+
+    private static List<string> ParseToolList(string text) =>
+        text.Split([',', ';', '\n', ' '],
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    /// <summary>Трёхпозиционный select: пусто = null (дефолт сервера).</summary>
+    private static bool? ParseTriState(string value) => value switch
+    {
+        "true" => true,
+        "false" => false,
+        _ => null,
+    };
+
+    // ── Репозитории ──────────────────────────────────────────────────────
+
+    private string? EditingRepoName;
+    private string RepoFormName = "";
+    private string RepoFormPath = "";
+    private string RepoFormBaseBranch = "main";
+
+    private void StartEditRepo(RepoConfig repo)
+    {
+        EditingRepoName = repo.Name;
+        RepoFormName = repo.Name;
+        RepoFormPath = repo.Path;
+        RepoFormBaseBranch = repo.BaseBranch;
+    }
+
+    private void CancelRepoEdit()
+    {
+        EditingRepoName = null;
+        RepoFormName = "";
+        RepoFormPath = "";
+        RepoFormBaseBranch = "main";
+    }
+
+    private void SaveRepo()
+    {
+        if (string.IsNullOrWhiteSpace(RepoFormName) || string.IsNullOrWhiteSpace(RepoFormPath))
+        {
+            status = "Ошибка: Name и Path обязательны.";
+            return;
+        }
+
+        var name = RepoFormName.Trim();
+        var path = RepoFormPath.Trim();
+
+        if (EditingRepoName is null && Workspace.Repos.Any(r =>
+                string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            status = $"Ошибка: репозиторий '{name}' уже существует.";
+            return;
+        }
+
+        if (EditingRepoName is not null)
+        {
+            Workspace.RemoveRepo(EditingRepoName);
+        }
+
+        Workspace.AddRepo(new RepoConfig
+        {
+            Name = name,
+            Path = path,
+            BaseBranch = string.IsNullOrWhiteSpace(RepoFormBaseBranch)
+                ? "main"
+                : RepoFormBaseBranch.Trim(),
+        });
+        RepoConfigLoader.Save(Paths.ReposFile, Workspace.Repos.ToList());
+
+        status = Directory.Exists(path)
+            ? $"Репозиторий '{name}' сохранён."
+            : $"Репозиторий '{name}' сохранён, но путь не существует: {path}";
+        CancelRepoEdit();
+    }
+
+    private void DeleteRepo(string name)
+    {
+        Workspace.RemoveRepo(name);
+        RepoConfigLoader.Save(Paths.ReposFile, Workspace.Repos.ToList());
+        status = $"Репозиторий '{name}' удалён.";
+    }
+}

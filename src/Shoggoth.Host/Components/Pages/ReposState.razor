@@ -1,0 +1,282 @@
+@page "/repos"
+@inject GitWorkspace Workspace
+@inject IGitService Git
+
+<h1>Репозитории</h1>
+
+@if (Workspace.Repos.Count == 0)
+{
+    <p class="muted">
+        Репозитории не настроены — добавьте их в <a href="/settings">настройках</a>.
+    </p>
+}
+
+@if (loading)
+{
+    <p class="muted">Загрузка…</p>
+}
+
+@foreach (var repo in Workspace.Repos.OrderBy(r => r.Name, StringComparer.Ordinal))
+{
+    <div class="panel">
+        <h2>@repo.Name <small class="muted">@repo.Path (base: @repo.BaseBranch)</small></h2>
+
+        @if (!states.TryGetValue(repo.Name, out var state))
+        {
+            <p class="muted">Не загружено.</p>
+        }
+        else if (!state.Ok)
+        {
+            <p class="error">@state.Error</p>
+        }
+        else
+        {
+            <p>
+                Ветка: <code>@state.Branch</code>
+                @if (state.Dirty)
+                {
+                    <span class="badge badge-down">грязный (@state.DirtyCount)</span>
+                }
+                else
+                {
+                    <span class="badge badge-ok">чистый</span>
+                }
+            </p>
+
+            <h3>Последние коммиты</h3>
+            @if (state.Commits.Count == 0)
+            {
+                <p class="muted">Коммитов нет.</p>
+            }
+            else
+            {
+                <ul class="event-list">
+                    @foreach (var commit in state.Commits)
+                    {
+                        <li><code>@commit</code></li>
+                    }
+                </ul>
+            }
+
+            <h3>Worktree'ы (@state.Worktrees.Count)</h3>
+            @if (state.Worktrees.Count == 0)
+            {
+                <p class="muted">Нет worktree'ов.</p>
+            }
+            else
+            {
+                <table class="data-table">
+                    <thead>
+                    <tr><th>Путь</th><th>Ветка</th></tr>
+                    </thead>
+                    <tbody>
+                    @foreach (var wt in state.Worktrees)
+                    {
+                        <tr><td><code>@wt.Path</code></td><td>@(wt.Branch ?? "—")</td></tr>
+                    }
+                    </tbody>
+                </table>
+            }
+
+            <h3>Ветки задач/агентов (@state.Branches.Count)</h3>
+            @if (state.Branches.Count == 0)
+            {
+                <p class="muted">Нет веток (task/*, agents/*).</p>
+            }
+            else
+            {
+                <table class="data-table">
+                    <thead>
+                        <tr><th>Ветка</th><th>↑ вперёд</th><th>↓ позади</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var branch in state.Branches)
+                        {
+                            var stats = state.BranchStats.FirstOrDefault(s => s.Name == branch);
+                            <tr>
+                                <td><code>@branch</code></td>
+                                <td>@(stats?.Ahead.ToString() ?? "—")</td>
+                                <td>@(stats?.Behind.ToString() ?? "—")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        }
+
+        <div class="toolbar">
+            <button class="btn" @onclick="() => RefreshOneAsync(repo)">Обновить</button>
+            <button class="btn" disabled="@fetching" @onclick="() => FetchAsync(repo)">
+                @(fetching ? "Fetch…" : "Fetch")
+            </button>
+            @if (fetchResults.TryGetValue(repo.Name, out var fetchResult))
+            {
+                <span class="muted">@fetchResult</span>
+            }
+        </div>
+    </div>
+}
+
+@if (Workspace.Repos.Count > 0)
+{
+    <div class="toolbar">
+        <button class="btn btn-primary" @onclick="RefreshAllAsync">Обновить все</button>
+    </div>
+}
+
+@code {
+    private sealed record WorktreeInfo(string Path, string? Branch);
+
+    private sealed record BranchStats(string Name, int Ahead, int Behind);
+
+    private sealed class RepoState
+    {
+        public bool Ok { get; set; }
+        public string? Error { get; set; }
+        public string Branch { get; set; } = "";
+        public bool Dirty { get; set; }
+        public int DirtyCount { get; set; }
+        public List<string> Commits { get; } = [];
+        public List<WorktreeInfo> Worktrees { get; } = [];
+        public List<string> Branches { get; } = [];
+        public List<BranchStats> BranchStats { get; } = [];
+    }
+
+    private readonly Dictionary<string, RepoState> states = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> fetchResults = new(StringComparer.OrdinalIgnoreCase);
+    private bool loading;
+    private bool fetching;
+
+    protected override async Task OnInitializedAsync() => await RefreshAllAsync();
+
+    private async Task FetchAsync(RepoConfig repo)
+    {
+        fetching = true;
+        try
+        {
+            var result = await Git.RunAsync(repo.Path, ["fetch", "--all", "--prune"]);
+            fetchResults[repo.Name] = result.Success
+                ? "fetch ok"
+                : $"fetch: {result.Combined.Trim()}";
+            await RefreshOneAsync(repo);
+        }
+        finally
+        {
+            fetching = false;
+        }
+    }
+
+    private async Task RefreshAllAsync()
+    {
+        loading = true;
+        foreach (var repo in Workspace.Repos.ToList())
+        {
+            await RefreshOneAsync(repo);
+        }
+
+        loading = false;
+    }
+
+    private async Task RefreshOneAsync(RepoConfig repo)
+    {
+        var state = new RepoState();
+        try
+        {
+            var branch = await Git.RunAsync(repo.Path, ["rev-parse", "--abbrev-ref", "HEAD"]);
+            if (!branch.Success)
+            {
+                state.Ok = false;
+                state.Error = $"git: {branch.Combined}";
+                states[repo.Name] = state;
+                return;
+            }
+
+            state.Branch = branch.Output.Trim();
+
+            var status = await Git.RunAsync(repo.Path, ["status", "--porcelain"]);
+            if (status.Success)
+            {
+                var lines = status.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+                state.Dirty = lines.Length > 0;
+                state.DirtyCount = lines.Length;
+            }
+
+            var log = await Git.RunAsync(repo.Path, ["log", "--oneline", "-n", "10"]);
+            if (log.Success)
+            {
+                state.Commits.AddRange(log.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+            }
+
+            var worktrees = await Git.RunAsync(repo.Path, ["worktree", "list", "--porcelain"]);
+            if (worktrees.Success)
+            {
+                ParseWorktrees(worktrees.Output, state.Worktrees);
+            }
+
+            var branches = await Git.RunAsync(
+                repo.Path, ["branch", "--list", "task/*", "agents/*", "--format", "%(refname:short)"]);
+            if (branches.Success)
+            {
+                state.Branches.AddRange(branches.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+            }
+
+            // Ahead/behind каждой ветки задачи относительно base.
+            foreach (var taskBranch in state.Branches)
+            {
+                var counts = await Git.RunAsync(
+                    repo.Path, ["rev-list", "--left-right", "--count", $"{repo.BaseBranch}...{taskBranch}"]);
+                if (!counts.Success)
+                {
+                    continue;
+                }
+
+                var parts = counts.Output.Trim()
+                    .Split(['\t', ' '], StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 2
+                    && int.TryParse(parts[0], out var behind)
+                    && int.TryParse(parts[1], out var ahead))
+                {
+                    state.BranchStats.Add(new BranchStats(taskBranch, ahead, behind));
+                }
+            }
+
+            state.Ok = true;
+        }
+        catch (Exception ex)
+        {
+            state.Ok = false;
+            state.Error = ex.Message;
+        }
+
+        states[repo.Name] = state;
+    }
+
+    private static void ParseWorktrees(string porcelain, List<WorktreeInfo> result)
+    {
+        string? path = null;
+        string? branch = null;
+        foreach (var raw in porcelain.Split('\n'))
+        {
+            var line = raw.TrimEnd();
+            if (line.StartsWith("worktree ", StringComparison.Ordinal))
+            {
+                if (path is not null)
+                {
+                    result.Add(new WorktreeInfo(path, branch));
+                }
+
+                path = line["worktree ".Length..];
+                branch = null;
+            }
+            else if (line.StartsWith("branch refs/heads/", StringComparison.Ordinal))
+            {
+                branch = line["branch refs/heads/".Length..];
+            }
+        }
+
+        if (path is not null)
+        {
+            result.Add(new WorktreeInfo(path, branch));
+        }
+    }
+}

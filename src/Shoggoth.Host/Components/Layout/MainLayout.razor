@@ -1,0 +1,107 @@
+@inherits LayoutComponentBase
+@inject LiveHub Hub
+@implements IDisposable
+
+<div class="shell">
+    <aside class="sidebar">
+        <div class="logo">Shoggoth</div>
+
+        <div class="nav-group">
+            <div class="nav-group-title">
+                <svg class="icon" aria-hidden="true"><use href="#i-work" /></svg>
+                Работа
+            </div>
+            <NavLink href="/" Match="NavLinkMatch.All">Канбан</NavLink>
+            <NavLink href="/agents">Агенты</NavLink>
+            <NavLink href="/workspace">Пространство</NavLink>
+            <NavLink href="/search">Поиск</NavLink>
+        </div>
+
+        <div class="nav-group">
+            <div class="nav-group-title">
+                <svg class="icon" aria-hidden="true"><use href="#i-watch" /></svg>
+                Наблюдение
+            </div>
+            <NavLink href="/dashboard">Дашборд</NavLink>
+            <NavLink href="/events">События</NavLink>
+            <NavLink href="/diagnostics">Диагностика</NavLink>
+        </div>
+
+        <div class="nav-group">
+            <div class="nav-group-title">
+                <svg class="icon" aria-hidden="true"><use href="#i-system" /></svg>
+                Система
+            </div>
+            <NavLink href="/repos">Репозитории</NavLink>
+            <NavLink href="/tools">Инструменты</NavLink>
+            <NavLink href="/builds">Сборка</NavLink>
+            <NavLink href="/settings">Настройки</NavLink>
+        </div>
+    </aside>
+    <main class="content">
+        @if (attention.Count > 0)
+        {
+            <div class="attention-banner">
+                @foreach (var (index, item) in attention)
+                {
+                    <div class="attention-item">
+                        <span>
+                            <svg class="icon" aria-hidden="true"><use href="#i-bell" /></svg>
+                            @item.Question
+                        </span>
+                        <span class="muted">@item.At.ToLocalTime().ToString("HH:mm:ss")</span>
+                        <button class="btn" @onclick="() => Dismiss(index)">✕</button>
+                    </div>
+                }
+            </div>
+        }
+        @Body
+    </main>
+</div>
+
+@* Иконки (inline SVG-спрайт, UI_PLAN §D2). *@
+<svg style="display: none" aria-hidden="true">
+    <symbol id="i-work" viewBox="0 0 16 16">
+        <rect x="1" y="3" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" />
+        <path d="M4 7h8M4 10h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+    </symbol>
+    <symbol id="i-watch" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5" />
+        <path d="M8 5v3l2 2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+    </symbol>
+    <symbol id="i-system" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="2.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+        <path d="M8 1v2.5M8 12.5V15M1 8h2.5M12.5 8H15M3 3l1.8 1.8M11.2 11.2L13 13M13 3l-1.8 1.8M4.8 11.2L3 13"
+              stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+    </symbol>
+    <symbol id="i-bell" viewBox="0 0 16 16">
+        <path d="M8 2a4 4 0 0 0-4 4v3l-1.5 2.5h11L12 9V6a4 4 0 0 0-4-4ZM6.5 13.5a1.5 1.5 0 0 0 3 0"
+              fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+    </symbol>
+</svg>
+
+@code {
+    private IReadOnlyList<(int Index, AttentionItem Item)> attention = [];
+
+    protected override void OnInitialized()
+    {
+        Hub.AttentionChanged += OnAttentionChanged;
+        Refresh();
+    }
+
+    private void OnAttentionChanged() => InvokeAsync(() =>
+    {
+        Refresh();
+        StateHasChanged();
+    });
+
+    private void Refresh() =>
+        attention = Hub.Attention
+            .Select((item, index) => (Index: index, Item: item))
+            .Where(x => !x.Item.Dismissed)
+            .ToList();
+
+    private void Dismiss(int index) => Hub.DismissAttention(index);
+
+    public void Dispose() => Hub.AttentionChanged -= OnAttentionChanged;
+}

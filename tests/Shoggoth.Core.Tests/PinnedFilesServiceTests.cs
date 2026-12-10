@@ -1,0 +1,84 @@
+using Shoggoth.Core.Runtime;
+using Xunit;
+
+namespace Shoggoth.Core.Tests;
+
+/// <summary>
+/// Закреплённые файлы (WORKSPACE_V2): pin/unpin, дедупликация, персист.
+/// </summary>
+public class PinnedFilesServiceTests : IDisposable
+{
+    private readonly string _root =
+        Path.Combine(Path.GetTempPath(), $"shoggoth-pin-{Guid.NewGuid():N}");
+
+    public PinnedFilesServiceTests() => Directory.CreateDirectory(_root);
+
+    private string FilePath => Path.Combine(_root, "pinned.json");
+
+    [Fact]
+    public void Pin_AddsAndLists()
+    {
+        var service = new PinnedFilesService();
+        Assert.True(service.Pin("agent1", "report.md", "director"));
+        var pins = service.List();
+        Assert.Single(pins);
+        Assert.Equal("agent1", pins[0].AgentId);
+        Assert.Equal("report.md", pins[0].Path);
+    }
+
+    [Fact]
+    public void Pin_Duplicate_Ignored()
+    {
+        var service = new PinnedFilesService();
+        Assert.True(service.Pin("a", "f.md", "x"));
+        Assert.False(service.Pin("a", "f.md", "x"));
+        Assert.Single(service.List());
+    }
+
+    [Fact]
+    public void Unpin_Removes()
+    {
+        var service = new PinnedFilesService();
+        service.Pin("a", "f.md", "x");
+        Assert.True(service.Unpin("a", "f.md"));
+        Assert.False(service.Unpin("a", "f.md"));
+        Assert.Empty(service.List());
+    }
+
+    [Fact]
+    public void Pin_EmptyInputs_Rejected()
+    {
+        var service = new PinnedFilesService();
+        Assert.False(service.Pin("", "f.md", "x"));
+        Assert.False(service.Pin("a", "", "x"));
+        Assert.Empty(service.List());
+    }
+
+    [Fact]
+    public void PersistsAcrossInstances()
+    {
+        var first = new PinnedFilesService(FilePath);
+        first.Pin("a", "report.md", "director");
+        first.Pin("b", "notes.txt", "human");
+
+        var second = new PinnedFilesService(FilePath);
+        var pins = second.List();
+        Assert.Equal(2, pins.Count);
+        Assert.Contains(pins, p => p.AgentId == "a" && p.Path == "report.md");
+        Assert.Contains(pins, p => p.AgentId == "b" && p.Path == "notes.txt");
+    }
+
+    [Fact]
+    public void CorruptFile_StartsEmpty()
+    {
+        File.WriteAllText(FilePath, "{ not json");
+        var service = new PinnedFilesService(FilePath);
+        Assert.Empty(service.List());
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, true); }
+        catch { /* best effort */ }
+    }
+}

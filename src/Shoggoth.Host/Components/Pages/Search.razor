@@ -1,0 +1,118 @@
+@page "/search"
+@inject KanbanService Board
+@inject AgentSupervisor Supervisor
+@inject IEventLog Events
+
+<h1>Поиск</h1>
+
+<div class="toolbar">
+    <input @bind="query" @bind:event="oninput" @keydown="OnKeyDown"
+           placeholder="Задачи, агенты, события…" style="min-width: 360px;" />
+    <button class="btn btn-primary" @onclick="RunSearch">Искать</button>
+</div>
+
+@if (searched)
+{
+    @if (string.IsNullOrWhiteSpace(query))
+    {
+        <p class="muted">Введите запрос.</p>
+    }
+    else
+    {
+        <h2>Задачи (@TaskResults.Count)</h2>
+        @if (TaskResults.Count == 0)
+        {
+            <p class="muted">Ничего не найдено.</p>
+        }
+        @foreach (var card in TaskResults)
+        {
+            <div class="search-hit">
+                <a href=@($"/tasks/{card.Id}")>@card.Title</a>
+                <span class="badge">@card.Status</span>
+                <span class="muted">@card.Id</span>
+            </div>
+        }
+
+        <h2>Агенты (@AgentResults.Count)</h2>
+        @if (AgentResults.Count == 0)
+        {
+            <p class="muted">Ничего не найдено.</p>
+        }
+        @foreach (var session in AgentResults)
+        {
+            <div class="search-hit">
+                <a href=@($"/agents/{session.Agent.Id.Value}/chat")>@session.Agent.Name</a>
+                <span class="badge">@session.Agent.State</span>
+                <span class="muted">@session.Agent.ProfileId · @session.Agent.Id.Value</span>
+            </div>
+        }
+
+        <h2>События (@EventResults.Count)</h2>
+        @if (EventResults.Count == 0)
+        {
+            <p class="muted">Ничего не найдено.</p>
+        }
+        else
+        {
+            <ul class="event-list">
+                @foreach (var domainEvent in EventResults)
+                {
+                    <li>
+                        <code>@domainEvent.Type</code>
+                        <span class="muted">@domainEvent.Actor</span>
+                        <span class="muted">@domainEvent.Timestamp.LocalDateTime.ToString("HH:mm:ss")</span>
+                    </li>
+                }
+            </ul>
+        }
+    }
+}
+
+@code {
+    private string query = "";
+    private bool searched;
+    private List<TaskCard> TaskResults = [];
+    private List<AgentSession> AgentResults = [];
+    private List<DomainEvent> EventResults = [];
+
+    private void OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            RunSearch();
+        }
+    }
+
+    private void RunSearch()
+    {
+        searched = true;
+        var q = query.Trim();
+        if (q.Length == 0)
+        {
+            TaskResults = [];
+            AgentResults = [];
+            EventResults = [];
+            return;
+        }
+
+        TaskResults = Board.List().Where(card =>
+                Contains(card.Title, q) || Contains(card.Description, q)
+                || Contains(card.AcceptanceCriteria, q))
+            .ToList();
+
+        AgentResults = Supervisor.Sessions.Where(session =>
+                Contains(session.Agent.Name, q) || Contains(session.Agent.ProfileId, q)
+                || Contains(session.Agent.Id.Value, q))
+            .ToList();
+
+        EventResults = Events.Read()
+            .Where(ev => Contains(ev.Type, q) || Contains(ev.PayloadJson, q)
+                         || Contains(ev.Actor, q))
+            .OrderByDescending(ev => ev.Seq)
+            .Take(30)
+            .ToList();
+    }
+
+    private static bool Contains(string? haystack, string needle) =>
+        haystack?.Contains(needle, StringComparison.OrdinalIgnoreCase) == true;
+}

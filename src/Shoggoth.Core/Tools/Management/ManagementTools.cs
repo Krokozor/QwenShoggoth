@@ -1,0 +1,704 @@
+using Shoggoth.Core.Agents;
+using Shoggoth.Core.Board;
+using Shoggoth.Core.Llm;
+using Shoggoth.Core.Runtime;
+using TaskStatus = Shoggoth.Core.Board.TaskStatus;
+
+namespace Shoggoth.Core.Tools.Management;
+
+/// <summary>
+/// Менеджмент-тулзы директора (DESIGN.md §3.3): директор — обычный агент,
+/// управление канбаном и агентами — через тулзы. Регистрируются ПОСЛЕ
+/// построения супервайзера (тулзы ссылаются на него — циклическая зависимость
+/// разрешается поздней регистрацией в мутабельный реестр).
+/// </summary>
+public static class ManagementTools
+{
+    public static void RegisterAll(
+        InMemoryToolRegistry registry,
+        KanbanService kanban,
+        AgentSupervisor supervisor,
+        PinnedFilesService pinnedFiles)
+    {
+        registry.Register(new CreateTaskTool(kanban));
+        registry.Register(new ListTasksTool(kanban));
+        registry.Register(new MoveTaskTool(kanban));
+        registry.Register(new AssignTaskTool(kanban, supervisor));
+        registry.Register(new SpawnAgentTool(supervisor));
+        registry.Register(new KillAgentTool(supervisor));
+        registry.Register(new SendToAgentTool(supervisor));
+        registry.Register(new ListAgentsTool(supervisor));
+        registry.Register(new SetSlotPriorityTool(supervisor));
+        registry.Register(new AgentStatusTool(supervisor));
+        registry.Register(new ReadAgentTool(supervisor));
+        registry.Register(new DelegateTaskTool(supervisor));
+        registry.Register(new PinFileTool(pinnedFiles, supervisor));
+        registry.Register(new UnpinFileTool(pinnedFiles, supervisor));
+    }
+}
+
+public sealed class CreateTaskTool : ITool
+{
+    private readonly KanbanService _kanban;
+
+    public CreateTaskTool(KanbanService kanban) => _kanban = kanban;
+
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = "create_task",
+        Description = "Создать задачу в бэклоге канбана. Возвращает id задачи.",
+        ParametersJsonSchema =
+            """{"type":"object","properties":{"title":{"type":"string","description":"Название задачи"},"description":{"type":"string","description":"Что и зачем нужно сделать"},"priority":{"type":"integer","description":"Приоритет: больше — выше"}},"required":["title"]}""",
+    };
+
+    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var title = ToolArguments.GetString(document, "title");
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return Task.FromResult("Error: обязателен параметр title");
+        }
+
+        var card = _kanban.Create(
+            title,
+            context.Actor,
+            description: ToolArguments.GetString(document, "description") ?? "",
+            priority: ToolArguments.GetInt(document, "priority"));
+        return Task.FromResult($"Задача {card.Id} создана в бэклоге: {card.Title}");
+    }
+}
+
+public sealed class ListTasksTool : ITool
+{
+    private readonly KanbanService _kanban;
+
+    public ListTasksTool(KanbanService kanban) => _kanban = kanban;
+
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = "list_tasks",
+        Description = "Список задач канбана. Опциональный фильтр по статусу: backlog/in_progress/review/done/blocked.",
+        ParametersJsonSchema =
+            """{"type":"object","properties":{"status":{"type":"string","description":"Фильтр по статусу"}}}""",
+    };
+
+    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var statusText = ToolArguments.GetString(document, "status");
+        TaskStatus? status = null;
+        if (!string.IsNullOrWhiteSpace(statusText))
+        {
+            if (!TaskStatusParser.TryParse(statusText, out var parsed))
+            {
+                return Task.FromResult($"Error: неизвестный статус '{statusText}'");
+            }
+
+            status = parsed;
+        }
+
+        var cards = _kanban.List(status);
+        if (cards.Count == 0)
+        {
+            return Task.FromResult("Задач нет.");
+        }
+
+        var lines = cards.Select(card =>
+            $"{card.Id} [{card.Status}] {card.Title}" +
+            (card.Assignee is { } assignee ? $" (исполнитель: {assignee.Value})" : ""));
+        return Task.FromResult(string.Join("\n", lines));
+    }
+}
+
+public sealed class MoveTaskTool : ITool
+{
+    private readonly KanbanService _kanban;
+
+    public MoveTaskTool(KanbanService kanban) => _kanban = kanban;
+
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = "move_task",
+        Description = "Передвинуть задачу между колонками канбана.",
+        ParametersJsonSchema =
+            """{"type":"object","properties":{"task_id":{"type":"string"},"status":{"type":"string","description":"Новый статус: backlog/in_progress/review/done/blocked"}},"required":["task_id","status"]}""",
+    };
+
+    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var taskId = ToolArguments.GetString(document, "task_id");
+        var statusText = ToolArguments.GetString(document, "status");
+        if (string.IsNullOrWhiteSpace(taskId) || string.IsNullOrWhiteSpace(statusText))
+        {
+            return Task.FromResult("Error: обязательны task_id и status");
+        }
+
+        if (!TaskStatusParser.TryParse(statusText, out TaskStatus status))
+        {
+            return Task.FromResult($"Error: неизвестный статус '{statusText}'");
+        }
+
+        var card = _kanban.Move(taskId, status, context.Actor);
+        return card is null
+            ? Task.FromResult($"Error: задача {taskId} не найдена")
+            : Task.FromResult($"Задача {card.Id} → {card.Status}");
+    }
+}
+
+public sealed class AssignTaskTool : ITool
+{
+    private readonly KanbanService _kanban;
+    private readonly AgentSupervisor _supervisor;
+
+    public AssignTaskTool(KanbanService kanban, AgentSupervisor supervisor)
+    {
+        _kanban = kanban;
+        _supervisor = supervisor;
+    }
+
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = "assign_task",
+        Description = "Назначить задачу агенту (по id или имени). Агент получит уведомление и проснётся.",
+        ParametersJsonSchema =
+            """{"type":"object","properties":{"task_id":{"type":"string"},"agent":{"type":"string","description":"Id или имя агента"}},"required":["task_id","agent"]}""",
+    };
+
+    public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var taskId = ToolArguments.GetString(document, "task_id");
+        var agentRef = ToolArguments.GetString(document, "agent");
+        if (string.IsNullOrWhiteSpace(taskId) || string.IsNullOrWhiteSpace(agentRef))
+        {
+            return "Error: обязательны task_id и agent";
+        }
+
+        if (_kanban.Find(taskId) is null)
+        {
+            return $"Error: задача {taskId} не найдена";
+        }
+
+        var session = _supervisor.FindAgent(agentRef);
+        if (session is null)
+        {
+            return $"Error: агент '{agentRef}' не найден";
+        }
+
+        await _supervisor.AssignTask(session.Agent.Id, taskId, context.Actor);
+        return $"Задача {taskId} назначена агенту {session.Agent.Name} ({session.Agent.Id.Value})";
+    }
+}
+
+public sealed class SpawnAgentTool : ITool
+{
+    private readonly AgentSupervisor _supervisor;
+
+    public SpawnAgentTool(AgentSupervisor supervisor) => _supervisor = supervisor;
+
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = "spawn_agent",
+        Description = "Заспавнить агента по профилю. Возвращает id агента.",
+        ParametersJsonSchema =
+            """{"type":"object","properties":{"profile_id":{"type":"string"},"name":{"type":"string"},"persistent":{"type":"boolean","description":"Персистентный (живёт между задачами)"},"task_id":{"type":"string","description":"Задача, с которой начинает агент"},"slot_priority":{"type":"integer","description":"Приоритет на серверные слоты: при нехватке слотов агенты с большим приоритетом обслуживаются раньше (0 — обычный)"}},"required":["profile_id"]}""",
+    };
+
+    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var profileId = ToolArguments.GetString(document, "profile_id");
+        if (string.IsNullOrWhiteSpace(profileId))
+        {
+            return Task.FromResult("Error: обязателен profile_id");
+        }
+
+        var name = ToolArguments.GetString(document, "name") ?? profileId;
+        var persistent = ToolArguments.GetBool(document, "persistent");
+        var taskId = ToolArguments.GetString(document, "task_id");
+        var slotPriority = ToolArguments.GetInt(document, "slot_priority");
+
+        var id = _supervisor.Spawn(profileId, name, persistent, taskId, slotPriority, context.AgentId);
+        return Task.FromResult(
+            $"Агент '{name}' заспавнен: id={id.Value}" +
+            (taskId is null ? "" : $", задача {taskId}") +
+            (slotPriority != 0 ? $", приоритет слотов {slotPriority}" : ""));
+    }
+}
+
+public sealed class KillAgentTool : ITool
+{
+    private readonly AgentSupervisor _supervisor;
+
+    public KillAgentTool(AgentSupervisor supervisor) => _supervisor = supervisor;
+
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = "kill_agent",
+        Description = "Убить агента (сессия удаляется, история остаётся на диске).",
+        ParametersJsonSchema =
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"}},"required":["agent"]}""",
+    };
+
+    public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var agentRef = ToolArguments.GetString(document, "agent");
+        if (string.IsNullOrWhiteSpace(agentRef))
+        {
+            return "Error: обязателен agent";
+        }
+
+        var session = _supervisor.FindAgent(agentRef);
+        if (session is null)
+        {
+            return $"Error: агент '{agentRef}' не найден";
+        }
+
+        var killed = await _supervisor.Kill(session.Agent.Id, cancellationToken);
+        return killed
+            ? $"Агент {session.Agent.Name} ({session.Agent.Id.Value}) убит"
+            : $"Error: не удалось убить агента";
+    }
+}
+
+public sealed class SendToAgentTool : ITool
+{
+    private readonly AgentSupervisor _supervisor;
+
+    public SendToAgentTool(AgentSupervisor supervisor) => _supervisor = supervisor;
+
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = "send_to_agent",
+        Description = "Отправить сообщение агенту (по id или имени). Агент проснётся и обработает его.",
+        ParametersJsonSchema =
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"},"text":{"type":"string","description":"Текст сообщения"}},"required":["agent","text"]}""",
+    };
+
+    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var agentRef = ToolArguments.GetString(document, "agent");
+        var text = ToolArguments.GetString(document, "text");
+        if (string.IsNullOrWhiteSpace(agentRef) || string.IsNullOrWhiteSpace(text))
+        {
+            return Task.FromResult("Error: обязательны agent и text");
+        }
+
+        var session = _supervisor.FindAgent(agentRef);
+        if (session is null)
+        {
+            return Task.FromResult($"Error: агент '{agentRef}' не найден");
+        }
+
+        _supervisor.Send(session.Agent.Id, text, context.Actor);
+        return Task.FromResult($"Сообщение отправлено агенту {session.Agent.Name}");
+    }
+}
+
+public sealed class ListAgentsTool : ITool
+{
+    private readonly AgentSupervisor _supervisor;
+
+    public ListAgentsTool(AgentSupervisor supervisor) => _supervisor = supervisor;
+
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = "list_agents",
+        Description = "Список живых агентов: id, имя, состояние, задача, последний отчёт.",
+        ParametersJsonSchema = """{"type":"object","properties":{}}""",
+    };
+
+    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    {
+        var sessions = _supervisor.Sessions;
+        if (sessions.Count == 0)
+        {
+            return Task.FromResult("Агентов нет.");
+        }
+
+        var lines = sessions.Select(session =>
+        {
+            var line = $"{session.Agent.Id.Value} {session.Agent.Name} [{session.Agent.State}] " +
+                       $"профиль={session.Agent.ProfileId}";
+            if (session.Agent.SlotPriority != 0)
+            {
+                line += $" приоритет_слотов={session.Agent.SlotPriority}";
+            }
+
+            if (session.Agent.CurrentTaskId is { } task)
+            {
+                line += $" задача={task}";
+            }
+
+            if (session.LastReport is { } report)
+            {
+                line += $" отчёт: {Truncate(report, 80)}";
+            }
+
+            return line;
+        });
+        return Task.FromResult(string.Join("\n", lines));
+    }
+
+    private static string Truncate(string text, int max) =>
+        text.Length <= max ? text : text[..max] + "…";
+}
+
+/// <summary>
+/// Изменить приоритет агента на серверные слоты (DESIGN.md §5.2):
+/// при нехватке слотов endpoint'а агенты с большим приоритетом
+/// обслуживаются раньше.
+/// </summary>
+public sealed class SetSlotPriorityTool : ITool
+{
+    private readonly AgentSupervisor _supervisor;
+
+    public SetSlotPriorityTool(AgentSupervisor supervisor) => _supervisor = supervisor;
+
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = "set_slot_priority",
+        Description = "Изменить приоритет агента на серверные слоты (больше — раньше при нехватке слотов).",
+        ParametersJsonSchema =
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"},"priority":{"type":"integer","description":"Новый приоритет (0 — обычный)"}},"required":["agent","priority"]}""",
+    };
+
+    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var agentRef = ToolArguments.GetString(document, "agent");
+        if (string.IsNullOrWhiteSpace(agentRef))
+        {
+            return Task.FromResult("Error: обязателен agent");
+        }
+
+        var session = _supervisor.FindAgent(agentRef);
+        if (session is null)
+        {
+            return Task.FromResult($"Error: агент '{agentRef}' не найден");
+        }
+
+        var priority = ToolArguments.GetInt(document, "priority");
+        _supervisor.SetSlotPriority(session.Agent.Id, priority);
+        return Task.FromResult(
+            $"Приоритет слотов агента {session.Agent.Name} → {priority}");
+    }
+}
+
+/// <summary>
+/// Диагностика живого агента (паттерн subagent_status из QwenPlayground):
+/// идёт ли ход, хвост последнего отчёта, токены, ошибки. Читает состояние
+/// без побочных эффектов.
+/// </summary>
+public sealed class AgentStatusTool : ITool
+{
+    private readonly AgentSupervisor _supervisor;
+
+    public AgentStatusTool(AgentSupervisor supervisor) => _supervisor = supervisor;
+
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = "agent_status",
+        Description = "Диагностика агента (по id или имени): состояние, идёт ли ход, " +
+                      "последний отчёт, расход токенов, ошибки. Без побочных эффектов.",
+        ParametersJsonSchema =
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"}},"required":["agent"]}""",
+    };
+
+    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var agentRef = ToolArguments.GetString(document, "agent");
+        if (string.IsNullOrWhiteSpace(agentRef))
+        {
+            return Task.FromResult("Error: обязателен agent");
+        }
+
+        var session = _supervisor.FindAgent(agentRef);
+        if (session is null)
+        {
+            return Task.FromResult($"Error: агент '{agentRef}' не найден");
+        }
+
+        var agent = session.Agent;
+        var lines = new List<string>
+        {
+            $"Агент {agent.Name} ({agent.Id.Value})",
+            $"- Состояние: {agent.State}{(session.Running ? " (ход идёт)" : "")}",
+            $"- Профиль: {agent.ProfileId}, задача: {agent.CurrentTaskId ?? "—"}",
+            $"- Приоритет слотов: {agent.SlotPriority}, сервер: {agent.ServerId ?? "любой"}",
+            $"- Токены: prompt={session.PromptTokens}, completion={session.CompletionTokens}",
+            $"- Сообщений в истории: {session.ConversationSnapshot().Count}",
+        };
+
+        lines.Add(session.LastReport is { } report
+            ? $"- Последний отчёт: {Truncate(report, 300)}"
+            : "- Последний отчёт: (нет)");
+
+        lines.Add(session.LastError is not null
+            ? $"- ОШИБКА: {Truncate(session.LastError, 300)}"
+            : "- Ошибок нет");
+
+        return Task.FromResult(string.Join("\n", lines));
+    }
+
+    private static string Truncate(string text, int max) =>
+        text.Length <= max ? text : text[..max] + "…";
+}
+
+/// <summary>
+/// Прочитать последние сообщения агента (паттерн subagent_read): процесс работы,
+/// а не только финальный отчёт. Читает историю сессии без побочных эффектов.
+/// </summary>
+public sealed class ReadAgentTool : ITool
+{
+    private readonly AgentSupervisor _supervisor;
+
+    public ReadAgentTool(AgentSupervisor supervisor) => _supervisor = supervisor;
+
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = "read_agent",
+        Description = "Прочитать последние N сообщений агента (по id или имени): " +
+                      "что он делал, какие тулзы вызывал. По умолчанию 5.",
+        ParametersJsonSchema =
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"},"last":{"type":"integer","description":"Сколько последних сообщений (по умолчанию 5)"}},"required":["agent"]}""",
+    };
+
+    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var agentRef = ToolArguments.GetString(document, "agent");
+        if (string.IsNullOrWhiteSpace(agentRef))
+        {
+            return Task.FromResult("Error: обязателен agent");
+        }
+
+        var session = _supervisor.FindAgent(agentRef);
+        if (session is null)
+        {
+            return Task.FromResult($"Error: агент '{agentRef}' не найден");
+        }
+
+        var last = ToolArguments.GetInt(document, "last");
+        if (last <= 0)
+        {
+            last = 5;
+        }
+
+        // Снимок под ConversationGate (волна 2, P1-3): перечисление живого
+        // списка падает на конкурентной мутации AgentLoop.
+        var messages = session.ConversationSnapshot();
+        if (messages.Count == 0)
+        {
+            return Task.FromResult($"Агент {session.Agent.Name}: история пуста.");
+        }
+
+        var start = Math.Max(0, messages.Count - last);
+        var lines = new List<string>
+        {
+            $"Агент {session.Agent.Name} — последние {Math.Min(last, messages.Count)} из {messages.Count} сообщений:",
+            "",
+        };
+        for (var i = start; i < messages.Count; i++)
+        {
+            var message = messages[i];
+            lines.Add($"--- [{i + 1}] {message.Role} ---");
+            lines.Add(Truncate(message.Content, 500));
+            if (message.ToolCalls.Count > 0)
+            {
+                lines.Add($"[тулзы: {string.Join(", ", message.ToolCalls.Select(call => call.Name))}]");
+            }
+
+            lines.Add("");
+        }
+
+        return Task.FromResult(string.Join("\n", lines));
+    }
+
+    private static string Truncate(string text, int max) =>
+        text.Length <= max ? text : text[..max] + "…";
+}
+
+/// <summary>
+/// Синхронное делегирование (паттерн spawn_subagent из QwenPlayground):
+/// спавн агента → задача в inbox → ход до терминала → отчёт как ответ тула.
+/// Директор ждёт отчёт, не втягивая работу в свой контекст.
+/// </summary>
+public sealed class DelegateTaskTool : ITool
+{
+    private readonly AgentSupervisor _supervisor;
+
+    public DelegateTaskTool(AgentSupervisor supervisor) => _supervisor = supervisor;
+
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = "delegate_task",
+        Description = "Синхронно делегировать задачу новому агенту: спавн по профилю, " +
+                      "выполнение до отчёта, возврат отчёта как результата. Для работы, " +
+                      "которую не стоит тянуть в свой контекст (исследование, файловая " +
+                      "работа). Задача формулируется полностью — агент не видит ваш контекст.",
+        ParametersJsonSchema =
+            """{"type":"object","properties":{"task":{"type":"string","description":"Полная формулировка задачи: цель, контекст, ограничения, что считается результатом"},"profile":{"type":"string","description":"Профиль агента (по умолчанию worker)"},"name":{"type":"string","description":"Имя агента"},"slot_priority":{"type":"integer","description":"Приоритет на серверные слоты"}},"required":["task"]}""",
+    };
+
+    public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var task = ToolArguments.GetString(document, "task");
+        if (string.IsNullOrWhiteSpace(task))
+        {
+            return "Error: обязателен task — полная формулировка задачи";
+        }
+
+        var profile = ToolArguments.GetString(document, "profile") ?? "worker";
+        var name = ToolArguments.GetString(document, "name")
+            ?? $"del-{DateTime.UtcNow:HHmmss}-{Guid.NewGuid().ToString("N")[..4]}";
+        var slotPriority = ToolArguments.GetInt(document, "slot_priority");
+
+        AgentId id;
+        try
+        {
+            id = _supervisor.Spawn(profile, name, slotPriority: slotPriority, spawnedBy: context.AgentId);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return $"Error: {ex.Message}";
+        }
+
+        _supervisor.Send(id, task, context.Actor);
+        TurnOutcome outcome;
+        string? report;
+        try
+        {
+            outcome = await _supervisor.RunTurnAsync(id, cancellationToken);
+            // Отчёт читаем ДО убийства: после Kill сессия уже не найдётся.
+            report = _supervisor.FindSession(id)?.LastReport ?? outcome.FinalText;
+        }
+        finally
+        {
+            // One-shot агент умирает после отчёта (DESIGN §4.2, волна 2, P3-15):
+            // иначе сессии и каталоги data/agents/ копятся с каждой делегацией.
+            // История остаётся на диске.
+            await _supervisor.Kill(id);
+        }
+
+        if (outcome.Busy)
+        {
+            return "Error: агент unexpectedly занят (гонка спавна)";
+        }
+
+        var stats = $"Итераций: {outcome.Iterations}, тулзов: {outcome.ToolCalls}, " +
+                    $"время: {outcome.Duration.TotalSeconds:F1}с";
+
+        if (outcome.Error is not null)
+        {
+            return $"Агент {name} ({id.Value}) завершился с ошибкой: {outcome.Error}\n{stats}";
+        }
+
+        if (outcome.Canceled)
+        {
+            return $"Агент {name} ({id.Value}) отменён.\n{stats}";
+        }
+
+        return
+            $"Агент {name} ({id.Value}) завершил работу.\n\n" +
+            $"— Отчёт —\n{(string.IsNullOrWhiteSpace(report) ? "(пусто — см. чат агента)" : report)}\n\n" +
+            $"{stats}";
+    }
+}
+
+/// <summary>
+/// Закрепить файл отчёта на панели рабочего пространства (WORKSPACE_V2).
+/// Директор пинит файлы, которые важно держать на виду; человек — через UI.
+/// </summary>
+public sealed class PinFileTool : ITool
+{
+    private readonly PinnedFilesService _pinned;
+    private readonly AgentSupervisor _supervisor;
+
+    public PinFileTool(PinnedFilesService pinned, AgentSupervisor supervisor)
+    {
+        _pinned = pinned;
+        _supervisor = supervisor;
+    }
+
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = "pin_file",
+        Description = "Закрепить файл отчёта агента на панели рабочего пространства " +
+                      "(список закреплённых файлов + ридер). Путь — относительный, " +
+                      "внутри рабочей директории агента.",
+        ParametersJsonSchema =
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"},"path":{"type":"string","description":"Путь к файлу (относительно workdir агента)"}},"required":["agent","path"]}""",
+    };
+
+    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var agentRef = ToolArguments.GetString(document, "agent");
+        var path = ToolArguments.GetString(document, "path");
+        if (string.IsNullOrWhiteSpace(agentRef) || string.IsNullOrWhiteSpace(path))
+        {
+            return Task.FromResult("Error: обязательны agent и path");
+        }
+
+        var session = _supervisor.FindAgent(agentRef);
+        if (session is null)
+        {
+            return Task.FromResult($"Error: агент '{agentRef}' не найден");
+        }
+
+        var added = _pinned.Pin(session.Agent.Id.Value, path, context.Actor);
+        return Task.FromResult(added
+            ? $"Файл закреплён: {session.Agent.Name} → {path}"
+            : $"Файл уже закреплён: {path}");
+    }
+}
+
+/// <summary>Снять файл с панели закреплённых (WORKSPACE_V2).</summary>
+public sealed class UnpinFileTool : ITool
+{
+    private readonly PinnedFilesService _pinned;
+    private readonly AgentSupervisor _supervisor;
+
+    public UnpinFileTool(PinnedFilesService pinned, AgentSupervisor supervisor)
+    {
+        _pinned = pinned;
+        _supervisor = supervisor;
+    }
+
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = "unpin_file",
+        Description = "Убрать файл с панели закреплённых файлов рабочего пространства.",
+        ParametersJsonSchema =
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"},"path":{"type":"string","description":"Путь к файлу"}},"required":["agent","path"]}""",
+    };
+
+    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var agentRef = ToolArguments.GetString(document, "agent");
+        var path = ToolArguments.GetString(document, "path");
+        if (string.IsNullOrWhiteSpace(agentRef) || string.IsNullOrWhiteSpace(path))
+        {
+            return Task.FromResult("Error: обязательны agent и path");
+        }
+
+        var session = _supervisor.FindAgent(agentRef);
+        if (session is null)
+        {
+            return Task.FromResult($"Error: агент '{agentRef}' не найден");
+        }
+
+        var removed = _pinned.Unpin(session.Agent.Id.Value, path);
+        return Task.FromResult(removed
+            ? $"Файл снят с панели: {path}"
+            : $"Файл не был закреплён: {path}");
+    }
+}

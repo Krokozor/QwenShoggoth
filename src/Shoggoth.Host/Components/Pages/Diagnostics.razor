@@ -1,0 +1,220 @@
+@page "/diagnostics"
+@inject ConfigPaths Paths
+@inject SlotManager Slots
+@inject AgentSupervisor Supervisor
+@inject KanbanService Kanban
+@inject IEventLog Events
+@inject IGitService Git
+
+<h1>Диагностика</h1>
+
+<h2>Проверка системы</h2>
+<div class="toolbar">
+    <button class="btn btn-primary" disabled="@checking" @onclick="RunChecksAsync">
+        @(checking ? "Выполняется…" : "Запустить проверки")
+    </button>
+</div>
+
+@if (checks.Count > 0)
+{
+    <table class="data-table">
+        <tbody>
+        @foreach (var check in checks)
+        {
+            <tr>
+                <td><span class="@(check.Ok ? "mark-ok" : "mark-no")">@(check.Ok ? "✓" : "✗")</span></td>
+                <td>@check.Name</td>
+                <td class="muted">@check.Detail</td>
+            </tr>
+        }
+        </tbody>
+    </table>
+}
+
+<h2>Пробный агент</h2>
+<p class="muted">
+    Спавнит тестового агента, даёт задачу и прогоняет один ход. Агент остаётся в списке —
+    результат можно посмотреть в его чате.
+</p>
+
+<div class="panel">
+    <div class="form-grid">
+        <label>Профиль
+            <select @bind="dryRunProfile">
+                @foreach (var profile in Supervisor.Profiles.Values.OrderBy(p => p.Id, StringComparer.Ordinal))
+                {
+                    <option value="@profile.Id">@profile.Id</option>
+                }
+            </select>
+        </label>
+    </div>
+    <label class="field">Задача
+        <textarea rows="3" @bind="dryRunTask"
+                  placeholder="Например: ответь словом «ок» и больше ничего."></textarea>
+    </label>
+    <div class="toolbar">
+        <button class="btn btn-primary"
+                disabled="@(dryRunRunning || string.IsNullOrWhiteSpace(dryRunTask))"
+                @onclick="RunDryRunAsync">
+            @(dryRunRunning ? "Выполняется…" : "Запустить")
+        </button>
+    </div>
+
+    @if (dryRunResult is not null)
+    {
+        <div class="message">
+            <pre class="diff" style="margin: 0;">@dryRunResult</pre>
+            @if (dryRunAgentId is not null)
+            {
+                <p style="margin-bottom: 0;">
+                    <a href=@($"/agents/{dryRunAgentId}/chat")>Открыть чат агента</a>
+                </p>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private sealed record CheckResult(string Name, bool Ok, string Detail);
+
+    private readonly List<CheckResult> checks = [];
+    private bool checking;
+
+    private string dryRunProfile = "";
+    private string dryRunTask = "";
+    private bool dryRunRunning;
+    private string? dryRunResult;
+    private string? dryRunAgentId;
+
+    protected override void OnInitialized()
+    {
+        dryRunProfile = Supervisor.Profiles.Keys
+            .OrderBy(k => k, StringComparer.Ordinal)
+            .FirstOrDefault() ?? "";
+    }
+
+    private async Task RunChecksAsync()
+    {
+        checking = true;
+        checks.Clear();
+        try
+        {
+            checks.Add(await CheckStorageAsync());
+            checks.Add(CheckEventLog());
+            checks.Add(CheckKanban());
+            checks.Add(await CheckGitAsync());
+            foreach (var endpoint in Slots.Endpoints.ToList())
+            {
+                checks.Add(await CheckEndpointAsync(endpoint));
+            }
+        }
+        finally
+        {
+            checking = false;
+        }
+    }
+
+    private async Task<CheckResult> CheckStorageAsync()
+    {
+        try
+        {
+            var dir = Path.Combine(Paths.DataDirectory, "diagnostics");
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, $"check-{Guid.NewGuid():N}.tmp");
+            await File.WriteAllTextAsync(file, "shoggoth-check");
+            var content = await File.ReadAllTextAsync(file);
+            File.Delete(file);
+            return content == "shoggoth-check"
+                ? new CheckResult("Хранилище (запись/чтение/удаление)", true, Paths.DataDirectory)
+                : new CheckResult("Хранилище (запись/чтение/удаление)", false, "Содержимое не совпало после записи");
+        }
+        catch (Exception ex)
+        {
+            return new CheckResult("Хранилище (запись/чтение/удаление)", false, ex.Message);
+        }
+    }
+
+    private CheckResult CheckEventLog()
+    {
+        try
+        {
+            var events = Events.Read();
+            return new CheckResult("Журнал событий (чтение)", true, $"{events.Count} событий");
+        }
+        catch (Exception ex)
+        {
+            return new CheckResult("Журнал событий (чтение)", false, ex.Message);
+        }
+    }
+
+    private CheckResult CheckKanban()
+    {
+        try
+        {
+            var cards = Kanban.List();
+            return new CheckResult("Канбан (чтение)", true, $"{cards.Count} карточек");
+        }
+        catch (Exception ex)
+        {
+            return new CheckResult("Канбан (чтение)", false, ex.Message);
+        }
+    }
+
+    private async Task<CheckResult> CheckGitAsync()
+    {
+        try
+        {
+            var result = await Git.RunAsync(Path.GetTempPath(), ["--version"]);
+            return result.Success
+                ? new CheckResult("Git (доступность)", true, result.Output.Trim())
+                : new CheckResult("Git (доступность)", false, result.Combined.Trim());
+        }
+        catch (Exception ex)
+        {
+            return new CheckResult("Git (доступность)", false, ex.Message);
+        }
+    }
+
+    private static async Task<CheckResult> CheckEndpointAsync(ServerEndpoint endpoint)
+    {
+        var ping = await LlmPing.PingAsync(endpoint.BaseUrl, endpoint.Model);
+        return ping.Success
+            ? new CheckResult($"Endpoint '{endpoint.Id}'", true,
+                $"{ping.LatencyMs} ms{(ping.Model is null ? "" : $", модель: {ping.Model}")}")
+            : new CheckResult($"Endpoint '{endpoint.Id}'", false,
+                $"{ping.LatencyMs} ms, {ping.Error}");
+    }
+
+    private async Task RunDryRunAsync()
+    {
+        dryRunRunning = true;
+        dryRunResult = null;
+        dryRunAgentId = null;
+        try
+        {
+            var name = $"DryRun-{DateTime.Now:HHmmss}";
+            var id = Supervisor.Spawn(dryRunProfile, name);
+            dryRunAgentId = id.Value;
+
+            // Отправка через супервайзер: InboxGate + персист + wake (волна 2,
+            // P3-14). Прямой Inbox.Enqueue обходил контракт и терял сообщение
+            // при рестарте.
+            Supervisor.Send(id, dryRunTask, "diagnostics");
+            var outcome = await Supervisor.RunTurnAsync(id);
+            var text = outcome.Error is not null
+                ? $"Ошибка: {outcome.Error}"
+                : outcome.FinalText ?? "(финального текста нет)";
+            dryRunResult =
+                $"{text}\n\nИтераций: {outcome.Iterations}, " +
+                $"тулзов: {outcome.ToolCalls}, время: {outcome.Duration.TotalSeconds:F1}с";
+        }
+        catch (Exception ex)
+        {
+            dryRunResult = $"Исключение: {ex.Message}";
+        }
+        finally
+        {
+            dryRunRunning = false;
+        }
+    }
+}

@@ -1,0 +1,328 @@
+@page "/workspace"
+@inject AgentSupervisor Supervisor
+@inject LiveHub Hub
+@inject PinnedFilesService Pinned
+@inject AgentFileService Files
+@inject IJSRuntime JS
+@implements IDisposable
+
+<div class="ws-toolbar">
+    <button class="btn" @onclick="FitAsync">Вписать</button>
+    <button class="btn" @onclick="ResetLayoutAsync">Автоматическая раскладка</button>
+    <span class="muted ws-hint">
+        колесо — зум, фон — панорама, заголовок ноды — перетащить
+    </span>
+</div>
+
+<div class="ws-canvas" id="ws-canvas">
+    <div class="ws-world">
+        <svg class="ws-edges"></svg>
+
+        @foreach (var node in Nodes)
+        {
+            if (node.Kind == NodeKind.Files)
+            {
+                <div class="ws-node ws-node-files"
+                     data-agent-id="@node.Id"
+                     data-parent="@node.ParentId"
+                     data-auto-x="@node.AutoX" data-auto-y="@node.AutoY"
+                     style="left:@(node.AutoX)px; top:@(node.AutoY)px;">
+                    <div class="ws-node-header">
+                        <span class="ws-node-title">📌 Закреплённые файлы</span>
+                    </div>
+                    <div class="ws-node-body">
+                        @if (Pinned.List().Count == 0)
+                        {
+                            <p class="muted ws-empty">Пусто. Директор пинит файлы тулзой pin_file.</p>
+                        }
+                        @foreach (var pin in Pinned.List())
+                        {
+                            var agentName = Supervisor.Sessions
+                                .FirstOrDefault(s => s.Agent.Id.Value == pin.AgentId)?.Agent.Name
+                                ?? pin.AgentId;
+                            <button class="ws-file" @onclick="() => OpenReader(pin, agentName)">
+                                <span class="ws-file-agent">@agentName</span>
+                                <span class="ws-file-path">@pin.Path</span>
+                            </button>
+                        }
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="ws-node @(Collapsed.Contains(node.Id) ? "collapsed" : "")"
+                     data-agent-id="@node.Id"
+                     data-parent="@node.ParentId"
+                     data-auto-x="@node.AutoX" data-auto-y="@node.AutoY"
+                     style="left:@(node.AutoX)px; top:@(node.AutoY)px;">
+                    <div class="ws-node-header" @onclick:stopPropagation="true">
+                        <span class="ws-node-title">
+                            @node.Name
+                            <small class="muted">@node.Id</small>
+                        </span>
+                        <span class="badge state-@node.State">@node.State</span>
+                        <span class="ws-header-actions">
+                            <button class="btn btn-icon" title="свернуть/развернуть"
+                                    @onclick="() => ToggleCollapse(node.Id)">
+                                @(Collapsed.Contains(node.Id) ? "▸" : "▾")
+                            </button>
+                            <a class="btn btn-icon" title="полный чат"
+                               href="@($"/agents/{node.Id}/chat")">⤢</a>
+                        </span>
+                    </div>
+
+                    @if (!Collapsed.Contains(node.Id))
+                    {
+                        <div class="ws-node-body" @onclick:stopPropagation="true">
+                            @foreach (var msg in node.Tail)
+                            {
+                                <div class="ws-msg ws-msg-@msg.Role.ToLowerInvariant()">
+                                    <span class="ws-msg-role">@msg.Role</span>
+                                    <span class="ws-msg-text">@msg.Text</span>
+                                </div>
+                            }
+                            @if (node.LiveTail is { } live && (live.Content.Length > 0 || live.Reasoning.Length > 0))
+                            {
+                                <div class="ws-msg ws-msg-assistant ws-live">
+                                    <span class="ws-msg-role">⇢</span>
+                                    <span class="ws-msg-text">
+                                        @if (live.Reasoning.Length > 0 && live.Content.Length == 0)
+                                        {
+                                            <em class="muted">думает…</em>
+                                        }
+                                        @live.Content
+                                    </span>
+                                </div>
+                            }
+                            @if (node.Tail.Count == 0 && node.LiveTail is null)
+                            {
+                                <p class="muted ws-empty">Пусто.</p>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        }
+    </div>
+</div>
+
+@if (reader is not null)
+{
+    <div class="ws-reader-overlay" @onclick="CloseReader">
+        <div class="ws-reader" @onclick:stopPropagation="true">
+            <div class="ws-reader-head">
+                <strong>@reader.AgentName</strong>
+                <code>@reader.Path</code>
+                <button class="btn" @onclick="CloseReader">✕</button>
+            </div>
+            <pre class="ws-reader-body">@reader.Content</pre>
+        </div>
+    </div>
+}
+
+@code {
+    private enum NodeKind { Agent, Files }
+
+    private sealed class NodeModel
+    {
+        public required string Id { get; init; }
+        public string? ParentId { get; init; }
+        public required string Name { get; init; }
+        public NodeKind Kind { get; init; }
+        public string State { get; init; } = "";
+        public List<(string Role, string Text)> Tail { get; } = [];
+        public (string Content, string Reasoning)? LiveTail { get; set; }
+        public double AutoX { get; set; }
+        public double AutoY { get; set; }
+    }
+
+    private sealed record ReaderView(string AgentName, string Path, string Content);
+
+    private readonly HashSet<string> Collapsed = [];
+    private ReaderView? reader;
+    private List<NodeModel> Nodes = [];
+    private DateTime lastStreamRender = DateTime.MinValue;
+
+    protected override void OnInitialized()
+    {
+        Hub.Changed += OnChanged;
+        Hub.StreamChanged += OnStreamChanged;
+        Rebuild();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await JS.InvokeVoidAsync("workspace.init", "ws-canvas");
+        }
+    }
+
+    private void OnChanged() => InvokeAsync(() =>
+    {
+        Rebuild();
+        StateHasChanged();
+    });
+
+    private void OnStreamChanged(AgentId agentId) => InvokeAsync(() =>
+    {
+        var now = DateTime.UtcNow;
+        if (now - lastStreamRender < TimeSpan.FromMilliseconds(250))
+        {
+            return;
+        }
+
+        lastStreamRender = now;
+        Rebuild();
+        StateHasChanged();
+    });
+
+    private void Rebuild()
+    {
+        var nodes = new List<NodeModel>();
+        foreach (var session in Supervisor.Sessions)
+        {
+            var agent = session.Agent;
+            var model = new NodeModel
+            {
+                Id = agent.Id.Value,
+                ParentId = agent.SpawnedBy?.Value,
+                Name = agent.Name,
+                Kind = NodeKind.Agent,
+                State = agent.State.ToString(),
+                LiveTail = Hub.GetStream(agent.Id),
+            };
+            foreach (var message in session.ConversationSnapshot()
+                         .Where(m => m.Role is ChatRole.User or ChatRole.Assistant)
+                         .TakeLast(4))
+            {
+                var text = string.IsNullOrWhiteSpace(message.Content)
+                    ? $"→ {string.Join(", ", message.ToolCalls.Select(c => c.Name))}"
+                    : message.Content;
+                model.Tail.Add((message.Role.ToString(), Truncate(text, 160)));
+            }
+
+            nodes.Add(model);
+        }
+
+        // Нода закреплённых файлов — привязана к директору (или корню).
+        var directorId = Supervisor.DirectorId?.Value
+            ?? nodes.FirstOrDefault()?.Id;
+        if (Pinned.List().Count > 0 || directorId is not null)
+        {
+            nodes.Add(new NodeModel
+            {
+                Id = "__files",
+                ParentId = directorId,
+                Name = "Закреплённые файлы",
+                Kind = NodeKind.Files,
+            });
+        }
+
+        Layout(nodes);
+        Nodes = nodes;
+    }
+
+    /// <summary>Аккуратное дерево: листья получают слоты, родители центрируются над детьми.</summary>
+    private static void Layout(List<NodeModel> nodes)
+    {
+        const double slotW = 380;
+        const double levelH = 340;
+
+        var byId = nodes.ToDictionary(n => n.Id);
+        var children = new Dictionary<string, List<NodeModel>>();
+        var roots = new List<NodeModel>();
+        foreach (var node in nodes)
+        {
+            if (node.ParentId is not null && byId.ContainsKey(node.ParentId)
+                && node.ParentId != node.Id)
+            {
+                if (!children.TryGetValue(node.ParentId, out var list))
+                {
+                    children[node.ParentId] = list = [];
+                }
+
+                list.Add(node);
+            }
+            else
+            {
+                roots.Add(node);
+            }
+        }
+
+        var nextLeaf = 0;
+        void AssignX(NodeModel node)
+        {
+            if (children.TryGetValue(node.Id, out var kids) && kids.Count > 0)
+            {
+                foreach (var kid in kids)
+                {
+                    AssignX(kid);
+                }
+
+                node.AutoX = (kids[0].AutoX + kids[^1].AutoX) / 2;
+            }
+            else
+            {
+                node.AutoX = nextLeaf * slotW;
+                nextLeaf++;
+            }
+        }
+
+        void AssignY(NodeModel node, int depth)
+        {
+            node.AutoY = depth * levelH;
+            if (children.TryGetValue(node.Id, out var kids))
+            {
+                foreach (var kid in kids)
+                {
+                    AssignY(kid, depth + 1);
+                }
+            }
+        }
+
+        foreach (var root in roots)
+        {
+            AssignX(root);
+            AssignY(root, 0);
+        }
+    }
+
+    private void ToggleCollapse(string id)
+    {
+        if (!Collapsed.Remove(id))
+        {
+            Collapsed.Add(id);
+        }
+    }
+
+    private void OpenReader(PinnedFile pin, string agentName)
+    {
+        var (ok, content, error) = Files.Read(new AgentId(pin.AgentId), pin.Path);
+        reader = new ReaderView(
+            agentName,
+            pin.Path,
+            ok ? content : $"Ошибка: {error}");
+    }
+
+    private void CloseReader() => reader = null;
+
+    private async Task FitAsync()
+    {
+        await JS.InvokeVoidAsync("workspace.fit");
+    }
+
+    private async Task ResetLayoutAsync()
+    {
+        await JS.InvokeVoidAsync("workspace.resetLayout");
+    }
+
+    private static string Truncate(string text, int max) =>
+        string.IsNullOrEmpty(text) ? "" : text.Length <= max ? text : text[..max] + "…";
+
+    public void Dispose()
+    {
+        Hub.Changed -= OnChanged;
+        Hub.StreamChanged -= OnStreamChanged;
+    }
+}

@@ -1,0 +1,345 @@
+@page "/agents/{AgentId}/chat"
+@inject AgentSupervisor Supervisor
+@inject LiveHub Hub
+@inject AgentFileService Files
+@inject IJSRuntime JS
+@implements IDisposable
+@using Markdig
+@using Microsoft.AspNetCore.Components
+
+@if (session is null)
+{
+    <h1>Агент не найден</h1>
+    <p><a href="/agents">К списку агентов</a></p>
+}
+else
+{
+    <h1>@session.Agent.Name <small>@session.Agent.Id.Value</small></h1>
+
+    <div class="toolbar">
+        <span class="badge state-@session.Agent.State">@session.Agent.State</span>
+        @if (session.Agent.CurrentTaskId is { } task)
+        {
+            <span class="badge">задача @task</span>
+        }
+        @if (session.Inbox.Count > 0)
+        {
+            <span class="badge badge-agent">inbox: @session.Inbox.Count</span>
+        }
+        <span class="badge" title="токены: prompt / completion">
+            @session.PromptTokens.ToString("N0") / @session.CompletionTokens.ToString("N0") ток.
+        </span>
+        @if (session.Agent.State == AgentState.Running)
+        {
+            <button class="btn btn-danger" @onclick="CancelTurn">отменить ход</button>
+        }
+    </div>
+
+    <div class="chat-log" id="chat-log">
+        @foreach (var message in session.ConversationSnapshot())
+        {
+            @RenderMessage(message)
+        }
+
+        @* Живой стрим текущего хода: размышления + печатающийся ответ. *@
+        @{
+            var live = Hub.GetStream(session.Agent.Id);
+        }
+        @if (live is { } stream && (stream.Content.Length > 0 || stream.Reasoning.Length > 0))
+        {
+            <div class="chat-message role-assistant streaming">
+                @if (stream.Reasoning.Length > 0)
+                {
+                    <details class="reasoning" open="@(stream.Content.Length == 0)">
+                        <summary>Думает…</summary>
+                        <pre>@stream.Reasoning</pre>
+                    </details>
+                }
+                <div class="chat-content markdown">
+                    @((MarkupString)RenderMarkdown(stream.Content))<span class="cursor">▍</span>
+                </div>
+            </div>
+        }
+    </div>
+
+    <div class="chat-input">
+        <input @bind="draft" @bind:event="oninput" @keydown="OnKeyDown"
+               placeholder="Сообщение агенту (Enter — отправить)" />
+        <button class="btn btn-primary" @onclick="Send">Отправить</button>
+    </div>
+
+    @if (filesRoot is not null)
+    {
+        <details class="agent-files">
+            <summary>Файлы агента (@fileList.Count) — @filesRoot</summary>
+            <div class="agent-files-list">
+                @foreach (var path in fileList)
+                {
+                    <button @onclick="() => OpenFile(path)">@path</button>
+                }
+            </div>
+            @if (openFileContent is not null)
+            {
+                <div class="agent-file-content">@openFileContent</div>
+            }
+        </details>
+    }
+
+    <details class="events-block">
+        <summary>Последние события (@recentEvents.Count)</summary>
+        @if (recentEvents.Count == 0)
+        {
+            <p class="muted">Событий пока нет.</p>
+        }
+        else
+        {
+            <ul class="event-list">
+                @foreach (var agentEvent in recentEvents)
+                {
+                    <li><code>@DescribeEvent(agentEvent)</code></li>
+                }
+            </ul>
+        }
+    </details>
+}
+
+@code {
+    [Parameter] public string AgentId { get; set; } = "";
+
+    private AgentSession? session;
+    private string draft = "";
+    private IReadOnlyList<AgentEvent> recentEvents = [];
+
+    // Файлы агента (UI_PLAN §B4).
+    private string? filesRoot;
+    private IReadOnlyList<string> fileList = [];
+    private string? openFileContent;
+
+    /// <summary>Markdown без сырого HTML (UseHtml не включён — безопасно).</summary>
+    private static readonly MarkdownPipeline MarkdownPipeline =
+        new MarkdownPipelineBuilder()
+            .UseSoftlineBreakAsHardlineBreak()
+            .Build();
+
+    protected override void OnInitialized()
+    {
+        session = FindSession();
+        if (session is not null)
+        {
+            recentEvents = Hub.RecentEvents(session.Agent.Id);
+            filesRoot = Files.ResolveRoot(session.Agent.Id);
+            fileList = Files.List(session.Agent.Id);
+        }
+
+        Hub.Changed += OnChanged;
+        Hub.StreamChanged += OnStreamChanged;
+    }
+
+    private void OpenFile(string path)
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        var (ok, content, error) = Files.Read(session.Agent.Id, path);
+        openFileContent = ok ? content : $"Ошибка: {error}";
+    }
+
+    private AgentSession? FindSession() =>
+        Supervisor.Sessions.FirstOrDefault(s =>
+            s.Agent.Id.Value.Equals(AgentId, StringComparison.OrdinalIgnoreCase));
+
+    private void OnChanged() => InvokeAsync(async () =>
+    {
+        // Перерешаем сессию: если агента убили — страница покажет «не найден»,
+        // а не мёртвый stale-образ.
+        session = FindSession();
+        if (session is not null)
+        {
+            recentEvents = Hub.RecentEvents(session.Agent.Id);
+        }
+
+        StateHasChanged();
+        await ScrollToBottom();
+    });
+
+    private void OnStreamChanged(AgentId agentId)
+    {
+        if (session is null || session.Agent.Id != agentId)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(async () =>
+        {
+            StateHasChanged();
+            await ScrollToBottom();
+        });
+    }
+
+    private async Task ScrollToBottom()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("scrollToBottom", "chat-log");
+        }
+        catch
+        {
+            // элемент ещё не отрендерен — не критично
+        }
+    }
+
+    private void Send()
+    {
+        if (session is null || string.IsNullOrWhiteSpace(draft))
+        {
+            return;
+        }
+
+        // Агент мог быть убит между рендером и кликом (волна 2, P3-23).
+        if (Supervisor.FindSession(session.Agent.Id) is null)
+        {
+            return;
+        }
+
+        Supervisor.Send(session.Agent.Id, draft, "human");
+        draft = "";
+    }
+
+    private void CancelTurn()
+    {
+        if (session is not null)
+        {
+            Supervisor.CancelTurn(session.Agent.Id);
+        }
+    }
+
+    private Task Copy(string text) =>
+        JS.InvokeVoidAsync("copyToClipboard", text).AsTask();
+
+    private void OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            Send();
+        }
+    }
+
+    private static string RenderMarkdown(string text) =>
+        string.IsNullOrWhiteSpace(text) ? "" : Markdig.Markdown.ToHtml(text, MarkdownPipeline);
+
+    private RenderFragment RenderMessage(ChatMessage message) => builder =>
+    {
+        switch (message.Role)
+        {
+            case ChatRole.System:
+                builder.OpenElement(0, "details");
+                builder.AddAttribute(1, "class", "chat-message msg-system");
+                builder.OpenElement(2, "summary");
+                builder.AddContent(3, "system");
+                builder.CloseElement();
+                builder.OpenElement(4, "pre");
+                builder.AddContent(5, message.Content);
+                builder.CloseElement();
+                builder.CloseElement();
+                break;
+
+            case ChatRole.Tool:
+                builder.OpenElement(0, "div");
+                builder.AddAttribute(1, "class", "chat-message role-tool");
+                builder.OpenElement(2, "details");
+                builder.AddAttribute(3, "class", "tool-call");
+                builder.OpenElement(4, "summary");
+                builder.AddContent(5, $"← результат ({message.ToolCallId})");
+                builder.CloseElement();
+                builder.OpenElement(6, "pre");
+                builder.AddContent(7, message.Content);
+                builder.CloseElement();
+                builder.CloseElement();
+                builder.CloseElement();
+                break;
+
+            default:
+                builder.OpenElement(0, "div");
+                builder.AddAttribute(1, "class", $"chat-message role-{message.Role}");
+
+                // Размышления к сообщению (персистятся в истории).
+                if (!string.IsNullOrWhiteSpace(message.Reasoning))
+                {
+                    builder.OpenElement(2, "details");
+                    builder.AddAttribute(3, "class", "reasoning");
+                    builder.OpenElement(4, "summary");
+                    builder.AddContent(5, "Думал(а)");
+                    builder.CloseElement();
+                    builder.OpenElement(6, "pre");
+                    builder.AddContent(7, message.Reasoning);
+                    builder.CloseElement();
+                    builder.CloseElement();
+                }
+
+                if (!string.IsNullOrWhiteSpace(message.Content))
+                {
+                    builder.OpenElement(8, "div");
+                    builder.AddAttribute(9, "class", "chat-content markdown");
+                    builder.AddContent(10,
+                        (MarkupString)RenderMarkdown(message.Content));
+                    builder.CloseElement();
+                }
+
+                // Tool-вызовы модели — карточки со свёрнутыми аргументами.
+                // Шаг 6 (не 4): на каждый вызов приходится 6 последовательных
+                // номеров; при шаге 4 соседние карточки пересекались между собой,
+                // а с i>=9 — ещё и с кнопкой «копировать» (волна 2, P3-24).
+                for (var i = 0; i < message.ToolCalls.Count; i++)
+                {
+                    var call = message.ToolCalls[i];
+                    builder.OpenElement(20 + i * 6, "details");
+                    builder.AddAttribute(21 + i * 6, "class", "tool-call");
+                    builder.OpenElement(22 + i * 6, "summary");
+                    builder.AddContent(23 + i * 6, $"→ {call.Name}");
+                    builder.CloseElement();
+                    builder.OpenElement(24 + i * 6, "pre");
+                    builder.AddContent(25 + i * 6, call.ArgumentsJson);
+                    builder.CloseElement();
+                    builder.CloseElement();
+                }
+
+                if (!string.IsNullOrWhiteSpace(message.Content))
+                {
+                    // Дальний диапазон — вне зоны tool-карточек (P3-24).
+                    builder.OpenElement(1000, "button");
+                    builder.AddAttribute(1001, "class", "btn btn-copy");
+                    builder.AddAttribute(1002, "onclick",
+                        EventCallback.Factory.Create(this, () => Copy(message.Content)));
+                    builder.AddContent(1003, "копировать");
+                    builder.CloseElement();
+                }
+
+                builder.CloseElement();
+                break;
+        }
+    };
+
+    private static string DescribeEvent(AgentEvent agentEvent) => agentEvent switch
+    {
+        AssistantMessageEvent m => $"assistant: {Truncate(m.Message.Content, 100)}",
+        ToolCallStartedEvent t => $"→ {t.Name}({Truncate(t.ArgumentsJson, 60)})",
+        ToolCallFinishedEvent t => $"← {t.Name}: {Truncate(t.Result, 60)}",
+        TerminalToolCalledEvent t => $"терминал: {t.Name}",
+        AgentDoneEvent d => d.FinalText is null
+            ? "ход завершён (терминальная тулза)"
+            : $"ход завершён: {Truncate(d.FinalText, 100)}",
+        AgentErrorEvent e => $"ОШИБКА: {e.Message}",
+        _ => agentEvent.GetType().Name,
+    };
+
+    private static string Truncate(string text, int max) =>
+        string.IsNullOrEmpty(text) ? "" : text.Length <= max ? text : text[..max] + "…";
+
+    public void Dispose()
+    {
+        Hub.Changed -= OnChanged;
+        Hub.StreamChanged -= OnStreamChanged;
+    }
+}

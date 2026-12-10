@@ -1,0 +1,99 @@
+using Shoggoth.Core.Chat;
+
+namespace Shoggoth.Core.Llm;
+
+/// <summary>Запрос к модели: сообщения + тулзы + семплер (DESIGN.md §5.1).</summary>
+public sealed record LlmRequest
+{
+    public required IReadOnlyList<ChatMessage> Messages { get; init; }
+
+    public IReadOnlyList<ToolDefinition> Tools { get; init; } = [];
+
+    public double Temperature { get; init; } = 0.2;
+
+    public int MaxTokens { get; init; } = 4096;
+
+    // ── Семплер (null = не отправлять, сервер берёт дефолт) ───────────────
+
+    public double? TopP { get; init; }
+
+    public int? TopK { get; init; }
+
+    public double? PresencePenalty { get; init; }
+
+    public double? FrequencyPenalty { get; init; }
+
+    public double? RepetitionPenalty { get; init; }
+
+    public double? MinP { get; init; }
+
+    public int? Seed { get; init; }
+
+    /// <summary>Усилие размышления (low/medium/high) — если сервер поддерживает.</summary>
+    public string? ReasoningEffort { get; init; }
+
+    /// <summary>
+    /// kwargs чат-шаблона llama.cpp/vLLM: enable_thinking, preserve_thinking
+    /// и прочие. Пусто/null — не отправлять.
+    /// </summary>
+    public IReadOnlyDictionary<string, object>? ChatTemplateKwargs { get; init; }
+}
+
+/// <summary>Определение тулзы для запроса (формат OpenAI functions).</summary>
+public sealed record ToolDefinition
+{
+    public required string Name { get; init; }
+
+    public required string Description { get; init; }
+
+    /// <summary>JSON Schema параметров.</summary>
+    public string ParametersJsonSchema { get; init; } = "{\"type\":\"object\"}";
+}
+
+public enum LlmChunkKind
+{
+    /// <summary>Фрагмент текста ответа.</summary>
+    ContentDelta,
+
+    /// <summary>Фрагмент размышлений (reasoning_content; llama.cpp/vLLM).</summary>
+    ReasoningDelta,
+
+    /// <summary>Начало tool-вызова (id + имя).</summary>
+    ToolCallStart,
+
+    /// <summary>Фрагмент аргументов tool-вызова.</summary>
+    ToolCallArguments,
+
+    /// <summary>Завершение генерации: usage + finish reason.</summary>
+    Final,
+}
+
+/// <summary>Чанк стримингового ответа.</summary>
+public sealed record LlmChunk
+{
+    public required LlmChunkKind Kind { get; init; }
+
+    /// <summary>ContentDelta/ReasoningDelta: фрагмент текста (ответа или размышлений).</summary>
+    public string? Text { get; init; }
+
+    /// <summary>ToolCallStart/Arguments: индекс вызова в ответе.</summary>
+    public int ToolCallIndex { get; init; }
+
+    /// <summary>ToolCallStart: id вызова.</summary>
+    public string? ToolCallId { get; init; }
+
+    /// <summary>ToolCallStart: имя тулзы.</summary>
+    public string? ToolCallName { get; init; }
+
+    /// <summary>ToolCallArguments: фрагмент JSON аргументов.</summary>
+    public string? ArgumentsDelta { get; init; }
+
+    /// <summary>Final: расход токенов.</summary>
+    public LlmUsage? Usage { get; init; }
+
+    /// <summary>Final: причина завершения ("stop", "tool_calls", "length", …).</summary>
+    public string? FinishReason { get; init; }
+}
+
+/// <summary>Расход токенов (только серверные значения, без оценок — DESIGN.md §16.1).</summary>
+public sealed record LlmUsage(int PromptTokens, int CompletionTokens);

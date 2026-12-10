@@ -1,0 +1,52 @@
+namespace Shoggoth.Core.Slots;
+
+/// <summary>Endpoint LLM-сервера (config/servers.json, DESIGN.md §5.3).</summary>
+public sealed class ServerEndpoint
+{
+    public required string Id { get; init; }
+
+    /// <summary>Base URL вида http://host:8000/v1 (клиент добавляет chat/completions).</summary>
+    public required string BaseUrl { get; init; }
+
+    public string Model { get; set; } = "";
+
+    /// <summary>Максимум параллельных генераций (SlotManager не знает internals сервера — §5.2).</summary>
+    public int MaxParallel { get; set; } = 4;
+
+    /// <summary>Приоритет выбора при нескольких доступных endpoint'ах (больше — раньше).</summary>
+    public int Priority { get; set; }
+
+    /// <summary>
+    /// Лимит контекста модели в токенах (0 — неизвестен). Экстра-информация
+    /// о ресурсе: сколько контекста сервер физически держит (аналог
+    /// limit.context в opencode-провайдерах).
+    /// </summary>
+    public int ContextLimit { get; set; }
+
+    /// <summary>Лимит выходных токенов модели (0 — неизвестен; аналог limit.output).</summary>
+    public int OutputLimit { get; set; }
+}
+
+public enum EndpointState
+{
+    Up,
+    Down,
+}
+
+/// <summary>Здоровье endpoint'а (пассивное: по последним успехам/отказам, §5.2).</summary>
+public sealed class EndpointHealth
+{
+    public EndpointState State { get; set; } = EndpointState.Up;
+
+    public int ConsecutiveFailures { get; set; }
+
+    public DateTimeOffset? LastFailureAt { get; set; }
+
+    public DateTimeOffset? LastSuccessAt { get; set; }
+
+    /// <summary>
+    /// Момент последней half-open пробы Down endpoint'а (одна проба за раз —
+    /// иначе волна запросов сразу роняет ещё живой сервер). Null — пробы нет.
+    /// </summary>
+    public DateTimeOffset? ProbeAt { get; set; }
+}

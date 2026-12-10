@@ -1,0 +1,22 @@
+# Build artifacts
+bin/
+obj/
+.vs/
+*.user
+TestResults/
+
+# Runtime data (state agents, workspaces, snapshots)
+data/
+run/
+
+# User-specific config (создаётся автоматически при первом запуске)
+src/Shoggoth.Host/config/servers.json
+src/Shoggoth.Host/config/repos.json
+
+# Logs and debug artifacts
+*.log
+dump-*.txt
+hangstack.txt
+
+# Tool caches
+.ruff_cache/

@@ -1,0 +1,257 @@
+using Shoggoth.Core.Agents;
+using Shoggoth.Core.Board;
+using Shoggoth.Core.Runtime;
+
+namespace Shoggoth.Host;
+
+/// <summary>Вопрос агента человеку (ask_director без директора) — для баннера UI.</summary>
+public sealed record AttentionItem(string Question, DateTimeOffset At, bool Dismissed);
+
+/// <summary>
+/// Хаб live-обновлений UI (DESIGN.md §10): агрегирует события канбана, супервайзера
+/// и ходов агентов; компоненты подписываются на <see cref="Changed"/> и перерисовываются
+/// (InvokeAsync(StateHasChanged) — события приходят из фоновых потоков wake-цикла).
+/// Видимость отказов (P0): вопросы агентов человеку копятся в <see cref="Attention"/>
+/// и показываются баннером, а не теряются.
+/// </summary>
+public sealed class LiveHub : IDisposable
+{
+    private const int RecentEventsCap = 50;
+    private const int AttentionCap = 20;
+
+    private readonly object _gate = new();
+    private readonly Dictionary<AgentId, List<AgentEvent>> _recent = new();
+    private readonly Dictionary<AgentId, StreamState> _streams = new();
+    private readonly Dictionary<AgentId, DateTime> _lastStreamRaise = new();
+    private readonly List<AttentionItem> _attention = new();
+    private readonly AgentSupervisor _supervisor;
+    private readonly KanbanService _kanban;
+
+    public event Action? Changed;
+
+    /// <summary>Появился/скрыт вопрос агенту человеку.</summary>
+    public event Action? AttentionChanged;
+
+    /// <summary>Пришёл фрагмент стрима (токен/размышление) — для живого чата.</summary>
+    public event Action<AgentId>? StreamChanged;
+
+    /// <summary>Троттлинг живого стрима: не чаще раза в 100 мс на агента.</summary>
+    private static readonly TimeSpan StreamThrottle = TimeSpan.FromMilliseconds(100);
+
+    private sealed class StreamState
+    {
+        public System.Text.StringBuilder Content { get; } = new();
+        public System.Text.StringBuilder Reasoning { get; } = new();
+    }
+
+    public LiveHub(AgentSupervisor supervisor, KanbanService kanban)
+    {
+        _supervisor = supervisor;
+        _kanban = kanban;
+        _supervisor.OnAgentEvent += OnAgentEvent;
+        _supervisor.SessionsChanged += OnSessionsChanged;
+        _supervisor.OnHumanAttention += OnHumanAttention;
+        _kanban.Changed += RaiseChanged;
+    }
+
+    private void OnSessionsChanged()
+    {
+        PruneDeadAgents();
+        RaiseChanged();
+    }
+
+    /// <summary>
+    /// Убрать буферы агентов, которых больше нет в сессиях (убиты): иначе
+    /// _recent/_streams/_lastStreamRaise растут всю жизнь процесса.
+    /// </summary>
+    private void PruneDeadAgents()
+    {
+        lock (_gate)
+        {
+            var alive = new HashSet<AgentId>(_supervisor.Sessions.Select(s => s.Agent.Id));
+
+            foreach (var key in _recent.Keys.ToList())
+            {
+                if (!alive.Contains(key))
+                {
+                    _recent.Remove(key);
+                }
+            }
+
+            foreach (var key in _streams.Keys.ToList())
+            {
+                if (!alive.Contains(key))
+                {
+                    _streams.Remove(key);
+                }
+            }
+
+            foreach (var key in _lastStreamRaise.Keys.ToList())
+            {
+                if (!alive.Contains(key))
+                {
+                    _lastStreamRaise.Remove(key);
+                }
+            }
+        }
+    }
+
+    private void OnHumanAttention(string question)
+    {
+        lock (_gate)
+        {
+            _attention.Add(new AttentionItem(question, DateTimeOffset.UtcNow, false));
+            if (_attention.Count > AttentionCap)
+            {
+                _attention.RemoveAt(0);
+            }
+        }
+
+        RaiseChanged();
+        AttentionChanged?.Invoke();
+    }
+
+    /// <summary>Вопросы агентов человеку (неотклонённые — для баннера).</summary>
+    public IReadOnlyList<AttentionItem> Attention
+    {
+        get { lock (_gate) return _attention.ToList(); }
+    }
+
+    public void DismissAttention(int index)
+    {
+        lock (_gate)
+        {
+            if (index >= 0 && index < _attention.Count)
+            {
+                _attention[index] = _attention[index] with { Dismissed = true };
+            }
+        }
+
+        AttentionChanged?.Invoke();
+    }
+
+    public void ClearAttention()
+    {
+        lock (_gate)
+        {
+            _attention.Clear();
+        }
+
+        AttentionChanged?.Invoke();
+    }
+
+    private void OnAgentEvent(AgentId agentId, AgentEvent agentEvent)
+    {
+        // Расход на генерацию слишком шумный для ленты — суммарное видно в списке.
+        if (agentEvent is TokenUsageEvent)
+        {
+            return;
+        }
+
+        // Живой стрим: токены и размышления копятся в буфер хода (UI_PLAN §A3).
+        switch (agentEvent)
+        {
+            case TokenEvent token:
+                AppendStream(agentId, token.Text, reasoning: false);
+                break;
+            case ReasoningEvent reasoning:
+                AppendStream(agentId, reasoning.Text, reasoning: true);
+                break;
+            case AgentDoneEvent or AgentErrorEvent:
+                // Ход закончился: буфер очищается — финал уже в истории разговора.
+                ClearStream(agentId);
+                break;
+        }
+
+        lock (_gate)
+        {
+            // Токены/размышления в ленту событий не кладём — они живут в стриме.
+            if (agentEvent is TokenEvent or ReasoningEvent)
+            {
+                return;
+            }
+
+            if (!_recent.TryGetValue(agentId, out var list))
+            {
+                _recent[agentId] = list = [];
+            }
+
+            list.Add(agentEvent);
+            if (list.Count > RecentEventsCap)
+            {
+                list.RemoveAt(0);
+            }
+        }
+
+        RaiseChanged();
+    }
+
+    private void AppendStream(AgentId agentId, string text, bool reasoning)
+    {
+        StreamState? state;
+        lock (_gate)
+        {
+            if (!_streams.TryGetValue(agentId, out state) || state is null)
+            {
+                state = new StreamState();
+                _streams[agentId] = state;
+            }
+
+            (reasoning ? state.Reasoning : state.Content).Append(text);
+
+            // Троттлинг: перерисовка не чаще StreamThrottle на агента.
+            var now = DateTime.UtcNow;
+            if (_lastStreamRaise.TryGetValue(agentId, out var last)
+                && now - last < StreamThrottle)
+            {
+                return;
+            }
+
+            _lastStreamRaise[agentId] = now;
+        }
+
+        StreamChanged?.Invoke(agentId);
+    }
+
+    private void ClearStream(AgentId agentId)
+    {
+        lock (_gate)
+        {
+            _streams.Remove(agentId);
+        }
+    }
+
+    /// <summary>
+    /// Живой стрим текущего хода агента (null — ход не идёт / только что закончился).
+    /// </summary>
+    public (string Content, string Reasoning)? GetStream(AgentId agentId)
+    {
+        lock (_gate)
+        {
+            return _streams.TryGetValue(agentId, out var state)
+                ? (state.Content.ToString(), state.Reasoning.ToString())
+                : null;
+        }
+    }
+
+    /// <summary>Последние события агента (кольцевой буфер, без токенов).</summary>
+    public IReadOnlyList<AgentEvent> RecentEvents(AgentId agentId)
+    {
+        lock (_gate)
+        {
+            return _recent.TryGetValue(agentId, out var list)
+                ? list.ToList()
+                : [];
+        }
+    }
+
+    private void RaiseChanged() => Changed?.Invoke();
+
+    public void Dispose()
+    {
+        _supervisor.OnAgentEvent -= OnAgentEvent;
+        _supervisor.SessionsChanged -= OnSessionsChanged;
+        _supervisor.OnHumanAttention -= OnHumanAttention;
+        _kanban.Changed -= RaiseChanged;
+    }
+}

@@ -1,0 +1,160 @@
+using Shoggoth.Core.Agents;
+using Shoggoth.Core.Board;
+using Shoggoth.Core.Runtime;
+using Shoggoth.Core.Slots;
+using Shoggoth.Core.Testing;
+using Shoggoth.Core.Tools;
+using Shoggoth.Core.Tools.Management;
+using Shoggoth.Infrastructure.Storage;
+using Xunit;
+using TaskStatus = Shoggoth.Core.Board.TaskStatus;
+
+namespace Shoggoth.Core.Tests;
+
+public class ManagementToolsTests : IDisposable
+{
+    private readonly string _root =
+        Path.Combine(Path.GetTempPath(), "shoggoth_mgmt_" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly FileAgentStore _agentStore;
+    private readonly FileEventLog _events;
+    private readonly KanbanService _kanban;
+    private readonly InMemoryToolRegistry _registry = new();
+    private readonly ScriptedLlmClient _llm = new();
+    private readonly AgentSupervisor _supervisor;
+
+    public ManagementToolsTests()
+    {
+        var store = new JsonFileStore(_root);
+        _agentStore = new FileAgentStore(store);
+        _events = new FileEventLog(store);
+        _kanban = new KanbanService(new JsonTaskBoard(store), _events);
+        var slots = new SlotManager(
+            [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
+            _ => _llm);
+        _supervisor = new AgentSupervisor(_registry, _events, _kanban, slots, _agentStore);
+        _supervisor.RegisterProfile(new AgentProfile
+        {
+            Id = "worker",
+            Name = "Worker",
+            SystemPrompt = "Ты — исполнитель.",
+        });
+        ManagementTools.RegisterAll(_registry, _kanban, _supervisor, new PinnedFilesService());
+    }
+
+    private static ToolContext NewContext() => new() { AgentId = AgentId.New() };
+
+    [Fact]
+    public async Task CreateTask_Tool_CreatesCard()
+    {
+        var tool = new CreateTaskTool(_kanban);
+        var result = await tool.ExecuteAsync(
+            "{\"title\":\"Починить логин\",\"description\":\"401 на входе\"}", NewContext());
+
+        Assert.Contains("T-1", result);
+        var card = Assert.Single(_kanban.List());
+        Assert.Equal("Починить логин", card.Title);
+        Assert.Equal(TaskStatus.Backlog, card.Status);
+    }
+
+    [Fact]
+    public async Task CreateTask_Tool_MissingTitle_Error()
+    {
+        var tool = new CreateTaskTool(_kanban);
+        var result = await tool.ExecuteAsync("{}", NewContext());
+        Assert.StartsWith("Error", result);
+    }
+
+    [Fact]
+    public async Task ListTasks_Tool_ShowsCards()
+    {
+        _kanban.Create("Задача А");
+        var tool = new ListTasksTool(_kanban);
+        var result = await tool.ExecuteAsync("{}", NewContext());
+        Assert.Contains("T-1", result);
+        Assert.Contains("Задача А", result);
+    }
+
+    [Fact]
+    public async Task MoveTask_Tool_MovesCard()
+    {
+        var card = _kanban.Create("Задача");
+        var tool = new MoveTaskTool(_kanban);
+        var result = await tool.ExecuteAsync(
+            $"{{\"task_id\":\"{card.Id}\",\"status\":\"in_progress\"}}", NewContext());
+
+        Assert.Contains(card.Id, result);
+        Assert.Equal(TaskStatus.InProgress, _kanban.Find(card.Id)!.Status);
+    }
+
+    [Fact]
+    public async Task SpawnAgent_Tool_SpawnsSession()
+    {
+        var tool = new SpawnAgentTool(_supervisor);
+        var result = await tool.ExecuteAsync(
+            "{\"profile_id\":\"worker\",\"name\":\"Исполнитель-1\"}", NewContext());
+
+        Assert.Contains("Исполнитель-1", result);
+        Assert.Single(_supervisor.Sessions);
+    }
+
+    [Fact]
+    public async Task SendToAgent_Tool_EnqueuesInbox()
+    {
+        var id = _supervisor.Spawn("worker", "Worker-1");
+        var tool = new SendToAgentTool(_supervisor);
+        var result = await tool.ExecuteAsync(
+            "{\"agent\":\"Worker-1\",\"text\":\"Привет\"}", NewContext());
+
+        Assert.Contains("отправлено", result);
+        Assert.Single(_supervisor.GetSession(id).Inbox);
+    }
+
+    [Fact]
+    public async Task AssignTask_Tool_SetsTaskAndNotifies()
+    {
+        var card = _kanban.Create("Задача");
+        var id = _supervisor.Spawn("worker", "Worker-1");
+        var tool = new AssignTaskTool(_kanban, _supervisor);
+        var result = await tool.ExecuteAsync(
+            $"{{\"task_id\":\"{card.Id}\",\"agent\":\"Worker-1\"}}", NewContext());
+
+        Assert.Contains("назначена", result);
+        Assert.Equal(card.Id, _supervisor.GetSession(id).Agent.CurrentTaskId);
+        // уведомление агенту — через inbox (и wake)
+        Assert.Contains(_supervisor.GetSession(id).Inbox,
+            m => m.Text.Contains(card.Id));
+    }
+
+    [Fact]
+    public async Task ListAgents_Tool_ShowsSessions()
+    {
+        _supervisor.Spawn("worker", "Worker-1");
+        var tool = new ListAgentsTool(_supervisor);
+        var result = await tool.ExecuteAsync("{}", NewContext());
+        Assert.Contains("Worker-1", result);
+    }
+
+    [Fact]
+    public async Task KillAgent_Tool_RemovesSession()
+    {
+        var id = _supervisor.Spawn("worker", "Worker-1");
+        var tool = new KillAgentTool(_supervisor);
+        var result = await tool.ExecuteAsync("{\"agent\":\"Worker-1\"}", NewContext());
+        Assert.Contains("убит", result);
+        Assert.Empty(_supervisor.Sessions);
+        Assert.NotNull(_agentStore.LoadState(id.Value)); // история на диске осталась
+    }
+
+    [Fact]
+    public async Task Registry_BrokenJson_ReturnsError()
+    {
+        var result = await _registry.ExecuteAsync("create_task", "{broken", NewContext());
+        Assert.StartsWith("Error", result);
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, true); }
+        catch { /* уборка фикстуры — не критична */ }
+    }
+}

@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Shoggoth.Core/Shoggoth.Core.csproj" />
+    <Project Path="src/Shoggoth.Host/Shoggoth.Host.csproj" />
+    <Project Path="src/Shoggoth.Infrastructure/Shoggoth.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Shoggoth.Core.Tests/Shoggoth.Core.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Shoggoth.Harness/Shoggoth.Harness.csproj" />
+    <Project Path="tools/Shoggoth.Launcher/Shoggoth.Launcher.csproj" />
+    <Project Path="tools/Shoggoth.Watchdog/Shoggoth.Watchdog.csproj" />
+  </Folder>
+</Solution>

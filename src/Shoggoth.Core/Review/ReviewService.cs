@@ -1,0 +1,382 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using Shoggoth.Core.Board;
+using Shoggoth.Core.Events;
+using Shoggoth.Core.Git;
+using Shoggoth.Core.Runtime;
+using Shoggoth.Core.Serialization;
+using Shoggoth.Core.Storage;
+using TaskStatus = Shoggoth.Core.Board.TaskStatus;
+
+namespace Shoggoth.Core.Review;
+
+public enum ReviewVerdict
+{
+    Approve,
+    Reject,
+}
+
+public sealed record ReviewResult(bool Success, string Message);
+
+/// <summary>
+/// Review flow (DESIGN.md §9.2, открытый вопрос №5): директор смотрит дифф
+/// git-тулзами, затем оформляет вердикт (review_task-тулза или API).
+/// approve → цепочка мерджей агент→задача→base (policy human — ждём мерджа человеком);
+/// reject → задача возвращается в работу + комментарии агенту (петля переделки).
+/// </summary>
+public sealed class ReviewService
+{
+    private readonly KanbanService _kanban;
+    private readonly GitWorkspace _workspace;
+    private readonly IGitService _git;
+    private readonly AgentSupervisor _supervisor;
+    private readonly IEventLog _events;
+
+    /// <summary>
+    /// Гейт на задачу (волна 2, P2-9): параллельные ревью одной задачи
+    /// (тулза директора + UI + API) не должны гнать мердж-цепочки одновременно.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _reviewGates =
+        new(StringComparer.Ordinal);
+
+    public ReviewService(
+        KanbanService kanban,
+        GitWorkspace workspace,
+        IGitService git,
+        AgentSupervisor supervisor,
+        IEventLog events)
+    {
+        _kanban = kanban;
+        _workspace = workspace;
+        _git = git;
+        _supervisor = supervisor;
+        _events = events;
+    }
+
+    public async Task<ReviewResult> ReviewAsync(
+        string taskId,
+        ReviewVerdict verdict,
+        string? comments,
+        string actor,
+        CancellationToken cancellationToken = default)
+    {
+        // Гейт на задачу (волна 2, P2-9): второй конкурент после получения
+        // гейта увидит уже изменённый статус и получит корректный отказ.
+        var gate = _reviewGates.GetOrAdd(taskId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            var card = _kanban.Find(taskId);
+            if (card is null)
+            {
+                return new ReviewResult(false, $"Задача {taskId} не найдена");
+            }
+
+            if (card.Status != TaskStatus.Review)
+            {
+                return new ReviewResult(false,
+                    $"Задача {taskId} не в статусе review (текущий: {card.Status})");
+            }
+
+            return verdict == ReviewVerdict.Reject
+                ? await RejectAsync(card, comments, actor, cancellationToken)
+                : await ApproveAsync(card, actor, cancellationToken);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task<ReviewResult> RejectAsync(
+        TaskCard card,
+        string? comments,
+        string actor,
+        CancellationToken cancellationToken)
+    {
+        _kanban.Move(card.Id, TaskStatus.InProgress, actor);
+        _events.Append(new DomainEvent
+        {
+            Type = "review.rejected",
+            PayloadJson = JsonSerializer.Serialize(
+                new { task = card.Id, comments }, DomainJson.Options),
+            Actor = actor,
+        });
+
+        var commentsSent = false;
+        if (card.Assignee is { } assignee && !string.IsNullOrWhiteSpace(comments))
+        {
+            if (_supervisor.IsAgentAlive(assignee))
+            {
+                _supervisor.Send(assignee, $"Ревью отклонено ({card.Id}): {comments}", from: actor);
+                commentsSent = true;
+            }
+            else
+            {
+                // Исполнитель мёртв (волна 2, P2-8): Send бросил бы исключение —
+                // 500 в API и падение circuit в UI. Фиксируем событием, не падаем.
+                _events.Append(new DomainEvent
+                {
+                    Type = "review.rejected_assignee_gone",
+                    PayloadJson = JsonSerializer.Serialize(
+                        new { task = card.Id, assignee = assignee.Value, comments },
+                        DomainJson.Options),
+                    Actor = actor,
+                });
+            }
+        }
+
+        return new ReviewResult(true,
+            $"Задача {card.Id} возвращена в работу" +
+            (commentsSent ? ", комментарии отправлены исполнителю" : ""));
+    }
+
+    private async Task<ReviewResult> ApproveAsync(
+        TaskCard card,
+        string actor,
+        CancellationToken cancellationToken)
+    {
+        if (card.Assignee is not { } assignee)
+        {
+            return new ReviewResult(false, $"У задачи {card.Id} нет исполнителя — мерджить нечего");
+        }
+
+        var repo = _workspace.ResolveRepo(card.Repo);
+        if (repo is null)
+        {
+            return new ReviewResult(false, "Репозиторий для задачи не настроен (config/repos.json)");
+        }
+
+        // 1. Ветка агента → ветка задачи.
+        var toTask = await _workspace.MergeAgentIntoTaskAsync(
+            repo, card.Id, assignee.Value, cancellationToken);
+        if (!toTask.Success)
+        {
+            return new ReviewResult(false, $"Мердж в ветку задачи не удался:\n{toTask.Combined}");
+        }
+
+        // 2. Policy human — ждём мерджа человеком (UI/API).
+        if (card.MergePolicy == MergePolicy.Human)
+        {
+            _events.Append(new DomainEvent
+            {
+                Type = "review.approved_awaiting_human",
+                PayloadJson = JsonSerializer.Serialize(
+                    new { task = card.Id }, DomainJson.Options),
+                Actor = actor,
+            });
+            return new ReviewResult(true,
+                $"Задача {card.Id} одобрена; мердж в base выполняет человек " +
+                $"(POST /api/board/{card.Id}/merge)");
+        }
+
+        // 3. Ветка задачи → base.
+        var toBase = await MergeIntoBaseAsync(repo, card.Id, cancellationToken);
+        if (!toBase.Success)
+        {
+            return new ReviewResult(false, $"Мердж в base не удался:\n{toBase.Combined}");
+        }
+
+        _kanban.Move(card.Id, TaskStatus.Done, actor);
+        _events.Append(new DomainEvent
+        {
+            Type = "review.approved",
+            PayloadJson = JsonSerializer.Serialize(
+                new { task = card.Id, merged = toBase.Output.Trim() }, DomainJson.Options),
+            Actor = actor,
+        });
+        return new ReviewResult(true, $"Задача {card.Id} смержена в base, статус Done");
+    }
+
+    /// <summary>
+    /// Ручной мердж человеком (policy human или override): полная цепочка
+    /// агент→задача→base + Done. Используется API и UI.
+    /// </summary>
+    public async Task<ReviewResult> MergeManuallyAsync(
+        string taskId,
+        string actor,
+        CancellationToken cancellationToken = default)
+    {
+        // Гейт на задачу (волна 2, P2-9): параллельные мерджи не гонят
+        // одну и ту же цепочку одновременно.
+        var gate = _reviewGates.GetOrAdd(taskId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            var card = _kanban.Find(taskId);
+            if (card is null)
+            {
+                return new ReviewResult(false, $"Задача {taskId} не найдена");
+            }
+
+            if (card.Assignee is not { } assignee)
+            {
+                return new ReviewResult(false, "У задачи нет исполнителя");
+            }
+
+            // Переход к Done проверяем ДО мерджа (волна 2, P3-16): не закрываем
+            // задачу мимо ревью и не оставляем смерженную, но открытую карточку.
+            if (!KanbanService.IsTransitionAllowed(card.Status, TaskStatus.Done))
+            {
+                return new ReviewResult(false,
+                    $"Нельзя закрыть задачу {taskId}: переход {card.Status} → Done " +
+                    "недопустим (Done достижим только из Review, DESIGN §15)");
+            }
+
+            var repo = _workspace.ResolveRepo(card.Repo);
+            if (repo is null)
+            {
+                return new ReviewResult(false, "Репозиторий не настроен (config/repos.json)");
+            }
+
+            var toTask = await _workspace.MergeAgentIntoTaskAsync(
+                repo, taskId, assignee.Value, cancellationToken);
+            if (!toTask.Success)
+            {
+                return new ReviewResult(false, $"Мердж в ветку задачи не удался:\n{toTask.Combined}");
+            }
+
+            var toBase = await MergeIntoBaseAsync(repo, taskId, cancellationToken);
+            if (!toBase.Success)
+            {
+                return new ReviewResult(false, $"Мердж в base не удался:\n{toBase.Combined}");
+            }
+
+            _kanban.Move(taskId, TaskStatus.Done, actor);
+            _events.Append(new DomainEvent
+            {
+                Type = "review.merged_manually",
+                PayloadJson = JsonSerializer.Serialize(
+                    new { task = taskId, merged = toBase.Output.Trim() }, DomainJson.Options),
+                Actor = actor,
+            });
+            return new ReviewResult(true, $"Задача {taskId} смержена в base");
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Мердж ветки задачи в base-ветку (основной репозиторий). Требования:
+    /// репозиторий чистый и стоит на base-ветке.
+    /// </summary>
+    public async Task<GitResult> MergeIntoBaseAsync(
+        RepoConfig repo,
+        string taskId,
+        CancellationToken cancellationToken = default)
+    {
+        var status = await _git.RunAsync(repo.Path, ["status", "--porcelain"], cancellationToken);
+        if (!status.Success)
+        {
+            return status;
+        }
+
+        if (!string.IsNullOrWhiteSpace(status.Output))
+        {
+            return new GitResult(false, -1, "",
+                $"Base-репозиторий грязный — очисти перед мерджем:\n{status.Output}");
+        }
+
+        var branch = await _git.RunAsync(
+            repo.Path, ["rev-parse", "--abbrev-ref", "HEAD"], cancellationToken);
+        if (!branch.Success)
+        {
+            return branch;
+        }
+
+        var current = branch.Output.Trim();
+        if (!string.Equals(current, repo.BaseBranch, StringComparison.Ordinal))
+        {
+            return new GitResult(false, -1, "",
+                $"Репозиторий на ветке '{current}', ожидалась base '{repo.BaseBranch}'");
+        }
+
+        return await _git.MergeAsync(
+            repo.Path, GitWorkspace.GetTaskBranch(taskId), cancellationToken);
+    }
+
+    /// <summary>
+    /// Пробный мердж (UI_PLAN §C3): мердж ветки задачи в base во временном
+    /// worktree, не трогая основной репозиторий. Конфликты — список файлов и
+    /// abort; чисто — сообщение «можно мерджить».
+    /// </summary>
+    public async Task<TrialMergeResult> TrialMergeAsync(
+        string taskId,
+        CancellationToken cancellationToken = default)
+    {
+        var card = _kanban.Find(taskId);
+        if (card is null)
+        {
+            return new TrialMergeResult(false, [], $"Задача {taskId} не найдена");
+        }
+
+        var repo = _workspace.ResolveRepo(card.Repo);
+        if (repo is null)
+        {
+            return new TrialMergeResult(false, [], "Репозиторий не настроен (config/repos.json)");
+        }
+
+        var taskBranch = GitWorkspace.GetTaskBranch(taskId);
+        if (!await _git.BranchExistsAsync(repo.Path, taskBranch, cancellationToken))
+        {
+            return new TrialMergeResult(false, [], $"Ветки задачи {taskBranch} нет");
+        }
+
+        var tempWorktree = Path.Combine(
+            _workspace.WorkspaceRoot, "_trial", taskId, Guid.NewGuid().ToString("N")[..8]);
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(tempWorktree)!);
+            var added = await _git.RunAsync(
+                repo.Path,
+                ["worktree", "add", "--detach", tempWorktree, repo.BaseBranch],
+                cancellationToken);
+            if (!added.Success)
+            {
+                return new TrialMergeResult(
+                    false, [], $"Не удалось создать временный worktree:\n{added.Combined}");
+            }
+
+            var merge = await _git.RunAsync(
+                tempWorktree,
+                ["merge", "--no-commit", "--no-ff", taskBranch],
+                cancellationToken);
+
+            if (merge.Success)
+            {
+                return new TrialMergeResult(
+                    true, [], "Мердж чистый — конфликтов нет, можно мерджить.");
+            }
+
+            // Конфликты: собираем unmerged-файлы из porcelain-статуса.
+            var status = await _git.RunAsync(
+                tempWorktree, ["status", "--porcelain"], cancellationToken);
+            var conflicts = status.Output
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => line.Trim())
+                .Where(line => line.Length >= 3 && line[0] != ' ' && line[1] != ' ')
+                .Select(line => line[2..].Trim())
+                .Where(path => !path.Contains("->"))
+                .Distinct()
+                .ToList();
+
+            await _git.RunAsync(tempWorktree, ["merge", "--abort"], cancellationToken);
+            return new TrialMergeResult(
+                false, conflicts,
+                $"Конфликты при мердже ветки задачи в base ({conflicts.Count} файлов)");
+        }
+        finally
+        {
+            await _git.RunAsync(
+                repo.Path, ["worktree", "remove", "--force", tempWorktree], cancellationToken);
+        }
+    }
+
+    public sealed record TrialMergeResult(
+        bool Clean,
+        IReadOnlyList<string> Conflicts,
+        string Message);
+}

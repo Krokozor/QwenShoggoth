@@ -1,0 +1,54 @@
+using System.Text.Json;
+
+namespace Shoggoth.Core.Tools;
+
+/// <summary>Хелперы разбора аргументов тулз (JSON). Битый JSON бросает JsonException —
+/// реестр превратит его в "Error: ..." текст (§16.6).</summary>
+public static class ToolArguments
+{
+    public static JsonDocument Parse(string argumentsJson) =>
+        JsonDocument.Parse(string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson);
+
+    public static string? GetString(JsonDocument document, string property) =>
+        document.RootElement.ValueKind == JsonValueKind.Object
+        && document.RootElement.TryGetProperty(property, out var value)
+        && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    public static int GetInt(JsonDocument document, string property, int fallback = 0) =>
+        document.RootElement.ValueKind == JsonValueKind.Object
+        && document.RootElement.TryGetProperty(property, out var value)
+        && value.ValueKind == JsonValueKind.Number
+        && value.TryGetInt32(out var number)
+            ? number
+            : fallback;
+
+    public static bool GetBool(JsonDocument document, string property, bool fallback = false) =>
+        document.RootElement.ValueKind == JsonValueKind.Object
+        && document.RootElement.TryGetProperty(property, out var value)
+        && value.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? value.GetBoolean()
+            : fallback;
+
+    public static IReadOnlyList<string>? GetStringArray(JsonDocument document, string property)
+    {
+        if (document.RootElement.ValueKind == JsonValueKind.Object
+            && document.RootElement.TryGetProperty(property, out var value)
+            && value.ValueKind == JsonValueKind.Array)
+        {
+            var result = new List<string>();
+            foreach (var item in value.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String)
+                {
+                    result.Add(item.GetString()!);
+                }
+            }
+
+            return result;
+        }
+
+        return null;
+    }
+}

@@ -1,0 +1,461 @@
+@page "/tasks/{TaskId}"
+@inject KanbanService Board
+@inject AgentSupervisor Supervisor
+@inject ReviewService Review
+@inject GitWorkspace Workspace
+@inject IGitService Git
+@inject IEventLog Events
+@inject LiveHub Hub
+@inject NavigationManager Nav
+@implements IDisposable
+
+@if (card is null)
+{
+    <h1>Задача не найдена</h1>
+    <p><a href="/">К канбану</a></p>
+}
+else
+{
+    <h1>@card.Title <small>@card.Id</small></h1>
+
+    <div class="toolbar">
+        <span class="badge">@card.Status</span>
+        @if (card.Assignee is { } assignee)
+        {
+            <span class="badge badge-agent">исполнитель: @assignee.Value</span>
+        }
+        <span class="badge">policy: @card.MergePolicy</span>
+        @if (card.Repo is not null)
+        {
+            <span class="badge">repo: @card.Repo</span>
+        }
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(card.Description))
+    {
+        <p class="description">@card.Description</p>
+    }
+    @if (!string.IsNullOrWhiteSpace(card.AcceptanceCriteria))
+    {
+        <h2>Acceptance criteria</h2>
+        <p class="description">@card.AcceptanceCriteria</p>
+    }
+
+    <h2>Действия</h2>
+    <div class="toolbar">
+        <select @bind="statusChoice" @bind:event="onchange">
+            @foreach (var status in Statuses)
+            {
+                <option value="@status">@status</option>
+            }
+        </select>
+        <button class="btn" @onclick="MoveStatus">Сменить статус</button>
+
+        <select @bind="assigneeChoice">
+            <option value="">— назначить —</option>
+            @foreach (var session in Supervisor.Sessions)
+            {
+                <option value="@session.Agent.Id.Value">@session.Agent.Name (@session.Agent.Id.Value)</option>
+            }
+        </select>
+        <button class="btn" @onclick="Assign">Назначить</button>
+
+        @if (card.Status == TaskStatus.Review)
+        {
+            <button class="btn btn-primary" @onclick="Approve">Approve</button>
+            <input @bind="reviewComments" placeholder="Комментарии (для reject)" />
+            <button class="btn btn-danger" @onclick="Reject">Reject</button>
+            <button class="btn" @onclick="Merge">Смерджить (ручной мердж)</button>
+        }
+
+        <button class="btn" @onclick="ShowDiff">Diff vs base</button>
+    </div>
+
+    <h2>Правка</h2>
+    <div class="panel">
+        <div class="form-grid">
+            <label>Название
+                <input @bind="editTitle" />
+            </label>
+            <label>Приоритет
+                <input type="number" @bind="editPriority" />
+            </label>
+        </div>
+        <label class="field">Описание
+            <textarea rows="3" @bind="editDescription"></textarea>
+        </label>
+        <label class="field">Acceptance criteria
+            <textarea rows="3" @bind="editAcceptance"></textarea>
+        </label>
+        <div class="toolbar">
+            <button class="btn btn-primary" @onclick="SaveEdits">Сохранить</button>
+            <button class="btn btn-danger" @onclick="DeleteTask">Удалить задачу</button>
+        </div>
+    </div>
+
+    @if (actionMessage is not null)
+    {
+        <div class="message">@actionMessage</div>
+    }
+
+    @if (diffFiles is not null)
+    {
+        <h2>Diff</h2>
+        @if (!string.IsNullOrWhiteSpace(diffStat))
+        {
+            <p class="muted">@diffStat</p>
+        }
+        @if (diffFiles.Count == 0)
+        {
+            <p class="muted">Дифф пуст.</p>
+        }
+        @foreach (var file in diffFiles)
+        {
+            <details class="diff-file">
+                <summary><code>@file.Path</code></summary>
+                <pre class="diff">@file.Content</pre>
+            </details>
+        }
+    }
+
+    <h2>Git задачи</h2>
+    <div class="toolbar">
+        <button class="btn" @onclick="LoadGitInfo">Обновить git</button>
+        <button class="btn" disabled="@trialMerging" @onclick="TrialMerge">
+            @(trialMerging ? "Пробный мердж…" : "Пробный мердж")
+        </button>
+    </div>
+
+    @if (gitInfo is not null)
+    {
+        <h3 class="muted">Коммиты ветки задачи (@gitInfo.Commits.Count)</h3>
+        @if (gitInfo.Commits.Count == 0)
+        {
+            <p class="muted">Ветки задачи нет или в ней нет коммитов сверх base.</p>
+        }
+        else
+        {
+            <ul class="commit-list">
+                @foreach (var commit in gitInfo.Commits)
+                {
+                    <li><code>@commit</code></li>
+                }
+            </ul>
+        }
+
+        <h3 class="muted">Незакоммиченные изменения (@gitInfo.Uncommitted.Count)</h3>
+        @if (gitInfo.Uncommitted.Count == 0)
+        {
+            <p class="muted">Чисто (или worktree задачи не создан).</p>
+        }
+        else
+        {
+            <ul class="commit-list">
+                @foreach (var change in gitInfo.Uncommitted)
+                {
+                    <li><code>@change</code></li>
+                }
+            </ul>
+        }
+    }
+
+    @if (trialResult is not null)
+    {
+        <div class="message">
+            <strong>@(trialResult.Clean ? "✓ Мердж чистый" : "✗ Конфликты")</strong>
+            — @trialResult.Message
+            @if (trialResult.Conflicts.Count > 0)
+            {
+                <ul class="commit-list">
+                    @foreach (var conflict in trialResult.Conflicts)
+                    {
+                        <li><code>@conflict</code></li>
+                    }
+                </ul>
+            }
+        </div>
+    }
+
+    <h2>События</h2>
+    <ul class="event-list">
+        @foreach (var domainEvent in TaskEvents())
+        {
+            <li>
+                <code>@domainEvent.Type</code>
+                <span class="muted">@domainEvent.Actor</span>
+                <span class="muted">@domainEvent.Timestamp.LocalDateTime.ToString("HH:mm:ss")</span>
+            </li>
+        }
+    </ul>
+}
+
+@code {
+    private static readonly TaskStatus[] Statuses =
+    [
+        TaskStatus.Backlog, TaskStatus.InProgress, TaskStatus.Review, TaskStatus.Done, TaskStatus.Blocked,
+    ];
+
+    [Parameter] public string TaskId { get; set; } = "";
+
+    private TaskCard? card;
+    private string statusChoice = "";
+    private string assigneeChoice = "";
+    private string reviewComments = "";
+    private string? actionMessage;
+    private List<DiffFile>? diffFiles;
+    private string? diffStat;
+
+    private sealed record DiffFile(string Path, string Content);
+
+    private sealed record GitInfo(IReadOnlyList<string> Commits, IReadOnlyList<string> Uncommitted);
+
+    private GitInfo? gitInfo;
+    private ReviewService.TrialMergeResult? trialResult;
+    private bool trialMerging;
+
+    // Кэш событий задачи: полный перебор events.jsonl на каждый рендер —
+    // дорого; инвалицируем по Hub.Changed + throttle как страховка.
+    private List<DomainEvent>? taskEventsCache;
+    private DateTime taskEventsCachedAt = DateTime.MinValue;
+
+    private async Task LoadGitInfo()
+    {
+        if (card is null) return;
+        var repo = Workspace.ResolveRepo(card.Repo);
+        if (repo is null)
+        {
+            actionMessage = "Репозиторий не настроен (config/repos.json)";
+            return;
+        }
+
+        var branch = GitWorkspace.GetTaskBranch(card.Id);
+        var log = await Git.RunAsync(
+            repo.Path, ["log", $"{repo.BaseBranch}..{branch}", "--oneline", "-20"]);
+        var commits = log.Success
+            ? log.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => line.Trim())
+                .ToList()
+            : [];
+
+        var uncommitted = new List<string>();
+        var taskWorktree = Workspace.GetTaskWorktreePath(card.Id);
+        if (Directory.Exists(taskWorktree))
+        {
+            var status = await Git.RunAsync(taskWorktree, ["status", "--porcelain"]);
+            if (status.Success)
+            {
+                uncommitted = status.Output
+                    .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(line => line.Trim())
+                    .ToList();
+            }
+        }
+
+        gitInfo = new GitInfo(commits, uncommitted);
+    }
+
+    private async Task TrialMerge()
+    {
+        if (card is null) return;
+        trialMerging = true;
+        try
+        {
+            trialResult = await Review.TrialMergeAsync(card.Id);
+        }
+        finally
+        {
+            trialMerging = false;
+        }
+    }
+
+    // Поля формы правки (заполняются один раз при инициализации,
+    // чтобы live-обновления карточки не затирали ввод человека).
+    private string editTitle = "";
+    private string editDescription = "";
+    private int editPriority;
+    private string editAcceptance = "";
+
+    protected override void OnInitialized()
+    {
+        card = Board.Find(TaskId);
+        statusChoice = card?.Status.ToString() ?? "";
+        LoadEditFields();
+        Hub.Changed += OnChanged;
+    }
+
+    private void LoadEditFields()
+    {
+        if (card is null)
+        {
+            return;
+        }
+
+        editTitle = card.Title;
+        editDescription = card.Description;
+        editPriority = card.Priority;
+        editAcceptance = card.AcceptanceCriteria;
+    }
+
+    private void SaveEdits()
+    {
+        if (card is null)
+        {
+            return;
+        }
+
+        Board.Update(card.Id, editTitle, editDescription, editPriority, editAcceptance, "human");
+        actionMessage = "Задача обновлена.";
+    }
+
+    private void DeleteTask()
+    {
+        if (card is null)
+        {
+            return;
+        }
+
+        Board.Delete(card.Id, "human");
+        Nav.NavigateTo("/");
+    }
+
+    private void OnChanged() => InvokeAsync(() =>
+    {
+        card = Board.Find(TaskId);
+        taskEventsCache = null; // событие канбана/агента — скорее всего, есть новое
+        StateHasChanged();
+    });
+
+    public void Dispose() => Hub.Changed -= OnChanged;
+
+    private void MoveStatus()
+    {
+        if (card is null || !Enum.TryParse<TaskStatus>(statusChoice, out var status)
+            || card.Status == status)
+        {
+            return;
+        }
+
+        try
+        {
+            Board.Move(card.Id, status, "human");
+        }
+        catch (InvalidOperationException ex)
+        {
+            // Недопустимый переход состояний (волна 2, P3-16): показываем
+            // сообщение, а не роняем circuit необработанным исключением.
+            actionMessage = ex.Message;
+        }
+    }
+
+    private void Assign()
+    {
+        if (card is null || string.IsNullOrWhiteSpace(assigneeChoice))
+        {
+            return;
+        }
+
+        var session = Supervisor.FindAgent(assigneeChoice);
+        if (session is not null)
+        {
+            Supervisor.AssignTask(session.Agent.Id, card.Id, "human");
+            actionMessage = $"Задача назначена: {session.Agent.Name}";
+        }
+    }
+
+    private async Task Approve()
+    {
+        if (card is null) return;
+        var result = await Review.ReviewAsync(card.Id, ReviewVerdict.Approve, null, "human");
+        actionMessage = result.Message;
+    }
+
+    private async Task Reject()
+    {
+        if (card is null) return;
+        var result = await Review.ReviewAsync(card.Id, ReviewVerdict.Reject, reviewComments, "human");
+        actionMessage = result.Message;
+    }
+
+    private async Task Merge()
+    {
+        if (card is null) return;
+        var result = await Review.MergeManuallyAsync(card.Id, "human");
+        actionMessage = result.Message;
+    }
+
+    private async Task ShowDiff()
+    {
+        if (card is null) return;
+        var repo = Workspace.ResolveRepo(card.Repo);
+        if (repo is null)
+        {
+            actionMessage = "Репозиторий не настроен (config/repos.json)";
+            return;
+        }
+
+        var range = $"{repo.BaseBranch}...{GitWorkspace.GetTaskBranch(card.Id)}";
+        var result = await Git.RunAsync(repo.Path, ["diff", range]);
+        if (!result.Success)
+        {
+            actionMessage = result.Combined;
+            return;
+        }
+
+        diffFiles = ParseDiff(result.Output);
+        var stat = await Git.RunAsync(repo.Path, ["diff", "--shortstat", range]);
+        diffStat = stat.Success ? stat.Output.Trim() : null;
+    }
+
+    /// <summary>Разбор вывода git diff на файлы (блоки "diff --git …").</summary>
+    private static List<DiffFile> ParseDiff(string output)
+    {
+        var files = new List<DiffFile>();
+        string? currentPath = null;
+        var lines = new List<string>();
+
+        void Flush()
+        {
+            if (currentPath is not null)
+            {
+                files.Add(new DiffFile(currentPath, string.Join("\n", lines).TrimEnd()));
+            }
+            lines.Clear();
+        }
+
+        foreach (var line in output.Split('\n'))
+        {
+            if (line.StartsWith("diff --git ", StringComparison.Ordinal))
+            {
+                Flush();
+                currentPath = ExtractPath(line);
+            }
+            lines.Add(line.TrimEnd('\r'));
+        }
+
+        Flush();
+        return files;
+    }
+
+    /// <summary>Путь b-стороны из "diff --git a/x b/y" (после последнего ' ').</summary>
+    private static string ExtractPath(string diffLine)
+    {
+        var space = diffLine.LastIndexOf(' ');
+        var path = space >= 0 ? diffLine[(space + 1)..] : diffLine;
+        return path.StartsWith("b/", StringComparison.Ordinal) ? path[2..] : path;
+    }
+
+    private IEnumerable<DomainEvent> TaskEvents()
+    {
+        if (taskEventsCache is null || DateTime.UtcNow - taskEventsCachedAt > TimeSpan.FromSeconds(1))
+        {
+            taskEventsCache = Events.Read()
+                .Where(e => e.PayloadJson.Contains($"\"{TaskId}\"", StringComparison.Ordinal))
+                .ToList();
+            taskEventsCachedAt = DateTime.UtcNow;
+        }
+
+        return taskEventsCache
+            .OrderByDescending(e => e.Seq)
+            .Take(50);
+    }
+}
