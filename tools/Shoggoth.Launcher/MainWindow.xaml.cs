@@ -54,7 +54,7 @@ public partial class MainWindow : Window
     {
         if (IsProcessRunning(WatchdogProcessName))
         {
-            Log("Watchdog уже запущен");
+            Log("Watchdog уже запущен (из нашего run-каталога)");
             return;
         }
 
@@ -213,6 +213,9 @@ public partial class MainWindow : Window
 
     // ── Утилиты ───────────────────────────────────────────────────────────
 
+    /// <summary>Сообщение об ошибке из глобального обработчика (App.xaml.cs, M-17).</summary>
+    internal void ReportError(string message) => Log(message);
+
     private void Log(string message)
     {
         void Append()
@@ -231,7 +234,42 @@ public partial class MainWindow : Window
         }
     }
 
-    private static bool IsProcessRunning(string name) => Process.GetProcessesByName(name).Length > 0;
+    /// <summary>
+    /// D-16 (волна 4): «процесс запущен» — только из НАШЕГО run-каталога.
+    /// Раньше считались любые процессы с тем же именем: чужой чекаут репозитория
+    /// блокировал запуск («Watchdog уже запущен») и показывал ложный статус.
+    /// Асимметрия с KillProcesses (фильтр по префиксу пути) устранена.
+    /// </summary>
+    private bool IsProcessRunning(string name)
+    {
+        foreach (var process in Process.GetProcessesByName(name))
+        {
+            try
+            {
+                string? path;
+                try
+                {
+                    path = process.MainModule?.FileName;
+                }
+                catch
+                {
+                    path = null; // нет прав / чужой пользователь — не наш
+                }
+
+                if (path is not null
+                    && path.StartsWith(_runDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            finally
+            {
+                process.Dispose();
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Убить процессы по имени. С executablePathPrefix — только те, чей путь
