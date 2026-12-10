@@ -29,9 +29,12 @@ internal static class ProcessSupport
     /// Чтение вывода с капом: возвращает текст (не длиннее maxChars) и флаг
     /// обрезки. Читает до EOF даже после превышения капа (drain), иначе процесс
     /// мог бы заблокироваться на записи в полный пайп-буфер.
+    /// onChunk (TOOL_VISIBILITY волна 3) — живой стрим: каждый прочитанный
+    /// фрагмент уходит наблюдателю ДО каппинга (живая консоль видит всё, что
+    /// написал процесс, даже сверх капа); исключение наблюдателя чтение не ломает.
     /// </summary>
     public static async Task<(string Text, bool Truncated)> ReadCappedAsync(
-        TextReader reader, int maxChars = DefaultMaxOutputChars)
+        TextReader reader, int maxChars = DefaultMaxOutputChars, Action<string>? onChunk = null)
     {
         maxChars = Math.Max(maxChars, 0);
         var buffer = new char[8192];
@@ -40,6 +43,18 @@ internal static class ProcessSupport
         int read;
         while ((read = await reader.ReadAsync(buffer)) > 0)
         {
+            if (onChunk is not null)
+            {
+                try
+                {
+                    onChunk(new string(buffer, 0, read));
+                }
+                catch
+                {
+                    // Наблюдатель живого стрима — не критичен чтению.
+                }
+            }
+
             if (truncated)
             {
                 continue; // драним и отбрасываем

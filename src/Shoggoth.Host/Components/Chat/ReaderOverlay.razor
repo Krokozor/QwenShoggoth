@@ -1,0 +1,27 @@
+@* Общий оверлей-ридер (TOOL_VISIBILITY волна 1): извлечён из ридера
+   закреплённых файлов Workspace — теперь два потребителя: workspace (файлы)
+   и чат (результаты тулз). Одна реализация, два потребителя — конвенция
+   ChatExport/MessageView. *@
+
+@if (View is not null)
+{
+    <div class="reader-overlay" @onclick="() => OnClose.InvokeAsync()">
+        <div class="reader" @onclick:stopPropagation="true">
+            <div class="reader-head">
+                <strong>@View.AgentName</strong>
+                <code>@View.Path</code>
+                <button class="btn" @onclick="() => OnClose.InvokeAsync()">✕</button>
+            </div>
+            <pre class="reader-body">@View.Content</pre>
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>Что показать: чей, какой путь/заголовок, какой контент.</summary>
+    public sealed record ReaderView(string AgentName, string Path, string Content);
+
+    [Parameter] public ReaderView? View { get; set; }
+
+    [Parameter] public EventCallback OnClose { get; set; }
+}

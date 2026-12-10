@@ -174,7 +174,7 @@ DESIGN §16.14. Базовый набор тулз — первый потреб
 | `get_settings`/`set_settings` | У нас профили и конфиг; рантайм-мутация настроек — не наша модель |
 | `set_session_root` | У нас cwd агента = его worktree, задан рантаймом |
 | `sanity_check` | Это механика цикла (nag), не тулз; в плане DESIGN §16.1 (Nag) |
-| `TODO_add`/`TODO_manage` | У нас канбан; per-agent TODO имеет смысл вместе со state-блоком — потом |
+| `TODO_add`/`TODO_manage` | **Реализовано 2026-12-10** (AGENT_TODO.md, DESIGN.md §19): пер-агент `todo.json` + одна тулза `todo_write` (весь список, opencode-семантика) + UI-панель QP-стиля. Вердикт «имеет смысл вместе со state-блоком» снят: видимость модели — через историю (без реинжекций: KV-кеш + галлюцинации), канбан не дубль (разные уровни планирования) |
 | `message_edit_content` | Хирургия контекста; придёт вместе с компакцией L1/L2/L3 |
 | `memory_*` (6 шт.) | Подсистема (классификация, дедуп, surfacing), не набор тулз; отдельная волна |
 | `spawn_subagent` + `subagent_*` (5 шт.) | Аналоги уже есть: spawn_agent, delegate_task, agent_status, read_agent, send_to_agent |

@@ -39,6 +39,14 @@ public sealed class AgentLoopRequest
     /// </summary>
     public string? ServerId { get; init; }
 
+    /// <summary>
+    /// Разрешены ли картинки этому ходу (MULTIMODAL волна 1): выставляется из
+    /// ServerEndpoint.Vision при ResolveLlm. Прокидывается в LlmRequest.
+    /// AllowImages; false — вложения деградируют в заглушку. Дефолт false
+    /// (прямой запуск цикла в тестах картинок не шлёт).
+    /// </summary>
+    public bool AllowImages { get; init; }
+
     /// <summary>Тулзы, рекламируемые модели (реестр + терминальные).</summary>
     public IReadOnlyList<ToolDefinition> Tools { get; init; } = [];
 
@@ -113,6 +121,16 @@ public sealed class AgentLoopRequest
     /// Null — очередь не вооружена (нет mid-turn инъекций).
     /// </summary>
     public Func<ChatMessage?>? QueuedMessageProvider { get; init; }
+
+    // ── TOOL_VISIBILITY волна 3: живая консоль тулз ──
+
+    /// <summary>
+    /// Живой вывод тулз (callId, chunk): супервайзер провязывает в поток
+    /// событий (ToolOutputEvent). AgentLoop привязывает
+    /// Context.ReportOutput на каждом вызове с callId этого вызова.
+    /// Null — стрим не привязан (тесты/прямой запуск цикла).
+    /// </summary>
+    public Action<string, string>? ToolOutputSink { get; init; }
 }
 
 /// <summary>Мутабельный счётчик id сообщений (общий между сессией и циклом).</summary>

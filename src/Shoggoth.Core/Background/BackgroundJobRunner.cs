@@ -62,7 +62,7 @@ public sealed class BackgroundJobRunner
         IReadOnlyList<BackgroundJobStep>? steps = null)
     {
         var job = _queue.Enqueue(type, payloadJson, steps);
-        Emit("job.queued", job, null);
+        Emit(DomainEventTypes.JobQueued, job, null);
         return job;
     }
 
@@ -137,7 +137,7 @@ public sealed class BackgroundJobRunner
         if (type is null)
         {
             _queue.Fail(job.Id, $"Неизвестный тип джобы: {job.Type}", job.Attempts);
-            Emit("job.failed", job, $"Неизвестный тип: {job.Type}");
+            Emit(DomainEventTypes.JobFailed, job, $"Неизвестный тип: {job.Type}");
             return;
         }
 
@@ -158,19 +158,19 @@ public sealed class BackgroundJobRunner
             }
 
             var (endpoint, client) = resolved.Value;
-            Emit("job.started", job, endpoint.Id);
+            Emit(DomainEventTypes.JobStarted, job, endpoint.Id);
 
             var previous = "";
             for (var i = 0; i < job.Steps.Count; i++)
             {
                 var prompt = type.BuildPrompt(job, i, job.Steps[i], previous, options);
                 previous = await CompleteAsync(client, endpoint.Model, options.SystemPrompt, prompt, cancellationToken);
-                Emit("job.step_done", job, $"шаг {i + 1}/{job.Steps.Count} на {endpoint.Id}");
+                Emit(DomainEventTypes.JobStepDone, job, $"шаг {i + 1}/{job.Steps.Count} на {endpoint.Id}");
             }
 
             await type.ApplyAsync(job, previous, cancellationToken);
             _queue.Complete(job.Id);
-            Emit("job.done", job, null);
+            Emit(DomainEventTypes.JobDone, job, null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -183,7 +183,7 @@ public sealed class BackgroundJobRunner
             if (attempts >= _options.MaxAttempts)
             {
                 _queue.Fail(job.Id, ex.Message, attempts);
-                Emit("job.failed", job, ex.Message);
+                Emit(DomainEventTypes.JobFailed, job, ex.Message);
             }
             else
             {
@@ -239,7 +239,7 @@ public sealed class BackgroundJobRunner
             PayloadJson = JsonSerializer.Serialize(
                 new { job = job.Id, jobType = job.Type, detail },
                 DomainJson.Options),
-            Actor = "background",
+            Actor = Actors.Background,
         });
     }
 }

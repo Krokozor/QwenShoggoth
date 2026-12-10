@@ -1,0 +1,59 @@
+namespace Shoggoth.Core.Tools;
+
+/// <summary>
+/// Реестр имён тулз (wire-идентификаторы для модели и UI). Единственный источник
+/// строк для <c>ToolDefinition.Name</c> и их потребителей (AgentLoop, ToolCallSummary,
+/// политика профиля). Имена стабильны — на них ссылаются профили (AllowedTools/
+/// DeniedTools в JSON) и UI.
+/// </summary>
+public static class ToolNames
+{
+    // ── Файлы ────────────────────────────────────────────────────────────────
+    public const string ReadFile = "read_file";
+    public const string WriteFile = "write_file";
+    public const string EditFile = "edit_file";
+    public const string Grep = "grep";
+
+    // ── Git ──────────────────────────────────────────────────────────────────
+    public const string GitStatus = "git_status";
+    public const string GitDiff = "git_diff";
+    public const string GitLog = "git_log";
+    public const string GitCommit = "git_commit";
+    public const string MergeBranch = "merge_branch";
+
+    // ── Shell / PTY ──────────────────────────────────────────────────────────
+    public const string Shell = "shell";
+    public const string PtyStart = "pty_start";
+    public const string PtySend = "pty_send";
+    public const string PtyRead = "pty_read";
+
+    // ── Менеджмент (директор) ────────────────────────────────────────────────
+    public const string CreateTask = "create_task";
+    public const string ListTasks = "list_tasks";
+    public const string MoveTask = "move_task";
+    public const string AssignTask = "assign_task";
+    public const string SpawnAgent = "spawn_agent";
+    public const string KillAgent = "kill_agent";
+    public const string SendToAgent = "send_to_agent";
+    public const string ListAgents = "list_agents";
+    public const string SetSlotPriority = "set_slot_priority";
+    public const string AgentStatus = "agent_status";
+    public const string ReadAgent = "read_agent";
+    public const string DelegateTask = "delegate_task";
+    public const string PinFile = "pin_file";
+    public const string UnpinFile = "unpin_file";
+
+    // ── Ревью ────────────────────────────────────────────────────────────────
+    public const string ReviewTask = "review_task";
+
+    // ── Самосборка ───────────────────────────────────────────────────────────
+    public const string RebuildHarness = "rebuild_harness";
+
+    // ── TODO-план ────────────────────────────────────────────────────────────
+    public const string TodoWrite = "todo_write";
+
+    // ── Терминальные (завершают ход, DESIGN.md §4.3) ─────────────────────────
+    public const string ReportDone = "report_done";
+    public const string AskDirector = "ask_director";
+    public const string SendMessage = "send_message";
+}

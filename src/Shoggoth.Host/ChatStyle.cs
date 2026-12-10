@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Shoggoth.Core.Events;
 
 namespace Shoggoth.Host;
 
@@ -41,16 +42,7 @@ public static partial class ChatStyle
     /// (человек), «runtime» (хост), null (старая история). Формат задаёт
     /// ToolContext.Actor ($"agent:{AgentId.Value}").
     /// </summary>
-    public static string? ParseAgentFrom(string? from)
-    {
-        if (from is null || !from.StartsWith("agent:", StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        var id = from["agent:".Length..];
-        return id.Length == 0 ? null : id;
-    }
+    public static string? ParseAgentFrom(string? from) => Actors.ParseAgentId(from);
 
     /// <summary>
     /// Подпись user-сообщения: «human»/null → «user»; «agent:{id}» →
@@ -64,7 +56,7 @@ public static partial class ChatStyle
             return $"от {agentName ?? id}";
         }
 
-        return string.IsNullOrWhiteSpace(from) || from == "human" ? "user" : from;
+        return string.IsNullOrWhiteSpace(from) || from == Actors.Human ? "user" : from;
     }
 
     /// <summary>

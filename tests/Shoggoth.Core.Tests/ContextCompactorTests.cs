@@ -19,6 +19,31 @@ public class ContextCompactorTests
     }
 
     [Fact]
+    public void EstimateTokens_CountsImageAttachments()
+    {
+        // MULTIMODAL (волна 4): на каждое вложение начисляется imageTokenEstimate
+        // поверх chars/4 — иначе «текст маленький, картинок много» не триггерит
+        // компакцию.
+        var messages = new List<ChatMessage>
+        {
+            new()
+            {
+                Content = new string('a', 100),
+                Attachments =
+                [
+                    new ChatAttachment { Path = "agents/x/uploads/a.png", Mime = "image/png", SizeBytes = 1 },
+                    new ChatAttachment { Path = "agents/x/uploads/b.png", Mime = "image/png", SizeBytes = 1 },
+                ],
+            },
+        };
+
+        // 100 chars / 4 = 25 + 2 картинки * 1024 (дефолт).
+        Assert.Equal(25 + 2 * 1024, ContextCompactor.EstimateTokens(messages));
+        // Кастомная оценка на картинку.
+        Assert.Equal(25 + 2 * 500, ContextCompactor.EstimateTokens(messages, 500));
+    }
+
+    [Fact]
     public void FindBoundary_TooFewMessages_NoCompaction()
     {
         var conversation = SystemConversation(3); // system + 2
@@ -160,6 +185,71 @@ public class ContextCompactorTests
             "Системный промпт",
             (_, _) => Task.FromResult("   "),
             options);
+
+        Assert.Null(result);
+    }
+
+    [Fact]
+    public async Task CompactAsync_FullMode_EntireConversationGoesToSummary()
+    {
+        // «Суммаризовать весь контекст» (QP-паттерн): вся история после system
+        // уходит в слои, в разговоре остаётся только system с блоком слоёв.
+        var conversation = SystemConversation(8); // system + 7
+
+        string? summarizePrompt = null;
+        var result = await new ContextCompactor().CompactAsync(
+            conversation,
+            new AgentLayers(),
+            "Системный промпт",
+            (prompt, _) =>
+            {
+                summarizePrompt ??= prompt;
+                return Task.FromResult("Сводка");
+            },
+            full: true);
+
+        Assert.NotNull(result);
+        Assert.Contains("Сообщение 2", summarizePrompt); // начало сегмента
+        Assert.Contains("Сообщение 8", summarizePrompt); // конец сегмента
+        Assert.Single(result!.Conversation);             // хвоста нет
+        Assert.Equal(ChatRole.System, result.Conversation[0].Role);
+        Assert.Contains("Сводка", result.Conversation[0].Content);
+        Assert.Equal("Сводка", result.Layers.L3);
+    }
+
+    [Fact]
+    public async Task CompactAsync_FullMode_IgnoresMinMessagesThreshold()
+    {
+        // Полный режим явный (кнопка UI): MinMessagesToCompact не применяется.
+        var conversation = SystemConversation(3); // system + 2 < MinMessagesToCompact=6
+        var options = new CompactionOptions { MinMessagesToCompact = 6 };
+
+        var result = await new ContextCompactor().CompactAsync(
+            conversation,
+            new AgentLayers(),
+            "Системный промпт",
+            (_, _) => Task.FromResult("Сводка"),
+            options,
+            full: true);
+
+        Assert.NotNull(result);
+        Assert.Single(result!.Conversation);
+    }
+
+    [Fact]
+    public async Task CompactAsync_FullMode_OnlySystem_NothingToCompact()
+    {
+        var conversation = new List<ChatMessage>
+        {
+            new() { Id = 1, Role = ChatRole.System, Content = "Системный промпт" },
+        };
+
+        var result = await new ContextCompactor().CompactAsync(
+            conversation,
+            new AgentLayers(),
+            "Системный промпт",
+            (_, _) => Task.FromResult("Сводка"),
+            full: true);
 
         Assert.Null(result);
     }

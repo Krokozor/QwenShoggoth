@@ -1,5 +1,8 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Shoggoth.Core.Chat;
 using Shoggoth.Core.Llm;
 using Shoggoth.Infrastructure.Llm;
 using Xunit;
@@ -153,6 +156,213 @@ public class LlmClientTests
 
         Assert.Contains(chunks,
             c => c.Kind == LlmChunkKind.ContentDelta && c.Text == "привет");
+    }
+
+    // ── MULTIMODAL (волна 1): content-parts и деградация ──────────────────
+    //
+    // ВАЖНО: System.Text.Json по умолчанию экранирует не-ASCII (\uXXXX), поэтому
+    // подстрочный поиск по русскому тексту в теле запроса ненадёжен. Тело парсим
+    // через JsonNode (ContentOf) и проверяем структуру; ASCII-подстроки (типы
+    // частей, data URL) ищем напрямую.
+
+    /// <summary>content первого сообщения из тела запроса (строка или массив).</summary>
+    private static JsonNode ContentOf(string body)
+    {
+        var root = JsonNode.Parse(body)!;
+        return root["messages"]![0]!["content"]!;
+    }
+
+    [Fact]
+    public async Task NoAttachments_Content_IsString_NotArray()
+    {
+        // Обратная совместимость: без вложений content остаётся строкой
+        // (байт-в-байт старый формат), а не массивом parts.
+        var handler = new SseHandler("data: [DONE]");
+        var client = new OpenAiLlmClient("http://x/v1", handler);
+
+        await foreach (var _ in client.StreamAsync(new LlmRequest
+        {
+            Messages = [new ChatMessage { Role = ChatRole.User, Content = "привет" }],
+        }))
+        {
+        }
+
+        Assert.Equal(JsonValueKind.String, ContentOf(handler.LastBody!).GetValueKind());
+        Assert.Equal("привет", ContentOf(handler.LastBody!).GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Attachments_AllowImages_ImageUrlPartWithDataUrl()
+    {
+        var handler = new SseHandler("data: [DONE]");
+        var client = new OpenAiLlmClient(
+            "http://x/v1", handler,
+            attachmentResolver: _ => Encoding.UTF8.GetBytes("hello"));
+
+        await foreach (var _ in client.StreamAsync(new LlmRequest
+        {
+            AllowImages = true,
+            Messages =
+            [
+                new ChatMessage
+                {
+                    Role = ChatRole.User,
+                    Content = "смотри",
+                    Attachments =
+                    [
+                        new ChatAttachment
+                        {
+                            Path = "agents/a/uploads/x.png", Mime = "image/png", SizeBytes = 5,
+                        },
+                    ],
+                },
+            ],
+        }))
+        {
+        }
+
+        var parts = ContentOf(handler.LastBody!).AsArray().OfType<JsonObject>().ToList();
+        Assert.Equal("text", parts[0]["type"]?.GetValue<string>());
+        Assert.Equal("смотри", parts[0]["text"]?.GetValue<string>());
+        Assert.Equal("image_url", parts[1]["type"]?.GetValue<string>());
+        Assert.Equal(
+            "data:image/png;base64,aGVsbG8=",
+            parts[1]["image_url"]?["url"]?.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Attachments_NoVision_PlaceholderAndResolverNotCalled()
+    {
+        // Endpoint без зрения: image-части нет, заглушка текстом, файл НЕ
+        // открываем (resolver не дёргаем) — запрос не падает.
+        var handler = new SseHandler("data: [DONE]");
+        var resolverCalled = false;
+        var client = new OpenAiLlmClient(
+            "http://x/v1", handler,
+            attachmentResolver: _ => { resolverCalled = true; return new byte[] { 1 }; });
+
+        await foreach (var _ in client.StreamAsync(new LlmRequest
+        {
+            AllowImages = false,
+            Messages =
+            [
+                new ChatMessage
+                {
+                    Role = ChatRole.User,
+                    Content = "x",
+                    Attachments =
+                    [
+                        new ChatAttachment { Path = "p", Mime = "image/png", SizeBytes = 1 },
+                    ],
+                },
+            ],
+        }))
+        {
+        }
+
+        var parts = ContentOf(handler.LastBody!).AsArray().OfType<JsonObject>().ToList();
+        Assert.DoesNotContain(parts, p => p["type"]?.GetValue<string>() is "image_url");
+        Assert.Contains(parts, p => p["type"]?.GetValue<string>() is "text"
+            && p["text"]?.GetValue<string>() is string t
+            && t.Contains("изображение недоступно"));
+        Assert.False(resolverCalled);
+    }
+
+    [Fact]
+    public async Task Attachments_NoResolver_Placeholder()
+    {
+        var handler = new SseHandler("data: [DONE]");
+        var client = new OpenAiLlmClient("http://x/v1", handler); // resolver'а нет
+
+        await foreach (var _ in client.StreamAsync(new LlmRequest
+        {
+            AllowImages = true,
+            Messages =
+            [
+                new ChatMessage
+                {
+                    Role = ChatRole.User,
+                    Content = "x",
+                    Attachments =
+                    [
+                        new ChatAttachment { Path = "p", Mime = "image/png", SizeBytes = 1 },
+                    ],
+                },
+            ],
+        }))
+        {
+        }
+
+        var parts = ContentOf(handler.LastBody!).AsArray().OfType<JsonObject>().ToList();
+        Assert.DoesNotContain(parts, p => p["type"]?.GetValue<string>() is "image_url");
+        Assert.Contains(parts, p => p["text"]?.GetValue<string>() is string t
+            && t.Contains("изображение недоступно"));
+    }
+
+    [Fact]
+    public async Task Attachments_ResolverReturnsNull_Placeholder()
+    {
+        var handler = new SseHandler("data: [DONE]");
+        var client = new OpenAiLlmClient("http://x/v1", handler, attachmentResolver: _ => null);
+
+        await foreach (var _ in client.StreamAsync(new LlmRequest
+        {
+            AllowImages = true,
+            Messages =
+            [
+                new ChatMessage
+                {
+                    Role = ChatRole.User,
+                    Content = "x",
+                    Attachments =
+                    [
+                        new ChatAttachment { Path = "p", Mime = "image/png", SizeBytes = 1 },
+                    ],
+                },
+            ],
+        }))
+        {
+        }
+
+        var parts = ContentOf(handler.LastBody!).AsArray().OfType<JsonObject>().ToList();
+        Assert.DoesNotContain(parts, p => p["type"]?.GetValue<string>() is "image_url");
+        Assert.Contains(parts, p => p["text"]?.GetValue<string>() is string t
+            && t.Contains("изображение недоступно"));
+    }
+
+    [Fact]
+    public async Task Attachments_EmptyContent_OnlyImagePart_NoTextPart()
+    {
+        var handler = new SseHandler("data: [DONE]");
+        var client = new OpenAiLlmClient(
+            "http://x/v1", handler,
+            attachmentResolver: _ => Encoding.UTF8.GetBytes("hi"));
+
+        await foreach (var _ in client.StreamAsync(new LlmRequest
+        {
+            AllowImages = true,
+            Messages =
+            [
+                new ChatMessage
+                {
+                    Role = ChatRole.User,
+                    Content = "",
+                    Attachments =
+                    [
+                        new ChatAttachment { Path = "p", Mime = "image/png", SizeBytes = 2 },
+                    ],
+                },
+            ],
+        }))
+        {
+        }
+
+        var parts = ContentOf(handler.LastBody!).AsArray().OfType<JsonObject>().ToList();
+        Assert.DoesNotContain(parts, p => p["type"]?.GetValue<string>() == "text");
+        Assert.Equal("image_url", parts[0]["type"]?.GetValue<string>());
+        Assert.Equal(
+            "data:image/png;base64,aGk=",
+            parts[0]["image_url"]?["url"]?.GetValue<string>());
     }
 
     private sealed class SseHandler : HttpMessageHandler

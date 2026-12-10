@@ -17,6 +17,6 @@ public sealed class DomainEvent
     /// <summary>Payload как JSON (карточка задачи, сообщение и т.п.).</summary>
     public string PayloadJson { get; init; } = "{}";
 
-    /// <summary>Кто сделал: "human", "director", "agent:&lt;id&gt;", "system".</summary>
-    public string Actor { get; init; } = "system";
+    /// <summary>Кто сделал: "human", "director", "agent:&lt;id&gt;", "system" (канон — <see cref="Actors"/>).</summary>
+    public string Actor { get; init; } = Actors.System;
 }

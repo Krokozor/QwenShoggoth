@@ -92,6 +92,35 @@ public class ToolLimitsStoreTests : IDisposable
     }
 
     [Fact]
+    public void Load_ShellTimeoutMinusOne_KeptAsInfinite()
+    {
+        // Таймауты shell — единственное исключение из правила W5-10:
+        // -1 = «без таймаута» легитимен и переживает round-trip.
+        File.WriteAllText(FilePath, """
+        {"shell":{"defaultTimeoutSeconds":-1,"maxTimeoutSeconds":-1}}
+        """);
+
+        var options = ToolLimitsStore.Load(FilePath);
+
+        Assert.Equal(-1, options.Shell.DefaultTimeoutSeconds);
+        Assert.Equal(-1, options.Shell.MaxTimeoutSeconds);
+    }
+
+    [Fact]
+    public void Load_ShellTimeoutBelowMinusOne_SanitizedToDefaults()
+    {
+        // -2 и глубже — уже не «бесконечность», а мусорная правка руками.
+        File.WriteAllText(FilePath, """
+        {"shell":{"defaultTimeoutSeconds":-2,"maxTimeoutSeconds":-100}}
+        """);
+
+        var options = ToolLimitsStore.Load(FilePath);
+
+        Assert.Equal(60, options.Shell.DefaultTimeoutSeconds);
+        Assert.Equal(600, options.Shell.MaxTimeoutSeconds);
+    }
+
+    [Fact]
     public void Load_NegativeValues_SanitizedToDefaults()
     {
         // W5-10 (волна 5): ручная правка tools.json отрицательными значениями —

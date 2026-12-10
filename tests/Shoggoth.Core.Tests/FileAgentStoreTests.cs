@@ -170,6 +170,38 @@ public class FileAgentStoreTests : IDisposable
         Assert.True(File.Exists(backup));
     }
 
+    [Fact]
+    public void SaveUpload_WritesBytes_ReturnsDataRootRelativePath()
+    {
+        // MULTIMODAL (волна 2): байты на диск, путь — data-root-относительный
+        // (portable history.jsonl + resolver клиента), НЕ абсолютный.
+        var store = CreateStore();
+        var bytes = new byte[] { 1, 2, 3, 4, 5 };
+
+        var relative = store.SaveUpload("agent1", "photo.png", bytes);
+
+        Assert.False(Path.IsPathRooted(relative));
+        Assert.StartsWith(Path.Combine("agents", "agent1", "uploads"), relative);
+
+        var full = Path.Combine(_root, relative);
+        Assert.True(File.Exists(full));
+        Assert.Equal(bytes, File.ReadAllBytes(full));
+    }
+
+    [Fact]
+    public void SaveUpload_SanitizesFileName_NoTraversal()
+    {
+        // Враждебное имя с путями — берётся только file name, вне uploads/ не
+        // выходим.
+        var store = CreateStore();
+
+        var relative = store.SaveUpload("agent1", "../../evil.png", new byte[] { 9 });
+
+        Assert.DoesNotContain("..", relative);
+        Assert.StartsWith(Path.Combine("agents", "agent1", "uploads"), relative);
+        Assert.True(File.Exists(Path.Combine(_root, relative)));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, true); }

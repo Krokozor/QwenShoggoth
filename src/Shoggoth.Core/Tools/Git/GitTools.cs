@@ -57,7 +57,7 @@ public sealed class GitStatusTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "git_status",
+        Name = ToolNames.GitStatus,
         Description = "git status в worktree агента: ветка, staged/unstaged изменения, untracked файлы.",
         ParametersJsonSchema = """{"type":"object","properties":{}}""",
     };
@@ -84,7 +84,7 @@ public sealed class GitDiffTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "git_diff",
+        Name = ToolNames.GitDiff,
         Description = "git diff в worktree агента: незакоммиченные изменения (или против указанной цели).",
         ParametersJsonSchema =
             """{"type":"object","properties":{"target":{"type":"string","description":"Цель сравнения (ветка/коммит); пусто — незакоммиченные изменения"}}}""",
@@ -114,7 +114,7 @@ public sealed class GitLogTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "git_log",
+        Name = ToolNames.GitLog,
         Description = "История коммитов worktree агента (--oneline).",
         ParametersJsonSchema =
             """{"type":"object","properties":{"count":{"type":"integer","description":"Сколько коммитов (по умолчанию 10)"}}}""",
@@ -144,7 +144,7 @@ public sealed class GitCommitTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "git_commit",
+        Name = ToolNames.GitCommit,
         Description = "Закоммитить изменения в worktree агента: add (paths или все) + commit -m message.",
         ParametersJsonSchema =
             """{"type":"object","properties":{"message":{"type":"string","description":"Сообщение коммита"},"paths":{"type":"array","items":{"type":"string"},"description":"Пути для add; пусто — все изменения (add -A)"}},"required":["message"]}""",
@@ -188,7 +188,7 @@ public sealed class MergeBranchTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "merge_branch",
+        Name = ToolNames.MergeBranch,
         Description = "Смержить ветку агента в ветку задачи (согласно merge policy задачи). " +
                       "Policy human — мердж выполняет человек через UI.",
         ParametersJsonSchema =

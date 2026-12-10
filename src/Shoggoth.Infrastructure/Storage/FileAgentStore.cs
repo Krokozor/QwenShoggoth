@@ -3,6 +3,7 @@ using System.Text.Json;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Compaction;
 using Shoggoth.Core.Storage;
+using Shoggoth.Core.Todo;
 
 namespace Shoggoth.Infrastructure.Storage;
 
@@ -17,15 +18,26 @@ public sealed class FileAgentStore : IAgentStore
     private readonly JsonFileStore _store;
     private readonly object _gate = new();
 
+    // Имена файлов/каталогов внутри agents/<id>/ (wire-формат, DESIGN.md §8.2).
+    private const string AgentsDir = "agents";
+    private const string StateFileName = "state.json";
+    private const string HistoryFileName = "history.jsonl";
+    private const string HistoryBackupFileName = "history.backup.jsonl";
+    private const string InboxFileName = "inbox.jsonl";
+    private const string LayersFileName = "layers.json";
+    private const string TodoFileName = "todo.json";
+    private const string AttachmentsDir = "attachments";
+    private const string UploadsDir = "uploads";
+
     public FileAgentStore(JsonFileStore store) => _store = store;
 
-    private static string AgentDir(string agentId) => Path.Combine("agents", agentId);
+    private static string AgentDir(string agentId) => Path.Combine(AgentsDir, agentId);
 
     public AgentStateRecord? LoadState(string agentId)
     {
         lock (_gate)
         {
-            return _store.Read<AgentStateRecord>(Path.Combine(AgentDir(agentId), "state.json"));
+            return _store.Read<AgentStateRecord>(Path.Combine(AgentDir(agentId), StateFileName));
         }
     }
 
@@ -33,7 +45,7 @@ public sealed class FileAgentStore : IAgentStore
     {
         lock (_gate)
         {
-            var root = _store.Resolve("agents");
+            var root = _store.Resolve(AgentsDir);
             if (!Directory.Exists(root))
             {
                 return [];
@@ -42,7 +54,7 @@ public sealed class FileAgentStore : IAgentStore
             var result = new List<AgentStateRecord>();
             foreach (var dir in Directory.EnumerateDirectories(root))
             {
-                var stateFile = Path.Combine(dir, "state.json");
+                var stateFile = Path.Combine(dir, StateFileName);
                 if (!File.Exists(stateFile))
                 {
                     continue;
@@ -64,27 +76,27 @@ public sealed class FileAgentStore : IAgentStore
     {
         lock (_gate)
         {
-            _store.Write(Path.Combine(AgentDir(record.Id), "state.json"), record);
+            _store.Write(Path.Combine(AgentDir(record.Id), StateFileName), record);
         }
     }
 
     public IReadOnlyList<ChatMessage> LoadHistory(string agentId) =>
-        ReadJsonl<ChatMessage>(Path.Combine(AgentDir(agentId), "history.jsonl"));
+        ReadJsonl<ChatMessage>(Path.Combine(AgentDir(agentId), HistoryFileName));
 
     public void SaveHistory(string agentId, IReadOnlyList<ChatMessage> messages) =>
-        WriteJsonl(Path.Combine(AgentDir(agentId), "history.jsonl"), messages);
+        WriteJsonl(Path.Combine(AgentDir(agentId), HistoryFileName), messages);
 
     public IReadOnlyList<InboxMessage> LoadInbox(string agentId) =>
-        ReadJsonl<InboxMessage>(Path.Combine(AgentDir(agentId), "inbox.jsonl"));
+        ReadJsonl<InboxMessage>(Path.Combine(AgentDir(agentId), InboxFileName));
 
     public void SaveInbox(string agentId, IReadOnlyList<InboxMessage> messages) =>
-        WriteJsonl(Path.Combine(AgentDir(agentId), "inbox.jsonl"), messages);
+        WriteJsonl(Path.Combine(AgentDir(agentId), InboxFileName), messages);
 
     public AgentLayers? LoadLayers(string agentId)
     {
         lock (_gate)
         {
-            return _store.Read<AgentLayers>(Path.Combine(AgentDir(agentId), "layers.json"));
+            return _store.Read<AgentLayers>(Path.Combine(AgentDir(agentId), LayersFileName));
         }
     }
 
@@ -92,7 +104,37 @@ public sealed class FileAgentStore : IAgentStore
     {
         lock (_gate)
         {
-            _store.Write(Path.Combine(AgentDir(agentId), "layers.json"), layers);
+            _store.Write(Path.Combine(AgentDir(agentId), LayersFileName), layers);
+        }
+    }
+
+    public TodoList? LoadTodo(string agentId)
+    {
+        lock (_gate)
+        {
+            return _store.Read<TodoList>(Path.Combine(AgentDir(agentId), TodoFileName));
+        }
+    }
+
+    public void SaveTodo(string agentId, TodoList list)
+    {
+        lock (_gate)
+        {
+            var relative = Path.Combine(AgentDir(agentId), TodoFileName);
+            if (list.Items.Count == 0)
+            {
+                // «Нет файла — нет списка» (правило QP TodoStore): пустой план
+                // не пишем, существующий файл удаляем.
+                var full = _store.Resolve(relative);
+                if (File.Exists(full))
+                {
+                    File.Delete(full);
+                }
+
+                return;
+            }
+
+            _store.Write(relative, list);
         }
     }
 
@@ -100,13 +142,13 @@ public sealed class FileAgentStore : IAgentStore
     {
         lock (_gate)
         {
-            var source = _store.Resolve(Path.Combine(AgentDir(agentId), "history.jsonl"));
+            var source = _store.Resolve(Path.Combine(AgentDir(agentId), HistoryFileName));
             if (!File.Exists(source))
             {
                 return;
             }
 
-            var backup = _store.Resolve(Path.Combine(AgentDir(agentId), "history.backup.jsonl"));
+            var backup = _store.Resolve(Path.Combine(AgentDir(agentId), HistoryBackupFileName));
             File.Copy(source, backup, overwrite: true);
         }
     }
@@ -119,10 +161,56 @@ public sealed class FileAgentStore : IAgentStore
         lock (_gate)
         {
             var name = $"att_{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}_{Guid.NewGuid().ToString("N")[..8]}.txt";
-            var relative = Path.Combine(AgentDir(agentId), "attachments", name);
+            var relative = Path.Combine(AgentDir(agentId), AttachmentsDir, name);
             _store.WriteText(relative, content);
             return _store.Resolve(relative);
         }
+    }
+
+    public string SaveUpload(string agentId, string fileName, byte[] content)
+    {
+        lock (_gate)
+        {
+            var safeName = SanitizeUploadName(fileName);
+            var name =
+                $"up_{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}_{Guid.NewGuid().ToString("N")[..8]}_{safeName}";
+            var relative = Path.Combine(AgentDir(agentId), UploadsDir, name);
+
+            // Resolve валидирует песочницу (путь под корнем хранилища); каталог
+            // uploads/ может не существовать — создаём.
+            var full = _store.Resolve(relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllBytes(full, content);
+
+            // Возвращаем data-root-относительный путь (portable history.jsonl +
+            // resolver клиента), НЕ абсолютный (в отличие от SaveAttachment).
+            return relative;
+        }
+    }
+
+    public byte[]? ReadDataFile(string dataRootRelativePath)
+    {
+        lock (_gate)
+        {
+            // Resolve валидирует песочницу (путь под корнем хранилища); вне
+            // корня — ArgumentException (эндпоинт фильтрует раньше, но defense
+            // в глубину не мешает).
+            var full = _store.Resolve(dataRootRelativePath);
+            return File.Exists(full) ? File.ReadAllBytes(full) : null;
+        }
+    }
+
+    private static string SanitizeUploadName(string fileName)
+    {
+        // Path.GetFileName отрезает каталоги (защита от traversal в имени);
+        // невалидные для ФС символы заменяем.
+        var name = Path.GetFileName(fileName ?? string.Empty);
+        foreach (var c in Path.GetInvalidFileNameChars())
+        {
+            name = name.Replace(c, '_');
+        }
+
+        return string.IsNullOrWhiteSpace(name) ? "file" : name;
     }
 
     private IReadOnlyList<T> ReadJsonl<T>(string relativePath)

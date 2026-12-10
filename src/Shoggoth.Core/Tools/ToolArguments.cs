@@ -24,6 +24,26 @@ public static class ToolArguments
             ? number
             : fallback;
 
+    /// <summary>
+    /// Целое с проверкой присутствия: отличает «модель не передала параметр»
+    /// от «передала явно» (shell timeout: -1 = без таймаута — явный запрос,
+    /// а не дефолт из настроек).
+    /// </summary>
+    public static bool TryGetInt(JsonDocument document, string property, out int value)
+    {
+        value = 0;
+        if (document.RootElement.ValueKind == JsonValueKind.Object
+            && document.RootElement.TryGetProperty(property, out var v)
+            && v.ValueKind == JsonValueKind.Number
+            && v.TryGetInt32(out var parsed))
+        {
+            value = parsed;
+            return true;
+        }
+
+        return false;
+    }
+
     public static bool GetBool(JsonDocument document, string property, bool fallback = false) =>
         document.RootElement.ValueKind == JsonValueKind.Object
         && document.RootElement.TryGetProperty(property, out var value)

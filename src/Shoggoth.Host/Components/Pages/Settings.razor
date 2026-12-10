@@ -85,25 +85,32 @@
     <div class="panel">
         <h2>@(EditingServerId is null ? "Добавить endpoint" : $"Правка endpoint'а: {EditingServerId}")</h2>
         <div class="form-grid">
-            <label>Id
+            <label title="Уникальный идентификатор endpoint'а (латиница, без пробелов). Используется в профилях для пина сервера.">
+                Id
                 <input @bind="ServerFormId" disabled="@(EditingServerId is not null)" placeholder="qwen-main" />
             </label>
-            <label>Base URL
+            <label title="Base URL OpenAI-совместимого API — без суффикса /chat/completions (клиент добавит его сам).">
+                Base URL
                 <input @bind="ServerFormUrl" placeholder="http://127.0.0.1:8000/v1" />
             </label>
-            <label>Модель
+            <label title="Имя модели в запросах. Пусто — модель по умолчанию сервера.">
+                Модель
                 <input @bind="ServerFormModel" placeholder="(опционально)" />
             </label>
-            <label>Приоритет
+            <label title="Приоритет выбора endpoint'а: больше — раньше берут при нескольких доступных серверах.">
+                Приоритет
                 <input type="number" @bind="ServerFormPriority" />
             </label>
-            <label>MaxParallel (слоты, -np)
+            <label title="Сколько параллельных генераций держит endpoint (аналог -np у llama-server). Слоты делятся между агентами по приоритету.">
+                MaxParallel (слоты, -np)
                 <input type="number" @bind="ServerFormMaxParallel" />
             </label>
-            <label>Контекст (токенов, 0 = неизвестен)
+            <label title="Контекст модели в токенах — сколько сервер физически держит. 0 = неизвестен (справочно, на маршрутизацию не влияет).">
+                Контекст (токенов, 0 = неизвестен)
                 <input type="number" @bind="ServerFormContextLimit" />
             </label>
-            <label>Выход (токенов, 0 = неизвестен)
+            <label title="Сколько токенов модель может сгенерировать в ответе. 0 = неизвестен (справочно).">
+                Выход (токенов, 0 = неизвестен)
                 <input type="number" @bind="ServerFormOutputLimit" />
             </label>
         </div>
@@ -183,16 +190,20 @@ else if (Tab == TabProfiles)
         <div class="panel">
             <h2>@(OriginalProfileId is null ? "Новый профиль" : $"Профиль: {OriginalProfileId}")</h2>
             <div class="form-grid">
-                <label>Id (латиница, без пробелов)
+                <label title="Идентификатор профиля: латиница, цифры, '-' и '_'. Используется как имя файла в config/profiles/.">
+                    Id (латиница, без пробелов)
                     <input @bind="ProfileFormId" disabled="@(OriginalProfileId is not null)" />
                 </label>
-                <label>Имя
+                <label title="Отображаемое имя в UI (агенты, канбан). Пусто — совпадает с Id.">
+                    Имя
                     <input @bind="ProfileFormName" />
                 </label>
-                <label>Пиннутый сервер (id или пусто)
+                <label title="Id endpoint'а (вкладка «Серверы»), за которым профиль закреплён. Пусто — любой доступный по приоритету.">
+                    Пиннутый сервер (id или пусто)
                     <input @bind="ProfileFormServerId" />
                 </label>
-                <label>Цвет профиля (пикер или hex; пусто = цвет роли по умолчанию)
+                <label title="Цвет профиля (#rrggbb): рамки сообщений и шапки нод этого типа. Пусто — цвет роли по умолчанию.">
+                    Цвет профиля (пикер или hex; пусто = цвет роли по умолчанию)
                     <span class="color-picker-row">
                         <input type="color"
                                value="@(ProfileFormColor.Length == 7 && ProfileFormColor.StartsWith('#') ? ProfileFormColor : "#6ea8fe")"
@@ -201,55 +212,69 @@ else if (Tab == TabProfiles)
                         <input @bind="ProfileFormColor" placeholder="#rrggbb или пусто" />
                     </span>
                 </label>
-                <label>Макс. ходов на задачу
+                <label title="Сколько итераций модели (ходов) разрешено на задачу. Защита от бесконечных циклов: исчерпал — агент останавливается.">
+                    Макс. ходов на задачу
                     <input type="number" @bind="ProfileFormMaxTurns" />
                 </label>
-                <label>Макс. тулзов за ход
+                <label title="Сколько тулзов можно вызвать за один ход. Защита от «бешеного» цикла вызовов.">
+                    Макс. тулзов за ход
                     <input type="number" @bind="ProfileFormMaxToolCalls" />
                 </label>
-                <label>Температура
+                <label title="Температура сэмплинга: 0 — детерминированно, выше — разнообразнее. 0.2 ≈ аккуратное редактирование.">
+                    Температура
                     <input type="number" step="0.1" @bind="ProfileFormTemperature" />
                 </label>
-                <label>Max tokens
+                <label title="Максимум токенов в ответе модели за один ход.">
+                    Max tokens
                     <input type="number" @bind="ProfileFormMaxTokens" />
                 </label>
             </div>
             <h3>Семплер (пусто = дефолт сервера)</h3>
             <div class="form-grid">
-                <label>Top P
+                <label title="Nucleus-сэмплинг: учитывать токены, покрывающие эту долю вероятностной массы (0–1). Пусто — не отправлять, решает сервер.">
+                    Top P
                     <input type="number" step="0.05" @bind="ProfileFormTopP" />
                 </label>
-                <label>Top K
+                <label title="Учитывать только top-K токенов по вероятности. Пусто — не отправлять, решает сервер.">
+                    Top K
                     <input type="number" @bind="ProfileFormTopK" />
                 </label>
-                <label>Presence penalty
+                <label title="Штраф за уже упомянутые в ответе токены: поощряет уход от повторов. Пусто — дефолт сервера.">
+                    Presence penalty
                     <input type="number" step="0.1" @bind="ProfileFormPresencePenalty" />
                 </label>
-                <label>Frequency penalty
+                <label title="Штраф, пропорциональный числу повторений токена: гасит тавтологию. Пусто — дефолт сервера.">
+                    Frequency penalty
                     <input type="number" step="0.1" @bind="ProfileFormFrequencyPenalty" />
                 </label>
-                <label>Repetition penalty
+                <label title="Штраф за повторение токенов, уже встречающихся в контексте (llama.cpp repetition_penalty). Пусто — дефолт сервера.">
+                    Repetition penalty
                     <input type="number" step="0.1" @bind="ProfileFormRepetitionPenalty" />
                 </label>
-                <label>Min P
+                <label title="Минимальная вероятность относительно топ-токена (0–1): отсекает «мусорный хвост» сэмплинга. Пусто — дефолт сервера.">
+                    Min P
                     <input type="number" step="0.05" @bind="ProfileFormMinP" />
                 </label>
-                <label>Seed
+                <label title="Зерно генератора: при одном и том же seed ответы воспроизводимы. Пусто — случайный seed.">
+                    Seed
                     <input type="number" @bind="ProfileFormSeed" />
                 </label>
-                <label>Reasoning effort (low/medium/high)
+                <label title="Интенсивность размышлений для reasoning-моделей: low / medium / high. Пусто — выкл (серверный дефолт).">
+                    Reasoning effort (low/medium/high)
                     <input @bind="ProfileFormReasoningEffort" placeholder="пусто = выкл" />
                 </label>
             </div>
             <div class="toolbar">
-                <label>Thinking
+                <label title="Разрешить модели режим размышлений (thinking). Пусто — параметр не отправляется, решает сервер.">
+                    Thinking
                     <select @bind="ProfileFormEnableThinkingStr">
                         <option value="">— серверный дефолт —</option>
                         <option value="true">включить</option>
                         <option value="false">выключить</option>
                     </select>
                 </label>
-                <label>Preserve thinking
+                <label title="Сохранять блоки размышлений модели в истории разговора. Пусто — параметр не отправляется, решает сервер.">
+                    Preserve thinking
                     <select @bind="ProfileFormPreserveThinkingStr">
                         <option value="">— серверный дефолт —</option>
                         <option value="true">сохранять</option>
@@ -257,17 +282,21 @@ else if (Tab == TabProfiles)
                     </select>
                 </label>
             </div>
-            <label class="field">Системный промпт
+            <label class="field" title="Системный промпт — роль и правила агента. Подставляется в начало каждого запроса.">
+                Системный промпт
                 <textarea rows="6" @bind="ProfileFormSystemPrompt"></textarea>
             </label>
-            <label class="field">Контракт результата
+            <label class="field" title="Требования к формату результата задачи (контракт): агент сверяется с ним при отчёте о завершении.">
+                Контракт результата
                 <textarea rows="3" @bind="ProfileFormResultContract"></textarea>
             </label>
             <div class="form-grid">
-                <label class="field">Разрешённые тулзы (через запятую; пусто = все)
+                <label class="field" title="Белый список тулзов через запятую (имена из реестра: shell, read_file, grep, ...). Пусто — доступны все.">
+                    Разрешённые тулзы (через запятую; пусто = все)
                     <textarea rows="3" @bind="ProfileFormAllowed"></textarea>
                 </label>
-                <label class="field">Запрещённые тулзы (через запятую)
+                <label class="field" title="Чёрный список тулзов через запятую — имеет приоритет над белым.">
+                    Запрещённые тулзы (через запятую)
                     <textarea rows="3" @bind="ProfileFormDenied"></textarea>
                 </label>
             </div>
@@ -303,13 +332,16 @@ else if (Tab == TabRepos)
     <div class="panel">
         <h2>@(EditingRepoName is null ? "Добавить репозиторий" : $"Правка репозитория: {EditingRepoName}")</h2>
         <div class="form-grid">
-            <label>Имя (латиница)
+            <label title="Имя репозитория (латиница) — используется в UI и в путях worktree'ов агентов.">
+                Имя (латиница)
                 <input @bind="RepoFormName" disabled="@(EditingRepoName is not null)" />
             </label>
-            <label>Путь к репозиторию
+            <label title="Абсолютный путь к репозиторию на диске. Агенты работают в worktree'ах от этого пути.">
+                Путь к репозиторию
                 <input @bind="RepoFormPath" placeholder="V:\my-repo" />
             </label>
-            <label>Base branch
+            <label title="Ветка, от которой создаются worktree'ы агентов (main/master/...). Пусто — main.">
+                Base branch
                 <input @bind="RepoFormBaseBranch" placeholder="main" />
             </label>
         </div>
@@ -330,24 +362,31 @@ else if (Tab == TabTools)
         Лимиты вывода тулз (config/tools.json). Защита контекста: капы строк/совпадений,
         порог автокаппинга в attachment. Крупная кодовая база — увеличивайте значения.
         Сохранение действует немедленно (тулзы читают значения при каждом вызове).
+        У таймаутов shell допустимо <b>-1 = без таймаута</b>; остальные капы — только
+        положительные (бесконечный кап взрывает контекст).
     </p>
 
     <div class="panel">
         <h2>read_file</h2>
         <div class="form-grid">
-            <label>Макс. символов в строке
+            <label title="Максимум символов одной строки в выводе. Минифицированные/сгенерированные файлы с длинными строками режутся — иначе одна строка съедает контекст.">
+                Макс. символов в строке
                 <input type="number" @bind="FormReadMaxLineChars" />
             </label>
-            <label>Макс. символов на вывод
+            <label title="Максимум символов всего ответа read_file. Вывод крупнее — обрезается с пометкой.">
+                Макс. символов на вывод
                 <input type="number" @bind="FormReadMaxOutputChars" />
             </label>
-            <label>Строк по умолчанию (limit)
+            <label title="Сколько строк читать, когда модель указала offset, но не указала limit.">
+                Строк по умолчанию (limit)
                 <input type="number" @bind="FormReadDefaultLimit" />
             </label>
-            <label>Читать целиком до, КБ
+            <label title="Файл крупнее порога НЕ читается целиком без явного offset/limit: ответ даёт размер и число строк. Защита контекста от гигантских файлов.">
+                Читать целиком до, КБ
                 <input type="number" @bind="FormReadWholeKb" />
             </label>
-            <label>Жёсткий потолок файла, МБ
+            <label title="Жёсткий потолок: файл крупнее — «срежь через shell» (ReadAllLines держит весь файл в памяти хоста).">
+                Жёсткий потолок файла, МБ
                 <input type="number" @bind="FormReadMaxFileMb" />
             </label>
         </div>
@@ -356,19 +395,24 @@ else if (Tab == TabTools)
     <div class="panel">
         <h2>grep</h2>
         <div class="form-grid">
-            <label>Макс. совпадений
+            <label title="Максимум совпадений в превью ответа. Защита от «потопления» контекста при широких паттернах.">
+                Макс. совпадений
                 <input type="number" @bind="FormGrepMaxMatches" />
             </label>
-            <label>Макс. символов на вывод
+            <label title="Максимум символов всего ответа grep.">
+                Макс. символов на вывод
                 <input type="number" @bind="FormGrepMaxOutputChars" />
             </label>
-            <label>Макс. символов в строке
+            <label title="Максимум символов одной совпавшей строки в превью.">
+                Макс. символов в строке
                 <input type="number" @bind="FormGrepMaxLineChars" />
             </label>
-            <label>Пропускать файлы крупнее, МБ
+            <label title="Файлы крупнее порога пропускаются (бинарные дампы, сгенерированный мусор).">
+                Пропускать файлы крупнее, МБ
                 <input type="number" @bind="FormGrepMaxFileMb" />
             </label>
-            <label>Таймаут совпадения, с
+            <label title="Таймаут сопоставления regex'а на строку. Защита от ReDoS: патологический паттерн от модели не повесит агента. -1 (без таймаута) здесь не поддерживается — это страховка, а не рабочий лимит.">
+                Таймаут совпадения, с
                 <input type="number" @bind="FormGrepMatchTimeout" />
             </label>
         </div>
@@ -377,10 +421,12 @@ else if (Tab == TabTools)
     <div class="panel">
         <h2>shell</h2>
         <div class="form-grid">
-            <label>Таймаут по умолчанию, с
+            <label title="Таймаут команды, когда модель не передала timeout_seconds. -1 = без таймаута (ждать сколько нужно; отмена хода процесс всё равно убивает). К потолку справа не привязан.">
+                Таймаут по умолчанию, с (-1 = без таймаута)
                 <input type="number" @bind="FormShellDefaultTimeout" />
             </label>
-            <label>Потолок таймаута, с
+            <label title="Потолок timeout_seconds, который модель может запросить сама (клампится к [1..потолок]). -1 = потолка нет: модель может запросить любой таймаут, включая -1.">
+                Потолок таймаута, с (-1 = без потолка)
                 <input type="number" @bind="FormShellMaxTimeout" />
             </label>
         </div>
@@ -393,13 +439,15 @@ else if (Tab == TabTools)
             в разговор идёт превью + путь. read_file не каппится (его вывод — сам файл).
         </p>
         <div class="form-grid">
-            <label>
+            <label title="Крупный вывод тулз уносится в attachment-файл, в контекст остаётся превью. read_file не затрагивается.">
                 <input type="checkbox" @bind="FormAutoCapEnabled" /> Включить автокаппинг
             </label>
-            <label>Порог, КБ
+            <label title="Размер вывода (в символах, ≈ КБ), с которого тулз-вывод автоматически каппится в attachment.">
+                Порог, КБ
                 <input type="number" @bind="FormAutoCapThresholdKb" />
             </label>
-            <label>Превью, КБ
+            <label title="Размер превью (в символах, ≈ КБ), которое остаётся в разговоре при каппинге. Режется по границе строк.">
+                Превью, КБ
                 <input type="number" @bind="FormAutoCapPreviewKb" />
             </label>
         </div>
@@ -421,13 +469,16 @@ else if (Tab == TabBackground)
     <div class="panel">
         <h2>Общие</h2>
         <div class="form-grid">
-            <label>Параллельных джоб
+            <label title="Сколько джоб исполняется одновременно. Низкий кап — фоновые задачи не вытесняют агентов (ёмкость слотов делят).">
+                Параллельных джоб
                 <input type="number" min="1" @bind="BackgroundConcurrency" />
             </label>
-            <label>Кап попыток
+            <label title="Сколько попыток запуска джобы, прежде чем она помечается проваленной (Failed). После — не крутится вечно.">
+                Кап попыток
                 <input type="number" min="1" @bind="BackgroundMaxAttempts" />
             </label>
-            <label>Кулдаун повтора, с
+            <label title="Пауза перед повторной постановкой джобы в очередь после отказа. 0 = сразу.">
+                Кулдаун повтора, с
                 <input type="number" min="0" @bind="BackgroundRetryCooldown" />
             </label>
         </div>
@@ -438,15 +489,16 @@ else if (Tab == TabBackground)
         var typeOptions = BackgroundOptions.GetOrAddType(type.Id);
         <div class="panel">
             <h2>@type.DisplayName <code class="muted">@type.Id</code></h2>
-            <label>
+            <label title="Выключенный тип: джобы этого типа не берутся из очереди (копятся до включения).">
                 <input type="checkbox" @bind="typeOptions.Enabled" /> Включено
             </label>
-            <label class="field">
+            <label class="field" title="Id endpoint'ов (вкладка «Серверы»), которым разрешено брать джобы этого типа. Пусто — любой доступный.">
                 Разрешённые endpoint'ы (через запятую; пусто = любой доступный)
                 <input @bind="AllowedEndpointsText[type.Id]"
                        placeholder="@string.Join(", ", Slots.Endpoints.Select(e => e.Id))" />
             </label>
-            <label class="field">Системная инструкция (что за операция)
+            <label class="field" title="Системная инструкция: что за операция выполняется. Подставляется в system-сообщение каждого шага джобы. Пусто — без system-сообщения.">
+                Системная инструкция (что за операция)
                 <textarea rows="4" @bind="typeOptions.SystemPrompt"
                           placeholder="Например: Ты — редактор. Переработай текст задачи: раскрой смысл, добавь детали, сохрани стиль."></textarea>
             </label>
@@ -471,7 +523,7 @@ else if (Tab == TabUi)
 
     <div class="panel">
         <h2>Чат</h2>
-        <label class="checkbox-row">
+        <label class="checkbox-row" title="Показывать шапки сообщений: user / от {имя} / тип · модель@слот.">
             <input type="checkbox" @bind="ShowSignatures" @bind:after="PersistShowSignatures" />
             Подписи сообщений (user / от {имя} / тип · модель@слот)
         </label>
@@ -484,7 +536,7 @@ else if (Tab == TabUi)
 
     <div class="panel">
         <h2>Рантайм (серверно, config/settings.json)</h2>
-        <label class="checkbox-row">
+        <label class="checkbox-row" title="Записывать в history.jsonl полный промпт-снапшот на каждую итерацию.">
             <input type="checkbox" @bind="SavePrompts" @bind:after="PersistSavePrompts" />
             Сохранять снапшоты промптов (кнопка «промпт» в чате)
         </label>
@@ -998,20 +1050,29 @@ else if (Tab == TabUi)
     private void SaveToolLimits()
     {
         // Валидация: отрицательные/нулевые значения бессмысленны — не даём сохранить.
+        // Исключение — таймауты shell: там -1 = «без таймаута» (легитимное значение).
         if (FormReadMaxLineChars <= 0 || FormReadMaxOutputChars <= 0 || FormReadDefaultLimit <= 0
             || FormReadWholeKb <= 0 || FormReadMaxFileMb <= 0
             || FormGrepMaxMatches <= 0 || FormGrepMaxOutputChars <= 0 || FormGrepMaxLineChars <= 0
             || FormGrepMaxFileMb <= 0 || FormGrepMatchTimeout <= 0
-            || FormShellDefaultTimeout <= 0 || FormShellMaxTimeout <= 0
             || FormAutoCapThresholdKb <= 0 || FormAutoCapPreviewKb <= 0)
         {
             status = "Ошибка: все лимиты должны быть положительными.";
             return;
         }
 
+        if (FormShellDefaultTimeout is 0 or < -1 || FormShellMaxTimeout is 0 or < -1)
+        {
+            status = "Ошибка: таймаут shell — положительное значение или -1 (без таймаута).";
+            return;
+        }
+
         // W5-11 (волна 5): default > max — shell молча клампит до max,
         // пользователь не видит, почему его таймаут «не работает».
-        if (FormShellDefaultTimeout > FormShellMaxTimeout)
+        // (-1 = без таймаута ничего не превышает — проверка только для
+        // положительной пары; дефолт к потолку модели вообще не привязан.)
+        if (FormShellDefaultTimeout > 0 && FormShellMaxTimeout > 0
+            && FormShellDefaultTimeout > FormShellMaxTimeout)
         {
             status = "Ошибка: дефолтный таймаут shell не может превышать максимальный.";
             return;

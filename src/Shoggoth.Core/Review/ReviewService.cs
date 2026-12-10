@@ -97,7 +97,7 @@ public sealed class ReviewService
         _kanban.Move(card.Id, TaskStatus.InProgress, actor);
         _events.Append(new DomainEvent
         {
-            Type = "review.rejected",
+            Type = DomainEventTypes.ReviewRejected,
             PayloadJson = JsonSerializer.Serialize(
                 new { task = card.Id, comments }, DomainJson.Options),
             Actor = actor,
@@ -117,7 +117,7 @@ public sealed class ReviewService
                 // 500 в API и падение circuit в UI. Фиксируем событием, не падаем.
                 _events.Append(new DomainEvent
                 {
-                    Type = "review.rejected_assignee_gone",
+                    Type = DomainEventTypes.ReviewRejectedAssigneeGone,
                     PayloadJson = JsonSerializer.Serialize(
                         new { task = card.Id, assignee = assignee.Value, comments },
                         DomainJson.Options),
@@ -160,7 +160,7 @@ public sealed class ReviewService
         {
             _events.Append(new DomainEvent
             {
-                Type = "review.approved_awaiting_human",
+                Type = DomainEventTypes.ReviewApprovedAwaitingHuman,
                 PayloadJson = JsonSerializer.Serialize(
                     new { task = card.Id }, DomainJson.Options),
                 Actor = actor,
@@ -181,7 +181,7 @@ public sealed class ReviewService
         await CleanupDoneTaskAsync(repo, card.Id, actor, cancellationToken);
         _events.Append(new DomainEvent
         {
-            Type = "review.approved",
+            Type = DomainEventTypes.ReviewApproved,
             PayloadJson = JsonSerializer.Serialize(
                 new { task = card.Id, merged = toBase.Output.Trim() }, DomainJson.Options),
             Actor = actor,
@@ -205,7 +205,7 @@ public sealed class ReviewService
         {
             _events.Append(new DomainEvent
             {
-                Type = "task.cleanup_failed",
+                Type = DomainEventTypes.TaskCleanupFailed,
                 PayloadJson = JsonSerializer.Serialize(
                     new { task = taskId, output = cleanup.Combined }, DomainJson.Options),
                 Actor = actor,
@@ -271,7 +271,7 @@ public sealed class ReviewService
             await CleanupDoneTaskAsync(repo, taskId, actor, cancellationToken);
             _events.Append(new DomainEvent
             {
-                Type = "review.merged_manually",
+                Type = DomainEventTypes.ReviewMergedManually,
                 PayloadJson = JsonSerializer.Serialize(
                     new { task = taskId, merged = toBase.Output.Trim() }, DomainJson.Options),
                 Actor = actor,

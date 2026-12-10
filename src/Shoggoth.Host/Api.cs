@@ -2,9 +2,13 @@ using System.Text.Json;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Background;
 using Shoggoth.Core.Board;
+using Shoggoth.Core.Chat;
+using Shoggoth.Core.Events;
 using Shoggoth.Core.Git;
 using Shoggoth.Core.Review;
 using Shoggoth.Core.Runtime;
+using Shoggoth.Core.Storage;
+using Shoggoth.Core.Todo;
 using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
 namespace Shoggoth.Host;
@@ -50,7 +54,7 @@ public static class Api
 
             var card = board.Create(
                 request.Title,
-                "human",
+                Actors.Human,
                 request.Description ?? "",
                 priority: request.Priority,
                 acceptanceCriteria: request.AcceptanceCriteria ?? "");
@@ -66,7 +70,7 @@ public static class Api
 
             try
             {
-                var card = board.Move(id, status, "human");
+                var card = board.Move(id, status, Actors.Human);
                 return card is null ? Results.NotFound() : Results.Ok(card);
             }
             catch (InvalidOperationException ex)
@@ -85,7 +89,7 @@ public static class Api
 
             if (string.IsNullOrWhiteSpace(request.Agent))
             {
-                board.Assign(id, null, "human");
+                board.Assign(id, null, Actors.Human);
                 return Results.Ok(board.Find(id));
             }
 
@@ -118,7 +122,7 @@ public static class Api
 
             try
             {
-                var result = await review.ReviewAsync(id, verdict, request.Comments, "human");
+                var result = await review.ReviewAsync(id, verdict, request.Comments, Actors.Human);
                 return result.Success
                     ? Results.Ok(new { message = result.Message })
                     : Results.BadRequest(new { message = result.Message });
@@ -133,7 +137,7 @@ public static class Api
 
         app.MapPost("/api/board/{id}/merge", async (string id) =>
         {
-            var result = await review.MergeManuallyAsync(id, "human");
+            var result = await review.MergeManuallyAsync(id, Actors.Human);
             return result.Success
                 ? Results.Ok(new { message = result.Message })
                 : Results.BadRequest(new { message = result.Message });
@@ -175,12 +179,12 @@ public static class Api
             Results.Ok(descriptions.List(id)));
 
         app.MapPost("/api/board/{id}/versions/{vid}/select", (string id, string vid) =>
-            descriptions.Select(id, vid, "human")
+            descriptions.Select(id, vid, Actors.Human)
                 ? Results.Ok(new { ok = true })
                 : Results.NotFound());
 
         app.MapPost("/api/board/{id}/versions/{vid}/hide", (string id, string vid) =>
-            descriptions.Hide(id, vid, "human")
+            descriptions.Hide(id, vid, Actors.Human)
                 ? Results.Ok(new { ok = true })
                 : Results.BadRequest(new { message = "версия не найдена или это оригинал" }));
 
@@ -194,7 +198,7 @@ public static class Api
             }
 
             descriptions.EnsureOriginal(card);
-            var version = descriptions.Add(id, request.Text ?? "", DescriptionVersionSource.Manual, null, "human");
+            var version = descriptions.Add(id, request.Text ?? "", DescriptionVersionSource.Manual, null, Actors.Human);
             return Results.Ok(new { versionId = version.Id });
         });
 
@@ -268,12 +272,37 @@ public static class Api
                 return Results.BadRequest("text обязателен");
             }
 
+            // MULTIMODAL (волна 2): вложения валидируем (путь строго внутри
+            // uploads/ этого агента — клиенту не верим), затем прокидываем в
+            // inbox как ссылки (ChatAttachment), не base64.
+            List<ChatAttachment>? attachments = null;
+            if (request.Attachments is { Count: > 0 })
+            {
+                attachments = [];
+                foreach (var a in request.Attachments)
+                {
+                    if (!IsWithinUploads(a.Path, id))
+                    {
+                        return Results.BadRequest(
+                            new { error = $"путь вне uploads агента: {a.Path}" });
+                    }
+
+                    attachments.Add(new ChatAttachment
+                    {
+                        Path = a.Path,
+                        Mime = a.Mime,
+                        SizeBytes = a.Size,
+                    });
+                }
+            }
+
             try
             {
                 supervisor.Send(
                     session.Agent.Id,
                     request.Text,
-                    string.IsNullOrWhiteSpace(request.From) ? "human" : request.From);
+                    string.IsNullOrWhiteSpace(request.From) ? Actors.Human : request.From,
+                    attachments: attachments);
             }
             catch (InvalidOperationException ex)
             {
@@ -282,6 +311,66 @@ public static class Api
             }
 
             return Results.Ok(new { ok = true });
+        });
+
+        // MULTIMODAL (волна 2): загрузка вложения (картинки). Отдельный шаг от
+        // отправки сообщения: валидация MIME/размера, сохранение в uploads/,
+        // ответ {path, mime, size, name} — path уходит в SendMessageRequest.
+        app.MapPost("/api/agents/{id}/attachments", async (
+            string id,
+            HttpRequest request,
+            IAgentStore store,
+            MultimodalOptions options) =>
+        {
+            var session = supervisor.FindAgent(id);
+            if (session is null)
+            {
+                return Results.NotFound();
+            }
+
+            var form = await request.ReadFormAsync();
+            var file = form.Files.FirstOrDefault();
+            if (file is null || file.Length == 0)
+            {
+                return Results.BadRequest(new { error = "file обязателен (multipart, поле file)" });
+            }
+
+            var mime = file.ContentType;
+            if (!options.AllowedMimeTypes.Contains(mime, StringComparer.OrdinalIgnoreCase))
+            {
+                return Results.BadRequest(new { error = $"недопустимый MIME: {mime}" });
+            }
+
+            if (file.Length > options.MaxUploadBytes)
+            {
+                return Results.BadRequest(
+                    new { error = $"файл {file.Length} байт > лимит {options.MaxUploadBytes}" });
+            }
+
+            await using var ms = new MemoryStream();
+            await file.CopyToAsync(ms);
+            var bytes = ms.ToArray();
+
+            var path = store.SaveUpload(id, file.FileName, bytes);
+            return Results.Created(
+                $"/api/agents/{id}/attachments",
+                new { path, mime, size = bytes.Length, name = file.FileName });
+        });
+
+        // MULTIMODAL (волна 2): отдача байтов загруженной картинки для <img src>
+        // в UI. Путь data-root-относительный (agents/<id>/uploads/<file>);
+        // песочница — строго uploads/ этого агента (cross-agent read отсечён).
+        app.MapGet("/api/agents/{id}/data", (string id, string path, IAgentStore store) =>
+        {
+            if (!IsWithinUploads(path, id))
+            {
+                return Results.NotFound();
+            }
+
+            var bytes = store.ReadDataFile(path);
+            return bytes is null
+                ? Results.NotFound()
+                : Results.Bytes(bytes, ContentTypeForImage(path));
         });
 
         app.MapPost("/api/agents/{id}/kill", async (string id) =>
@@ -295,7 +384,82 @@ public static class Api
             await supervisor.Kill(session.Agent.Id);
             return Results.Ok(new { ok = true });
         });
+
+        // ── TODO-план агента (AGENT_TODO.md) ──────────────────────────────
+        // GET — план (404 — файла нет: «нет файла — нет списка»);
+        // POST — полное замещение списка (семантика todo_write), source=user.
+
+        app.MapGet("/api/agents/{id}/todo", (string id, TodoService todos) =>
+            todos.Get(new AgentId(id)) is { } list
+                ? Results.Ok(list)
+                : Results.NotFound(new { message = "TODO-план отсутствует (todo.json нет)" }));
+
+        app.MapPost("/api/agents/{id}/todo", (string id, TodoWriteRequest request, TodoService todos) =>
+        {
+            if (supervisor.FindAgent(id) is null)
+            {
+                return Results.NotFound();
+            }
+
+            var items = new List<TodoItem>();
+            foreach (var dto in request.Todos ?? [])
+            {
+                var content = dto.Content?.Trim();
+                if (string.IsNullOrWhiteSpace(content))
+                {
+                    continue;
+                }
+
+                var status = TodoStatus.Pending;
+                if (!string.IsNullOrWhiteSpace(dto.Status))
+                {
+                    // in_progress/in-progress/In Progress → InProgress (enum-имя):
+                    // оставляем только буквы/цифры, парсим без регистра.
+                    var normalized = new string(
+                        dto.Status.Where(char.IsLetterOrDigit).ToArray());
+                    if (!Enum.TryParse<TodoStatus>(normalized, ignoreCase: true, out status))
+                    {
+                        return Results.BadRequest(
+                            $"Неизвестный статус: {dto.Status} (допустимы: pending, in_progress, completed)");
+                    }
+                }
+
+                items.Add(new TodoItem { Content = content, Status = status });
+            }
+
+            todos.Write(new AgentId(id), items, TodoList.SourceUser);
+            return Results.Ok(new { ok = true });
+        });
     }
+
+    /// <summary>
+    /// MULTIMODAL (волна 2): путь вложения обязан лежать внутри
+    /// agents/&lt;id&gt;/uploads/ этого агента (data-root-относительный). Клиенту
+    /// не верим: отссекаем traversal («..») и чужие каталоги. Нормализуем
+    /// разделители (Windows «\» → «/») для проверки префикса.
+    /// </summary>
+    private static bool IsWithinUploads(string path, string agentId)
+    {
+        if (string.IsNullOrWhiteSpace(path) || path.Contains("..", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var normalized = path.Replace('\\', '/');
+        return normalized.StartsWith(
+            $"agents/{agentId}/uploads/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Content-type для отдачи картинки по расширению (data-эндпоинт).</summary>
+    private static string ContentTypeForImage(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".png" => "image/png",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".gif" => "image/gif",
+            ".webp" => "image/webp",
+            _ => "application/octet-stream",
+        };
 }
 
 // ── DTO ──────────────────────────────────────────────────────────────────
@@ -310,7 +474,18 @@ public sealed record ReviewRequest(string Verdict, string? Comments);
 
 public sealed record SpawnAgentRequest(string ProfileId, string? Name, bool Persistent, string? TaskId);
 
-public sealed record SendMessageRequest(string Text, string? From);
+public sealed record SendMessageRequest(string Text, string? From, List<AttachmentRef>? Attachments);
+
+/// <summary>
+/// Ссылка на уже загруженное вложение (MULTIMODAL волна 2): путь из ответа
+/// upload-эндпоинта. Сервер валидирует, что путь внутри uploads/ агента.
+/// </summary>
+public sealed record AttachmentRef(string Path, string Mime, long Size);
+
+/// <summary>Полное замещение TODO-плана агента (AGENT_TODO.md): весь список.</summary>
+public sealed record TodoWriteRequest(List<TodoItemDto>? Todos);
+
+public sealed record TodoItemDto(string Content, string? Status);
 
 public sealed record BeautifyRequest(string? Instruction, string? Selection, bool Reroll);
 

@@ -59,6 +59,7 @@ public sealed class AgentLoop
                 Seed = request.Seed,
                 ReasoningEffort = request.ReasoningEffort,
                 ChatTemplateKwargs = BuildTemplateKwargs(request),
+                AllowImages = request.AllowImages,
             };
 
             var content = new StringBuilder();
@@ -215,7 +216,16 @@ public sealed class AgentLoop
                 }
 
                 yield return new ToolCallStartedEvent(call.Name, call.ArgumentsJson);
+
+                // Живая консоль (TOOL_VISIBILITY волна 3): ReportOutput привязан
+                // к callId ЭТОГО вызова. Вызовы последовательны — мутация общего
+                // контекста между ними безопасна; sink null → стрим не привязан.
+                request.Context.ReportOutput = request.ToolOutputSink is { } sink
+                    ? chunk => sink(call.Id, chunk)
+                    : null;
+
                 string result;
+                long? durationMs = null;
                 if (request.Profile is { } profile && !ToolPolicy.IsRegistryAllowed(profile, call.Name))
                 {
                     // H-1: политика профиля применяется ПРИ ИСПОЛНЕНИИ — запрещённый
@@ -225,6 +235,8 @@ public sealed class AgentLoop
                 }
                 else
                 {
+                    // Длительность тулза — факт (волна 3): персистится в tool-сообщение.
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
                     try
                     {
                         result = request.ToolRegistry is null
@@ -251,13 +263,17 @@ public sealed class AgentLoop
                         // чтобы не оставить tool_call без ответа.
                         result = $"Error: {ex.Message}";
                     }
+                    finally
+                    {
+                        durationMs = sw.ElapsedMilliseconds;
+                    }
                 }
 
                 result = ApplyOutputCap(request, call.Name, result);
 
-                AddToolResponse(request, call.Id, result);
+                AddToolResponse(request, call.Id, result, durationMs);
                 toolCallsExecuted++;
-                yield return new ToolCallFinishedEvent(call.Name, result);
+                yield return new ToolCallFinishedEvent(call.Name, result, durationMs);
             }
         }
 
@@ -278,7 +294,7 @@ public sealed class AgentLoop
     private static string ApplyOutputCap(AgentLoopRequest request, string toolName, string result)
     {
         var caps = request.ToolOutputCaps;
-        if (caps is not { Enabled: true } || toolName == "read_file")
+        if (caps is not { Enabled: true } || toolName == ToolNames.ReadFile)
         {
             return result;
         }
@@ -319,12 +335,14 @@ public sealed class AgentLoop
     private static void AddToolResponse(
         AgentLoopRequest request,
         string toolCallId,
-        string content) => AddToConversation(request, new ChatMessage
+        string content,
+        long? durationMs = null) => AddToConversation(request, new ChatMessage
         {
             Id = request.MessageIds.Next++,
             Role = ChatRole.Tool,
             ToolCallId = toolCallId,
             Content = content,
+            DurationMs = durationMs,
             Timestamp = DateTimeOffset.UtcNow,
         });
 

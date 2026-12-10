@@ -4,6 +4,19 @@ using Shoggoth.Core.Serialization;
 
 namespace Shoggoth.Core.SelfBuild;
 
+/// <summary>
+/// Исход сборки (run/journal.json). Wire-формат — snake_case
+/// (DomainJson.JsonStringEnumConverter): deployed / failed_build / failed_tests /
+/// failed_gate — значения стабильны, журнал читается лаунчером и UI.
+/// </summary>
+public enum BuildStatus
+{
+    Deployed,
+    FailedBuild,
+    FailedTests,
+    FailedGate,
+}
+
 /// <summary>Запись журнала сборок (run/journal.json — паттерн QP: «последняя сборка»).</summary>
 public sealed class BuildJournalEntry
 {
@@ -11,8 +24,7 @@ public sealed class BuildJournalEntry
 
     public DateTimeOffset Timestamp { get; set; } = DateTimeOffset.UtcNow;
 
-    /// <summary>deployed | failed_build | failed_tests | failed_gate.</summary>
-    public required string Status { get; set; }
+    public required BuildStatus Status { get; set; }
 }
 
 /// <summary>Журнал сборок: append-only список с капом (старые записи выпадают).</summary>

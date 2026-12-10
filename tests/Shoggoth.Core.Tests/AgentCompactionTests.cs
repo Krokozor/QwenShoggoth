@@ -197,4 +197,60 @@ public class AgentCompactionTests : IDisposable
         Assert.NotNull(seenPreview);
         Assert.Contains("часть", seenPreview);
     }
+
+    [Fact]
+    public async Task CompactAll_LongConversation_OnlySystemRemains()
+    {
+        // «Сжать весь контекст»: вся история после system уходит в слои,
+        // в разговоре остаётся только system с блоком слоёв.
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        AddMessages(session, 5);
+        _agentStore.SaveHistory(id.Value, session.ConversationSnapshot());
+
+        _llm.EnqueueText("## Сводка\nвесь разговор");
+
+        var (ok, message) = await _supervisor.CompactAllNowAsync(id);
+
+        Assert.True(ok, message);
+        Assert.NotNull(session.LastCompactedAt);
+        Assert.Equal(1, session.CompactionCount);
+        Assert.False(session.Compacting);
+
+        var conversation = session.ConversationSnapshot();
+        Assert.Single(conversation);
+        Assert.Equal(ChatRole.System, conversation[0].Role);
+        Assert.Contains("весь разговор", conversation[0].Content);
+
+        var layers = _agentStore.LoadLayers(id.Value);
+        Assert.NotNull(layers);
+        Assert.Contains("весь разговор", layers!.L3);
+
+        // Бэкап истории снят (§16.5: без бэкапа не сжимаем).
+        Assert.True(File.Exists(_agentStore.ResolveAgentPath(id.Value, "history.backup.jsonl")));
+    }
+
+    [Fact]
+    public async Task CompactAll_ShortConversation_StillCompacts()
+    {
+        // Полный режим явный: MinMessagesToCompact не применяется —
+        // сжимается даже разговор короче порога частичной компакции.
+        var id = SpawnWorker();
+        AddMessages(_supervisor.GetSession(id), 1); // меньше MinMessagesToCompact=4
+
+        _llm.EnqueueText("Сводка");
+
+        var (ok, _) = await _supervisor.CompactAllNowAsync(id);
+
+        Assert.True(ok);
+        Assert.Single(_supervisor.GetSession(id).ConversationSnapshot());
+    }
+
+    [Fact]
+    public async Task CompactAll_UnknownAgent_Fails()
+    {
+        var (ok, message) = await _supervisor.CompactAllNowAsync(AgentId.New());
+        Assert.False(ok);
+        Assert.Contains("не найден", message);
+    }
 }

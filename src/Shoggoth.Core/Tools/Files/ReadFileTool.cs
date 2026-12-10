@@ -20,7 +20,7 @@ public sealed class ReadFileTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "read_file",
+        Name = ToolNames.ReadFile,
         Description =
             "Прочитать текстовый файл (относительно рабочей директории агента или абсолютный путь). " +
             "Возвращает нумерованные строки. Файл больше 8 КБ (настраивается) целиком НЕ читается: " +

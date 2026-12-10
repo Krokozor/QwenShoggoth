@@ -72,10 +72,20 @@ public sealed class ContextCompactor
 
     private static readonly Regex PlaceholderRegex = new(@"\{\{(\w+)\}\}", RegexOptions.Compiled);
 
-    /// <summary>Оценка токенов: chars/4 (серверных счётчиков в v1/chat/completions нет).</summary>
-    public static int EstimateTokens(IReadOnlyList<ChatMessage> messages)
+    /// <summary>
+    /// Оценка токенов: chars/4 для текста (серверных счётчиков в
+    /// v1/chat/completions нет) + фиксированная оценка на каждое вложение-
+    /// картинку (MULTIMODAL волна 4): реальный размер картинки в токенах
+    /// неизвестен, поэтому на attachment начисляется <paramref name="imageTokenEstimate"/>
+    /// (дефолт совпадает с MultimodalOptions.ImageTokenEstimate). Без этого
+    /// компакция не срабатывала бы на «текст маленький, картинок много».
+    /// </summary>
+    public static int EstimateTokens(
+        IReadOnlyList<ChatMessage> messages,
+        int imageTokenEstimate = 1024)
     {
         var chars = 0;
+        var images = 0;
         foreach (var message in messages)
         {
             chars += message.Content?.Length ?? 0;
@@ -84,9 +94,14 @@ public sealed class ContextCompactor
             {
                 chars += call.Name.Length + call.ArgumentsJson.Length;
             }
+
+            if (message.Attachments is { Count: > 0 })
+            {
+                images += message.Attachments.Count;
+            }
         }
 
-        return chars / 4;
+        return chars / 4 + images * imageTokenEstimate;
     }
 
     /// <summary>
@@ -165,6 +180,9 @@ public sealed class ContextCompactor
     /// <summary>
     /// Компакция: сводка префикса → ротация слоёв → новый разговор
     /// (system с блоком слоёв + хвост). Null — если сжимать нечего или сводка пуста.
+    /// Полный режим («суммаризовать весь контекст», QP-паттерн): граница — конец
+    /// разговора, вся история после system уходит в слои; MinMessagesToCompact
+    /// не применяется — режим явный (кнопка UI).
     /// </summary>
     public async Task<CompactionResult?> CompactAsync(
         List<ChatMessage> conversation,
@@ -172,16 +190,31 @@ public sealed class ContextCompactor
         string systemPrompt,
         Func<string, CancellationToken, Task<string>> complete,
         CompactionOptions? options = null,
+        bool full = false,
         CancellationToken cancellationToken = default)
     {
         options ??= new CompactionOptions();
-        var boundary = FindBoundary(conversation, options);
-        if (boundary >= conversation.Count)
+        var head = HeadSize(conversation);
+        int boundary;
+        if (full)
         {
-            return null;
+            // «Суммаризовать весь контекст»: вся история после system → слои,
+            // в разговоре остаётся только system с блоком слоёв.
+            boundary = conversation.Count;
+            if (boundary <= head)
+            {
+                return null;
+            }
+        }
+        else
+        {
+            boundary = FindBoundary(conversation, options);
+            if (boundary >= conversation.Count)
+            {
+                return null;
+            }
         }
 
-        var head = HeadSize(conversation);
         var transcript = BuildTranscript(conversation.GetRange(head, boundary - head));
         var summary = await complete(
             Render(SummarizeTemplate, new Dictionary<string, string> { ["transcript"] = transcript }),

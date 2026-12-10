@@ -27,7 +27,7 @@ public sealed class RebuildTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "rebuild_harness",
+        Name = ToolNames.RebuildHarness,
         Description = "Пересобрать и задеплоить харнесс (самосборка, DESIGN.md §17). " +
                       "Доступно только при квоте тишины: все агенты отчитались, задач " +
                       "в работе нет. После успешной пересборки харнесс перезапуститься " +

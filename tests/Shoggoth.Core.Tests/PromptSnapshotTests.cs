@@ -61,4 +61,32 @@ public class PromptSnapshotTests
 
         Assert.Equal("=== assistant ===\n\n", snapshot);
     }
+
+    [Fact]
+    public void Render_Attachments_ImageReferenceByPath()
+    {
+        // MULTIMODAL (волна 1): вложения рендерятся ссылкой [image: path] —
+        // честно, что модель видела картинку; байты не дублируются.
+        var messages = new List<ChatMessage>
+        {
+            new()
+            {
+                Id = 1,
+                Role = ChatRole.User,
+                Content = "смотри",
+                Attachments =
+                [
+                    new ChatAttachment
+                    {
+                        Path = "agents/a/uploads/x.png", Mime = "image/png", SizeBytes = 5,
+                    },
+                ],
+            },
+        };
+
+        var snapshot = PromptSnapshot.Render(messages);
+
+        Assert.Contains("[image: agents/a/uploads/x.png]", snapshot);
+        Assert.Contains("смотри", snapshot);
+    }
 }

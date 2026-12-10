@@ -305,6 +305,29 @@ public class AgentSupervisorTests : IDisposable
     }
 
     [Fact]
+    public async Task RunTurn_InboxMessageWithAttachments_PropagatesToConversation()
+    {
+        // MULTIMODAL (волна 2): Send с вложениями → InboxMessage → user-сообщение
+        // разговора сохраняет attachments (ссылки path/mime/size, не base64).
+        var id = _supervisor.Spawn("worker", "Worker-1");
+        _supervisor.Send(id, "смотри", "human", attachments:
+        [
+            new ChatAttachment { Path = "agents/x/uploads/a.png", Mime = "image/png", SizeBytes = 10 },
+        ]);
+        _llm.EnqueueText("ок");
+
+        await _supervisor.RunTurnAsync(id);
+
+        var conversation = _supervisor.GetSession(id).Conversation;
+        var userMsg = Assert.Single(
+            conversation, m => m.Role == ChatRole.User && m.Content.Contains("смотри"));
+        Assert.NotNull(userMsg.Attachments);
+        Assert.Single(userMsg.Attachments!);
+        Assert.Equal("agents/x/uploads/a.png", userMsg.Attachments![0].Path);
+        Assert.Equal("image/png", userMsg.Attachments![0].Mime);
+    }
+
+    [Fact]
     public async Task Send_MarksWaiting_UntilTurnRuns()
     {
         // Waiting (DESIGN §4.4): сообщение в inbox, ход ещё не стартовал.

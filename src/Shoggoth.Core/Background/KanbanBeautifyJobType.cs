@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Shoggoth.Core.Board;
+using Shoggoth.Core.Events;
 using Shoggoth.Core.Serialization;
 
 namespace Shoggoth.Core.Background;
@@ -76,7 +77,7 @@ public sealed class KanbanBeautifyJobType : IBackgroundJobType
         var source = payload.Reroll
             ? DescriptionVersionSource.Reroll
             : DescriptionVersionSource.Beautify;
-        _descriptions.Add(payload.TaskId, output.Trim(), source, job.Id, "background");
+        _descriptions.Add(payload.TaskId, output.Trim(), source, job.Id, Actors.Background);
         return Task.CompletedTask;
     }
 

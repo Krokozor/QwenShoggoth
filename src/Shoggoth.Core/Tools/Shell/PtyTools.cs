@@ -48,7 +48,7 @@ public sealed class PtyStartTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "pty_start",
+        Name = ToolNames.PtyStart,
         Description =
             "Запустить процесс на псевдоконсоли (настоящий терминал: ReadConsole, stdin-промпты, " +
             "«нажмите любую клавишу», TUI). Вывод — в лог; процесс отслеживается, о завершении " +
@@ -85,8 +85,13 @@ public sealed class PtyStartTool : ITool
             return "Error: pty_start требует каталог данных агента (недоступен в этом контексте)";
         }
 
-        var interpreter = ToolArguments.GetString(document, "interpreter") ?? "cmd";
-        var commandLine = string.Equals(interpreter, "powershell", StringComparison.OrdinalIgnoreCase)
+        var interpreterText = ToolArguments.GetString(document, "interpreter");
+        if (!ShellInterpreters.TryParse(interpreterText, out var interpreter))
+        {
+            return $"Error: неизвестный интерпретатор «{interpreterText}» (допустимы: cmd, powershell)";
+        }
+
+        var commandLine = interpreter == ShellInterpreter.PowerShell
             ? "powershell -NoProfile -NonInteractive -EncodedCommand " +
               Convert.ToBase64String(Encoding.Unicode.GetBytes(PtyTools.PowerShellPreamble + command))
             : $"cmd /c chcp 65001 >nul & {command}";
@@ -158,7 +163,7 @@ public sealed class PtySendTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "pty_send",
+        Name = ToolNames.PtySend,
         Description =
             "Напечатать в терминал PTY-процесса (запущенного через pty_start): текст и/или " +
             "спецклавишу. Клавиши: enter, tab, escape, backspace, ctrl_c, ctrl_d, up, down, " +
@@ -286,7 +291,7 @@ public sealed class PtyReadTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "pty_read",
+        Name = ToolNames.PtyRead,
         Description =
             "Прочитать НОВЫЙ вывод PTY-процесса (запущенного через pty_start): всё, что появилось " +
             "с момента предыдущего pty_read для этого pid (курсор per-pid), поэтому цикл REPL " +

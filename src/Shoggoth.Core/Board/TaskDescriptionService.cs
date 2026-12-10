@@ -78,7 +78,7 @@ public sealed class TaskDescriptionService
                 Source = DescriptionVersionSource.Original,
             };
             _store.Save(version);
-            _kanban.SetDescription(card.Id, card.Description, version.Id, "system");
+            _kanban.SetDescription(card.Id, card.Description, version.Id, Actors.System);
             EmitVersioned(version);
             return version;
         }
@@ -162,7 +162,7 @@ public sealed class TaskDescriptionService
             _store.Save(version);
             _events.Append(new DomainEvent
             {
-                Type = "task.description_version_hidden",
+                Type = DomainEventTypes.TaskDescriptionVersionHidden,
                 PayloadJson = JsonSerializer.Serialize(
                     new { task = taskId, version = versionId, actor }, DomainJson.Options),
                 Actor = actor,
@@ -194,7 +194,7 @@ public sealed class TaskDescriptionService
     private void EmitVersioned(TaskDescriptionVersion version) =>
         _events.Append(new DomainEvent
         {
-            Type = "task.description_versioned",
+            Type = DomainEventTypes.TaskDescriptionVersioned,
             PayloadJson = JsonSerializer.Serialize(
                 new
                 {
@@ -204,6 +204,6 @@ public sealed class TaskDescriptionService
                     job = version.JobId,
                 },
                 DomainJson.Options),
-            Actor = "system",
+            Actor = Actors.System,
         });
 }

@@ -72,6 +72,9 @@ public static class ChatExport
         AssistantMessageEvent m => $"assistant: {Truncate(m.Message.Content, 100)}",
         ToolCallStartedEvent t => $"→ {t.Name}({Truncate(ToolCallText.UnescapeForDisplay(t.ArgumentsJson), 60)})",
         ToolCallFinishedEvent t => $"← {t.Name}: {Truncate(t.Result, 60)}",
+        // Чанки живого вывода (TOOL_VISIBILITY волна 3) в ленту не попадают
+        // (фильтр LiveHub) — честный switch на случай прямого вызова.
+        ToolOutputEvent => "",
         TerminalToolCalledEvent t => $"терминал: {t.Name}",
         AgentDoneEvent d => d.FinalText is null
             ? "ход завершён (терминальная тулза)"

@@ -22,7 +22,7 @@ public sealed class EditFileTool : ITool
 {
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "edit_file",
+        Name = ToolNames.EditFile,
         Description =
             "Заменить точный текст в файле. old_string должен совпасть с содержимым файла ровно " +
             "один раз (иначе — ошибка с числом совпадений: расширь контекст). Окончания строк " +

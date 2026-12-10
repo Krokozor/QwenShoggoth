@@ -28,15 +28,21 @@ public interface IShellService
 {
     /// <summary>
     /// Синхронный запуск: cmd.exe /c либо powershell -EncodedCommand (кавычки и
-    /// не-ASCII безопасны по построению). Таймаут → kill дерева + partial output.
-    /// Внешняя отмена → kill дерева + OperationCanceledException.
+    /// не-ASCII безопасны по построению). Таймаут → kill дерева + partial output;
+    /// timeoutSeconds &lt;= 0 → без таймаута (ждать сколько нужно).
+    /// Внешняя отмена → kill дерева + OperationCanceledException (работает
+    /// всегда, в том числе при timeoutSeconds &lt;= 0).
+    /// onOutput (TOOL_VISIBILITY волна 3) — живой стрим stdout/stderr чанками
+    /// по мере чтения пайпов; вызывается из потоков чтения (поток-безопасность —
+    /// на потребителе). Null — стрим не нужен.
     /// </summary>
     Task<ShellRunResult> RunAsync(
         string workDir,
         string command,
-        string interpreter,
+        ShellInterpreter interpreter,
         int timeoutSeconds,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        Action<string>? onOutput = null);
 
     /// <summary>
     /// Detach-запуск: БЕЗ stdio-пайпов (дочерний, унаследовавший пайп, удержал бы
@@ -46,7 +52,7 @@ public interface IShellService
     Task<(System.Diagnostics.Process Process, string LogPath)> StartDetachedAsync(
         string workDir,
         string command,
-        string interpreter,
+        ShellInterpreter interpreter,
         string logPath,
         CancellationToken cancellationToken = default);
 

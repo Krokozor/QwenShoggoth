@@ -1,11 +1,18 @@
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Runtime;
+using Shoggoth.Core.Todo;
 
 namespace Shoggoth.Host;
 
 /// <summary>Вопрос агента человеку (ask_director без директора) — для баннера UI.</summary>
 public sealed record AttentionItem(string Question, DateTimeOffset At, bool Dismissed);
+
+/// <summary>
+/// Тулз, исполняющийся прямо сейчас (TOOL_VISIBILITY волна 3): имя, аргументы,
+/// живой вывод (чанки ToolOutputEvent) и момент старта (таймер UI).
+/// </summary>
+public sealed record LiveTool(string Name, string? ArgumentsJson, string Output, DateTimeOffset StartedAt);
 
 /// <summary>
 /// Хаб live-обновлений UI (DESIGN.md §10): агрегирует события канбана, супервайзера
@@ -26,6 +33,7 @@ public sealed class LiveHub : IDisposable
     private readonly List<AttentionItem> _attention = new();
     private readonly AgentSupervisor _supervisor;
     private readonly KanbanService _kanban;
+    private readonly TodoService _todos;
 
     public event Action? Changed;
 
@@ -43,25 +51,37 @@ public sealed class LiveHub : IDisposable
         public System.Text.StringBuilder Content { get; } = new();
         public System.Text.StringBuilder Reasoning { get; } = new();
 
-        /// <summary>
-        /// Тулз, исполняющийся ПРЯМО СЕЙЧАС (ставится на ToolCallStarted,
-        /// снимается на ToolCallFinished). Живёт в буфере хода: чистится
-        /// вместе с ним на завершении хода (W3-1).
-        /// </summary>
-        public string? CurrentTool { get; set; }
+        // ── Живой тулз (TOOL_VISIBILITY волна 3) ─────────────────────────────
+        // Ставится на ToolCallStarted, снимается на ToolCallFinished; живёт
+        // в буфере хода: чистится вместе с ним на завершении хода (W3-1).
+
+        public string? CurrentToolName { get; set; }
+        public string? CurrentToolArgs { get; set; }
+
+        /// <summary>Живой вывод текущего тулза (чанки ToolOutputEvent).</summary>
+        public System.Text.StringBuilder ToolOutput { get; } = new();
+
+        /// <summary>Момент старта текущего тулза (таймер UI).</summary>
+        public DateTimeOffset? ToolStartedAt { get; set; }
     }
 
-    public LiveHub(AgentSupervisor supervisor, KanbanService kanban)
+    public LiveHub(AgentSupervisor supervisor, KanbanService kanban, TodoService todos)
     {
         _supervisor = supervisor;
         _kanban = kanban;
+        _todos = todos;
         _supervisor.OnAgentEvent += OnAgentEvent;
         _supervisor.SessionsChanged += OnSessionsChanged;
         _supervisor.OnHumanAttention += OnHumanAttention;
         _supervisor.TurnEnded += OnTurnEnded;
         _supervisor.CompactionChanged += OnCompactionChanged;
         _kanban.Changed += RaiseChanged;
+        // TODO-план агента изменился (тулза или правка человека) — страницы
+        // перерисовываются и перечитывают план (AGENT_TODO.md).
+        _todos.Changed += OnTodoChanged;
     }
+
+    private void OnTodoChanged(AgentId agentId) => RaiseChanged();
 
     /// <summary>
     /// Компакция контекста: старт/превью/конец — страницы перерисовываются
@@ -191,8 +211,13 @@ public sealed class LiveHub : IDisposable
                 break;
             case ToolCallStartedEvent started:
                 // Живой статус тулза (паттерн QP TurnViewViewModel.OnToolStarted:
-                // пузырёк «выполняется...» с момента старта).
-                SetCurrentTool(agentId, started.Name);
+                // пузырёк «выполняется...» с момента старта). Волна 3: имя +
+                // аргументы + момент старта (таймер) — данные уже в событии.
+                SetCurrentTool(agentId, started.Name, started.ArgumentsJson);
+                break;
+            case ToolOutputEvent output:
+                // Живая консоль (волна 3): чанки вывода текущего тулза.
+                AppendToolOutput(agentId, output.Chunk);
                 break;
             case ToolCallFinishedEvent:
                 ClearCurrentTool(agentId);
@@ -206,7 +231,9 @@ public sealed class LiveHub : IDisposable
         lock (_gate)
         {
             // Токены/размышления в ленту событий не кладём — они живут в стриме.
-            if (agentEvent is TokenEvent or ReasoningEvent)
+            // Чанки живого вывода тулза (волна 3) — тем более: кольцо на 50
+            // событий заполнилось бы одним болтливым shell-вызовом.
+            if (agentEvent is TokenEvent or ReasoningEvent or ToolOutputEvent)
             {
                 return;
             }
@@ -231,26 +258,62 @@ public sealed class LiveHub : IDisposable
         StreamState? state;
         lock (_gate)
         {
-            if (!_streams.TryGetValue(agentId, out state) || state is null)
-            {
-                state = new StreamState();
-                _streams[agentId] = state;
-            }
-
+            state = GetOrCreateStream(agentId);
             (reasoning ? state.Reasoning : state.Content).Append(text);
 
-            // Троттлинг: перерисовка не чаще StreamThrottle на агента.
-            var now = DateTime.UtcNow;
-            if (_lastStreamRaise.TryGetValue(agentId, out var last)
-                && now - last < StreamThrottle)
+            if (!TryThrottleStreamRaise(agentId))
             {
                 return;
             }
-
-            _lastStreamRaise[agentId] = now;
         }
 
         StreamChanged?.Invoke(agentId);
+    }
+
+    /// <summary>
+    /// Чанк живого вывода тулза (TOOL_VISIBILITY волна 3): копится в буфере
+    /// хода, перерисовка — под тем же троттлингом, что и токен-стрим.
+    /// </summary>
+    private void AppendToolOutput(AgentId agentId, string chunk)
+    {
+        StreamState? state;
+        lock (_gate)
+        {
+            state = GetOrCreateStream(agentId);
+            state.ToolOutput.Append(chunk);
+
+            if (!TryThrottleStreamRaise(agentId))
+            {
+                return;
+            }
+        }
+
+        StreamChanged?.Invoke(agentId);
+    }
+
+    private StreamState GetOrCreateStream(AgentId agentId)
+    {
+        if (!_streams.TryGetValue(agentId, out var state) || state is null)
+        {
+            state = new StreamState();
+            _streams[agentId] = state;
+        }
+
+        return state;
+    }
+
+    /// <summary>Троттлинг: true — пора поднять StreamChanged (не чаще раз в StreamThrottle на агента).</summary>
+    private bool TryThrottleStreamRaise(AgentId agentId)
+    {
+        var now = DateTime.UtcNow;
+        if (_lastStreamRaise.TryGetValue(agentId, out var last)
+            && now - last < StreamThrottle)
+        {
+            return false;
+        }
+
+        _lastStreamRaise[agentId] = now;
+        return true;
     }
 
     private void ClearStream(AgentId agentId)
@@ -262,22 +325,21 @@ public sealed class LiveHub : IDisposable
     }
 
     /// <summary>
-    /// Пометить тулз исполняющимся. Буфер хода мог не существовать (тулз без
-    /// предшествующего текста) — создаём: живому статусу есть где жить.
+    /// Пометить тулз исполняющимся: имя + аргументы + момент старта (таймер),
+    /// живой вывод обнуляется (предыдущий тулз уже отчитался). Буфер хода мог
+    /// не существовать (тулз без предшествующего текста) — создаём.
     /// Отдельного StreamChanged не эмитим: OnAgentEvent в любом случае
     /// поднимает Changed (перерисовка страниц уже есть).
     /// </summary>
-    private void SetCurrentTool(AgentId agentId, string toolName)
+    private void SetCurrentTool(AgentId agentId, string toolName, string? argumentsJson)
     {
         lock (_gate)
         {
-            if (!_streams.TryGetValue(agentId, out var state) || state is null)
-            {
-                state = new StreamState();
-                _streams[agentId] = state;
-            }
-
-            state.CurrentTool = toolName;
+            var state = GetOrCreateStream(agentId);
+            state.CurrentToolName = toolName;
+            state.CurrentToolArgs = argumentsJson;
+            state.ToolOutput.Clear();
+            state.ToolStartedAt = DateTimeOffset.UtcNow;
         }
     }
 
@@ -287,20 +349,34 @@ public sealed class LiveHub : IDisposable
         {
             if (_streams.TryGetValue(agentId, out var state) && state is not null)
             {
-                state.CurrentTool = null;
+                state.CurrentToolName = null;
+                state.CurrentToolArgs = null;
+                state.ToolOutput.Clear();
+                state.ToolStartedAt = null;
             }
         }
     }
 
     /// <summary>
     /// Тулз, исполняющийся прямо сейчас в живом ходе агента (null — тулз не
-    /// исполняется). Для живого статуса в чате: пузырёк «→ имя (выполняется…)».
+    /// исполняется): имя, аргументы, живой вывод, момент старта. Живой статус
+    /// в чате — терминальный пузырёк «→ имя … выполняется».
     /// </summary>
-    public string? GetCurrentTool(AgentId agentId)
+    public LiveTool? GetCurrentTool(AgentId agentId)
     {
         lock (_gate)
         {
-            return _streams.TryGetValue(agentId, out var state) ? state.CurrentTool : null;
+            if (!_streams.TryGetValue(agentId, out var state)
+                || state?.CurrentToolName is not { } name)
+            {
+                return null;
+            }
+
+            return new LiveTool(
+                name,
+                state.CurrentToolArgs,
+                state.ToolOutput.ToString(),
+                state.ToolStartedAt ?? DateTimeOffset.UtcNow);
         }
     }
 
@@ -338,5 +414,6 @@ public sealed class LiveHub : IDisposable
         _supervisor.TurnEnded -= OnTurnEnded;
         _supervisor.CompactionChanged -= OnCompactionChanged;
         _kanban.Changed -= RaiseChanged;
+        _todos.Changed -= OnTodoChanged;
     }
 }

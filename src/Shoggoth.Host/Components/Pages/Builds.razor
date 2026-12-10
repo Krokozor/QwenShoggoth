@@ -128,18 +128,18 @@ else
         }
     }
 
-    private static string RuStatus(string status) => status switch
+    private static string RuStatus(BuildStatus status) => status switch
     {
-        "deployed" => "задеплоена",
-        "failed_build" => "сборка упала",
-        "failed_tests" => "тесты упали",
-        "failed_gate" => "квота не пройдена",
-        _ => status,
+        BuildStatus.Deployed => "задеплоена",
+        BuildStatus.FailedBuild => "сборка упала",
+        BuildStatus.FailedTests => "тесты упали",
+        BuildStatus.FailedGate => "квота не пройдена",
+        _ => status.ToString(),
     };
 
-    private static string StatusClass(string status) => status switch
+    private static string StatusClass(BuildStatus status) => status switch
     {
-        "deployed" => "badge-ok",
+        BuildStatus.Deployed => "badge-ok",
         _ => "badge-down",
     };
 }

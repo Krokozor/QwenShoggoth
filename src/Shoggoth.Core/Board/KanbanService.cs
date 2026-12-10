@@ -39,7 +39,7 @@ public sealed class KanbanService
         // карточка лежит в payload task.created/task.updated, дельты — в поле task.
         foreach (var ev in events.Read())
         {
-            if (ev.Type.StartsWith("task.", StringComparison.Ordinal)
+            if (ev.Type.StartsWith(DomainEventTypes.TaskPrefix, StringComparison.Ordinal)
                 && TryExtractTaskId(ev.PayloadJson, out var taskId)
                 && TryParseTaskId(taskId, out var number))
             {
@@ -58,10 +58,10 @@ public sealed class KanbanService
         {
             _events.Append(new DomainEvent
             {
-                Type = "system.event_error",
+                Type = DomainEventTypes.SystemEventError,
                 PayloadJson = JsonSerializer.Serialize(
                     new { error = ex.Message }, DomainJson.Options),
-                Actor = "system",
+                Actor = Actors.System,
             });
         }
         catch
@@ -72,7 +72,7 @@ public sealed class KanbanService
 
     public TaskCard Create(
         string title,
-        string actor = "human",
+        string actor = Actors.Human,
         string description = "",
         string? repo = null,
         int priority = 0,
@@ -105,7 +105,7 @@ public sealed class KanbanService
             _board.Save(card);
             _events.Append(new DomainEvent
             {
-                Type = "task.created",
+                Type = DomainEventTypes.TaskCreated,
                 PayloadJson = JsonSerializer.Serialize(card, DomainJson.Options),
                 Actor = actor,
             });
@@ -142,7 +142,7 @@ public sealed class KanbanService
             _board.Save(found);
             _events.Append(new DomainEvent
             {
-                Type = "task.status_changed",
+                Type = DomainEventTypes.TaskStatusChanged,
                 PayloadJson = JsonSerializer.Serialize(
                     new { task = taskId, from = from.ToString(), to = status.ToString() },
                     DomainJson.Options),
@@ -171,7 +171,7 @@ public sealed class KanbanService
             _board.Save(found);
             _events.Append(new DomainEvent
             {
-                Type = "task.assigned",
+                Type = DomainEventTypes.TaskAssigned,
                 PayloadJson = JsonSerializer.Serialize(
                     new { task = taskId, assignee = agentId?.Value }, DomainJson.Options),
                 Actor = actor,
@@ -227,7 +227,7 @@ public sealed class KanbanService
             _board.Save(found);
             _events.Append(new DomainEvent
             {
-                Type = "task.updated",
+                Type = DomainEventTypes.TaskUpdated,
                 PayloadJson = JsonSerializer.Serialize(found, DomainJson.Options),
                 Actor = actor,
             });
@@ -260,7 +260,7 @@ public sealed class KanbanService
             _board.Save(found);
             _events.Append(new DomainEvent
             {
-                Type = "task.updated",
+                Type = DomainEventTypes.TaskUpdated,
                 PayloadJson = JsonSerializer.Serialize(found, DomainJson.Options),
                 Actor = actor,
             });
@@ -288,7 +288,7 @@ public sealed class KanbanService
             _board.Delete(taskId);
             _events.Append(new DomainEvent
             {
-                Type = "task.deleted",
+                Type = DomainEventTypes.TaskDeleted,
                 PayloadJson = JsonSerializer.Serialize(new { task = taskId }, DomainJson.Options),
                 Actor = actor,
             });

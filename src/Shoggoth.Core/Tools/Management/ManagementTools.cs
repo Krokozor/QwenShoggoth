@@ -1,5 +1,6 @@
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
+using Shoggoth.Core.Chat;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
 using TaskStatus = Shoggoth.Core.Board.TaskStatus;
@@ -45,7 +46,7 @@ public sealed class CreateTaskTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "create_task",
+        Name = ToolNames.CreateTask,
         Description = "Создать задачу в бэклоге канбана. Возвращает id задачи.",
         ParametersJsonSchema =
             """{"type":"object","properties":{"title":{"type":"string","description":"Название задачи"},"description":{"type":"string","description":"Что и зачем нужно сделать"},"priority":{"type":"integer","description":"Приоритет: больше — выше"}},"required":["title"]}""",
@@ -77,7 +78,7 @@ public sealed class ListTasksTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "list_tasks",
+        Name = ToolNames.ListTasks,
         Description = "Список задач канбана. Опциональный фильтр по статусу: backlog/in_progress/review/done/blocked.",
         ParametersJsonSchema =
             """{"type":"object","properties":{"status":{"type":"string","description":"Фильтр по статусу"}}}""",
@@ -119,7 +120,7 @@ public sealed class MoveTaskTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "move_task",
+        Name = ToolNames.MoveTask,
         Description = "Передвинуть задачу между колонками канбана.",
         ParametersJsonSchema =
             """{"type":"object","properties":{"task_id":{"type":"string"},"status":{"type":"string","description":"Новый статус: backlog/in_progress/review/done/blocked"}},"required":["task_id","status"]}""",
@@ -160,7 +161,7 @@ public sealed class AssignTaskTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "assign_task",
+        Name = ToolNames.AssignTask,
         Description = "Назначить задачу агенту (по id или имени). Агент получит уведомление и проснётся.",
         ParametersJsonSchema =
             """{"type":"object","properties":{"task_id":{"type":"string"},"agent":{"type":"string","description":"Id или имя агента"}},"required":["task_id","agent"]}""",
@@ -200,7 +201,7 @@ public sealed class SpawnAgentTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "spawn_agent",
+        Name = ToolNames.SpawnAgent,
         Description = "Заспавнить агента по профилю. Возвращает id агента.",
         ParametersJsonSchema =
             """{"type":"object","properties":{"profile_id":{"type":"string"},"name":{"type":"string"},"persistent":{"type":"boolean","description":"Персистентный (живёт между задачами)"},"task_id":{"type":"string","description":"Задача, с которой начинает агент"},"slot_priority":{"type":"integer","description":"Приоритет на серверные слоты: при нехватке слотов агенты с большим приоритетом обслуживаются раньше (0 — обычный)"}},"required":["profile_id"]}""",
@@ -255,7 +256,7 @@ public sealed class KillAgentTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "kill_agent",
+        Name = ToolNames.KillAgent,
         Description = "Убить агента (сессия удаляется, история остаётся на диске).",
         ParametersJsonSchema =
             """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"}},"required":["agent"]}""",
@@ -289,12 +290,23 @@ public sealed class SendToAgentTool : ITool
 
     public SendToAgentTool(AgentSupervisor supervisor) => _supervisor = supervisor;
 
+    /// <summary>MIME по расширению (whitelist картинок, MULTIMODAL волна 3).</summary>
+    private static readonly Dictionary<string, string> ImageMimeByExtension =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            [".png"] = "image/png",
+            [".jpg"] = "image/jpeg",
+            [".jpeg"] = "image/jpeg",
+            [".gif"] = "image/gif",
+            [".webp"] = "image/webp",
+        };
+
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "send_to_agent",
+        Name = ToolNames.SendToAgent,
         Description = "Отправить сообщение агенту (по id или имени). Агент проснётся и обработает его.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"},"text":{"type":"string","description":"Текст сообщения"}},"required":["agent","text"]}""",
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"},"text":{"type":"string","description":"Текст сообщения"},"attachments":{"type":"array","items":{"type":"string"},"description":"Пути картинок для вложения (data-root-относительные: agents/<id>/uploads/... или agents/<id>/attachments/...). Только свои файлы, только png/jpeg/gif/webp."}},"required":["agent","text"]}""",
     };
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -313,8 +325,82 @@ public sealed class SendToAgentTool : ITool
             return Task.FromResult($"Error: агент '{agentRef}' не найден");
         }
 
-        _supervisor.Send(session.Agent.Id, text, context.Actor);
-        return Task.FromResult($"Сообщение отправлено агенту {session.Agent.Name}");
+        // MULTIMODAL (волна 3): вложения — только свои картинки (песочница
+        // agents/<отправителя>/). Любитый невалидный путь → ошибка, сообщение
+        // НЕ уходит (агент поправит; частичной отправки без двусмысленности).
+        var paths = ToolArguments.GetStringArray(document, "attachments");
+        List<ChatAttachment>? attachments = null;
+        if (paths is { Count: > 0 })
+        {
+            attachments = [];
+            foreach (var path in paths)
+            {
+                if (!TryBuildAttachment(path, context, out var attachment, out var error))
+                {
+                    return Task.FromResult($"Error: вложение — {error}");
+                }
+
+                attachments.Add(attachment);
+            }
+        }
+
+        _supervisor.Send(session.Agent.Id, text, context.Actor, attachments: attachments);
+        var suffix = attachments is { Count: > 0 } ? $" (+{attachments.Count} вл.)" : string.Empty;
+        return Task.FromResult($"Сообщение отправлено агенту {session.Agent.Name}{suffix}");
+    }
+
+    /// <summary>
+    /// Валидация пути вложения (песочница отправителя + whitelist картинок) и
+    /// сборка ChatAttachment. Размер — из файла, если резолвер доступен (тесты/
+    /// прямой запуск без стора — 0; клиент при инлайне всё равно прочитает байты
+    /// или деградирует).
+    /// </summary>
+    private static bool TryBuildAttachment(
+        string path,
+        ToolContext context,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out ChatAttachment? attachment,
+        out string? error)
+    {
+        attachment = null;
+        error = null;
+
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            error = "пустой путь";
+            return false;
+        }
+
+        var normalized = path.Replace('\\', '/');
+        var prefix = $"agents/{context.AgentId.Value}/";
+        if (normalized.Contains("..", StringComparison.Ordinal)
+            || !normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            error = $"{path}: вне каталога отправителя (ожидался {prefix}…)";
+            return false;
+        }
+
+        if (!ImageMimeByExtension.TryGetValue(System.IO.Path.GetExtension(normalized), out var mime))
+        {
+            error = $"{path}: не картинка (png/jpeg/gif/webp)";
+            return false;
+        }
+
+        long size = 0;
+        var agentRelative = normalized[prefix.Length..];
+        var absolute = context.ResolveAgentPath?.Invoke(agentRelative);
+        if (absolute is not null && File.Exists(absolute))
+        {
+            size = new FileInfo(absolute).Length;
+        }
+
+        attachment = new ChatAttachment
+        {
+            Path = normalized,
+            Mime = mime,
+            SizeBytes = size,
+            Caption = System.IO.Path.GetFileName(normalized),
+        };
+        return true;
     }
 }
 
@@ -326,7 +412,7 @@ public sealed class ListAgentsTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "list_agents",
+        Name = ToolNames.ListAgents,
         Description = "Список живых агентов: id, имя, состояние, задача, последний отчёт.",
         ParametersJsonSchema = """{"type":"object","properties":{}}""",
     };
@@ -380,7 +466,7 @@ public sealed class SetSlotPriorityTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "set_slot_priority",
+        Name = ToolNames.SetSlotPriority,
         Description = "Изменить приоритет агента на серверные слоты (больше — раньше при нехватке слотов).",
         ParametersJsonSchema =
             """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"},"priority":{"type":"integer","description":"Новый приоритет (0 — обычный)"}},"required":["agent","priority"]}""",
@@ -421,7 +507,7 @@ public sealed class AgentStatusTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "agent_status",
+        Name = ToolNames.AgentStatus,
         Description = "Диагностика агента (по id или имени): состояние, идёт ли ход, " +
                       "последний отчёт, расход токенов, ошибки. Без побочных эффектов.",
         ParametersJsonSchema =
@@ -481,7 +567,7 @@ public sealed class ReadAgentTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "read_agent",
+        Name = ToolNames.ReadAgent,
         Description = "Прочитать последние N сообщений агента (по id или имени): " +
                       "что он делал, какие тулзы вызывал. По умолчанию 5.",
         ParametersJsonSchema =
@@ -556,7 +642,7 @@ public sealed class DelegateTaskTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "delegate_task",
+        Name = ToolNames.DelegateTask,
         Description = "Синхронно делегировать задачу новому агенту: спавн по профилю, " +
                       "выполнение до отчёта, возврат отчёта как результата. Для работы, " +
                       "которую не стоит тянуть в свой контекст (исследование, файловая " +
@@ -574,7 +660,7 @@ public sealed class DelegateTaskTool : ITool
             return "Error: обязателен task — полная формулировка задачи";
         }
 
-        var profile = ToolArguments.GetString(document, "profile") ?? "worker";
+        var profile = ToolArguments.GetString(document, "profile") ?? DefaultProfiles.Worker;
         var name = ToolArguments.GetString(document, "name")
             ?? $"del-{DateTime.UtcNow:HHmmss}-{Guid.NewGuid().ToString("N")[..4]}";
         var slotPriority = ToolArguments.GetInt(document, "slot_priority");
@@ -651,7 +737,7 @@ public sealed class PinFileTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "pin_file",
+        Name = ToolNames.PinFile,
         Description = "Закрепить файл отчёта агента на панели рабочего пространства " +
                       "(список закреплённых файлов + ридер). Путь — относительный, " +
                       "внутри рабочей директории агента.",
@@ -696,7 +782,7 @@ public sealed class UnpinFileTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "unpin_file",
+        Name = ToolNames.UnpinFile,
         Description = "Убрать файл с панели закреплённых файлов рабочего пространства.",
         ParametersJsonSchema =
             """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"},"path":{"type":"string","description":"Путь к файлу"}},"required":["agent","path"]}""",

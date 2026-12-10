@@ -46,16 +46,17 @@ public sealed class ShellService : IShellService
     public async Task<ShellRunResult> RunAsync(
         string workDir,
         string command,
-        string interpreter,
+        ShellInterpreter interpreter,
         int timeoutSeconds,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<string>? onOutput = null)
     {
         if (!OperatingSystem.IsWindows())
         {
             return new ShellRunResult(-1, "", "shell-тулза доступна только на Windows (cmd/powershell)");
         }
 
-        var powershell = string.Equals(interpreter, "powershell", StringComparison.OrdinalIgnoreCase);
+        var powershell = interpreter == ShellInterpreter.PowerShell;
         var startInfo = powershell
             ? new ProcessStartInfo
             {
@@ -98,11 +99,18 @@ public sealed class ShellService : IShellService
 
         // W5-4: чтение с капом — без него одна команда с гигантским выводом
         // материализовала бы гигабайты в строке и роняла хост по OOM.
-        var stdoutTask = ProcessSupport.ReadCappedAsync(process.StandardOutput, _maxOutputChars);
-        var stderrTask = ProcessSupport.ReadCappedAsync(process.StandardError, _maxOutputChars);
+        // onOutput (волна 3 TOOL_VISIBILITY): живой стрим обоих пайпов — чанки
+        // приходят из потоков чтения, потребитель (LiveHub) потокобезопасен.
+        var stdoutTask = ProcessSupport.ReadCappedAsync(process.StandardOutput, _maxOutputChars, onOutput);
+        var stderrTask = ProcessSupport.ReadCappedAsync(process.StandardError, _maxOutputChars, onOutput);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(Math.Max(timeoutSeconds, 1)));
+        // timeoutSeconds <= 0 → «без таймаута»: CancelAfter не ставим, ждём
+        // сколько нужно. Внешняя отмена хода работает — токен линкован.
+        if (timeoutSeconds > 0)
+        {
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+        }
 
         try
         {
@@ -110,7 +118,9 @@ public sealed class ShellService : IShellService
         }
         catch (OperationCanceledException)
         {
-            _log?.Invoke($"✗ shell pid={process.Id} — отмена/таймаут {timeoutSeconds}s, дерево убито");
+            _log?.Invoke(timeoutSeconds > 0
+                ? $"✗ shell pid={process.Id} — отмена/таймаут {timeoutSeconds}s, дерево убито"
+                : $"✗ shell pid={process.Id} — отмена (таймаут не задан), дерево убито");
             ProcessSupport.KillTree(process);
 
             if (cancellationToken.IsCancellationRequested)
@@ -152,7 +162,7 @@ public sealed class ShellService : IShellService
     public Task<(Process Process, string LogPath)> StartDetachedAsync(
         string workDir,
         string command,
-        string interpreter,
+        ShellInterpreter interpreter,
         string logPath,
         CancellationToken cancellationToken = default)
     {
@@ -173,7 +183,7 @@ public sealed class ShellService : IShellService
 
         // Редирект делает САМА cmd-обёртка: stdio-пайпов НЕТ — иначе дочерний
         // процесс (сервер, игра) удержал бы пайп, и wait вечно висел бы.
-        var commandLine = string.Equals(interpreter, "powershell", StringComparison.OrdinalIgnoreCase)
+        var commandLine = interpreter == ShellInterpreter.PowerShell
             ? "powershell -NoProfile -NonInteractive -EncodedCommand " +
               Convert.ToBase64String(Encoding.Unicode.GetBytes(WrapPowerShell(command)))
             : command;

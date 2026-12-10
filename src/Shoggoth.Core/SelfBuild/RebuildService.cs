@@ -89,7 +89,7 @@ public sealed class RebuildService
             var gate = RebuildGate.Check(_supervisor, _kanban);
             if (!gate.Ok)
             {
-                Journal("-", "failed_gate");
+                Journal("-", BuildStatus.FailedGate);
                 return RebuildResult.Fail(gate.Reason);
             }
         }
@@ -115,7 +115,7 @@ public sealed class RebuildService
             _repoRoot, cancellationToken, timeoutSeconds: 600);
         if (!build.Success)
         {
-            Journal(versionId, "failed_build");
+            Journal(versionId, BuildStatus.FailedBuild);
             return RebuildResult.Fail($"Сборка не удалась:\n{Tail(build.Output + "\n" + build.Error)}");
         }
 
@@ -126,18 +126,18 @@ public sealed class RebuildService
             _repoRoot, cancellationToken, timeoutSeconds: 900);
         if (!tests.Success)
         {
-            Journal(versionId, "failed_tests");
+            Journal(versionId, BuildStatus.FailedTests);
             return RebuildResult.Fail(
                 $"Тест-гейт не пройден — версия {versionId} не задеплоен:\n{Tail(tests.Output + "\n" + tests.Error)}");
         }
 
         // 6. Pointer + журнал.
         VersionPointer.Write(RunDir, versionId);
-        Journal(versionId, "deployed");
+        Journal(versionId, BuildStatus.Deployed);
         return RebuildResult.Ok(versionId);
     }
 
-    private void Journal(string versionId, string status) =>
+    private void Journal(string versionId, BuildStatus status) =>
         BuildJournal.Append(RunDir, new BuildJournalEntry { Id = versionId, Status = status });
 
     /// <summary>

@@ -43,6 +43,15 @@ public sealed record LlmRequest
     /// и прочие. Пусто/null — не отправлять.
     /// </summary>
     public IReadOnlyDictionary<string, object>? ChatTemplateKwargs { get; init; }
+
+    /// <summary>
+    /// Разрешены ли картинки в запросе (MULTIMODAL волна 1). Прокидывается из
+    /// ServerEndpoint.Vision через AgentLoopRequest. false — вложения
+    /// деградируют в текстовую заглушку (image-часть не строится), запрос не
+    /// падает. Дефолт false — консервативно; супервайзер выставляет из
+    /// endpoint.Vision.
+    /// </summary>
+    public bool AllowImages { get; init; }
 }
 
 /// <summary>Определение тулзы для запроса (формат OpenAI functions).</summary>

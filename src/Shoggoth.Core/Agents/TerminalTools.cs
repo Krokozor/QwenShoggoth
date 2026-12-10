@@ -1,4 +1,5 @@
 using Shoggoth.Core.Llm;
+using Shoggoth.Core.Tools;
 
 namespace Shoggoth.Core.Agents;
 
@@ -10,9 +11,9 @@ namespace Shoggoth.Core.Agents;
 /// </summary>
 public static class TerminalTools
 {
-    public const string ReportDone = "report_done";
-    public const string AskDirector = "ask_director";
-    public const string SendMessage = "send_message";
+    public const string ReportDone = ToolNames.ReportDone;
+    public const string AskDirector = ToolNames.AskDirector;
+    public const string SendMessage = ToolNames.SendMessage;
 
     public static bool IsTerminal(string name) =>
         name is ReportDone or AskDirector or SendMessage;

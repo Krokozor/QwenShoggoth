@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Shoggoth.Core.Llm;
 
 namespace Shoggoth.Core.Tools.Shell;
@@ -34,7 +35,7 @@ public sealed class ShellTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "shell",
+        Name = ToolNames.Shell,
         Description =
             "Выполнить shell-команду в рабочей директории агента (cmd.exe /c по умолчанию, " +
             "interpreter=powershell — через EncodedCommand, кавычки/не-ASCII безопасны). " +
@@ -42,7 +43,7 @@ public sealed class ShellTool : ITool
             "вывод в лог, процесс живёт после хода, о завершении придёт уведомление. " +
             "action=list — список своих фоновых процессов.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"command":{"type":"string","description":"Команда для запуска"},"timeout_seconds":{"type":"integer","description":"Таймаут (по умолчанию из настроек)"},"interpreter":{"type":"string","enum":["cmd","powershell"],"description":"Интерпретатор"},"detach":{"type":"boolean","description":"Запустить фоновым процессом"},"action":{"type":"string","enum":["run","list"],"description":"run (по умолчанию) или list"}},"required":[]}""",
+            """{"type":"object","properties":{"command":{"type":"string","description":"Команда для запуска"},"timeout_seconds":{"type":"integer","description":"Таймаут в секундах; -1 = без таймаута (если потолок из настроек разрешает); по умолчанию — из настроек"},"interpreter":{"type":"string","enum":["cmd","powershell"],"description":"Интерпретатор"},"detach":{"type":"boolean","description":"Запустить фоновым процессом"},"action":{"type":"string","enum":["run","list"],"description":"run (по умолчанию) или list"}},"required":[]}""",
     };
 
     public async Task<string> ExecuteAsync(
@@ -51,8 +52,13 @@ public sealed class ShellTool : ITool
         CancellationToken cancellationToken = default)
     {
         using var document = ToolArguments.Parse(argumentsJson);
-        var action = ToolArguments.GetString(document, "action") ?? "run";
-        if (string.Equals(action, "list", StringComparison.OrdinalIgnoreCase))
+        var actionText = ToolArguments.GetString(document, "action");
+        if (!TryParseAction(actionText, out ShellAction action))
+        {
+            return $"Error: неизвестное действие «{actionText}» (допустимы: run, list)";
+        }
+
+        if (action == ShellAction.List)
         {
             return FormatList(context);
         }
@@ -68,11 +74,13 @@ public sealed class ShellTool : ITool
             return "Error: у агента нет рабочей директории (назначь задачу)";
         }
 
-        var interpreter = ToolArguments.GetString(document, "interpreter") ?? "cmd";
-        var timeout = Math.Clamp(
-            ToolArguments.GetInt(document, "timeout_seconds", _limits.Shell.DefaultTimeoutSeconds),
-            1,
-            _limits.Shell.MaxTimeoutSeconds);
+        var interpreterText = ToolArguments.GetString(document, "interpreter");
+        if (!ShellInterpreters.TryParse(interpreterText, out var interpreter))
+        {
+            return $"Error: неизвестный интерпретатор «{interpreterText}» (допустимы: cmd, powershell)";
+        }
+
+        var timeout = ResolveTimeoutSeconds(document);
         var detach = ToolArguments.GetBool(document, "detach");
 
         return detach
@@ -80,12 +88,42 @@ public sealed class ShellTool : ITool
             : await RunSyncAsync(context, command, interpreter, timeout, cancellationToken);
     }
 
+    /// <summary>
+    /// Разрешение таймаута (-1 = «без таймаута»):
+    /// - модель не передала timeout_seconds → дефолт из настроек как есть
+    ///   (-1 = без таймаута; потолок MaxTimeoutSeconds — про явные запросы
+    ///   модели, к дефолту оператора не применяется);
+    /// - явный timeout_seconds: потолок -1 → любое значение (-1 = без
+    ///   таймаута, 0 → 1); потолок ≥ 0 → клампинг в [1..потолок] (W5-11:
+    ///   модель не может запросить больше потолка).
+    /// </summary>
+    private int ResolveTimeoutSeconds(JsonDocument document)
+    {
+        var max = _limits.Shell.MaxTimeoutSeconds;
+        if (!ToolArguments.TryGetInt(document, "timeout_seconds", out var requested))
+        {
+            return _limits.Shell.DefaultTimeoutSeconds;
+        }
+
+        if (max < 0)
+        {
+            return requested < 0 ? -1 : Math.Max(requested, 1);
+        }
+
+        // Math.Max(max, 1): max=0 до сюда не должен доходить (Sanitize/UI
+        // отсекают), но кламп с min > max бросил бы исключение.
+        return Math.Clamp(requested, 1, Math.Max(max, 1));
+    }
+
     private async Task<string> RunSyncAsync(
-        ToolContext context, string command, string interpreter, int timeout,
+        ToolContext context, string command, ShellInterpreter interpreter, int timeout,
         CancellationToken cancellationToken)
     {
+        // Живая консоль (TOOL_VISIBILITY волна 3): ReportOutput привязан
+        // AgentLoop'ом к callId вызова — стримим вывод в UI по мере чтения.
         var result = await _shell.RunAsync(
-            context.WorkDir!, command, interpreter, timeout, cancellationToken);
+            context.WorkDir!, command, interpreter, timeout, cancellationToken,
+            context.ReportOutput);
 
         if (result.TimedOut)
         {
@@ -100,7 +138,7 @@ public sealed class ShellTool : ITool
     }
 
     private async Task<string> RunDetachedAsync(
-        ToolContext context, string command, string interpreter,
+        ToolContext context, string command, ShellInterpreter interpreter,
         CancellationToken cancellationToken)
     {
         if (context.ResolveAgentPath is null)
@@ -234,5 +272,31 @@ public sealed class ShellTool : ITool
         {
             return -1;
         }
+    }
+
+    /// <summary>Действие тулзы (wire: "run" | "list", enum в JSON-схеме).</summary>
+    private enum ShellAction
+    {
+        Run,
+        List,
+    }
+
+    /// <summary>Разбор действия: пусто/«run» — Run; «list» — List; иначе false.</summary>
+    private static bool TryParseAction(string? text, out ShellAction action)
+    {
+        action = ShellAction.Run;
+        if (string.IsNullOrWhiteSpace(text)
+            || string.Equals(text.Trim(), "run", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (string.Equals(text.Trim(), "list", StringComparison.OrdinalIgnoreCase))
+        {
+            action = ShellAction.List;
+            return true;
+        }
+
+        return false;
     }
 }

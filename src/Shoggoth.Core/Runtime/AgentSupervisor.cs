@@ -213,6 +213,7 @@ public sealed class AgentSupervisor
     private readonly GitWorkspace? _gitWorkspace;
     private readonly ToolLimitsOptions? _toolLimits;
     private readonly HostRuntimeOptions? _hostOptions;
+    private readonly MultimodalOptions? _multimodal;
     private readonly ContextCompactor _compactor = new();
     private readonly AgentLoop _loop = new();
     private readonly Channel<AgentId> _wakeQueue = Channel.CreateUnbounded<AgentId>();
@@ -236,7 +237,8 @@ public sealed class AgentSupervisor
         CompactionOptions? compactionOptions = null,
         GitWorkspace? gitWorkspace = null,
         ToolLimitsOptions? toolLimits = null,
-        HostRuntimeOptions? hostOptions = null)
+        HostRuntimeOptions? hostOptions = null,
+        MultimodalOptions? multimodal = null)
     {
         _tools = tools;
         _events = events;
@@ -247,6 +249,7 @@ public sealed class AgentSupervisor
         _gitWorkspace = gitWorkspace;
         _toolLimits = toolLimits;
         _hostOptions = hostOptions;
+        _multimodal = multimodal;
     }
 
     /// <summary>
@@ -259,10 +262,10 @@ public sealed class AgentSupervisor
         {
             _events.Append(new DomainEvent
             {
-                Type = "system.event_error",
+                Type = DomainEventTypes.SystemEventError,
                 PayloadJson = JsonSerializer.Serialize(
                     new { error = ex.Message }, DomainJson.Options),
-                Actor = "system",
+                Actor = Actors.System,
             });
         }
         catch
@@ -417,14 +420,14 @@ public sealed class AgentSupervisor
         SafeEvents.Invoke(SessionsChanged, OnEventError);
         _events.Append(new DomainEvent
         {
-            Type = "agent.spawned",
+            Type = DomainEventTypes.AgentSpawned,
             PayloadJson = JsonSerializer.Serialize(
                 new { id = id.Value, name, profileId, persistent, taskId, slotPriority, spawnedBy = spawnedBy?.Value, serverId },
                 DomainJson.Options),
-            Actor = "system",
+            Actor = Actors.System,
         });
 
-        if (profileId == "director")
+        if (profileId == DefaultProfiles.Director)
         {
             lock (_directorLock)
             {
@@ -499,10 +502,10 @@ public sealed class AgentSupervisor
 
         _events.Append(new DomainEvent
         {
-            Type = "agent.killed",
+            Type = DomainEventTypes.AgentKilled,
             PayloadJson = JsonSerializer.Serialize(
                 new { id = id.Value, name = session.Agent.Name }, DomainJson.Options),
-            Actor = "system",
+            Actor = Actors.System,
         });
         return true;
     }
@@ -530,7 +533,7 @@ public sealed class AgentSupervisor
     private void ReelectDirector()
     {
         var candidate = _sessions.Values
-            .Where(session => session.Agent.ProfileId == "director")
+            .Where(session => session.Agent.ProfileId == DefaultProfiles.Director)
             .OrderBy(session => session.SpawnOrder)
             .FirstOrDefault();
         if (candidate is not null)
@@ -572,7 +575,7 @@ public sealed class AgentSupervisor
                 {
                     _events.Append(new DomainEvent
                     {
-                        Type = "worktree.cleanup_skipped",
+                        Type = DomainEventTypes.WorktreeCleanupSkipped,
                         PayloadJson = JsonSerializer.Serialize(
                             new
                             {
@@ -581,7 +584,7 @@ public sealed class AgentSupervisor
                                 reason = "card_not_found_multi_repo",
                             },
                             DomainJson.Options),
-                        Actor = "system",
+                        Actor = Actors.System,
                     });
                     return;
                 }
@@ -596,11 +599,13 @@ public sealed class AgentSupervisor
                 repo, taskId, session.Agent.Id.Value, cancellationToken);
             _events.Append(new DomainEvent
             {
-                Type = result.Success ? "worktree.removed" : "worktree.remove_failed",
+                Type = result.Success
+                    ? DomainEventTypes.WorktreeRemoved
+                    : DomainEventTypes.WorktreeRemoveFailed,
                 PayloadJson = JsonSerializer.Serialize(
                     new { task = taskId, agent = session.Agent.Id.Value, output = result.Combined },
                     DomainJson.Options),
-                Actor = "system",
+                Actor = Actors.System,
             });
         }
         catch (Exception)
@@ -620,19 +625,26 @@ public sealed class AgentSupervisor
     /// с прямым ходом, и проигравший гонку убивает агента посреди обработки
     /// (волна 3, W3-4).
     /// </param>
-    public void Send(AgentId id, string text, string from = "human", bool wake = true)
+    public void Send(
+        AgentId id,
+        string text,
+        string from = Actors.Human,
+        bool wake = true,
+        IReadOnlyList<ChatAttachment>? attachments = null)
     {
         var session = GetSession(id);
-        var message = new InboxMessage(text, from, DateTimeOffset.UtcNow);
+        var message = new InboxMessage(text, from, DateTimeOffset.UtcNow)
+        {
+            Attachments = attachments is { Count: > 0 } ? [.. attachments] : null,
+        };
 
         // CHAT_STYLE_EDGES (волна 4): ребро-поток в графе, если отправитель —
         // агент. Формат «agent:{id}» задаёт ToolContext.Actor; «human»/
         // «runtime» ребра не рисуют (человек — не нода графа).
-        if (from is { } sender
-            && sender.StartsWith("agent:", StringComparison.Ordinal)
-            && sender.Length > "agent:".Length)
+        var senderAgentId = Actors.ParseAgentId(from);
+        if (senderAgentId is not null)
         {
-            Links.Record(sender["agent:".Length..], id.Value, message.ReceivedAt);
+            Links.Record(senderAgentId, id.Value, message.ReceivedAt);
         }
 
         // Очередь и её персистентность меняются атомарно (иначе гонка с dequeue
@@ -658,9 +670,20 @@ public sealed class AgentSupervisor
         SafeEvents.Invoke(SessionsChanged, OnEventError);
         _events.Append(new DomainEvent
         {
-            Type = "message.enqueued",
+            Type = DomainEventTypes.MessageEnqueued,
             PayloadJson = JsonSerializer.Serialize(
-                new { to = id.Value, from, text }, DomainJson.Options),
+                new
+                {
+                    to = id.Value,
+                    from,
+                    text,
+                    // MULTIMODAL (волна 2): пути вложений в payload (для
+                    // observability; сами байты в событии не дублируем).
+                    attachments = attachments is { Count: > 0 }
+                        ? attachments.Select(a => a.Path).ToArray()
+                        : null,
+                },
+                DomainJson.Options),
             Actor = from,
         });
 
@@ -693,6 +716,9 @@ public sealed class AgentSupervisor
         Content = $"[сообщение от {message.From}] {message.Text}",
         From = message.From,
         Timestamp = DateTimeOffset.UtcNow,
+        // MULTIMODAL (волна 2): вложения из inbox → в разговор (ссылки, не
+        // base64). Клиент инлайнит их в запрос, если у endpoint'а есть зрение.
+        Attachments = message.Attachments is { Count: > 0 } ? [.. message.Attachments] : null,
     };
 
     /// <summary>
@@ -831,7 +857,7 @@ public sealed class AgentSupervisor
                 PersistInbox(session);
             }
 
-            var (llm, llmModel, llmServerId) = ResolveLlm(session);
+            var (llm, llmModel, llmServerId, llmVision) = ResolveLlm(session);
             var request = new AgentLoopRequest
             {
                 Conversation = session.Conversation,
@@ -841,6 +867,9 @@ public sealed class AgentSupervisor
                 Model = llmModel,
                 // CHAT_STYLE_EDGES (волна 2): слот хода — для подписи сообщений.
                 ServerId = llmServerId,
+                // MULTIMODAL (волна 1): зрение endpoint'а хода — разрешает ли
+                // слот картинки (иначе вложения деградируют в заглушку).
+                AllowImages = llmVision,
                 Tools = BuildToolDefinitions(session),
                 ToolRegistry = _tools,
                 // Политика профиля применяется при исполнении тулз (H-1), а не
@@ -883,6 +912,13 @@ public sealed class AgentSupervisor
                 // следующей возможности»), а не только на входе хода.
                 SavePrompts = _hostOptions?.SavePrompts ?? false,
                 QueuedMessageProvider = () => DequeueInboxMessage(session),
+
+                // Живая консоль (TOOL_VISIBILITY волна 3): чанки вывода тулз —
+                // тем же путём, что события генератора (SafeEvents.Invoke →
+                // OnAgentEvent). Генератор не трогаем: он заблокирован на
+                // ExecuteAsync, чанки идут мимо него из потоков чтения пайпов.
+                ToolOutputSink = (callId, chunk) => SafeEvents.Invoke(
+                    OnAgentEvent, id, new ToolOutputEvent(callId, chunk), OnEventError),
             };
 
             // Overflow-retry строго один (DESIGN §16.1, волна 2, P2-5): 400 с
@@ -1111,7 +1147,7 @@ public sealed class AgentSupervisor
     public async Task AssignTask(
         AgentId id,
         string taskId,
-        string actor = "human",
+        string actor = Actors.Human,
         CancellationToken cancellationToken = default)
     {
         var session = GetSession(id);
@@ -1135,7 +1171,9 @@ public sealed class AgentSupervisor
                     : null;
                 _events.Append(new DomainEvent
                 {
-                    Type = result.Success ? "worktree.ready" : "worktree.failed",
+                    Type = result.Success
+                        ? DomainEventTypes.WorktreeReady
+                        : DomainEventTypes.WorktreeFailed,
                     PayloadJson = JsonSerializer.Serialize(
                         new { task = taskId, agent = id.Value, output = result.Combined },
                         DomainJson.Options),
@@ -1185,7 +1223,7 @@ public sealed class AgentSupervisor
                 // (иначе сессия навсегда остаётся сиротой в state.json, а UI пуст).
                 _events.Append(new DomainEvent
                 {
-                    Type = "agent.restore_skipped",
+                    Type = DomainEventTypes.AgentRestoreSkipped,
                     PayloadJson = JsonSerializer.Serialize(
                         new
                         {
@@ -1194,7 +1232,7 @@ public sealed class AgentSupervisor
                             profileId = record.ProfileId,
                         },
                         DomainJson.Options),
-                    Actor = "system",
+                    Actor = Actors.System,
                 });
                 continue;
             }
@@ -1266,7 +1304,7 @@ public sealed class AgentSupervisor
                 Wake(session.Agent.Id);
             }
 
-            if (record.ProfileId == "director")
+            if (record.ProfileId == DefaultProfiles.Director)
             {
                 lock (_directorLock)
                 {
@@ -1290,7 +1328,7 @@ public sealed class AgentSupervisor
         return restored;
     }
 
-    private (ILlmClient Client, string? Model, string ServerId) ResolveLlm(AgentSession session)
+    private (ILlmClient Client, string? Model, string ServerId, bool Vision) ResolveLlm(AgentSession session)
     {
         var pinned = session.Agent.ServerId ?? session.Profile.ServerId;
         var (endpoint, client) =
@@ -1307,7 +1345,7 @@ public sealed class AgentSupervisor
         {
             _events.Append(new DomainEvent
             {
-                Type = "slot.fallback",
+                Type = DomainEventTypes.SlotFallback,
                 PayloadJson = JsonSerializer.Serialize(
                     new
                     {
@@ -1316,17 +1354,20 @@ public sealed class AgentSupervisor
                         actual = endpoint.Id,
                     },
                     DomainJson.Options),
-                Actor = "system",
+                Actor = Actors.System,
             });
         }
 
         // D-10 (волна 4): пустая модель (одномодельный сервер) — не отправляем.
         // CHAT_STYLE_EDGES (волна 2): endpoint.Id третьим элементом — цепляется
         // к assistant-сообщениям (пер-сообщенческая подпись «модель@слот»).
+        // MULTIMODAL (волна 1): endpoint.Vision четвёртым — разрешает ли слот
+        // картинки (прокидывается в AgentLoopRequest.AllowImages).
         return (
             client,
             string.IsNullOrWhiteSpace(endpoint.Model) ? null : endpoint.Model,
-            endpoint.Id);
+            endpoint.Id,
+            endpoint.Vision);
     }
 
     /// <summary>
@@ -1373,11 +1414,11 @@ public sealed class AgentSupervisor
         SafeEvents.Invoke(SessionsChanged, OnEventError);
         _events.Append(new DomainEvent
         {
-            Type = "agent.server_pinned",
+            Type = DomainEventTypes.AgentServerPinned,
             PayloadJson = JsonSerializer.Serialize(
                 new { agent = id.Value, serverId = session.Agent.ServerId },
                 DomainJson.Options),
-            Actor = "system",
+            Actor = Actors.System,
         });
         return true;
     }
@@ -1410,14 +1451,14 @@ public sealed class AgentSupervisor
     /// <summary>Маршрутизация терминальных тулз (DESIGN.md §4.3, §7).</summary>
     private void RouteTerminal(AgentSession session, TerminalToolCalledEvent called)
     {
-        var actor = $"agent:{session.Agent.Id.Value}";
+        var actor = Actors.Agent(session.Agent.Id.Value);
         switch (called.Name)
         {
             case TerminalTools.ReportDone:
                 session.LastReport = ExtractString(called.ArgumentsJson, "result");
                 _events.Append(new DomainEvent
                 {
-                    Type = "agent.report_done",
+                    Type = DomainEventTypes.AgentReportDone,
                     PayloadJson = JsonSerializer.Serialize(
                         new { agent = session.Agent.Id.Value, report = session.LastReport },
                         DomainJson.Options),
@@ -1457,7 +1498,7 @@ public sealed class AgentSupervisor
                     EnqueueToAgent(directorId, new InboxMessage(question, actor, DateTimeOffset.UtcNow));
                     _events.Append(new DomainEvent
                     {
-                        Type = "agent.asked_director",
+                        Type = DomainEventTypes.AgentAskedDirector,
                         PayloadJson = JsonSerializer.Serialize(
                             new { agent = session.Agent.Id.Value, question }, DomainJson.Options),
                         Actor = actor,
@@ -1469,7 +1510,7 @@ public sealed class AgentSupervisor
                     SafeEvents.Invoke(OnHumanAttention, question, OnEventError);
                     _events.Append(new DomainEvent
                     {
-                        Type = "agent.needs_human",
+                        Type = DomainEventTypes.AgentNeedsHuman,
                         PayloadJson = JsonSerializer.Serialize(
                             new { agent = session.Agent.Id.Value, question }, DomainJson.Options),
                         Actor = actor,
@@ -1503,7 +1544,7 @@ public sealed class AgentSupervisor
                     new InboxMessage(text, actor, DateTimeOffset.UtcNow));
                 _events.Append(new DomainEvent
                 {
-                    Type = "agent.sent_message",
+                    Type = DomainEventTypes.AgentSentMessage,
                     PayloadJson = JsonSerializer.Serialize(
                         new { from = session.Agent.Id.Value, to = target.Agent.Id.Value, text },
                         DomainJson.Options),
@@ -1570,7 +1611,10 @@ public sealed class AgentSupervisor
         }
 
         var snapshot = session.ConversationSnapshot();
-        if (ContextCompactor.EstimateTokens(snapshot) < _compaction.MaxEstimatedTokens)
+        // MULTIMODAL (волна 4): картинки учитываются в оценке токенов (иначе
+        // «текст маленький, картинок много» никогда не триггерит компакцию).
+        var imageTokens = _multimodal?.ImageTokenEstimate ?? 1024;
+        if (ContextCompactor.EstimateTokens(snapshot, imageTokens) < _compaction.MaxEstimatedTokens)
         {
             return;
         }
@@ -1594,7 +1638,19 @@ public sealed class AgentSupervisor
     /// компакция после хода (MaybeCompactAsync) от этого не зависит: она
     /// вызывается изнутри хода, когда слот уже занят этим же ходом.
     /// </summary>
-    public async Task<(bool Ok, string Message)> CompactNowAsync(AgentId agentId)
+    public Task<(bool Ok, string Message)> CompactNowAsync(AgentId agentId) =>
+        CompactManualAsync(agentId, full: false);
+
+    /// <summary>
+    /// Ручная «суммаризовать весь контекст» из UI (QP-паттерн): тот же слоистый
+    /// конвейер, но граница — конец разговора: вся история после system уходит
+    /// в слои, в чате остаётся только system-промпт с блоком слоёв.
+    /// MinMessagesToCompact не применяется — режим явный.
+    /// </summary>
+    public Task<(bool Ok, string Message)> CompactAllNowAsync(AgentId agentId) =>
+        CompactManualAsync(agentId, full: true);
+
+    private async Task<(bool Ok, string Message)> CompactManualAsync(AgentId agentId, bool full)
     {
         if (_store is null || _compaction is null)
         {
@@ -1614,11 +1670,15 @@ public sealed class AgentSupervisor
 
         try
         {
-            var outcome = await CompactCoreAsync(session, CancellationToken.None);
+            var outcome = await CompactCoreAsync(session, CancellationToken.None, full);
             return outcome switch
             {
-                CompactionOutcome.Compacted => (true, "Разговор сжат: сводка сохранена в слои памяти"),
-                CompactionOutcome.NothingToCompact => (false, "Сжимать нечего: разговор короче порога"),
+                CompactionOutcome.Compacted => (true, full
+                    ? "Весь контекст суммаризован: сводка сохранена в слои памяти"
+                    : "Разговор сжат: сводка сохранена в слои памяти"),
+                CompactionOutcome.NothingToCompact => (false, full
+                    ? "Сжимать нечего: в разговоре нет сообщений после system"
+                    : "Сжимать нечего: разговор короче порога"),
                 CompactionOutcome.Failed => (false, "Компакция не удалась: история цела, см. журнал"),
                 _ => (false, "Компакция не настроена"),
             };
@@ -1631,7 +1691,8 @@ public sealed class AgentSupervisor
 
     private async Task<CompactionOutcome> CompactCoreAsync(
         AgentSession session,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool full = false)
     {
         if (_store is null || _compaction is null)
         {
@@ -1640,7 +1701,7 @@ public sealed class AgentSupervisor
 
         var agentId = session.Agent.Id.Value;
         session.SetCompacting(true);
-        session.CompactionStage = "Суммаризация";
+        session.CompactionStage = full ? "Суммаризация всего контекста" : "Суммаризация";
         session.CompactionPreview = "";
         RaiseCompactionChanged(session.Agent.Id);
 
@@ -1685,6 +1746,7 @@ public sealed class AgentSupervisor
                     return SummarizeAsync(session, prompt, ct);
                 },
                 _compaction,
+                full,
                 cancellationToken);
             if (result is null)
             {
@@ -1711,9 +1773,9 @@ public sealed class AgentSupervisor
             session.CompactionCount++;
             _events.Append(new DomainEvent
             {
-                Type = "context.compacted",
+                Type = DomainEventTypes.ContextCompacted,
                 PayloadJson = JsonSerializer.Serialize(new { agent = agentId }, DomainJson.Options),
-                Actor = "system",
+                Actor = Actors.System,
             });
             return CompactionOutcome.Compacted;
         }
@@ -1908,8 +1970,9 @@ public sealed class AgentSupervisor
         Action<string?>? onDelta = null)
     {
         // Служебный вызов (суммаризация компакции): id слота не нужен —
-        // сообщение не пришивается к истории агента.
-        var (client, model, _) = ResolveLlm(session);
+        // сообщение не пришивается к истории агента. Vision не нужен — промпт
+        // суммаризации текстовый (вложений нет).
+        var (client, model, _, _) = ResolveLlm(session);
         var request = new LlmRequest
         {
             Messages = [new ChatMessage { Role = ChatRole.User, Content = prompt }],

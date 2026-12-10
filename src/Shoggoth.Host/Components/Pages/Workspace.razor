@@ -48,18 +48,70 @@
                     <div class="ws-node-body">
                         @if (Pinned.List().Count == 0)
                         {
-                            <p class="muted ws-empty">Пусто. Директор пинит файлы тулзой pin_file.</p>
+                            <p class="muted ws-empty">
+                                Пусто. Директор пинит файлы тулзой pin_file — или закрепите сами.
+                            </p>
                         }
                         @foreach (var pin in Pinned.List())
                         {
                             var agentName = Supervisor.Sessions
                                 .FirstOrDefault(s => s.Agent.Id.Value == pin.AgentId)?.Agent.Name
                                 ?? pin.AgentId;
-                            <button class="ws-file" @onclick="() => OpenReader(pin, agentName)">
-                                <span class="ws-file-agent">@agentName</span>
-                                <span class="ws-file-path">@pin.Path</span>
-                            </button>
+                            <div class="ws-file-row">
+                                <button class="ws-file" title="Открыть файл"
+                                        @onclick="() => OpenReader(pin, agentName)">
+                                    <span class="ws-file-agent">@agentName</span>
+                                    <span class="ws-file-path">@pin.Path</span>
+                                </button>
+                                <button class="ws-file-unpin" title="Открепить файл"
+                                        @onclick="() => UnpinFile(pin)">✕</button>
+                            </div>
                         }
+                        @* Редактирование списка человеком (WORKSPACE_V2, вопрос 2):
+                           пикер «агент → файл из его рабочей директории». *@
+                        <div class="ws-pin-picker">
+                            <button class="btn btn-xs" @onclick="TogglePinPicker">
+                                @(_pinPickerOpen ? "Скрыть выбор" : "＋ Закрепить файл")
+                            </button>
+                            @if (_pinPickerOpen)
+                            {
+                                <select class="ws-pin-agent" value="@_pinPickerAgentId"
+                                        @onchange="OnPinAgentChange">
+                                    @foreach (var session in Supervisor.Sessions)
+                                    {
+                                        <option value="@session.Agent.Id.Value"
+                                                selected="@(session.Agent.Id.Value == _pinPickerAgentId)">
+                                            @session.Agent.Name
+                                        </option>
+                                    }
+                                </select>
+                                <div class="ws-pin-files">
+                                    @if (_pinPickerAgentId is null)
+                                    {
+                                        <p class="muted ws-empty">Нет агентов — нечего закреплять.</p>
+                                    }
+                                    else if (_pinPickerFiles.Count == 0)
+                                    {
+                                        <p class="muted ws-empty">
+                                            В рабочей директории агента нет файлов.
+                                        </p>
+                                    }
+                                    else
+                                    {
+                                        @foreach (var path in _pinPickerFiles)
+                                        {
+                                            var alreadyPinned = Pinned.List().Any(p =>
+                                                p.AgentId == _pinPickerAgentId && p.Path == path);
+                                            <button disabled="@alreadyPinned"
+                                                    title="@(alreadyPinned ? "Уже закреплён" : "Закрепить файл")"
+                                                    @onclick="() => PinFromPicker(path)">
+                                                @path@(alreadyPinned ? " ✓" : "")
+                                            </button>
+                                        }
+                                    }
+                                </div>
+                            }
+                        </div>
                     </div>
                     <div class="ws-resize" title="потянуть — изменить размер"></div>
                 </div>
@@ -119,9 +171,13 @@
                                         </button>
                                         <button @onclick="() => CompactNowAsync(node)" disabled="@(!CanCompact(node))"
                                                 title="@CompactTitle(node)">Сжать контекст</button>
+                                        <button @onclick="() => CompactAllNowAsync(node)" disabled="@(!CanCompact(node))"
+                                                title="@CompactAllTitle(node)">Сжать весь контекст</button>
                                         <hr />
                                         <button @onclick="() => ToggleFiles(node.Id)"
                                                 title="Показать/скрыть файлы рабочего каталога агента">Файлы агента</button>
+                                        <button @onclick="() => ToggleProcesses(node.Id)"
+                                                title="Показать/скрыть фоновые процессы агента (shell detach, PTY): статус, аптайм, лог">Процессы</button>
                                         <button @onclick="() => ToggleEvents(node.Id)"
                                                 title="Показать/скрыть ленту последних событий агента">Последние события</button>
                                     </div>
@@ -248,9 +304,24 @@
                             }
                             @if (node.CurrentTool is { } tool)
                             {
+                                @* Живой статус тулза (TOOL_VISIBILITY волна 3):
+                                   терминальный пузырёк — команда, живой вывод,
+                                   таймер. Тот же вид, что в чате агента. *@
                                 <div class="chat-message role-tool streaming-tool"
                                      title="Тулз исполняется прямо сейчас — по завершении результат появится в разговоре">
-                                    <span class="tool-running">→ @tool</span> <span class="muted">выполняется…</span>
+                                    <div class="tool-live-head">
+                                        <span class="tool-running">→ @tool.Name</span>
+                                        <span class="muted tool-live-timer">@FormatElapsed(tool.StartedAt)</span>
+                                        <span class="muted">выполняется…</span>
+                                    </div>
+                                    @if (!string.IsNullOrWhiteSpace(tool.ArgumentsJson))
+                                    {
+                                        <pre class="tool-live-args">@ToolCallText.UnescapeForDisplay(tool.ArgumentsJson)</pre>
+                                    }
+                                    @if (tool.Output.Length > 0)
+                                    {
+                                        <pre class="tool-live-output">@tool.Output</pre>
+                                    }
                                 </div>
                             }
                             @if (node.Session is { Compacting: true } compacting)
@@ -272,7 +343,7 @@
                             }
                         </div>
 
-                        @if (ui.MemoryOpen || ui.FilesOpen || ui.EventsOpen)
+                        @if (ui.MemoryOpen || ui.FilesOpen || ui.ProcessesOpen || ui.EventsOpen)
                         {
                             <div class="ws-node-panels" @onclick:stopPropagation="true">
                                 @if (ui.MemoryOpen)
@@ -319,6 +390,60 @@
                                         @if (ui.OpenFileContent is not null)
                                         {
                                             <pre class="ws-panel-file">@ui.OpenFileContent</pre>
+                                        }
+                                    </div>
+                                }
+                                @if (ui.ProcessesOpen)
+                                {
+                                    @* Фоновые процессы ноды (TOOL_VISIBILITY волна 4):
+                                       shell detach и PTY трекруются одинаково
+                                       (DetachedProcessManager), поэтому один список.
+                                       Обновление — на каждом Hub.Changed (выходы
+                                       процессов приходят через wake-события). *@
+                                    <div class="ws-panel">
+                                        <div class="ws-panel-title">
+                                            Процессы <small class="muted">shell detach · PTY</small>
+                                        </div>
+                                        @{
+                                            var processRecords = Detached.ListRecords(new AgentId(node.Id));
+                                        }
+                                        @if (processRecords.Count == 0)
+                                        {
+                                            <p class="muted ws-empty">
+                                                Фоновых процессов нет: агент ничего не запускал
+                                                (shell detach / pty_start).
+                                            </p>
+                                        }
+                                        else
+                                        {
+                                            <ul class="ws-process-list">
+                                                @foreach (var record in processRecords)
+                                                {
+                                                    <li class="ws-process-row">
+                                                        <code class="ws-process-pid"
+                                                              title="PID процесса">@record.Pid</code>
+                                                        <code class="ws-process-cmd"
+                                                              title="@record.Command">@ChatExport.Truncate(record.Command, 50)</code>
+                                                        @if (record.Alive)
+                                                        {
+                                                            <span class="badge badge-ok"
+                                                                  title="Процесс жив (аптайм от момента запуска)">
+                                                                жив @FormatUptime(record.StartedAt)
+                                                            </span>
+                                                        }
+                                                        else
+                                                        {
+                                                            <span class="badge"
+                                                                  title="Процесс завершился; код возврата — из поллинга хоста">
+                                                                вышел@(record.ExitCode is { } exitCode ? $", код {exitCode}" : "")
+                                                            </span>
+                                                        }
+                                                        <button class="btn btn-xs"
+                                                                @onclick="() => OpenProcessLog(node, record)"
+                                                                title="Открыть лог процесса (хвост файла, до 64 КБ)">лог</button>
+                                                    </li>
+                                                }
+                                            </ul>
                                         }
                                     </div>
                                 }
@@ -384,21 +509,15 @@
             }
         }
     </div>
+
+    @* SYSTEM_DOCK: системная панель в правом верхнем углу канвы
+       (серверные слоты и прочее) — поверх графа, не ездит с панорамой. *@
+    <SystemDock />
 </div>
 
-@if (reader is not null)
-{
-    <div class="ws-reader-overlay" @onclick="CloseReader">
-        <div class="ws-reader" @onclick:stopPropagation="true">
-            <div class="ws-reader-head">
-                <strong>@reader.AgentName</strong>
-                <code>@reader.Path</code>
-                <button class="btn" @onclick="CloseReader">✕</button>
-            </div>
-            <pre class="ws-reader-body">@reader.Content</pre>
-        </div>
-    </div>
-}
+@* TOOL_VISIBILITY волна 1: ридер — общий компонент ReaderOverlay
+   (тот же, что в чате для результатов тулз). *@
+<ReaderOverlay View="@reader" OnClose="CloseReader" />
 
 @code {
     private enum NodeKind { Agent, Files }
@@ -414,7 +533,9 @@
         public List<ChatMessage> Messages { get; set; } = [];
         public bool Truncated { get; set; }
         public (string Content, string Reasoning)? LiveTail { get; set; }
-        public string? CurrentTool { get; set; }
+
+        /// <summary>Живой тулз ноды (TOOL_VISIBILITY волна 3): имя, аргументы, вывод, старт.</summary>
+        public LiveTool? CurrentTool { get; set; }
         public double AutoX { get; set; }
         public double AutoY { get; set; }
 
@@ -434,6 +555,7 @@
         public bool MenuOpen;
         public bool MemoryOpen;
         public bool FilesOpen;
+        public bool ProcessesOpen;
         public bool EventsOpen;
         public string StatusText = "";
         public int? EditMessageId;
@@ -445,8 +567,6 @@
         public string? OpenFileContent;
     }
 
-    private sealed record ReaderView(string AgentName, string Path, string Content);
-
     /// <summary>Сколько последних сообщений рендерить в ноде (страховка от длинных историй).</summary>
     private const int MaxMessages = 200;
 
@@ -454,7 +574,7 @@
     private readonly Dictionary<string, string> _drafts = [];
     private readonly Dictionary<string, NodeUi> _uis = [];
     private DateTime _lastDraftSave = DateTime.MinValue;
-    private ReaderView? reader;
+    private ReaderOverlay.ReaderView? reader;
     private List<NodeModel> Nodes = [];
     private DateTime lastStreamRender = DateTime.MinValue;
 
@@ -733,11 +853,46 @@
         }
     }
 
+    private void ToggleProcesses(string agentId)
+    {
+        var ui = Ui(agentId);
+        ui.ProcessesOpen = !ui.ProcessesOpen;
+        ui.MenuOpen = false;
+    }
+
     private void ToggleEvents(string agentId)
     {
         var ui = Ui(agentId);
         ui.EventsOpen = !ui.EventsOpen;
         ui.MenuOpen = false;
+    }
+
+    // — Фоновые процессы ноды (TOOL_VISIBILITY волна 4) —
+
+    /// <summary>Лог процесса — в общем ридере (хвост файла через ReadDataFile).</summary>
+    private void OpenProcessLog(NodeModel node, DetachedProcessRecord record)
+    {
+        var (ok, content, error) = Files.ReadDataFile(record.AgentId, record.LogPath);
+        reader = new ReaderOverlay.ReaderView(
+            node.Name,
+            $"pid {record.Pid}: {ChatExport.Truncate(record.Command, 60)}",
+            ok ? content : $"Ошибка: {error}");
+    }
+
+    /// <summary>Аптайм живого процесса: «3м 20с» / «1ч 05м» / «45с».</summary>
+    private static string FormatUptime(DateTimeOffset startedAt)
+    {
+        var span = DateTimeOffset.UtcNow - startedAt;
+        if (span.TotalSeconds < 0)
+        {
+            return "0s";
+        }
+
+        return span.TotalHours >= 1
+            ? $"{(int)span.TotalHours}ч {(int)span.Minutes}м"
+            : span.TotalMinutes >= 1
+                ? $"{(int)span.TotalMinutes}м {(int)span.Seconds}с"
+                : $"{(int)span.TotalSeconds}с";
     }
 
     private void OpenAgentFile(NodeModel node, string path)
@@ -764,6 +919,30 @@
         var ui = Ui(node.Id);
         ui.MenuOpen = false;
         var (_, message) = await Supervisor.CompactNowAsync(new AgentId(node.Id));
+        ui.StatusText = message;
+        if (ui.MemoryOpen)
+        {
+            ui.Layers = Store.LoadLayers(node.Id);
+        }
+
+        StateHasChanged();
+    }
+
+    /// <summary>
+    /// «Сжать весь контекст» (QP-паттерн): вся история после system уходит
+    /// в слои памяти, в чате остаётся только system-промпт.
+    /// </summary>
+    private string CompactAllTitle(NodeModel node) => !Supervisor.CompactionEnabled
+        ? "Компакция не настроена (нет хранилища/опций)"
+        : node.Session is { Running: true }
+            ? "Агент занят: компакция возможна в простое (иначе — автоматически после хода)"
+            : "Суммаризовать ВЕСЬ контекст: вся история после system уходит в слои памяти (L1/L2/L3), в чате остаётся только system-промпт. Перед компакцией делается бэкап истории.";
+
+    private async Task CompactAllNowAsync(NodeModel node)
+    {
+        var ui = Ui(node.Id);
+        ui.MenuOpen = false;
+        var (_, message) = await Supervisor.CompactAllNowAsync(new AgentId(node.Id));
         ui.StatusText = message;
         if (ui.MemoryOpen)
         {
@@ -929,6 +1108,16 @@
     }
 
     /// <summary>
+    /// Таймер живого тулза (TOOL_VISIBILITY волна 3): секунды от старта.
+    /// Тот же вид, что в чате агента.
+    /// </summary>
+    private static string FormatElapsed(DateTimeOffset startedAt)
+    {
+        var seconds = (DateTimeOffset.UtcNow - startedAt).TotalSeconds;
+        return $"{Math.Max(0, seconds):0.0}s";
+    }
+
+    /// <summary>
     /// Стиль рёбер графа (волна 4): реестр пресетов в workspace.js, выбор
     /// переживает перезагрузку (localStorage).
     /// </summary>
@@ -1066,13 +1255,62 @@
     private void OpenReader(PinnedFile pin, string agentName)
     {
         var (ok, content, error) = Files.Read(new AgentId(pin.AgentId), pin.Path);
-        reader = new ReaderView(
+        reader = new ReaderOverlay.ReaderView(
             agentName,
             pin.Path,
             ok ? content : $"Ошибка: {error}");
     }
 
     private void CloseReader() => reader = null;
+
+    // — Редактирование закреплённых файлов человеком (WORKSPACE_V2, вопрос 2):
+    //   пин/анпин из UI наравне с тулзами директора; actor — "human" —
+
+    private bool _pinPickerOpen;
+    private string? _pinPickerAgentId;
+    private IReadOnlyList<string> _pinPickerFiles = [];
+
+    private void TogglePinPicker()
+    {
+        _pinPickerOpen = !_pinPickerOpen;
+        if (_pinPickerOpen)
+        {
+            // Дефолтный агент: директор, иначе первый из списка.
+            _pinPickerAgentId ??= Supervisor.DirectorId?.Value
+                ?? Supervisor.Sessions.FirstOrDefault()?.Agent.Id.Value;
+            RefreshPinPickerFiles();
+        }
+    }
+
+    private void OnPinAgentChange(ChangeEventArgs e)
+    {
+        _pinPickerAgentId = e.Value?.ToString();
+        RefreshPinPickerFiles();
+    }
+
+    private void RefreshPinPickerFiles()
+    {
+        _pinPickerFiles = _pinPickerAgentId is { } id
+            ? Files.List(new AgentId(id))
+            : [];
+    }
+
+    private void PinFromPicker(string path)
+    {
+        if (_pinPickerAgentId is not { } agentId)
+        {
+            return;
+        }
+
+        Pinned.Pin(agentId, path, "human");
+        StateHasChanged();
+    }
+
+    private void UnpinFile(PinnedFile pin)
+    {
+        Pinned.Unpin(pin.AgentId, pin.Path);
+        StateHasChanged();
+    }
 
     private async Task FitAsync()
     {

@@ -9,8 +9,9 @@ namespace Shoggoth.Core.Chat;
 /// QP-паттерн SaveGenerationPrompts).
 ///
 /// Рендер честно соответствует тому, что отправляет OpenAiLlmClient.BuildMessage:
-/// role, content, tool_calls, tool_call_id. Reasoning в запрос НЕ пересылается
-/// (BuildMessage его не включает) — в снапшот тоже не попадает.
+/// role, content, tool_calls, tool_call_id; вложения — ссылкой [image: path]
+/// (MULTIMODAL волна 1; сами байты в снапшот не дублируются). Reasoning в запрос
+/// НЕ пересылается (BuildMessage его не включает) — в снапшот тоже не попадает.
 /// </summary>
 public static class PromptSnapshot
 {
@@ -30,6 +31,16 @@ public static class PromptSnapshot
             if (!string.IsNullOrEmpty(message.Content))
             {
                 sb.Append(message.Content).Append('\n');
+            }
+
+            // MULTIMODAL (волна 1): вложения рендерим ссылкой (path) — честно,
+            // что модель видела картинку; сами байты в снапшот не дублируем.
+            if (message.Attachments is { Count: > 0 })
+            {
+                foreach (var attachment in message.Attachments)
+                {
+                    sb.Append("[image: ").Append(attachment.Path).Append("]\n");
+                }
             }
 
             foreach (var call in message.ToolCalls)

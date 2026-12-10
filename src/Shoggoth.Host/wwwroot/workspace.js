@@ -13,10 +13,14 @@
     // класс + одна функция пути. Селектор в ws-toolbar, выбор переживает
     // перезагрузку (localStorage). Без конструкторов из комбинаций — иначе
     // утонем в декартовом произведении.
+    //
+    // Функции пути получают якоря {x, y, dx, dy} — точки на периметре нод и
+    // направление «центр → центр» (см. edgeBetween). Форма кривой зависит от
+    // взаимного положения нод; якорь скользит по периметру непрерывно.
     const EDGE_STYLES = {
         line: {
             cls: 'ws-edge ws-edge--line',
-            path: (x1, y1, x2, y2) => `M ${x1} ${y1} L ${x2} ${y2}`,
+            path: (a, b) => `M ${a.x} ${a.y} L ${b.x} ${b.y}`,
         },
         tentacle: {
             cls: 'ws-edge ws-edge--tentacle',
@@ -32,12 +36,53 @@
         },
     };
 
-    // Щупальце: кубическая Безье — управляющие точки «тянутся» вертикально,
-    // кривая органичная. k клампим: короткие рёбра не скручиваются, длинные
-    // не превращаются в петлю.
-    function tentaclePath(x1, y1, x2, y2) {
-        const k = Math.min(120, Math.max(30, (y2 - y1) * 0.5));
-        return `M ${x1} ${y1} C ${x1} ${y1 + k}, ${x2} ${y2 - k}, ${x2} ${y2}`;
+    // Щупальце: кубическая Безье. Управляющие точки оттягиваются от якоря по
+    // направлению «центр своей ноды → центр чужой», поэтому кривая органична
+    // при любом взаимном положении нод: ребёнок снизу «висит» как раньше,
+    // ребёнок сверху «тянется» вверх, сосед сбоку соединяется горизонтально.
+    // k клампим: короткие рёбра не скручиваются, длинные не превращаются в петлю.
+    function tentaclePath(a, b) {
+        const k = Math.min(130, Math.max(26, Math.hypot(b.x - a.x, b.y - a.y) * 0.42));
+        const c1 = { x: a.x + a.dx * k, y: a.y + a.dy * k };
+        const c2 = { x: b.x + b.dx * k, y: b.y + b.dy * k };
+        return `M ${a.x} ${a.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${b.x} ${b.y}`;
+    }
+
+    // Прямоугольник ноды в мировых координатах.
+    function rectOf(node) {
+        const p = pos(node);
+        return { x: p.x, y: p.y, w: node.offsetWidth, h: node.offsetHeight };
+    }
+
+    // Якорь на границе ноды: точка периметра в направлении центра второй ноды
+    // + единичное направление (для управляющих точек Безье). Якорь —
+    // непрерывная функция направления: при перетаскивании ноды он СКОЛЬЗИТ
+    // по периметру, а не прыгает между сторонами. «Перепрыгивание» происходит
+    // ровно в углу, где сходятся два ребра, — и там оно незаметно: позиции
+    // на обоих ребрах совпадают. Нормировка: луч из центра выходит за
+    // периметр там, где max(|dx|/hw, |dy|/hh) = 1 — это и есть «нормализованное
+    // значение» до смены ребра.
+    function perimeterAnchor(rect, tx, ty) {
+        const cx = rect.x + rect.w / 2;
+        const cy = rect.y + rect.h / 2;
+        let dx = tx - cx;
+        let dy = ty - cy;
+        if (dx === 0 && dy === 0) { dx = 0; dy = 1; } // центры совпали — вырожденный случай
+        const len = Math.hypot(dx, dy);
+        dx /= len;
+        dy /= len;
+        const t = 1 / Math.max(Math.abs(dx) / (rect.w / 2), Math.abs(dy) / (rect.h / 2));
+        return { x: cx + dx * t, y: cy + dy * t, dx, dy };
+    }
+
+    // Ребро между двумя нодами: якоря на периметрах + направления «центр → центр».
+    function edgeBetween(a, b) {
+        const ca = { x: a.x + a.w / 2, y: a.y + a.h / 2 };
+        const cb = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+        return {
+            from: perimeterAnchor(a, cb.x, cb.y),
+            to: perimeterAnchor(b, ca.x, ca.y),
+        };
     }
 
     let container = null; // .ws-canvas (viewport)
@@ -126,41 +171,40 @@
         while (edgesSvg.firstChild) edgesSvg.removeChild(edgesSvg.firstChild);
         const style = EDGE_STYLES[state.edgeStyle] || EDGE_STYLES.line;
         const byId = {};
-        nodes().forEach(n => { byId[n.dataset.agentId] = n; });
+        const rects = {};
+        nodes().forEach(n => {
+            byId[n.dataset.agentId] = n;
+            rects[n.dataset.agentId] = rectOf(n);
+        });
         const now = Date.now();
         nodes().forEach(n => {
             const parentId = n.dataset.parent;
             if (!parentId || !byId[parentId]) return;
-            const parent = byId[parentId];
-            // Иерархия спавна: низ родителя → верх ребёнка («толстые ленивые
-            // щупальца», пресет задаёт форму пути).
-            addEdge(style,
-                pos(parent).x + parent.offsetWidth / 2,
-                pos(parent).y + parent.offsetHeight,
-                pos(n).x + n.offsetWidth / 2,
-                pos(n).y);
+            // Иерархия спавна: якоря — точки на периметрах в направлении
+            // друг на друга, при перетаскивании скользят по краю нод без
+            // скачков. «Толстые ленивые щупальца», пресет задаёт форму пути.
+            const hier = edgeBetween(rects[parentId], rects[n.dataset.agentId]);
+            addEdge(style, hier.from, hier.to);
             // Рёбра-потоки (CHAT_STYLE_EDGES волна 4): data-flow-in=
-            // "fromId:epochMs,..." — кто писал в эту ноду. Свежесть считает
-            // JS (now - ts): атрибут не протухает между перерисовками .NET.
+            // "fromId:epochMs,..." — кто писал в эту ноду. Тоже от границы
+            // к границе (не из центра в центр — линия не режет ноды).
+            // Свежесть считает JS (now - ts): атрибут не протухает между
+            // перерисовками .NET.
             (n.dataset.flowIn || '').split(',').forEach(entry => {
                 const [fromId, ts] = entry.split(':');
                 if (!fromId || fromId === n.dataset.agentId) return;
-                const from = byId[fromId];
-                if (!from) return;
+                if (!byId[fromId]) return;
                 const fresh = ts && now - Number(ts) <= FRESH_WINDOW_MS;
-                addEdge(style,
-                    pos(from).x + from.offsetWidth / 2,
-                    pos(from).y + from.offsetHeight / 2,
-                    pos(n).x + n.offsetWidth / 2,
-                    pos(n).y + n.offsetHeight / 2,
+                const flow = edgeBetween(rects[fromId], rects[n.dataset.agentId]);
+                addEdge(style, flow.from, flow.to,
                     'ws-edge ws-edge-flow' + (fresh ? ' ws-edge-fresh' : ''));
             });
         });
     }
 
-    function addEdge(style, x1, y1, x2, y2, cls) {
+    function addEdge(style, from, to, cls) {
         const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        path.setAttribute('d', style.path(x1, y1, x2, y2));
+        path.setAttribute('d', style.path(from, to));
         path.setAttribute('class', cls || style.cls);
         edgesSvg.appendChild(path);
     }
@@ -184,6 +228,8 @@
         container.addEventListener('wheel', (e) => {
             // Колесо над телом ноды скроллит чат, а не зумит канву.
             if (e.target.closest('.ws-node-body')) return;
+            // Колесо над системным доком скроллит сам док (SYSTEM_DOCK).
+            if (e.target.closest('.sysdock')) return;
             e.preventDefault();
             const rect = container.getBoundingClientRect();
             const mx = e.clientX - rect.left;
@@ -201,6 +247,9 @@
             // setPointerCapture + preventDefault выше съедают их клик,
             // и Blazor-обработчик (@onclick) никогда не срабатывает.
             if (e.target.closest('button, a, input, select, textarea')) return;
+
+            // Системный док: свои клики и скролл, не панорама канвы (SYSTEM_DOCK).
+            if (e.target.closest('.sysdock')) return;
 
             // Правый нижний угол ноды — ресайз: тянем ширину/высоту,
             // размеры уезжают в оверрайды вместе с позицией.

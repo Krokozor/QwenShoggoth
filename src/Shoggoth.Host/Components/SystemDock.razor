@@ -1,0 +1,268 @@
+@*
+    SYSTEM_DOCK: системная панель — плавающий док в правом верхнем углу
+    рабочего пространства. Свёрнута — чип со сводкой по серверным слотам
+    (занято/ёмкость + очередь + цветовой статус); развернута — секции
+    виджетов. Первый виджет: «Серверные слоты» (§5.2/§16.2) — кто сейчас
+    держит аренду endpoint'а, с какого момента, сколько ждёт в очереди.
+    Состояние «открыт» живёт в localStorage (getItem/setItem — scroll.js).
+    Живость: Hub.Changed (события агентов) + тик 2 c пока развернут
+    (возраст арен и изменения слотов без событий агента).
+*@
+@inject SlotManager Slots
+@inject AgentSupervisor Supervisor
+@inject LiveHub Hub
+@inject IJSRuntime JS
+@implements IDisposable
+
+@{
+    var snapshot = BuildSnapshot();
+    var activeTotal = snapshot.Sum(v => v.Active);
+    var capacityTotal = snapshot.Sum(v => v.Capacity);
+    var waitingTotal = snapshot.Sum(v => v.Waiting);
+    var downCount = snapshot.Count(v => v.State != EndpointState.Up);
+    var dotClass = snapshot.Count == 0 || downCount > 0
+        ? "down"
+        : waitingTotal > 0 || activeTotal >= capacityTotal
+            ? "busy"
+            : "ok";
+}
+
+<div class="sysdock @(Open ? "sysdock-open" : "")">
+    @if (!Open)
+    {
+        <button class="sysdock-chip" title="Системная панель — развернуть (серверные слоты и прочее)"
+                @onclick="ToggleAsync">
+            <span class="sysdock-dot @dotClass"></span>
+            <span class="sysdock-chip-label">слоты</span>
+            <span class="sysdock-chip-value">
+                @(snapshot.Count == 0 ? "—" : $"{activeTotal}/{capacityTotal}")
+            </span>
+            @if (waitingTotal > 0)
+            {
+                <span class="sysdock-chip-queue" title="Агентов ждёт свободный слот">
+                    +@waitingTotal
+                </span>
+            }
+        </button>
+    }
+    else
+    {
+        <div class="sysdock-header">
+            <span class="sysdock-title">
+                <span class="sysdock-dot @dotClass"></span>
+                Система
+            </span>
+            <button class="btn btn-icon sysdock-close" title="Свернуть панель"
+                    @onclick="ToggleAsync">✕</button>
+        </div>
+
+        <div class="sysdock-body">
+            <section class="sysdock-section">
+                <div class="sysdock-section-head">
+                    <span>Серверные слоты</span>
+                    <a class="sysdock-link" href="/dashboard"
+                       title="Полная статистика — на дашборде">дашборд ↗</a>
+                </div>
+
+                @if (snapshot.Count == 0)
+                {
+                    <p class="muted sysdock-empty">
+                        Серверы не настроены — добавьте endpoint'ы в config/servers.json.
+                    </p>
+                }
+                @foreach (var view in snapshot)
+                {
+                    <div class="slot-row">
+                        <div class="slot-row-head">
+                            <span class="sysdock-dot @(view.State == EndpointState.Up ? "ok" : "down")"
+                                  title="@(view.State == EndpointState.Up ? "Endpoint доступен" : "Endpoint лежит (пассивное здоровье, DESIGN.md §5.2)")"></span>
+                            <code class="slot-row-id">@view.Endpoint.Id</code>
+                            <span class="muted slot-row-model" title="@view.Endpoint.Model">
+                                @view.Endpoint.Model
+                            </span>
+                            <span class="slot-row-count @(view.IsFull ? "full" : "")"
+                                  title="Занятые слоты / ёмкость endpoint'а">
+                                @view.Active/@view.Capacity
+                            </span>
+                        </div>
+                        <div class="slot-bar" title="Занятость endpoint'а">
+                            <div class="slot-bar-fill @(view.IsFull ? "full" : "")"
+                                 style="width:@(view.FillPercent)%"></div>
+                        </div>
+                        @if (view.Waiting > 0)
+                        {
+                            <div class="slot-wait"
+                                 title="Агенты ждут свободный слот (приоритетная очередь, §5.2)">
+                                ⏳ очередь: @view.Waiting
+                            </div>
+                        }
+                        @if (view.Holders.Count > 0)
+                        {
+                            <div class="slot-holders">
+                                @foreach (var holder in view.Holders)
+                                {
+                                    <a class="slot-holder" href="/agents/@holder.AgentId/chat"
+                                       title="@($"Аренда с {holder.Since.LocalDateTime:HH:mm:ss} — открыть чат агента")">
+                                        @holder.Name · @Elapsed(holder.Since)
+                                    </a>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            </section>
+        </div>
+    }
+</div>
+
+@code {
+    private const string OpenKey = "shoggoth.sysdock-open";
+
+    private bool Open;
+    private CancellationTokenSource? _tick;
+
+    /// <summary>Срез состояния слотов для рендера (пересчитывается на каждый рендер).</summary>
+    private sealed record SlotView(
+        ServerEndpoint Endpoint,
+        EndpointState State,
+        int Active,
+        int Capacity,
+        int Waiting,
+        IReadOnlyList<HolderView> Holders)
+    {
+        public bool IsFull => Active >= Capacity;
+
+        public int FillPercent => Capacity <= 0
+            ? 0
+            : Math.Min(100, Active * 100 / Capacity);
+    }
+
+    private sealed record HolderView(string AgentId, string Name, DateTimeOffset Since);
+
+    private List<SlotView> BuildSnapshot()
+    {
+        var leases = Slots.Usage.List();
+        return Slots.Endpoints
+            .Select(endpoint =>
+            {
+                var gate = Slots.GetGate(endpoint.Id);
+                return new SlotView(
+                    endpoint,
+                    Slots.GetState(endpoint.Id),
+                    gate?.Active ?? 0,
+                    gate?.Capacity ?? endpoint.MaxParallel,
+                    gate?.WaitCount ?? 0,
+                    leases
+                        .Where(l => l.ServerId == endpoint.Id)
+                        .Select(l => new HolderView(l.AgentId, AgentName(l.AgentId), l.AcquiredAt))
+                        .ToList());
+            })
+            .ToList();
+    }
+
+    /// <summary>Имя агента-держателя аренды; мёртвый/неизвестный id — как есть.</summary>
+    private string AgentName(string agentId) =>
+        Supervisor.Sessions.FirstOrDefault(s => s.Agent.Id.Value == agentId)?.Agent.Name
+        ?? agentId;
+
+    private static string Elapsed(DateTimeOffset since)
+    {
+        var span = DateTimeOffset.UtcNow - since;
+        return span.TotalSeconds < 60
+            ? $"{(int)span.TotalSeconds}с"
+            : span.TotalMinutes < 60
+                ? $"{(int)span.TotalMinutes}мин"
+                : $"{(int)span.TotalHours}ч";
+    }
+
+    protected override void OnInitialized() => Hub.Changed += OnChanged;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        try
+        {
+            var saved = await JS.InvokeAsync<string?>("getItem", OpenKey);
+            if (saved == "1" && !Open)
+            {
+                Open = true;
+                StartTick();
+                StateHasChanged();
+            }
+        }
+        catch
+        {
+            // localStorage недоступен — по умолчанию свёрнут; косметика.
+        }
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private async Task ToggleAsync()
+    {
+        Open = !Open;
+        if (Open)
+        {
+            StartTick();
+        }
+        else
+        {
+            StopTick();
+        }
+
+        try
+        {
+            await JS.InvokeVoidAsync("setItem", OpenKey, Open ? "1" : "0");
+        }
+        catch
+        {
+            // персистентность — best-effort
+        }
+    }
+
+    // Тик 2 c пока док развернут: возраст арен и изменения слотов,
+    // не породившие событий агента (сервисные вызовы, компакции).
+    private void StartTick()
+    {
+        if (_tick is not null)
+        {
+            return;
+        }
+
+        _tick = new CancellationTokenSource();
+        _ = TickLoopAsync(_tick.Token);
+    }
+
+    private void StopTick()
+    {
+        _tick?.Cancel();
+        _tick?.Dispose();
+        _tick = null;
+    }
+
+    private async Task TickLoopAsync(CancellationToken token)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // штатная остановка (свёрнули/ушли со страницы)
+        }
+    }
+
+    public void Dispose()
+    {
+        Hub.Changed -= OnChanged;
+        StopTick();
+    }
+}

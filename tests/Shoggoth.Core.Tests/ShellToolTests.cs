@@ -89,6 +89,63 @@ public class ShellToolTests : IDisposable
         Assert.Contains("таймаут", result);
     }
 
+    // ── -1 = «без таймаута» (легитимное значение в настройках shell) ─────
+
+    [Fact]
+    public async Task Run_DefaultTimeoutMinusOne_CommandCompletes()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // Дефолт -1: команда без timeout_seconds ждёт сколько нужно
+        // (старый клампинг превратил бы -1 в 1s и убил процесс).
+        _limits.Shell.DefaultTimeoutSeconds = -1;
+
+        // ping -n 3 ≈ 2с — дольше 1s, но без таймаута команда завершается.
+        var result = await CreateTool().ExecuteAsync(
+            """{"command":"ping -n 3 127.0.0.1 > nul"}""", _context);
+
+        Assert.Contains("exit code: 0", result);
+        Assert.DoesNotContain("таймаут", result);
+    }
+
+    [Fact]
+    public async Task Run_ExplicitMinusOne_InfiniteCap_CommandCompletes()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // Потолок -1 (без потолка): явный timeout_seconds=-1 от модели —
+        // «без таймаута», команда completes.
+        _limits.Shell.MaxTimeoutSeconds = -1;
+
+        var result = await CreateTool().ExecuteAsync(
+            """{"command":"ping -n 3 127.0.0.1 > nul","timeout_seconds":-1}""", _context);
+
+        Assert.Contains("exit code: 0", result);
+        Assert.DoesNotContain("таймаут", result);
+    }
+
+    [Fact]
+    public async Task Run_ExplicitMinusOne_FiniteCap_ClampedToTimeout()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // Потолок конечен (600 по умолчанию): модель не может запросить
+        // «вечно» через -1 — кламп в [1..потолок] → 1s → таймаут.
+        var result = await CreateTool().ExecuteAsync(
+            """{"command":"ping -n 6 127.0.0.1 > nul","timeout_seconds":-1}""", _context);
+
+        Assert.Contains("таймаут", result);
+    }
+
     [Fact]
     public async Task Run_Powershell_UnicodeSafe()
     {

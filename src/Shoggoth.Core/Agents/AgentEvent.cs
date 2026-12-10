@@ -21,8 +21,22 @@ public sealed record AssistantMessageEvent(ChatMessage Message) : AgentEvent;
 /// <summary>Начало выполнения тулзы.</summary>
 public sealed record ToolCallStartedEvent(string Name, string ArgumentsJson) : AgentEvent;
 
-/// <summary>Завершение тулзы (результат — текст tool-сообщения).</summary>
-public sealed record ToolCallFinishedEvent(string Name, string Result) : AgentEvent;
+/// <summary>
+/// Завершение тулзы (результат — текст tool-сообщения).
+/// DurationMs — длительность исполнения в мс (TOOL_VISIBILITY волна 3);
+/// null — не измерялась (политика/плейсхолдеры/старая история).
+/// </summary>
+public sealed record ToolCallFinishedEvent(string Name, string Result, long? DurationMs = null) : AgentEvent;
+
+/// <summary>
+/// Фрагмент вывода тулзы (TOOL_VISIBILITY волна 3): живая консоль.
+/// Эмитится ВО ВРЕМЯ исполнения тулзы напрямую в поток событий супервайзера
+/// (генератор AgentLoop в этот момент заблокирован на ExecuteAsync — чанки
+/// идут мимо него, порядок «начал → чанки → закончил» сохраняется).
+/// UI-кольцо событий (LiveHub._recent) чанки НЕ фильтруют — они живут
+/// в живом буфере хода.
+/// </summary>
+public sealed record ToolOutputEvent(string CallId, string Chunk) : AgentEvent;
 
 /// <summary>
 /// Вызвана терминальная тулза (report_done / ask_director / send_message).

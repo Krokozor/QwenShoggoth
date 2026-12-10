@@ -1,0 +1,68 @@
+namespace Shoggoth.Core.Events;
+
+/// <summary>
+/// Типы записей журнала событий (DESIGN.md §6.2). Единственный источник строк
+/// для <see cref="DomainEvent.Type"/>: вместо магических литералов по сервисам —
+/// именованная константа. Значения — wire-формат (events.jsonl), стабильны.
+/// </summary>
+public static class DomainEventTypes
+{
+    // ── task.* (канбан, DESIGN.md §6.1) ──────────────────────────────────────
+    public const string TaskCreated = "task.created";
+    public const string TaskStatusChanged = "task.status_changed";
+    public const string TaskAssigned = "task.assigned";
+    public const string TaskUpdated = "task.updated";
+    public const string TaskDeleted = "task.deleted";
+    public const string TaskDescriptionVersioned = "task.description_versioned";
+    public const string TaskDescriptionVersionHidden = "task.description_version_hidden";
+    public const string TaskCleanupFailed = "task.cleanup_failed";
+
+    /// <summary>Префикс событий задачи (для фильтрации журнала при восстановлении).</summary>
+    public const string TaskPrefix = "task.";
+
+    // ── agent.* (жизненный цикл агентов, DESIGN.md §4) ───────────────────────
+    public const string AgentSpawned = "agent.spawned";
+    public const string AgentKilled = "agent.killed";
+    public const string AgentRestoreSkipped = "agent.restore_skipped";
+    public const string AgentServerPinned = "agent.server_pinned";
+    public const string AgentReportDone = "agent.report_done";
+    public const string AgentAskedDirector = "agent.asked_director";
+    public const string AgentNeedsHuman = "agent.needs_human";
+    public const string AgentSentMessage = "agent.sent_message";
+
+    // ── review.* (ревью и мердж, DESIGN.md §9.2) ─────────────────────────────
+    public const string ReviewApproved = "review.approved";
+    public const string ReviewRejected = "review.rejected";
+    public const string ReviewMergedManually = "review.merged_manually";
+    public const string ReviewApprovedAwaitingHuman = "review.approved_awaiting_human";
+    public const string ReviewRejectedAssigneeGone = "review.rejected_assignee_gone";
+
+    // ── message.* (маршрутизация, DESIGN.md §7) ──────────────────────────────
+    public const string MessageEnqueued = "message.enqueued";
+
+    // ── slot.* (слоты/фолбэк, DESIGN.md §5.2) ────────────────────────────────
+    public const string SlotFallback = "slot.fallback";
+
+    // ── context.* (компакция, DESIGN.md §16.5) ───────────────────────────────
+    public const string ContextCompacted = "context.compacted";
+
+    // ── worktree.* (git-сегрегация, DESIGN.md §9.1) ──────────────────────────
+    public const string WorktreeCleanupSkipped = "worktree.cleanup_skipped";
+    public const string WorktreeReady = "worktree.ready";
+    public const string WorktreeFailed = "worktree.failed";
+    public const string WorktreeRemoved = "worktree.removed";
+    public const string WorktreeRemoveFailed = "worktree.remove_failed";
+
+    // ── job.* (фоновые джобы, BACKGROUND_JOBS.md волна 1) ─────────────────────
+    public const string JobQueued = "job.queued";
+    public const string JobStarted = "job.started";
+    public const string JobStepDone = "job.step_done";
+    public const string JobDone = "job.done";
+    public const string JobFailed = "job.failed";
+
+    // ── todo.* (TODO-план агента, DESIGN.md §19) ─────────────────────────────
+    public const string TodoUpdated = "todo.updated";
+
+    // ── system.* (служебные) ─────────────────────────────────────────────────
+    public const string SystemEventError = "system.event_error";
+}

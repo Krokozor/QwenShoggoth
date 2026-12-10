@@ -18,7 +18,7 @@ public sealed class GrepTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "grep",
+        Name = ToolNames.Grep,
         Description =
             "Поиск по содержимому файлов (regex) в рабочей директории агента. Формат: путь:строка: текст. " +
             "include — glob-фильтр файлов (*.cs, src/**/*.cs). Превью ограничено; при переполнении полный " +

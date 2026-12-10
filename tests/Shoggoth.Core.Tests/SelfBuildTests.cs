@@ -62,14 +62,26 @@ public class BuildJournalTests : IDisposable
     [Fact]
     public void Append_Read_InOrder()
     {
-        BuildJournal.Append(_root, new BuildJournalEntry { Id = "v1", Status = "deployed" });
-        BuildJournal.Append(_root, new BuildJournalEntry { Id = "v2", Status = "failed_tests" });
+        BuildJournal.Append(_root, new BuildJournalEntry { Id = "v1", Status = BuildStatus.Deployed });
+        BuildJournal.Append(_root, new BuildJournalEntry { Id = "v2", Status = BuildStatus.FailedTests });
 
         var entries = BuildJournal.Read(_root);
 
         Assert.Equal(2, entries.Count);
         Assert.Equal("v1", entries[0].Id);
-        Assert.Equal("failed_tests", entries[1].Status);
+        Assert.Equal(BuildStatus.FailedTests, entries[1].Status);
+    }
+
+    [Fact]
+    public void Wire_Format_IsSnakeCase()
+    {
+        // Пиннинг wire-формата журнала: enum'ы сериализуются snake_case
+        // (DomainJson.JsonStringEnumConverter) — старые записи читаются.
+        BuildJournal.Append(_root, new BuildJournalEntry { Id = "v1", Status = BuildStatus.FailedBuild });
+
+        var json = File.ReadAllText(Path.Combine(_root, "journal.json"));
+
+        Assert.Contains("\"failed_build\"", json);
     }
 
     [Fact]
@@ -77,7 +89,7 @@ public class BuildJournalTests : IDisposable
     {
         for (var i = 0; i < 55; i++)
         {
-            BuildJournal.Append(_root, new BuildJournalEntry { Id = $"v{i}", Status = "deployed" });
+            BuildJournal.Append(_root, new BuildJournalEntry { Id = $"v{i}", Status = BuildStatus.Deployed });
         }
 
         var entries = BuildJournal.Read(_root);
@@ -443,7 +455,7 @@ public class RebuildServiceTests : IDisposable
         // журнал: deployed
         var journal = BuildJournal.Read(_runDir);
         Assert.Single(journal);
-        Assert.Equal("deployed", journal[0].Status);
+        Assert.Equal(BuildStatus.Deployed, journal[0].Status);
 
         // снапшот сделан
         Assert.True(Directory.Exists(Path.Combine(_runDir, "snapshots", result.VersionId!, "src/App")));
@@ -466,7 +478,7 @@ public class RebuildServiceTests : IDisposable
         Assert.False(result.Success);
         Assert.Contains("boom", result.Message);
         Assert.Null(VersionPointer.Read(_runDir));
-        Assert.Equal("failed_build", Assert.Single(BuildJournal.Read(_runDir)).Status);
+        Assert.Equal(BuildStatus.FailedBuild, Assert.Single(BuildJournal.Read(_runDir)).Status);
     }
 
     [Fact]
@@ -481,7 +493,7 @@ public class RebuildServiceTests : IDisposable
 
         Assert.False(result.Success);
         Assert.Null(VersionPointer.Read(_runDir));
-        Assert.Equal("failed_tests", Assert.Single(BuildJournal.Read(_runDir)).Status);
+        Assert.Equal(BuildStatus.FailedTests, Assert.Single(BuildJournal.Read(_runDir)).Status);
     }
 
     [Fact]

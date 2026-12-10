@@ -1,4 +1,5 @@
 using Shoggoth.Core.Agents;
+using Shoggoth.Core.Events;
 
 namespace Shoggoth.Core.Tools;
 
@@ -28,6 +29,15 @@ public sealed class ToolContext
     /// </summary>
     public Func<string, string>? ResolveAgentPath { get; init; }
 
+    /// <summary>
+    /// Донести фрагмент вывода тулзы до живой видимости (TOOL_VISIBILITY
+    /// волна 3): shell стримит сюда чанки stdout/stderr. AgentLoop привязывает
+    /// колбэк на каждом вызове (с callId из AgentLoopRequest.ToolOutputSink);
+    /// вызовы последовательны, мутация между ними безопасна.
+    /// Null — стрим не привязан (тесты/прямой запуск цикла).
+    /// </summary>
+    public Action<string>? ReportOutput { get; set; }
+
     /// <summary>Актор для событий: "agent:&lt;id&gt;".</summary>
-    public string Actor => $"agent:{AgentId.Value}";
+    public string Actor => Actors.Agent(AgentId.Value);
 }

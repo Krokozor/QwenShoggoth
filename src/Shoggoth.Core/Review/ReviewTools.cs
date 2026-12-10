@@ -24,7 +24,7 @@ public sealed class ReviewTaskTool : ITool
 
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "review_task",
+        Name = ToolNames.ReviewTask,
         Description = "Отревьюировать задачу в статусе review: approve (смержить согласно " +
                       "политике) или reject (вернуть в работу с комментариями). " +
                       "Сначала посмотри дифф через git_diff.",

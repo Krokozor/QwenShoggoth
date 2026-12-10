@@ -1,6 +1,7 @@
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Compaction;
+using Shoggoth.Core.Todo;
 
 namespace Shoggoth.Core.Storage;
 
@@ -81,6 +82,19 @@ public interface IAgentStore
 
     void SaveLayers(string agentId, AgentLayers layers);
 
+    /// <summary>
+    /// TODO-план агента (agents/&lt;id&gt;/todo.json, AGENT_TODO.md). Null — файла
+    /// нет (плана нет; пустой план не создаётся). Битый файл → карантин + null
+    /// (поведение JsonFileStore).
+    /// </summary>
+    TodoList? LoadTodo(string agentId);
+
+    /// <summary>
+    /// Сохранить TODO-план. Пустой список (0 пунктов) УДАЛЯЕТ файл:
+    /// «нет файла — нет списка» (правило QP TodoStore).
+    /// </summary>
+    void SaveTodo(string agentId, TodoList list);
+
     /// <summary>Бэкап истории перед компакцией (§16.5: без бэкапа не сжимаем).</summary>
     void BackupHistory(string agentId);
 
@@ -95,4 +109,22 @@ public interface IAgentStore
     /// абсолютный путь. Используется автокаппингом AgentLoop и grep-тулзой.
     /// </summary>
     string SaveAttachment(string agentId, string content);
+
+    /// <summary>
+    /// Сохранить загруженное вложение (картинку, MULTIMODAL волна 2) в
+    /// agents/&lt;id&gt;/uploads/ и вернуть путь ОТНОСИТЕЛЬНО data-root
+    /// (agents/&lt;id&gt;/uploads/&lt;file&gt;) — он идёт в ChatAttachment.Path и
+    /// резолвится клиентом (data-root → байты). В отличие от SaveAttachment
+    /// (абсолютный путь для тега &lt;attachment&gt;), здесь нужен относительный:
+    /// portable history.jsonl + единый resolver.
+    /// </summary>
+    string SaveUpload(string agentId, string fileName, byte[] content);
+
+    /// <summary>
+    /// Прочитать байты файла под data-root (путь ОТНОСИТЕЛЬНО data-root, напр.
+    /// agents/&lt;id&gt;/uploads/&lt;file&gt;). Null — файла нет. Песочница:
+    /// JsonFileStore.Resolve отсекает traversal вне корня. Используется data-
+    /// эндпоинтом для отдачи картинок в UI (MULTIMODAL волна 2).
+    /// </summary>
+    byte[]? ReadDataFile(string dataRootRelativePath);
 }

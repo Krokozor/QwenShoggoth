@@ -1,4 +1,5 @@
 using Shoggoth.Core.Agents;
+using Shoggoth.Core.Events;
 
 namespace Shoggoth.Core.Board;
 
@@ -46,8 +47,8 @@ public sealed class TaskCard
 
     public int Priority { get; set; }
 
-    /// <summary>"human" | "director" | "agent:&lt;id&gt;" — кто создал.</summary>
-    public string CreatedBy { get; set; } = "human";
+    /// <summary>"human" | "director" | "agent:&lt;id&gt;" — кто создал (канон — <see cref="Actors"/>).</summary>
+    public string CreatedBy { get; set; } = Actors.Human;
 
     public MergePolicy MergePolicy { get; set; } = MergePolicy.Director;
 

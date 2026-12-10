@@ -25,6 +25,14 @@ public sealed class ServerEndpoint
 
     /// <summary>Лимит выходных токенов модели (0 — неизвестен; аналог limit.output).</summary>
     public int OutputLimit { get; set; }
+
+    /// <summary>
+    /// Endpoint поддерживает зрение (мультимодальные запросы, MULTIMODAL волна 1).
+    /// Дефолт false — консервативно («не знаем»): без явного true картинки не
+    /// отправляются, а деградируют в текстовую заглушку (запрос НЕ падает). В
+    /// стэке владельца все движки с зрением — выставлять true в servers.json.
+    /// </summary>
+    public bool Vision { get; set; }
 }
 
 public enum EndpointState

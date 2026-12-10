@@ -2,8 +2,10 @@
 @inject AgentSupervisor Supervisor
 @inject LiveHub Hub
 @inject SlotManager Slots
+@inject TodoService Todos
 @inject IJSRuntime JS
 @implements IDisposable
+@using Shoggoth.Core.Todo
 
 <h1>Агенты</h1>
 
@@ -78,6 +80,18 @@ else
                     @if (session.Agent.CurrentTaskId is { } task)
                     {
                         <span class="badge" title="текущая задача">задача @task</span>
+                    }
+                    @* TODO-план агента (AGENT_TODO.md): pill-бейдж — счётчик
+                       выполненных + текущий пункт «в работе» (видимость
+                       мультиагентки: чем занят воркер, не открывая чат). *@
+                    @if (Todos.Get(session.Agent.Id) is { Items.Count: > 0 } agentTodo)
+                    {
+                        <span class="badge"
+                              title="TODO-план агента (todo.json): выполнено/всего. Правка — в чате агента (панель TODO).">
+                            ☑ @agentTodo.DoneCount/@agentTodo.Items.Count@(agentTodo.Current is { } currentTodo
+                                ? $" · {Truncate(currentTodo.Content, 40)}"
+                                : "")
+                        </span>
                     }
                     <span class="muted agent-tokens" title="prompt / completion">
                         @session.PromptTokens.ToString("N0") / @session.CompletionTokens.ToString("N0")

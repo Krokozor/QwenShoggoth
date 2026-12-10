@@ -23,20 +23,48 @@
 }
 else if (Message.Role == ChatRole.Tool)
 {
-    <div class="chat-message role-tool">
+    @* TOOL_VISIBILITY волна 1: читаемый summary (имя тулзы + статус вместо
+       слепого ID), подсветка провала с автораскрытием, «развернуть»/ридер/
+       копирование, cross-link на вызов. *@
+    var call = FindCallByResult(Message.ToolCallId);
+    var status = ToolResult.Classify(Message.Content);
+    var callOwner = FindCallOwner(Message.ToolCallId);
+    <div class="chat-message role-tool" id="msg-@Message.Id">
         @if (MetaText is { } toolMeta)
         {
             <div class="chat-meta">@toolMeta</div>
         }
-        <details class="tool-call">
-            <summary>← результат (@Message.ToolCallId)</summary>
-            <pre>@Message.Content</pre>
+        <details class="tool-call tool-@(call?.Name ?? "unknown") @ToolResult.CssClass(status)"
+                 open="@AutoExpand" @ref="_detailsRef">
+            <summary title="@ToolResult.FirstLine(Message.Content)">@ResultSummaryText(call, status)</summary>
+            <pre class="@(_expanded ? "expanded" : "")">@Message.Content</pre>
         </details>
+        <div class="tool-actions">
+            <button class="btn btn-copy"
+                    title="@(_expanded ? "Свернуть вывод" : "Развернуть вывод целиком (снять ограничение высоты)")"
+                    @onclick="ToggleExpandAsync">
+                @(_expanded ? "свернуть" : "развернуть")
+            </button>
+            <button class="btn btn-copy" title="Открыть полный результат в ридере"
+                    @onclick="() => readerOpen = true">в ридере</button>
+            <button class="btn btn-copy" title="Скопировать результат в буфер обмена"
+                    @onclick="() => CopyAsync(Message)">копировать</button>
+            @if (callOwner is { } owner)
+            {
+                <button class="tool-link" @onclick="() => FlashAsync(owner.Id)"
+                        title="Прокрутить к вызову тулза, который дал этот результат">↑ вызов</button>
+            }
+        </div>
+        @if (readerOpen)
+        {
+            <ReaderOverlay View="@ResultReaderView" OnClose="CloseReader" />
+        }
     </div>
 }
 else
 {
-    <div class="chat-message role-@RoleClass" style="@AccentStyle">
+    @* id="msg-{Id}" — якорь cross-link'ов вызов↔результат (волна 1). *@
+    <div class="chat-message role-@RoleClass" id="msg-@Message.Id" style="@AccentStyle">
         @if (ShowSignatures && Signature is { } signature)
         {
             <div class="chat-signature role-@RoleClass" title="@SignatureTitle">@signature</div>
@@ -86,13 +114,38 @@ else
                     @((MarkupString)AgentMarkdown.Render(Message.Content))
                 </div>
             }
+            @* MULTIMODAL (волна 2): вложения-картинки. Ссылка на data-эндпоинт
+               (песочница agents/<id>/uploads/); клик — открыть в новой вкладке.
+               Битая картинка деградирует в alt-текст (браузерный фолбэк, не
+               чёрный бокс). Инлайн-стили — чтобы не трогать app.css (его правит
+               соседний чат под TOOL_VISIBILITY). *@
+            @if (Message.Attachments is { Count: > 0 } && Session is { } attachSession)
+            {
+                <div class="chat-attachments" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">
+                    @foreach (var att in Message.Attachments)
+                    {
+                        var url = $"/api/agents/{attachSession.Agent.Id.Value}/data?path={Uri.EscapeDataString(att.Path)}";
+                        <a href="@url" target="_blank" rel="noopener" title="@att.Path">
+                            <img src="@url" loading="lazy" alt="@(att.Caption ?? att.Path)"
+                                 style="max-width:240px;max-height:240px;border-radius:6px;" />
+                        </a>
+                    }
+                </div>
+            }
         }
         @foreach (var call in Message.ToolCalls)
         {
-            <details class="tool-call">
-                <summary>→ @call.Name</summary>
+            @* TOOL_VISIBILITY волна 1: читаемый summary (ключевой аргумент
+               вместо голого имени) + ссылка на результат, если он в разговоре. *@
+            <details class="tool-call tool-@call.Name">
+                <summary>@CallSummaryText(call)</summary>
                 <pre>@ToolCallText.UnescapeForDisplay(call.ArgumentsJson)</pre>
             </details>
+            @if (FindResultForCall(call.Id) is { } result)
+            {
+                <button class="tool-link" @onclick="() => FlashAsync(result.Id)"
+                        title="Прокрутить к результату этого вызова">↓ результат</button>
+            }
             @if (FindSpawnedChild(call) is { } spawned)
             {
                 <a class="spawn-link" href="@($"/agents/{spawned.Id.Value}/chat")"
@@ -278,4 +331,103 @@ else
 
     private async Task CopyAsync(ChatMessage message) =>
         await JS.InvokeVoidAsync("copyToClipboard", ChatExport.BuildMessageText(message));
+
+    // — TOOL_VISIBILITY волна 1: состояние карточек тулз —
+
+    /// <summary>Развернутый вывод (кнопка «развернуть»): max-height снят.</summary>
+    private bool _expanded;
+
+    /// <summary>Ридер полного результата (кнопка «в ридере»).</summary>
+    private bool readerOpen;
+
+    private ElementReference _detailsRef;
+
+    /// <summary>Провалы раскрываются сразу («честность провалов», steal-list §4.1).</summary>
+    private bool AutoExpand => ToolResult.Classify(Message.Content) != ToolResultStatus.Ok;
+
+    /// <summary>
+    /// «Развернуть/свернуть»: класс на pre + принудительное состояние details
+    /// через JS (нативный toggle summary не связать с Blazor-состоянием без
+    /// рассинхрона DOM и модели).
+    /// </summary>
+    private async Task ToggleExpandAsync()
+    {
+        _expanded = !_expanded;
+        await JS.InvokeVoidAsync("setDetailsOpen", _detailsRef, _expanded);
+    }
+
+    private void CloseReader() => readerOpen = false;
+
+    private ReaderOverlay.ReaderView ResultReaderView => new(
+        Session?.Agent.Name ?? "чат",
+        FindCallByResult(Message.ToolCallId)?.Name ?? "результат",
+        Message.Content);
+
+    /// <summary>Summary вызова: «→ shell(git status)»; без аргументов — «→ shell».</summary>
+    private static string CallSummaryText(ToolCall call)
+    {
+        var summary = ToolCallSummary.Summarize(call.Name, call.ArgumentsJson);
+        return string.IsNullOrEmpty(summary) ? $"→ {call.Name}" : $"→ {call.Name}({summary})";
+    }
+
+    /// <summary>
+    /// Summary результата: «← shell · готово» по имени тулзы; вызов не найден
+    /// (старая история/обрезанный хвост workspace) — фолбэк с ID.
+    /// </summary>
+    private string ResultSummaryText(ToolCall? call, ToolResultStatus status) =>
+        call is null
+            ? $"← результат ({Message.ToolCallId})"
+            : $"← {call.Name} · {ToolResult.Label(status)}";
+
+    /// <summary>Вызов, на который этот tool-ответ (для читаемого summary).</summary>
+    private ToolCall? FindCallByResult(string? resultCallId)
+    {
+        if (string.IsNullOrEmpty(resultCallId))
+        {
+            return null;
+        }
+
+        foreach (var message in Conversation)
+        {
+            foreach (var call in message.ToolCalls)
+            {
+                if (call.Id == resultCallId)
+                {
+                    return call;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Сообщение-владелец вызова (для cross-link «↑ вызов»).</summary>
+    private ChatMessage? FindCallOwner(string? resultCallId)
+    {
+        if (string.IsNullOrEmpty(resultCallId))
+        {
+            return null;
+        }
+
+        foreach (var message in Conversation)
+        {
+            foreach (var call in message.ToolCalls)
+            {
+                if (call.Id == resultCallId)
+                {
+                    return message;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Результат tool-вызова в разговоре (для ссылки «↓ результат»).</summary>
+    private ChatMessage? FindResultForCall(string callId) =>
+        Conversation.FirstOrDefault(m => m.Role == ChatRole.Tool && m.ToolCallId == callId);
+
+    /// <summary>Скролл к сообщению + короткая подсветка (cross-link вызов↔результат).</summary>
+    private async Task FlashAsync(int messageId) =>
+        await JS.InvokeVoidAsync("flashMessage", $"msg-{messageId}");
 }

@@ -150,6 +150,58 @@ public class ManagementToolsTests : IDisposable
     }
 
     [Fact]
+    public async Task SendToAgent_WithAttachment_ValidPath_EnqueuesAttachments()
+    {
+        // MULTIMODAL (волна 3): агент→агент с вложением — путь внутри каталога
+        // отправителя, картинка → inbox получателя несёт attachments.
+        var senderId = AgentId.New();
+        var recipientId = _supervisor.Spawn("worker", "Worker-1");
+        var tool = new SendToAgentTool(_supervisor);
+        var path = $"agents/{senderId.Value}/uploads/shot.png";
+
+        var result = await tool.ExecuteAsync(
+            $"{{\"agent\":\"Worker-1\",\"text\":\"смотри\",\"attachments\":[\"{path}\"]}}",
+            new ToolContext { AgentId = senderId });
+
+        Assert.Contains("отправлено", result);
+        var msg = Assert.Single(_supervisor.GetSession(recipientId).Inbox);
+        Assert.NotNull(msg.Attachments);
+        Assert.Single(msg.Attachments!);
+        Assert.Equal(path, msg.Attachments![0].Path);
+        Assert.Equal("image/png", msg.Attachments![0].Mime);
+    }
+
+    [Fact]
+    public async Task SendToAgent_WithAttachment_OutsideSenderDir_Error()
+    {
+        // Песочница: путь чужого агента отвергается, сообщение не уходит.
+        var senderId = AgentId.New();
+        _supervisor.Spawn("worker", "Worker-1");
+        var tool = new SendToAgentTool(_supervisor);
+
+        var result = await tool.ExecuteAsync(
+            "{\"agent\":\"Worker-1\",\"text\":\"x\",\"attachments\":[\"agents/other123/uploads/shot.png\"]}",
+            new ToolContext { AgentId = senderId });
+
+        Assert.StartsWith("Error", result);
+    }
+
+    [Fact]
+    public async Task SendToAgent_WithAttachment_NonImage_Error()
+    {
+        // Whitelist картинок: .txt отвергается.
+        var senderId = AgentId.New();
+        _supervisor.Spawn("worker", "Worker-1");
+        var tool = new SendToAgentTool(_supervisor);
+
+        var result = await tool.ExecuteAsync(
+            $"{{\"agent\":\"Worker-1\",\"text\":\"x\",\"attachments\":[\"agents/{senderId.Value}/docs/notes.txt\"]}}",
+            new ToolContext { AgentId = senderId });
+
+        Assert.StartsWith("Error", result);
+    }
+
+    [Fact]
     public async Task AssignTask_Tool_SetsTaskAndNotifies()
     {
         var card = _kanban.Create("Задача");

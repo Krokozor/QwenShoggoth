@@ -125,5 +125,71 @@ public class DomainModelSerializationTests
         Assert.Null(restored!.From);
         Assert.Null(restored.ServerId);
         Assert.Null(restored.Model);
+        Assert.Null(restored.Attachments); // MULTIMODAL: поле новое — null
+    }
+
+    [Fact]
+    public void ChatMessage_RoundTrip_Attachments()
+    {
+        // MULTIMODAL (волна 1): вложения переживают round-trip history.jsonl
+        // ссылкой (path/mime/size), не base64.
+        var msg = new ChatMessage
+        {
+            Id = 5,
+            Role = ChatRole.User,
+            Content = "смотри",
+            Attachments =
+            [
+                new ChatAttachment
+                {
+                    Path = "agents/a/uploads/x.png",
+                    Mime = "image/png",
+                    SizeBytes = 123,
+                    Caption = "x.png",
+                },
+            ],
+        };
+
+        var restored = JsonSerializer.Deserialize<ChatMessage>(
+            JsonSerializer.Serialize(msg, Options), Options);
+
+        Assert.NotNull(restored);
+        Assert.NotNull(restored!.Attachments);
+        Assert.Single(restored.Attachments!);
+        Assert.Equal("agents/a/uploads/x.png", restored.Attachments![0].Path);
+        Assert.Equal("image/png", restored.Attachments![0].Mime);
+        Assert.Equal(123, restored.Attachments![0].SizeBytes);
+        Assert.Equal("x.png", restored.Attachments![0].Caption);
+    }
+
+    [Fact]
+    public void InboxMessage_RoundTrip_WithAttachments()
+    {
+        var msg = new InboxMessage("текст", "human", DateTimeOffset.UtcNow)
+        {
+            Attachments =
+            [
+                new ChatAttachment { Path = "agents/a/uploads/x.png", Mime = "image/png", SizeBytes = 1 },
+            ],
+        };
+
+        var restored = JsonSerializer.Deserialize<InboxMessage>(
+            JsonSerializer.Serialize(msg, Options), Options);
+
+        Assert.NotNull(restored);
+        Assert.NotNull(restored!.Attachments);
+        Assert.Single(restored.Attachments!);
+        Assert.Equal("agents/a/uploads/x.png", restored.Attachments![0].Path);
+    }
+
+    [Fact]
+    public void InboxMessage_OldJson_NoAttachments_Null()
+    {
+        // Старый inbox.jsonl (поля не было): Attachments — null.
+        var restored = JsonSerializer.Deserialize<InboxMessage>(
+            """{"Text":"t","From":"human","ReceivedAt":"2026-01-01T00:00:00Z"}""", Options);
+
+        Assert.NotNull(restored);
+        Assert.Null(restored!.Attachments);
     }
 }

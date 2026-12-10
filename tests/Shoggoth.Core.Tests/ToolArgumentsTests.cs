@@ -54,4 +54,35 @@ public class ToolArgumentsTests
 
         Assert.Null(ToolArguments.GetStringArray(doc, "paths"));
     }
+
+    // ── TryGetInt: присутствие параметра (shell timeout: -1 = без таймаута) ──
+
+    [Fact]
+    public void TryGetInt_Present_ReturnsTrueWithValue()
+    {
+        using var doc = ToolArguments.Parse("{\"timeout_seconds\":-1}");
+
+        Assert.True(ToolArguments.TryGetInt(doc, "timeout_seconds", out var value));
+        Assert.Equal(-1, value);
+    }
+
+    [Fact]
+    public void TryGetInt_Missing_ReturnsFalse()
+    {
+        using var doc = ToolArguments.Parse("{\"command\":\"echo hi\"}");
+
+        Assert.False(ToolArguments.TryGetInt(doc, "timeout_seconds", out _));
+    }
+
+    [Theory]
+    [InlineData("{\"timeout_seconds\":\"5\"}")]
+    [InlineData("{\"timeout_seconds\":null}")]
+    [InlineData("{\"timeout_seconds\":1.5}")]
+    public void TryGetInt_NonInteger_ReturnsFalse(string json)
+    {
+        // Строка/null/дробное — не «явный целой параметр»: дефолт из настроек.
+        using var doc = ToolArguments.Parse(json);
+
+        Assert.False(ToolArguments.TryGetInt(doc, "timeout_seconds", out _));
+    }
 }

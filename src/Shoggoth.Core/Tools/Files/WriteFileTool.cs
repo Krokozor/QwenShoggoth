@@ -13,7 +13,7 @@ public sealed class WriteFileTool : ITool
 {
     public ToolDefinition Definition { get; } = new()
     {
-        Name = "write_file",
+        Name = ToolNames.WriteFile,
         Description =
             "Записать текст в файл (создаёт директории при необходимости; перезаписывает целиком). " +
             "Для точечных правок существующего файла — edit_file.",

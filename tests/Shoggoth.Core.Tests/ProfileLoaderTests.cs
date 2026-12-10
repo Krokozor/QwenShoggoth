@@ -1,3 +1,5 @@
+using System.Reflection;
+using Shoggoth.Core.Tools;
 using Shoggoth.Infrastructure.Profiles;
 using Xunit;
 
@@ -85,6 +87,30 @@ public class ProfileLoaderTests : IDisposable
         var profiles = ProfileLoader.Load(_root);
 
         Assert.All(profiles, p => Assert.Null(p.Color));
+    }
+
+    [Fact]
+    public void DefaultProfiles_ToolNames_AreRegisteredInToolNames()
+    {
+        // Drift-guard: имена тулз в дефолтных JSON-профилях (сырой шаблон —
+        // константы ToolNames туда не подставить) обязаны существовать в
+        // реестре ToolNames. Иначе переименование тулзы тихо оставит в
+        // профиле мёртвое имя (запрет не сработает) или потеряет запрет.
+        ProfileLoader.EnsureDefaults(_root);
+
+        var known = typeof(ToolNames)
+            .GetFields(BindingFlags.Public | BindingFlags.Static)
+            .Select(f => f.GetRawConstantValue() as string)
+            .Where(n => n is not null)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var profiles = ProfileLoader.Load(_root);
+        Assert.NotEmpty(profiles);
+        foreach (var profile in profiles)
+        {
+            Assert.All(profile.AllowedTools, name => Assert.Contains(name, known));
+            Assert.All(profile.DeniedTools, name => Assert.Contains(name, known));
+        }
     }
 
     public void Dispose()

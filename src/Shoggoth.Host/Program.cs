@@ -1,8 +1,11 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Background;
+using Shoggoth.Core.Chat;
 using Shoggoth.Core.Compaction;
+using Shoggoth.Core.Events;
 using Shoggoth.Core.Git;
 using Shoggoth.Core.IO;
 using Shoggoth.Core.Llm;
@@ -11,12 +14,14 @@ using Shoggoth.Core.Runtime;
 using Shoggoth.Core.SelfBuild;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Storage;
+using Shoggoth.Core.Todo;
 using Shoggoth.Core.Tools;
 using Shoggoth.Core.Tools.Files;
 using Shoggoth.Core.Tools.Git;
 using Shoggoth.Core.Tools.Management;
 using Shoggoth.Core.Tools.SelfBuild;
 using Shoggoth.Core.Tools.Shell;
+using Shoggoth.Core.Tools.Todo;
 using Shoggoth.Host;
 using Shoggoth.Host.Components;
 using Shoggoth.Infrastructure.Config;
@@ -124,8 +129,34 @@ builder.Services.AddSingleton(fileStore);
 builder.Services.AddSingleton<ITaskBoard>(_ => new JsonTaskBoard(fileStore));
 builder.Services.AddSingleton<IEventLog>(_ => new FileEventLog(fileStore));
 builder.Services.AddSingleton<IAgentStore>(_ => new FileAgentStore(fileStore));
+// TODO-планы агентов (AGENT_TODO.md): единственная точка мутаций todo.json
+// (тулза todo_write + UI/API); live-обновление UI — через LiveHub (Changed).
+builder.Services.AddSingleton<TodoService>();
 builder.Services.AddSingleton<InMemoryToolRegistry>();
 builder.Services.AddSingleton<IToolRegistry>(sp => sp.GetRequiredService<InMemoryToolRegistry>());
+
+// MULTIMODAL (волна 1): resolver байтов вложений (data-root-относительный путь
+// → bytes). Песочница: путь обязан лежать строго внутри dataDirectory (traversal
+// отсечён). Файла нет / вне песочницы / битый путь → null (клиент деградирует
+// вложения в текстовую заглушку, запрос не падает).
+Func<string, byte[]?> ResolveAttachment = relative =>
+{
+    try
+    {
+        var root = Path.GetFullPath(dataDirectory);
+        var full = Path.GetFullPath(Path.Combine(root, relative));
+        if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return File.Exists(full) ? File.ReadAllBytes(full) : null;
+    }
+    catch (Exception)
+    {
+        return null;
+    }
+};
 
 // Кэш клиентов по base URL: один HttpClient на endpoint. Новый HttpClient на
 // каждый LLM-вызов — исчерпание сокетов (TIME_WAIT) под многоагентной нагрузкой.
@@ -136,7 +167,7 @@ var llmClients = new System.Collections.Concurrent.ConcurrentDictionary<string, 
 builder.Services.AddSingleton<SlotManager>(services => new SlotManager(
     serverEndpoints,
     baseUrl => new RetryingLlmClient(
-        llmClients.GetOrAdd(baseUrl, url => new OpenAiLlmClient(url))),
+        llmClients.GetOrAdd(baseUrl, url => new OpenAiLlmClient(url, attachmentResolver: ResolveAttachment))),
     // W3-9: при удалении endpoint'а / смене его URL вытеснять запись кэша
     // старого baseUrl (иначе OpenAiLlmClient с HttpClient течёт).
     onClientEvict: baseUrl => llmClients.TryRemove(baseUrl, out _)));
@@ -158,7 +189,8 @@ builder.Services.AddSingleton(sp => new AgentSupervisor(
     compactionOptions: new CompactionOptions(),
     gitWorkspace: sp.GetRequiredService<GitWorkspace>(),
     toolLimits: sp.GetRequiredService<ToolLimitsOptions>(),
-    hostOptions: sp.GetRequiredService<HostRuntimeOptions>()));
+    hostOptions: sp.GetRequiredService<HostRuntimeOptions>(),
+    multimodal: sp.GetRequiredService<MultimodalOptions>()));
 builder.Services.AddSingleton(sp => new ReviewService(
     sp.GetRequiredService<KanbanService>(),
     sp.GetRequiredService<GitWorkspace>(),
@@ -172,6 +204,9 @@ builder.Services.AddSingleton<IProcessRunner>(sp =>
 });
 builder.Services.AddSingleton(toolLimits);
 builder.Services.AddSingleton(hostOptions);
+// MULTIMODAL (волна 2): лимиты загрузок/компакции. Дефолты; config-файл —
+// полировка (бэклог), сейчас мутабельный синглтон без внешнего источника.
+builder.Services.AddSingleton(new MultimodalOptions());
 builder.Services.AddSingleton<IShellService>(sp =>
 {
     var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("shell");
@@ -356,6 +391,11 @@ if (OperatingSystem.IsWindows())
 app.Services.GetRequiredService<InMemoryToolRegistry>().Register(
     new RebuildTool(app.Services.GetRequiredService<RebuildService>()));
 
+// TODO-план агента (AGENT_TODO.md): одна тулза todo_write (весь список).
+// Профили не трогаем: allowedTools=[] у director/worker — всё разрешено.
+app.Services.GetRequiredService<InMemoryToolRegistry>().Register(
+    new TodoWriteTool(app.Services.GetRequiredService<TodoService>()));
+
 // Выход detach/PTY-процесса → уведомление агенту (inbox + wake). Батч: все
 // выходы одного цикла поллинга — одно сообщение на агента. Мёртвому агенту
 // уведомление не нужно; ошибка Send не роняет поллинг и не съедает батч:
@@ -384,7 +424,7 @@ detachedManager.OnExit = exits =>
                 ? FormatDetachedExit(group.Single())
                 : "Фоновые процессы завершились:\n"
                     + string.Join("\n", group.Select(exit => "- " + FormatDetachedExit(exit)));
-            supervisor.Send(group.Key, text, from: "runtime");
+            supervisor.Send(group.Key, text, from: Actors.Runtime);
         }
         catch (Exception ex)
         {
@@ -406,9 +446,9 @@ foreach (var session in supervisor.Sessions)
     detachedManager.LoadAgent(session.Agent.Id);
 }
 
-if (supervisor.DirectorId is null && profiles.Any(profile => profile.Id == "director"))
+if (supervisor.DirectorId is null && profiles.Any(profile => profile.Id == DefaultProfiles.Director))
 {
-    supervisor.Spawn("director", "Директор", persistent: true);
+    supervisor.Spawn(DefaultProfiles.Director, "Директор", persistent: true);
     app.Logger.LogInformation("Директор не найден — создан новый");
 }
 

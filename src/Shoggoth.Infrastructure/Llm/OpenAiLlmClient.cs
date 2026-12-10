@@ -21,11 +21,20 @@ public sealed class OpenAiLlmClient : ILlmClient, IDisposable
     private readonly bool _disposeHttp;
     private readonly TimeSpan _idleTimeout;
 
+    /// <summary>
+    /// MULTIMODAL (волна 1): resolver data-root-относительного пути вложения в
+    /// байты ( host провязывает с data-каталогом + песочницей). Null — вложения
+    /// не инлайнятся (деградируют в заглушку). Читается ТОЛЬКО когда endpoint
+    /// имеет зрение (request.AllowImages) — без зрения файл не открываем.
+    /// </summary>
+    private readonly Func<string, byte[]?>? _attachmentResolver;
+
     public OpenAiLlmClient(
         string baseUrl,
         HttpMessageHandler? handler = null,
         TimeSpan? timeout = null,
-        TimeSpan? idleTimeout = null)
+        TimeSpan? idleTimeout = null,
+        Func<string, byte[]?>? attachmentResolver = null)
     {
         _http = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
         _disposeHttp = handler is null;
@@ -36,6 +45,7 @@ public sealed class OpenAiLlmClient : ILlmClient, IDisposable
         }
 
         _idleTimeout = idleTimeout ?? DefaultIdleTimeout;
+        _attachmentResolver = attachmentResolver;
     }
 
     public async IAsyncEnumerable<LlmChunk> StreamAsync(
@@ -126,7 +136,7 @@ public sealed class OpenAiLlmClient : ILlmClient, IDisposable
         }
     }
 
-    private static JsonObject BuildPayload(LlmRequest request)
+    private JsonObject BuildPayload(LlmRequest request)
     {
         var payload = new JsonObject
         {
@@ -170,7 +180,7 @@ public sealed class OpenAiLlmClient : ILlmClient, IDisposable
         var messages = new JsonArray();
         foreach (var message in request.Messages)
         {
-            messages.Add(BuildMessage(message));
+            messages.Add(BuildMessage(message, request.AllowImages));
         }
 
         payload["messages"] = messages;
@@ -198,7 +208,7 @@ public sealed class OpenAiLlmClient : ILlmClient, IDisposable
         return payload;
     }
 
-    private static JsonObject BuildMessage(ChatMessage message)
+    private JsonObject BuildMessage(ChatMessage message, bool allowImages)
     {
         var obj = new JsonObject { ["role"] = RoleName(message.Role) };
 
@@ -209,7 +219,18 @@ public sealed class OpenAiLlmClient : ILlmClient, IDisposable
             return obj;
         }
 
-        obj["content"] = message.Content;
+        // MULTIMODAL (волна 1): вложения → content-parts массив. Без вложений —
+        // строка (байт-в-байт старый формат: обратная совместимость с серверами,
+        // чокящимися на массивы, и со старыми тестами). Картинки — только в
+        // user-сообщениях; tool-роль выше вернулась строкой.
+        if (message.Attachments is { Count: > 0 })
+        {
+            obj["content"] = BuildContentParts(message, allowImages);
+        }
+        else
+        {
+            obj["content"] = message.Content;
+        }
 
         if (message.ToolCalls.Count > 0)
         {
@@ -232,6 +253,75 @@ public sealed class OpenAiLlmClient : ILlmClient, IDisposable
         }
 
         return obj;
+    }
+
+    /// <summary>
+    /// Content-parts массив: text-часть (если есть контент) + image_url-часть на
+    /// каждое вложение. Деградация (endpoint без зрения / нет resolver'а / файл
+    /// пропал) — текстовая заглушка вместо image-части; запрос НЕ падает.
+    /// </summary>
+    private JsonArray BuildContentParts(ChatMessage message, bool allowImages)
+    {
+        var parts = new JsonArray();
+
+        if (!string.IsNullOrEmpty(message.Content))
+        {
+            parts.Add(new JsonObject { ["type"] = "text", ["text"] = message.Content });
+        }
+
+        foreach (var attachment in message.Attachments!)
+        {
+            // Без зрения файл даже не открываем — сразу заглушка.
+            var dataUrl = allowImages ? TryBuildDataUrl(attachment) : null;
+            if (dataUrl is not null)
+            {
+                parts.Add(new JsonObject
+                {
+                    ["type"] = "image_url",
+                    ["image_url"] = new JsonObject { ["url"] = dataUrl },
+                });
+            }
+            else
+            {
+                parts.Add(new JsonObject
+                {
+                    ["type"] = "text",
+                    ["text"] = $"[изображение недоступно: {attachment.Path} ({attachment.SizeBytes} байт)]",
+                });
+            }
+        }
+
+        return parts;
+    }
+
+    /// <summary>
+    /// data URL для вложения (image/{mime};base64,…). Null — инлайн невозможен
+    /// (нет resolver'а / файла / пустой файл): вызывающий шлёт заглушку.
+    /// Исключения resolver'а глотаем — битый файл не должен ронять запрос.
+    /// </summary>
+    private string? TryBuildDataUrl(ChatAttachment attachment)
+    {
+        if (_attachmentResolver is null)
+        {
+            return null;
+        }
+
+        byte[]? bytes;
+        try
+        {
+            bytes = _attachmentResolver(attachment.Path);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+
+        if (bytes is null || bytes.Length == 0)
+        {
+            return null;
+        }
+
+        return $"data:{attachment.Mime};base64,{Convert.ToBase64String(bytes)}";
     }
 
     private static string RoleName(ChatRole role) => role switch

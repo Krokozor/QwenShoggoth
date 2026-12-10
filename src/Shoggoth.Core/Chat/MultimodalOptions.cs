@@ -1,0 +1,44 @@
+namespace Shoggoth.Core.Chat;
+
+/// <summary>
+/// Лимиты мультимодальности (MULTIMODAL волна 2). Мутабельный синглтон:
+/// upload-эндпоинт и компакция читают значения при каждом вызове. Битый/
+/// отсутствующий конфиг → дефолты этого класса (та же политика, что у
+/// ToolLimitsOptions: «просрать лимиты невозможно»).
+/// </summary>
+public sealed class MultimodalOptions
+{
+    /// <summary>Максимум размера одной загрузки (байт). Дефолт 10 МБ.</summary>
+    public long MaxUploadBytes { get; set; } = 10 * 1024 * 1024;
+
+    /// <summary>
+    /// Whitelist MIME-типов загрузок. Скоуп волны 2 — только картинки; прочее
+    /// отклоняется с 400 (шов под text/*-инлайн — бэклог, см. план MULTIMODAL).
+    /// </summary>
+    public List<string> AllowedMimeTypes { get; set; } =
+    [
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/webp",
+    ];
+
+    /// <summary>
+    /// Токен-оценка на одно вложение для компакции (MULTIMODAL волна 4):
+    /// ContextCompactor не знает реальный размер картинки в токенах, поэтому
+    /// прибавляет эту константу на attachment.
+    /// </summary>
+    public int ImageTokenEstimate { get; set; } = 1024;
+
+    /// <summary>Нелегитимные значения (правки руками) → дефолты класса.</summary>
+    public void Sanitize()
+    {
+        var defaults = new MultimodalOptions();
+        if (MaxUploadBytes <= 0) { MaxUploadBytes = defaults.MaxUploadBytes; }
+        if (ImageTokenEstimate <= 0) { ImageTokenEstimate = defaults.ImageTokenEstimate; }
+        if (AllowedMimeTypes is null || AllowedMimeTypes.Count == 0)
+        {
+            AllowedMimeTypes = defaults.AllowedMimeTypes;
+        }
+    }
+}

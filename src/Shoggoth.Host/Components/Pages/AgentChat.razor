@@ -5,10 +5,15 @@
 @inject IAgentStore Store
 @inject DetachedProcessManager Detached
 @inject SlotManager Slots
+@inject TodoService Todos
 @inject IJSRuntime JS
+@inject MultimodalOptions Multimodal
 @implements IDisposable
 @using Microsoft.AspNetCore.Components
+@using Microsoft.AspNetCore.Components.Forms
+@using Shoggoth.Core.Chat
 @using Shoggoth.Core.Compaction
+@using Shoggoth.Core.Todo
 @using System.Text
 @using System.IO
 
@@ -44,6 +49,13 @@ else
                 inbox: @session.Inbox.Count
             </span>
         }
+        @* TODO-план агента (AGENT_TODO.md): кнопка-туггл панели над чатом
+           (паттерн QP ChatView.xaml:237). Бейдж — выполнено/всего; пуст, пока
+           плана нет. План ведёт агент тулзой todo_write, правка — здесь. *@
+        <button class="btn btn-todo" @onclick="ToggleTodoPanel"
+                title="TODO-план агента (todo.json): рабочие цели, которые агент ведёт тулзой todo_write. Панель — ручной просмотр и правка; правки видит агент на ближайшем ходе.">
+            ☑ TODO@(TodoBadge)
+        </button>
         <span class="badge" title="Накопленный расход токенов за сессию: prompt / completion">
             @session.PromptTokens.ToString("N0") / @session.CompletionTokens.ToString("N0") ток.
         </span>
@@ -115,6 +127,8 @@ else
                     </button>
                     <button @onclick="CompactNow" disabled="@(!CanCompact)"
                             title="@CompactTitle">Сжать контекст</button>
+                    <button @onclick="CompactAllNow" disabled="@(!CanCompact)"
+                            title="@CompactAllTitle">Сжать весь контекст</button>
                     <hr />
                     <button @onclick="ToggleFilesPanel"
                             title="Показать/скрыть панель файлов рабочего каталога агента">Файлы агента</button>
@@ -124,6 +138,73 @@ else
             }
         </div>
     </div>
+
+    @* TODO-панель (AGENT_TODO.md, QP ChatView.xaml:324-383): ручной просмотр и
+       правка плана агента НАД чатом. Чекбокс — completed/pending, «▶» —
+       in_progress, «×» — удалить, текст правится inline (сейв по потере фокуса),
+       «+»/Enter — добавить. Все правки — с источником «user» (TodoService). *@
+    @if (todoOpen)
+    {
+        var todo = Todos.Get(new AgentId(AgentId));
+        if (todo is not null)
+        {
+        <div class="todo-panel">
+            <div class="todo-head">
+                <span class="todo-title">☑ TODO</span>
+                @if (todo.Items.Count > 0)
+                {
+                    <span class="todo-count">@todo.DoneCount/@todo.Items.Count</span>
+                    <button class="btn btn-icon todo-clear" @onclick="ClearTodo"
+                            title="Удалить все пункты (todo.json будет удалён)">очистить</button>
+                }
+                <span class="toolbar-spacer"></span>
+                <button class="btn btn-icon" @onclick="() => todoOpen = false"
+                        title="Скрыть панель TODO">×</button>
+            </div>
+            @if (todo.Items.Count == 0)
+            {
+                <p class="muted todo-empty">
+                    План пуст. Добавьте цели ниже — или агент заведёт план сам
+                    (тулза todo_write при задаче с несколькими шагами).
+                </p>
+            }
+            else
+            {
+                <div class="todo-list">
+                    @for (var i = 0; i < todo.Items.Count; i++)
+                    {
+                        var index = i;
+                        var item = todo.Items[i];
+                        <div class="todo-item @(item.Status == TodoStatus.Completed ? "done" : "") @(item.Status == TodoStatus.InProgress ? "progress" : "")">
+                            <input type="checkbox"
+                                   @key="@($"todo-cb-{index}-{item.Status}")"
+                                   checked="@(item.Status == TodoStatus.Completed)"
+                                   @onchange="@(() => ToggleDone(index))"
+                                   title="Отметить выполненным / снять отметку" />
+                            <button class="btn btn-icon todo-progress-btn"
+                                    @onclick="@(() => ToggleInProgress(index))"
+                                    title="@(item.Status == TodoStatus.InProgress ? "Снять «в работе»" : "Взять в работу")">▶</button>
+                            <span class="todo-num">@(index + 1).</span>
+                            <input class="todo-text" value="@item.Content"
+                                   @onchange="e => EditText(index, e.Value?.ToString())"
+                                   title="Текст пункта (правка сохраняется при потере фокуса; пусто — удалить пункт)" />
+                            <button class="btn btn-icon todo-remove" @onclick="@(() => RemoveTodo(index))"
+                                    title="Удалить пункт">×</button>
+                        </div>
+                    }
+                </div>
+            }
+            <div class="todo-add">
+                <input value="@newTodoText"
+                       @oninput="e => newTodoText = e.Value?.ToString() ?? string.Empty"
+                       @onkeydown="OnTodoAddKey"
+                       placeholder="Новая цель (Enter — добавить)"
+                       title="Новая цель плана TODO (Enter — добавить)" />
+                <button class="btn" @onclick="AddTodo" title="Добавить цель (или Enter)">+</button>
+            </div>
+        </div>
+        }
+    }
 
     <div class="chat-log" id="chat-log">
         @if (session.LastCompactedAt is { } compactedAt)
@@ -195,12 +276,25 @@ else
         }
         @if (liveTool is { } tool)
         {
-            @* Живой статус тулза (паттерн QP TurnViewViewModel.OnToolStarted):
-               пузырёк с момента старта; на завершении результат приходит в
-               историю разговора, статус снимается (ToolCallFinished). *@
+            @* Живой статус тулза (паттерн QP TurnViewViewModel.OnToolStarted +
+               TOOL_VISIBILITY волна 3): терминальный пузырёк — команда, живой
+               вывод (чанки ToolOutputEvent), таймер от старта. На завершении
+               результат приходит в историю разговора, статус снимается. *@
             <div class="chat-message role-tool streaming-tool"
                  title="Тулз исполняется прямо сейчас — по завершении результат появится в разговоре">
-                <span class="tool-running">→ @tool</span> <span class="muted">выполняется…</span>
+                <div class="tool-live-head">
+                    <span class="tool-running">→ @tool.Name</span>
+                    <span class="muted tool-live-timer">@FormatElapsed(tool.StartedAt)</span>
+                    <span class="muted">выполняется…</span>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(tool.ArgumentsJson))
+                {
+                    <pre class="tool-live-args">@ToolCallText.UnescapeForDisplay(tool.ArgumentsJson)</pre>
+                }
+                @if (tool.Output.Length > 0)
+                {
+                    <pre class="tool-live-output">@tool.Output</pre>
+                }
             </div>
         }
     </div>
@@ -222,7 +316,29 @@ else
         </div>
     }
 
+    @* MULTIMODAL (волна 2): чипы прикреплённых (ещё не отправленных) картинок. *@
+    @if (pendingAttachments.Count > 0)
+    {
+        <div class="chat-attachments-pending" style="display:flex;flex-wrap:wrap;gap:6px;margin:4px 0;">
+            @foreach (var att in pendingAttachments)
+            {
+                <span class="attach-chip"
+                      style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:1px solid var(--border,#ccc);border-radius:6px;font-size:12px;">
+                    <span>@(att.Caption ?? att.Path)</span>
+                    <button type="button" title="Убрать вложение"
+                            style="border:none;background:none;cursor:pointer;color:inherit;padding:0;"
+                            @onclick="() => RemoveAttachment(att)">✕</button>
+                </span>
+            }
+        </div>
+    }
     <div class="chat-input">
+        <label class="btn btn-attach" title="Прикрепить картинку (png/jpeg/gif/webp)"
+               style="display:inline-flex;align-items:center;cursor:pointer;margin-right:4px;">
+            📎
+            <InputFile OnChange="OnAttachmentSelected"
+                       accept="image/png,image/jpeg,image/gif,image/webp" style="display:none;" />
+        </label>
         <select class="effort-select" value="@(session.ReasoningEffortOverride ?? "")"
                 @onchange="OnEffortChanged"
                 title="Усилие размышления для ходов этого агента: оверрайд значения профиля, действует со следующего хода. «профиль» — без оверрайда.">
@@ -340,6 +456,9 @@ else
     private string draft = "";
     private IReadOnlyList<AgentEvent> recentEvents = [];
 
+    // MULTIMODAL (волна 2): прикреплённые (ещё не отправленные) картинки.
+    private readonly List<ChatAttachment> pendingAttachments = [];
+
     // Файлы агента (UI_PLAN §B4).
     private string? filesRoot;
     private IReadOnlyList<string> fileList = [];
@@ -354,6 +473,114 @@ else
     // Память агента (слои L1/L2/L3) и компакция контекста.
     private bool memoryOpen;
     private AgentLayers? layers;
+
+    // TODO-панель (AGENT_TODO.md): открытость и ввод новой цели. Мутации —
+    // через TodoService (source=user); перерисовка — Hub.Changed → OnChanged
+    // (событие сервиса ретранслирует LiveHub, руч StateHasChanged не нужен).
+    private bool todoOpen;
+    private string newTodoText = "";
+
+    /// <summary>Бейдж кнопки тулбара: « 2/5» (пусто — плана нет).</summary>
+    private string TodoBadge
+    {
+        get
+        {
+            if (session is null)
+            {
+                return "";
+            }
+
+            var todo = Todos.Get(session.Agent.Id);
+            return todo is { Items.Count: > 0 } ? $" {todo.DoneCount}/{todo.Items.Count}" : "";
+        }
+    }
+
+    private void ToggleTodoPanel() => todoOpen = !todoOpen;
+
+    private void AddTodo()
+    {
+        if (session is null || string.IsNullOrWhiteSpace(newTodoText))
+        {
+            return;
+        }
+
+        Todos.Add(session.Agent.Id, newTodoText);
+        newTodoText = "";
+    }
+
+    private void OnTodoAddKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            AddTodo();
+        }
+    }
+
+    /// <summary>Чекбокс: completed ↔ pending.</summary>
+    private void ToggleDone(int index)
+    {
+        var status = CurrentStatus(index);
+        if (status is null)
+        {
+            return;
+        }
+
+        Todos.SetStatus(
+            session!.Agent.Id, index,
+            status == TodoStatus.Completed ? TodoStatus.Pending : TodoStatus.Completed);
+    }
+
+    /// <summary>«▶»: in_progress ↔ pending (pill-состояние «что сейчас делает агент»).</summary>
+    private void ToggleInProgress(int index)
+    {
+        var status = CurrentStatus(index);
+        if (status is null)
+        {
+            return;
+        }
+
+        Todos.SetStatus(
+            session!.Agent.Id, index,
+            status == TodoStatus.InProgress ? TodoStatus.Pending : TodoStatus.InProgress);
+    }
+
+    private void RemoveTodo(int index)
+    {
+        if (session is not null)
+        {
+            Todos.Remove(session.Agent.Id, index);
+        }
+    }
+
+    private void ClearTodo()
+    {
+        if (session is not null)
+        {
+            Todos.Clear(session.Agent.Id);
+        }
+    }
+
+    /// <summary>Inline-правка текста (сейв по потере фокуса — @onchange).</summary>
+    private void EditText(int index, string? text)
+    {
+        if (session is not null)
+        {
+            Todos.EditText(session.Agent.Id, index, text ?? "");
+        }
+    }
+
+    private TodoStatus? CurrentStatus(int index)
+    {
+        if (session is null)
+        {
+            return null;
+        }
+
+        var todo = Todos.Get(session.Agent.Id);
+        return todo is not null && index >= 0 && index < todo.Items.Count
+            ? todo.Items[index].Status
+            : null;
+    }
 
     // Хирургия истории (QP: правка/откат/реролл): состояние инлайн-редактора.
     private int? editingId;
@@ -517,6 +744,30 @@ else
         StateHasChanged();
     }
 
+    /// <summary>
+    /// «Сжать весь контекст» (QP-паттерн): вся история после system уходит
+    /// в слои памяти, в чате остаётся только system-промпт.
+    /// </summary>
+    private string CompactAllTitle => !Supervisor.CompactionEnabled
+        ? "Компакция не настроена (нет хранилища/опций)"
+        : session is { Running: true }
+            ? "Агент занят: компакция возможна в простое (иначе — автоматически после хода)"
+            : "Суммаризовать ВЕСЬ контекст: вся история после system уходит в слои памяти (L1/L2/L3), в чате остаётся только system-промпт. Перед компакцией делается бэкап истории.";
+
+    private async Task CompactAllNow()
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        chatMenuOpen = false;
+        var (_, message) = await Supervisor.CompactAllNowAsync(session.Agent.Id);
+        statusText = message;
+        ReloadLayers();
+        StateHasChanged();
+    }
+
     // — Усилие размышления (QP: комбо у ввода, write-through в state.json) —
 
     private void OnEffortChanged(ChangeEventArgs e)
@@ -571,6 +822,17 @@ else
             var model = Slots.Endpoints.FirstOrDefault(e => e.Id == serverId)?.Model;
             return ChatStyle.AssistantSignature(session.Agent.ProfileId, model, serverId);
         }
+    }
+
+    /// <summary>
+    /// Таймер живого тулза (TOOL_VISIBILITY волна 3): секунды от старта.
+    /// Обновляется на перерисовках стрима (StreamChanged ~100 мс) — для
+    /// молчаливых тулз тикает по другим событиям хода.
+    /// </summary>
+    private static string FormatElapsed(DateTimeOffset startedAt)
+    {
+        var seconds = (DateTimeOffset.UtcNow - startedAt).TotalSeconds;
+        return $"{Math.Max(0, seconds):0.0}s";
     }
 
     private void SaveEdit()
@@ -753,9 +1015,60 @@ else
         }
     }
 
+    /// <summary>
+    /// MULTIMODAL (волна 2): прикрепить картинку через 📎. Валидация (MIME /
+    /// размер) — та же, что у upload-эндпоинта; байты кладём в uploads/ через
+    /// Store.SaveUpload (Blazor Server — прямой вызов стора, без HTTP). Файл
+    /// попадает в модель только после «Отправить» (как ChatAttachment-ссылка).
+    /// </summary>
+    private async Task OnAttachmentSelected(InputFileChangeEventArgs e)
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        var file = e.File;
+        if (!Multimodal.AllowedMimeTypes.Contains(file.ContentType, StringComparer.OrdinalIgnoreCase))
+        {
+            statusText = $"Неподдерживаемый тип: {file.ContentType}";
+            return;
+        }
+
+        if (file.Size > Multimodal.MaxUploadBytes)
+        {
+            statusText = $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ)";
+            return;
+        }
+
+        try
+        {
+            await using var ms = new MemoryStream();
+            await file.OpenReadStream(Multimodal.MaxUploadBytes).CopyToAsync(ms);
+            var bytes = ms.ToArray();
+            var path = Store.SaveUpload(session.Agent.Id.Value, file.Name, bytes);
+            pendingAttachments.Add(new ChatAttachment
+            {
+                Path = path,
+                Mime = file.ContentType,
+                SizeBytes = bytes.Length,
+                Caption = file.Name,
+            });
+            statusText = "";
+        }
+        catch (Exception ex)
+        {
+            statusText = $"Не удалось прикрепить: {ex.Message}";
+        }
+    }
+
+    private void RemoveAttachment(ChatAttachment att) => pendingAttachments.Remove(att);
+
     private async Task Send()
     {
-        if (session is null || string.IsNullOrWhiteSpace(draft))
+        // MULTIMODAL (волна 2): отправить можно и без текста, если есть вложения.
+        if (session is null
+            || (string.IsNullOrWhiteSpace(draft) && pendingAttachments.Count == 0))
         {
             return;
         }
@@ -766,8 +1079,14 @@ else
             return;
         }
 
-        Supervisor.Send(session.Agent.Id, draft, "human");
+        // Вложения уходят в inbox ссылками (path/mime/size), не base64.
+        Supervisor.Send(
+            session.Agent.Id,
+            draft,
+            "human",
+            attachments: pendingAttachments.Count > 0 ? [.. pendingAttachments] : null);
         draft = "";
+        pendingAttachments.Clear();
         _lastDraftSave = DateTime.UtcNow;
 
         // Отправленное — не драфт: чистим хранилище и открываем конец чата

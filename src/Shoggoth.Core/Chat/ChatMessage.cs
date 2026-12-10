@@ -36,6 +36,15 @@ public sealed class ChatMessage
     public string? ToolCallId { get; set; }
 
     /// <summary>
+    /// Tool-сообщение: длительность исполнения тулза в мс (TOOL_VISIBILITY
+    /// волна 3). Вывод тулза — неизменяемый факт, поэтому длительность
+    /// персистится в history.jsonl (старая история → null, UI скрывает).
+    /// Null также у плейсхолдеров (маршрутизация/лимиты/отмена) — тулз
+    /// не исполнялся.
+    /// </summary>
+    public long? DurationMs { get; set; }
+
+    /// <summary>
     /// Расход токенов генерации этого сообщения (assistant; из Final-чанка).
     /// Null — сервер не прислал usage либо сообщение не генерировалось
     /// (старая история, tool-ответы). UI скрывает строку токенов, когда null.
@@ -83,6 +92,15 @@ public sealed class ChatMessage
     /// пуст — D-10, одномодельные серверы). Null — старая история/не задана.
     /// </summary>
     public string? Model { get; set; }
+
+    /// <summary>
+    /// Вложения (MULTIMODAL волна 1): картинки, приложенные к сообщению. Null /
+    /// пусто — текстовое сообщение (старая история читается как null, UI и
+    /// клиент деградируют мягко). В history.jsonl хранится ссылкой (path/mime/
+    /// size), не base64. Картинки уходят в запрос только user-сообщений и только
+    /// если endpoint поддерживает зрение (ServerEndpoint.Vision → AllowImages).
+    /// </summary>
+    public List<ChatAttachment>? Attachments { get; set; }
 }
 
 /// <summary>Tool-вызов, запрошенный моделью.</summary>

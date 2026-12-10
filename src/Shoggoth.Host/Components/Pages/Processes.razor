@@ -140,7 +140,11 @@
 
     private void Refresh()
     {
-        var groups = new List<ProcessGroup>();
+        // Локальная НЕ может называться groups: затеняла бы поле, и поле
+        // навсегда оставалось пустым (баг волны 4 «Процессы»: страница
+        // всегда показывала «Процессов нет» — смоук тогда не имел живых
+        // процессов, дефект не всплыл; вскрыт смоуком TOOL_VISIBILITY).
+        var found = new List<ProcessGroup>();
         var liveIds = new HashSet<AgentId>();
 
         foreach (var session in Supervisor.Sessions)
@@ -149,7 +153,7 @@
             var records = Detached.ListRecords(session.Agent.Id);
             if (records.Count > 0)
             {
-                groups.Add(new ProcessGroup(
+                found.Add(new ProcessGroup(
                     session.Agent.Id, session.Agent.Name, true, records));
             }
         }
@@ -169,11 +173,11 @@
             if (records.Count > 0)
             {
                 var name = string.IsNullOrWhiteSpace(state.Name) ? state.Id : state.Name;
-                groups.Add(new ProcessGroup(id, name, false, records));
+                found.Add(new ProcessGroup(id, name, false, records));
             }
         }
 
-        groups = groups
+        groups = found
             .OrderByDescending(group => group.Records.Max(record => record.StartedAt))
             .ToList();
     }

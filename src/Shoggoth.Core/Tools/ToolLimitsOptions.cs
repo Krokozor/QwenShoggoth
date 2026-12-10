@@ -28,6 +28,7 @@ public sealed class ToolLimitsOptions
     /// (отрицательные/нулевые) — UI их не пропускает, файл — да. Нелегитимные
     /// значения заменяются дефолтами класса, чтобы тулзы не падали на
     /// line[..-5] и пустых превью.
+    /// Исключение: таймауты shell — там -1 легитимен («без таймаута»).
     /// </summary>
     public void Sanitize()
     {
@@ -45,8 +46,10 @@ public sealed class ToolLimitsOptions
         if (Grep.MaxFileBytes <= 0) { Grep.MaxFileBytes = defaults.Grep.MaxFileBytes; }
         if (Grep.MatchTimeoutSeconds <= 0) { Grep.MatchTimeoutSeconds = defaults.Grep.MatchTimeoutSeconds; }
 
-        if (Shell.DefaultTimeoutSeconds <= 0) { Shell.DefaultTimeoutSeconds = defaults.Shell.DefaultTimeoutSeconds; }
-        if (Shell.MaxTimeoutSeconds <= 0) { Shell.MaxTimeoutSeconds = defaults.Shell.MaxTimeoutSeconds; }
+        // shell: -1 = «без таймаута» (легитимное значение); 0 бессмыслен,
+        // значения < -1 — мусорная правка руками → дефолты.
+        if (Shell.DefaultTimeoutSeconds is 0 or < -1) { Shell.DefaultTimeoutSeconds = defaults.Shell.DefaultTimeoutSeconds; }
+        if (Shell.MaxTimeoutSeconds is 0 or < -1) { Shell.MaxTimeoutSeconds = defaults.Shell.MaxTimeoutSeconds; }
 
         if (AutoCap.ThresholdChars <= 0) { AutoCap.ThresholdChars = defaults.AutoCap.ThresholdChars; }
         if (AutoCap.PreviewChars <= 0) { AutoCap.PreviewChars = defaults.AutoCap.PreviewChars; }
@@ -92,12 +95,22 @@ public sealed class GrepLimits
     public int MatchTimeoutSeconds { get; set; } = 2;
 }
 
-/// <summary>shell: таймауты запуска.</summary>
+/// <summary>
+/// shell: таймауты запуска. -1 = «без таймаута» (ждать сколько нужно; внешняя
+/// отмена хода всё равно убивает дерево процесса).
+/// </summary>
 public sealed class ShellLimits
 {
+    /// <summary>
+    /// Таймаут, когда модель не передала timeout_seconds. -1 = без таймаута.
+    /// К потолку (MaxTimeoutSeconds) не привязан: потолок — про явные запросы модели.
+    /// </summary>
     public int DefaultTimeoutSeconds { get; set; } = 60;
 
-    /// <summary>Потолок, который модель может запросить сама.</summary>
+    /// <summary>
+    /// Потолок, который модель может запросить сама. -1 = потолка нет: модель
+    /// может запросить любой таймаут, включая -1 (без таймаута).
+    /// </summary>
     public int MaxTimeoutSeconds { get; set; } = 600;
 }
 

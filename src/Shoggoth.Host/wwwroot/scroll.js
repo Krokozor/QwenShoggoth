@@ -150,6 +150,26 @@ window.copyToClipboard = function (text) {
     return Promise.resolve();
 };
 
+// ── Cross-link'и карточек тулз (TOOL_VISIBILITY волна 1) ──────────────────────
+
+// Скролл к сообщению + короткая подсветка («↑ вызов» / «↓ результат»).
+// Повторный клик перезапускает анимацию (remove + reflow + add).
+window.flashMessage = function (id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.remove('flash');
+    void el.offsetWidth;
+    el.classList.add('flash');
+    setTimeout(() => el.classList.remove('flash'), 1000);
+};
+
+// Принудительное состояние <details> для кнопки «развернуть/свернуть»:
+// нативный toggle summary не связать с Blazor-состоянием без рассинхрона.
+window.setDetailsOpen = function (el, open) {
+    if (el) el.open = open;
+};
+
 // Скачать текст как файл (экспорт чата — обход «буфер режет длинное»).
 window.downloadFile = function (filename, content) {
     const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
