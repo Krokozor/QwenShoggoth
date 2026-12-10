@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Text;
-using System.Text.Json;
 using Shoggoth.Core.Tools.Shell;
 
 namespace Shoggoth.Infrastructure.Shell;
@@ -178,86 +177,4 @@ public sealed class ShellService : IShellService
         "[Console]::InputEncoding=[Text.Encoding]::UTF8; " +
         "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " +
         command;
-
-    /// <summary>
-    /// Живые дети процесса (порт QP DetachManager.FindLiveChildrenAsync): WMI через
-    /// PowerShell (Get-CimInstance Win32_Process по ParentProcessId) — без зависимости
-    /// на System.Management. Best-effort: при любой проблеме (WMI недоступно, таймаут,
-    /// парсинг) — пустой список, исключений нет. Для паттерна «start»: cmd-обёртка
-    /// вышла сразу, а потомок (игра/сервер) жив — его надо найти и трекать.
-    /// </summary>
-    public async Task<IReadOnlyList<ChildProcessInfo>> FindLiveChildrenAsync(
-        int parentPid,
-        CancellationToken cancellationToken = default)
-    {
-        var result = new List<ChildProcessInfo>();
-        if (!OperatingSystem.IsWindows() || cancellationToken.IsCancellationRequested)
-        {
-            return result;
-        }
-
-        try
-        {
-            var psi = new ProcessStartInfo(
-                "powershell.exe",
-                $"-NoProfile -NonInteractive -Command \"(Get-CimInstance Win32_Process -Filter 'ParentProcessId={parentPid}') | ConvertTo-Json -Compress\"")
-            {
-                RedirectStandardOutput = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-            using var ps = Process.Start(psi);
-            if (ps is null)
-            {
-                return result;
-            }
-
-            var json = await ps.StandardOutput
-                .ReadToEndAsync()
-                .WaitAsync(TimeSpan.FromSeconds(15), cancellationToken);
-            if (!ps.WaitForExit(2000))
-            {
-                try
-                {
-                    ps.Kill();
-                }
-                catch (InvalidOperationException)
-                {
-                    // уже завершился
-                }
-
-                return result;
-            }
-
-            if (string.IsNullOrWhiteSpace(json))
-            {
-                return result;
-            }
-
-            using var doc = JsonDocument.Parse(json);
-            var elements = doc.RootElement.ValueKind == JsonValueKind.Array
-                ? doc.RootElement.EnumerateArray().ToList()
-                : [doc.RootElement];
-            foreach (var element in elements)
-            {
-                if (element.ValueKind != JsonValueKind.Object
-                    || !element.TryGetProperty("ProcessId", out var pidElement)
-                    || pidElement.ValueKind != JsonValueKind.Number)
-                {
-                    continue;
-                }
-
-                var name = element.TryGetProperty("Name", out var nameElement)
-                    ? nameElement.GetString() ?? "?"
-                    : "?";
-                result.Add(new ChildProcessInfo(pidElement.GetInt32(), name));
-            }
-        }
-        catch
-        {
-            // best-effort: WMI недоступно / таймаут / парсинг — детей нет, ошибки нет
-        }
-
-        return result;
-    }
 }
