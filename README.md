@@ -148,8 +148,10 @@ dotnet test tests/Shoggoth.Core.Tests
 
 - [DESIGN.md](DESIGN.md) — дизайн-док: архитектура, модель агентов, слоты,
   канбан, git-сегрегация, самосборка, исследовательские заметки.
-- [UI_PLAN.md](UI_PLAN.md) — план переработки UI (выполнен).
-- [WORKSPACE_V2.md](WORKSPACE_V2.md) — граф чатов workspace (ядро готово).
+
+Внутренняя документация — [docs/internal/](docs/internal/): исследования
+соседних проектов ([research/](docs/internal/research/), по папке на проект)
+и выполненные планы ([plans/](docs/internal/plans/)).
 
 ## Лицензия
 
