@@ -334,6 +334,64 @@ public class AgentSupervisorTests : IDisposable
         Assert.Equal(2, conversation.Count(m => m.Role == ChatRole.User));
     }
 
+    // — CHAT_STYLE_EDGES (волна 2/4): видимость отправителя и рёбра-потоки —
+
+    [Fact]
+    public async Task RunTurn_InboxMessage_KeepsStructuredFrom()
+    {
+        // From конвертируется структурно (подпись UI «от {имя}»), текстовый
+        // префикс «[сообщение от ...]» остаётся — его видит модель.
+        var id = _supervisor.Spawn("worker", "Worker-1");
+        _supervisor.Send(id, "hello", "agent:abcdef12", wake: false);
+        _llm.EnqueueText("ok");
+
+        await _supervisor.RunTurnAsync(id);
+
+        var conversation = _supervisor.GetSession(id).ConversationSnapshot();
+        var user = conversation.First(m => m.Role == ChatRole.User);
+        Assert.Equal("agent:abcdef12", user.From);
+        Assert.Contains("[сообщение от agent:abcdef12]", user.Content);
+    }
+
+    [Fact]
+    public async Task RunTurn_AssistantMessage_StampsServerId()
+    {
+        // Проводка волны 2: ResolveLlm → AgentLoopRequest.ServerId → сообщение.
+        var id = _supervisor.Spawn("worker", "Worker-1");
+        _llm.EnqueueText("ok");
+
+        await _supervisor.RunTurnAsync(id);
+
+        var conversation = _supervisor.GetSession(id).ConversationSnapshot();
+        var assistant = conversation.Single(m => m.Role == ChatRole.Assistant);
+        Assert.Equal("test", assistant.ServerId); // id endpoint'а фикстуры
+    }
+
+    [Fact]
+    public void Send_AgentFrom_RecordsFlowLink()
+    {
+        // Волна 4: ребро-поток графа — отправитель агент («agent:{id}»).
+        var from = _supervisor.Spawn("worker", "From");
+        var to = _supervisor.Spawn("worker", "To");
+
+        _supervisor.Send(to, "text", $"agent:{from.Value}");
+
+        var link = Assert.Single(_supervisor.Links.List());
+        Assert.Equal(from.Value, link.FromAgentId);
+        Assert.Equal(to.Value, link.ToAgentId);
+    }
+
+    [Fact]
+    public void Send_HumanFrom_NoFlowLink()
+    {
+        // Человек — не нода графа: ребро не рисуется (бэклог human→агент).
+        var id = _supervisor.Spawn("worker", "Worker-1");
+
+        _supervisor.Send(id, "text", "human");
+
+        Assert.Empty(_supervisor.Links.List());
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, true); }

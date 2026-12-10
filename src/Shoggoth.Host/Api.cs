@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Shoggoth.Core.Agents;
+using Shoggoth.Core.Background;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Git;
 using Shoggoth.Core.Review;
@@ -19,6 +21,8 @@ public static class Api
         var board = app.Services.GetRequiredService<KanbanService>();
         var supervisor = app.Services.GetRequiredService<AgentSupervisor>();
         var review = app.Services.GetRequiredService<ReviewService>();
+        var descriptions = app.Services.GetRequiredService<TaskDescriptionService>();
+        var background = app.Services.GetRequiredService<BackgroundJobRunner>();
 
         // ── Канбан ────────────────────────────────────────────────────────
 
@@ -135,6 +139,69 @@ public static class Api
                 : Results.BadRequest(new { message = result.Message });
         });
 
+        // ── Версии описания + бьютифай (BACKGROUND_JOBS.md волна 2) ──────
+
+        // Бьютифай: поставить фоновую джобу в очередь. Оригинал фиксируется ДО
+        // enqueue (иначе генерация затрёт пред-генерационный текст как «текущий»).
+        app.MapPost("/api/board/{id}/beautify", (string id, BeautifyRequest request) =>
+        {
+            var card = board.Find(id);
+            if (card is null)
+            {
+                return Results.NotFound();
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Instruction))
+            {
+                return Results.BadRequest("instruction обязателен");
+            }
+
+            descriptions.EnsureOriginal(card);
+            var payload = JsonSerializer.Serialize(new
+            {
+                taskId = id,
+                instruction = request.Instruction,
+                selection = request.Selection,
+                reroll = request.Reroll,
+            });
+            var job = background.Enqueue(
+                KanbanBeautifyJobType.TypeId,
+                payload,
+                [new BackgroundJobStep { Instruction = request.Instruction }]);
+            return Results.Accepted($"/api/background/jobs/{job.Id}", new { jobId = job.Id });
+        });
+
+        app.MapGet("/api/board/{id}/versions", (string id) =>
+            Results.Ok(descriptions.List(id)));
+
+        app.MapPost("/api/board/{id}/versions/{vid}/select", (string id, string vid) =>
+            descriptions.Select(id, vid, "human")
+                ? Results.Ok(new { ok = true })
+                : Results.NotFound());
+
+        app.MapPost("/api/board/{id}/versions/{vid}/hide", (string id, string vid) =>
+            descriptions.Hide(id, vid, "human")
+                ? Results.Ok(new { ok = true })
+                : Results.BadRequest(new { message = "версия не найдена или это оригинал" }));
+
+        // Ручная правка описания (инлайн-редактор) → новая версия source=Manual.
+        app.MapPut("/api/board/{id}/description", (string id, EditDescriptionRequest request) =>
+        {
+            var card = board.Find(id);
+            if (card is null)
+            {
+                return Results.NotFound();
+            }
+
+            descriptions.EnsureOriginal(card);
+            var version = descriptions.Add(id, request.Text ?? "", DescriptionVersionSource.Manual, null, "human");
+            return Results.Ok(new { versionId = version.Id });
+        });
+
+        // Очередь фоновых джоб (дашборд/диагностика).
+        app.MapGet("/api/background/jobs", (BackgroundJobQueue queue) =>
+            Results.Ok(queue.List()));
+
         // ── Файлы агента (UI_PLAN §B4) ────────────────────────────────────
 
         app.MapGet("/api/agents/{id}/files", (string id, AgentFileService files) =>
@@ -238,6 +305,10 @@ public sealed record ReviewRequest(string Verdict, string? Comments);
 public sealed record SpawnAgentRequest(string ProfileId, string? Name, bool Persistent, string? TaskId);
 
 public sealed record SendMessageRequest(string Text, string? From);
+
+public sealed record BeautifyRequest(string? Instruction, string? Selection, bool Reroll);
+
+public sealed record EditDescriptionRequest(string? Text);
 
 /// <summary>Плоское представление сессии агента для API (без разговора).</summary>
 public sealed record AgentView(

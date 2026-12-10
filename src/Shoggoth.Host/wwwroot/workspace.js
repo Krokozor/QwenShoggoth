@@ -6,6 +6,39 @@
     'use strict';
 
     const STORAGE_KEY = 'shoggoth.workspace-layout-v1';
+    const EDGE_STYLE_KEY = 'shoggoth.workspace-edge-style-v1';
+    const FRESH_WINDOW_MS = 10000; // свежесть рёбер-потоков («пульс щупальца»)
+
+    // Реестр пресетов рёбер (CHAT_STYLE_EDGES волна 4): один пресет = один
+    // класс + одна функция пути. Селектор в ws-toolbar, выбор переживает
+    // перезагрузку (localStorage). Без конструкторов из комбинаций — иначе
+    // утонем в декартовом произведении.
+    const EDGE_STYLES = {
+        line: {
+            cls: 'ws-edge ws-edge--line',
+            path: (x1, y1, x2, y2) => `M ${x1} ${y1} L ${x2} ${y2}`,
+        },
+        tentacle: {
+            cls: 'ws-edge ws-edge--tentacle',
+            path: tentaclePath,
+        },
+        pulse: {
+            cls: 'ws-edge ws-edge--pulse',
+            path: tentaclePath,
+        },
+        glow: {
+            cls: 'ws-edge ws-edge--glow',
+            path: tentaclePath,
+        },
+    };
+
+    // Щупальце: кубическая Безье — управляющие точки «тянутся» вертикально,
+    // кривая органичная. k клампим: короткие рёбра не скручиваются, длинные
+    // не превращаются в петлю.
+    function tentaclePath(x1, y1, x2, y2) {
+        const k = Math.min(120, Math.max(30, (y2 - y1) * 0.5));
+        return `M ${x1} ${y1} C ${x1} ${y1 + k}, ${x2} ${y2 - k}, ${x2} ${y2}`;
+    }
 
     let container = null; // .ws-canvas (viewport)
     let world = null;     // .ws-world (трансформируемый слой)
@@ -15,10 +48,11 @@
         scale: 1,
         ox: 0,
         oy: 0,
-        saved: {},    // id -> {x, y, w, h} оверрайды из localStorage
+        saved: {},        // id -> {x, y, w, h} оверрайды из localStorage
         dragging: null,
         resizing: null,
         panning: null,
+        edgeStyle: 'line', // пресет рёбер (реестр выше)
     };
 
     function init(canvasId) {
@@ -27,11 +61,28 @@
         world = container.querySelector('.ws-world');
         edgesSvg = container.querySelector('.ws-edges');
         loadSaved();
+        loadEdgeStyle();
         applySaved();
         drawEdges();
         applyTransform();
         bind();
         observe();
+
+        // Периодическая перерисовка рёбер: «свежесть» потоков затухает по
+        // времени, а data-атрибуты обновляются только при перерисовке .NET.
+        // 3 c — пульс гаснет сам, без опроса сервера.
+        setInterval(() => {
+            if (container && container.isConnected) drawEdges();
+        }, 3000);
+    }
+
+    function loadEdgeStyle() {
+        try {
+            const saved = localStorage.getItem(EDGE_STYLE_KEY);
+            if (saved && EDGE_STYLES[saved]) state.edgeStyle = saved;
+        } catch {
+            // localStorage недоступен — дефолт (прямые линии).
+        }
     }
 
     function loadSaved() {
@@ -73,24 +124,45 @@
     function drawEdges() {
         if (!edgesSvg) return;
         while (edgesSvg.firstChild) edgesSvg.removeChild(edgesSvg.firstChild);
+        const style = EDGE_STYLES[state.edgeStyle] || EDGE_STYLES.line;
         const byId = {};
         nodes().forEach(n => { byId[n.dataset.agentId] = n; });
+        const now = Date.now();
         nodes().forEach(n => {
             const parentId = n.dataset.parent;
             if (!parentId || !byId[parentId]) return;
             const parent = byId[parentId];
-            const x1 = pos(parent).x + parent.offsetWidth / 2;
-            const y1 = pos(parent).y + parent.offsetHeight;
-            const x2 = pos(n).x + n.offsetWidth / 2;
-            const y2 = pos(n).y;
-            const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-            line.setAttribute('x1', x1);
-            line.setAttribute('y1', y1);
-            line.setAttribute('x2', x2);
-            line.setAttribute('y2', y2);
-            line.setAttribute('class', 'ws-edge');
-            edgesSvg.appendChild(line);
+            // Иерархия спавна: низ родителя → верх ребёнка («толстые ленивые
+            // щупальца», пресет задаёт форму пути).
+            addEdge(style,
+                pos(parent).x + parent.offsetWidth / 2,
+                pos(parent).y + parent.offsetHeight,
+                pos(n).x + n.offsetWidth / 2,
+                pos(n).y);
+            // Рёбра-потоки (CHAT_STYLE_EDGES волна 4): data-flow-in=
+            // "fromId:epochMs,..." — кто писал в эту ноду. Свежесть считает
+            // JS (now - ts): атрибут не протухает между перерисовками .NET.
+            (n.dataset.flowIn || '').split(',').forEach(entry => {
+                const [fromId, ts] = entry.split(':');
+                if (!fromId || fromId === n.dataset.agentId) return;
+                const from = byId[fromId];
+                if (!from) return;
+                const fresh = ts && now - Number(ts) <= FRESH_WINDOW_MS;
+                addEdge(style,
+                    pos(from).x + from.offsetWidth / 2,
+                    pos(from).y + from.offsetHeight / 2,
+                    pos(n).x + n.offsetWidth / 2,
+                    pos(n).y + n.offsetHeight / 2,
+                    'ws-edge ws-edge-flow' + (fresh ? ' ws-edge-fresh' : ''));
+            });
         });
+    }
+
+    function addEdge(style, x1, y1, x2, y2, cls) {
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('d', style.path(x1, y1, x2, y2));
+        path.setAttribute('class', cls || style.cls);
+        edgesSvg.appendChild(path);
     }
 
     function pos(node) {
@@ -242,6 +314,21 @@
 
     window.workspace = {
         init,
+        // Пресет рёбер графа (CHAT_STYLE_EDGES волна 4): смена на ходу,
+        // выбор переживает перезагрузку. Неизвестное имя — игнор.
+        setEdgeStyle(name) {
+            if (!EDGE_STYLES[name]) return;
+            state.edgeStyle = name;
+            try {
+                localStorage.setItem(EDGE_STYLE_KEY, name);
+            } catch {
+                // localStorage недоступен — косметика не критична.
+            }
+            drawEdges();
+        },
+        getEdgeStyle() {
+            return state.edgeStyle;
+        },
         resetLayout() {
             state.saved = {};
             saveSaved();

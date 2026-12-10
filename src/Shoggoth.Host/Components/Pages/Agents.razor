@@ -53,6 +53,13 @@ else
                 <div class="agent-head">
                     <span class="agent-name">
                         <a href=@($"/agents/{id}/chat")>@session.Agent.Name</a>
+                        @* CHAT_STYLE_EDGES (волна 3): чип цвета профиля — рядом
+                           с именем (рамка карточки занята pinned/focused). *@
+                        @if (ChatStyle.SanitizeColor(session.Profile.Color) is { } chip)
+                        {
+                            <span class="color-chip" style="background:@chip"
+                                  title="Цвет профиля: рамки сообщений и нода в /workspace"></span>
+                        }
                         <small class="muted">@id</small>
                     </span>
                     <span class="badge state-@session.Agent.State">@session.Agent.State</span>

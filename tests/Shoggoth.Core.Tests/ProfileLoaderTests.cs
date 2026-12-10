@@ -60,6 +60,33 @@ public class ProfileLoaderTests : IDisposable
         Assert.Equal("Мой директор", profiles.Single(p => p.Id == "director").Name);
     }
 
+    [Fact]
+    public void Load_ProfileWithColor_RoundTrips()
+    {
+        // CHAT_STYLE_EDGES (волна 3): цвет профиля переживает round-trip
+        // файла (рамка сообщений, шапка ноды, карточка — «директор одним
+        // цветом, воркеры другим»).
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(
+            Path.Combine(_root, "colored.json"),
+            """{"id":"colored","name":"Colored","color":"#A1B2C3"}""");
+
+        var profiles = ProfileLoader.Load(_root);
+
+        Assert.Equal("#A1B2C3", profiles.Single(p => p.Id == "colored").Color);
+    }
+
+    [Fact]
+    public void Load_ProfileWithoutColor_Null()
+    {
+        // Старые профили (поля не было) — null, UI использует фолбэк-цвет роли.
+        ProfileLoader.EnsureDefaults(_root);
+
+        var profiles = ProfileLoader.Load(_root);
+
+        Assert.All(profiles, p => Assert.Null(p.Color));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, true); }

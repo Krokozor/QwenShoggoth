@@ -239,6 +239,39 @@ public sealed class KanbanService
     }
 
     /// <summary>
+    /// Обновить описание и текущую версию описания (BACKGROUND_JOBS.md волна 2).
+    /// Событие task.updated; история версий (task.description_versioned) эмитит
+    /// <c>TaskDescriptionService</c>.
+    /// </summary>
+    public TaskCard? SetDescription(string taskId, string description, string? versionId, string actor)
+    {
+        TaskCard? card;
+        lock (_gate)
+        {
+            var found = Find(taskId);
+            if (found is null)
+            {
+                return null;
+            }
+
+            found.Description = description;
+            found.DescriptionVersionId = versionId;
+            found.UpdatedAt = DateTimeOffset.UtcNow;
+            _board.Save(found);
+            _events.Append(new DomainEvent
+            {
+                Type = "task.updated",
+                PayloadJson = JsonSerializer.Serialize(found, DomainJson.Options),
+                Actor = actor,
+            });
+            card = found;
+        }
+
+        SafeEvents.Invoke(Changed, OnEventError); // D-8: вне лока
+        return card;
+    }
+
+    /// <summary>
     /// Удалить карточку (история остаётся в event-логе — source of truth, §6.2).
     /// </summary>
     public bool Delete(string taskId, string actor)

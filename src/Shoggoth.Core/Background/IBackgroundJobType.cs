@@ -1,0 +1,35 @@
+namespace Shoggoth.Core.Background;
+
+/// <summary>
+/// Тип фоновой джобы (BACKGROUND_JOBS.md): код-определение операции — как собрать
+/// промпт шага и что сделать с результатом. Настройки (endpoint'ы, systemPrompt,
+/// enabled) приходят из <see cref="BackgroundJobTypeOptions"/>, не отсюда.
+/// </summary>
+public interface IBackgroundJobType
+{
+    /// <summary>Id типа («kanban-beautify»); совпадает с <see cref="BackgroundJob.Type"/>.</summary>
+    string Id { get; }
+
+    /// <summary>Человекочитаемое имя (UI).</summary>
+    string DisplayName { get; }
+
+    /// <summary>
+    /// Собрать пользовательский промпт шага. <paramref name="previousOutput"/> — выход
+    /// предыдущего шага (для stepIndex 0 — пустая строка; тип читает базу из payload).
+    /// <paramref name="options"/> — настройки типа из конфига (systemPrompt сюда НЕ
+    /// входит — раннер кладёт его отдельным system-сообщением).
+    /// </summary>
+    string BuildPrompt(
+        BackgroundJob job,
+        int stepIndex,
+        BackgroundJobStep step,
+        string previousOutput,
+        BackgroundJobTypeOptions options);
+
+    /// <summary>
+    /// Применить финальный выход шагов (побочный эффект: версия описания карточки,
+    /// переименование чата, …). Идемпотентность по <paramref name="job"/>(Id) — на
+    /// раннере (краш между LLM-вызовом и записью не должен плодить дубли).
+    /// </summary>
+    Task ApplyAsync(BackgroundJob job, string output, CancellationToken cancellationToken = default);
+}

@@ -1,3 +1,4 @@
+@page "/"
 @page "/workspace"
 @inject AgentSupervisor Supervisor
 @inject LiveHub Hub
@@ -14,6 +15,15 @@
 <div class="ws-toolbar">
     <button class="btn" @onclick="FitAsync">Вписать</button>
     <button class="btn" @onclick="ResetLayoutAsync">Автоматическая раскладка</button>
+    @* CHAT_STYLE_EDGES (волна 4): реестр пресетов рёбер — выбор на ходу,
+       сохраняется в localStorage (workspace.js). *@
+    <select class="ws-edge-style-select" value="@EdgeStyle" @onchange="OnEdgeStyleChange"
+            title="Стиль линий связи в графе: прямая / щупальце (кривая Безье) / пульс (ползущее штрихование) / свечение. Тонкие пунктирные линии — потоки сообщений (кто кому писал); свежие пульсируют.">
+        <option value="line">линии: прямые</option>
+        <option value="tentacle">щупальца</option>
+        <option value="pulse">пульс</option>
+        <option value="glow">свечение</option>
+    </select>
     <span class="muted ws-hint">
         колесо — зум, фон — панорама, заголовок ноды — перетащить, правый нижний угол — растянуть
     </span>
@@ -57,11 +67,15 @@
             else
             {
                 var ui = Ui(node.Id);
+                @* CHAT_STYLE_EDGES: цвет рамки ноды = цвет профиля (волна 3);
+                   data-flow-in — рёбра-потоки «кто писал в эту ноду» (волна 4,
+                   формат "fromId:epochMs,...", свежесть считает workspace.js). *@
                 <div class="ws-node @(Collapsed.Contains(node.Id) ? "collapsed" : "")"
                      data-agent-id="@node.Id"
                      data-parent="@node.ParentId"
+                     data-flow-in="@node.FlowIn"
                      data-auto-x="@node.AutoX" data-auto-y="@node.AutoY"
-                     style="left:@(node.AutoX)px; top:@(node.AutoY)px;">
+                     style="left:@(node.AutoX)px; top:@(node.AutoY)px;@(NodeAccentStyle(node))">
                     <div class="ws-node-header" @onclick:stopPropagation="true">
                         <span class="ws-node-title">
                             @node.Name
@@ -183,128 +197,37 @@
                                     …показаны последние @node.Messages.Count сообщений
                                 </p>
                             }
+                            @* CHAT_STYLE_EDGES (волна 1): рендер сообщений —
+                               общий компонент MessageView (подписи, цвет
+                               профиля, хирургия истории — в одном месте). *@
                             @foreach (var msg in node.Messages)
                             {
-                                switch (msg.Role)
-                                {
-                                    case ChatRole.System:
-                                        <details class="chat-message msg-system">
-                                            <summary>system</summary>
-                                            <pre>@msg.Content</pre>
-                                        </details>
-                                        break;
-
-                                    case ChatRole.Tool:
-                                        <details class="chat-message role-tool">
-                                            <summary class="tool-call">← результат (@msg.ToolCallId)</summary>
-                                            @if (MetaText(msg) is { } toolMeta)
-                                            {
-                                                <div class="chat-meta">@toolMeta</div>
-                                            }
-                                            <pre>@msg.Content</pre>
-                                        </details>
-                                        break;
-
-                                    default:
-                                        <div class="chat-message role-@msg.Role.ToString().ToLowerInvariant()">
-                                            @if (MetaText(msg) is { } meta)
-                                            {
-                                                <div class="chat-meta">@meta</div>
-                                            }
-                                            @if (!string.IsNullOrWhiteSpace(msg.PromptSnapshot))
-                                            {
-                                                <details class="prompt-snapshot"
-                                                         title="Что модель реально видела на момент генерации: снапшот запроса (роль, контент, tool-вызовы)">
-                                                    <summary>промпт</summary>
-                                                    <pre>@msg.PromptSnapshot</pre>
-                                                </details>
-                                            }
-                                            @if (ui.EditMessageId == msg.Id)
-                                            {
-                                                <div class="message-editor">
-                                                    <label>мысли (reasoning)
-                                                        <textarea rows="3" value="@ui.EditReasoning"
-                                                                  @oninput="e => OnEditReasoningInput(node.Id, e)"></textarea>
-                                                    </label>
-                                                    <label>контент
-                                                        <textarea rows="5" value="@ui.EditContent"
-                                                                  @oninput="e => OnEditContentInput(node.Id, e)"></textarea>
-                                                    </label>
-                                                    <div class="toolbar">
-                                                        <button class="btn btn-primary"
-                                                                title="Сохранить правку сообщения (история персистится, правки уйдут в следующие ходы)"
-                                                                @onclick="() => SaveEdit(node)">сохранить</button>
-                                                        <button class="btn" title="Отменить правку без изменений"
-                                                                @onclick="() => CancelEdit(node)">отмена</button>
-                                                    </div>
-                                                </div>
-                                            }
-                                            else
-                                            {
-                                                @if (!string.IsNullOrWhiteSpace(msg.Reasoning))
-                                                {
-                                                    <details class="reasoning">
-                                                        <summary>Думал(а)</summary>
-                                                        <pre>@msg.Reasoning</pre>
-                                                    </details>
-                                                }
-                                                @if (!string.IsNullOrWhiteSpace(msg.Content))
-                                                {
-                                                    <div class="chat-content markdown">
-                                                        @((MarkupString)AgentMarkdown.Render(msg.Content))
-                                                    </div>
-                                                }
-                                            }
-                                            @foreach (var call in msg.ToolCalls)
-                                            {
-                                                <details class="tool-call">
-                                                    <summary>→ @call.Name</summary>
-                                                    <pre>@ToolCallText.UnescapeForDisplay(call.ArgumentsJson)</pre>
-                                                </details>
-                                                @if (FindSpawnedChild(node, call) is { } spawned)
-                                                {
-                                                    <a class="spawn-link" href="@($"/agents/{spawned.Id.Value}/chat")"
-                                                       title="@($"Открыть чат воркера {spawned.Session.Agent.Name} (состояние: {spawned.Session.Agent.State})")">
-                                                        воркер @spawned.Session.Agent.Name (@spawned.Session.Agent.State) →
-                                                    </a>
-                                                }
-                                            }
-                                            @if (ui.EditMessageId is null)
-                                            {
-                                                <div class="msg-actions">
-                                                    @if (!string.IsNullOrWhiteSpace(msg.Content)
-                                                         || !string.IsNullOrWhiteSpace(msg.Reasoning)
-                                                         || msg.ToolCalls.Count > 0)
-                                                    {
-                                                        <button class="btn btn-copy"
-                                                                title="Копировать сообщение (с мыслями и tool-вызовами) в буфер обмена"
-                                                                @onclick="() => CopyMessageAsync(msg)">копировать</button>
-                                                    }
-                                                    @if (CanEditHistory(node))
-                                                    {
-                                                        <button class="btn btn-copy"
-                                                                title="Править сообщение (мысли и контент): правки человека попадут в историю и следующие ходы"
-                                                                @onclick="() => StartEdit(node, msg)">правка</button>
-                                                        <button class="btn btn-copy"
-                                                                title="Откатить от этого сообщения: удалить его и всё после. Группа tool-вызовов не рвётся — откат пойдёт к её началу."
-                                                                @onclick="() => Rollback(node, msg)">откат</button>
-                                                        @if (msg.Role == ChatRole.Assistant
-                                                              && !node.Messages.Any(m => m.Role == ChatRole.Assistant && m.Id > msg.Id))
-                                                        {
-                                                            <button class="btn btn-copy"
-                                                                    title="Реролл: удалить это сообщение и всё после него (включая следующие сообщения человека) и сгенерировать ответ заново"
-                                                                    @onclick="() => RerollAsync(node)">реролл</button>
-                                                        }
-                                                    }
-                                                </div>
-                                            }
-                                        </div>
-                                        break;
-                                }
+                                <MessageView Message="msg"
+                                             Conversation="node.Messages"
+                                             Session="node.Session"
+                                             Editing="@(ui.EditMessageId == msg.Id)"
+                                             EditContent="ui.EditContent"
+                                             EditReasoning="ui.EditReasoning"
+                                             CanEditHistory="CanEditHistory(node)"
+                                             ShowSignatures="ShowSignatures"
+                                             OnEditReasoningInput="e => OnEditReasoningInput(node.Id, e)"
+                                             OnEditContentInput="e => OnEditContentInput(node.Id, e)"
+                                             OnSaveEdit="() => SaveEdit(node)"
+                                             OnCancelEdit="() => CancelEdit(node)"
+                                             OnStartEdit="m => StartEdit(node, m)"
+                                             OnRollback="m => Rollback(node, m)"
+                                             OnReroll="() => RerollAsync(node)" />
                             }
                             @if (node.LiveTail is { } live && (live.Content.Length > 0 || live.Reasoning.Length > 0))
                             {
-                                <div class="chat-message role-assistant streaming">
+                                <div class="chat-message role-assistant streaming" style="@NodeAccentStyle(node)">
+                                    @if (ShowSignatures && LiveSignature(node) is { } liveSig)
+                                    {
+                                        <div class="chat-signature role-assistant"
+                                             title="Профиль, модель и слот, которые генерируют ответ прямо сейчас">
+                                            @liveSig
+                                        </div>
+                                    }
                                     @if (live.Reasoning.Length > 0)
                                     {
                                         <details class="reasoning" open="@(live.Content.Length == 0)">
@@ -494,6 +417,12 @@
         public string? CurrentTool { get; set; }
         public double AutoX { get; set; }
         public double AutoY { get; set; }
+
+        /// <summary>
+        /// Рёбра-потоки «кто писал в эту ноду» (CHAT_STYLE_EDGES волна 4):
+        /// "fromId:epochMs,..." для data-flow-in; свежесть считает JS.
+        /// </summary>
+        public string FlowIn { get; set; } = "";
     }
 
     /// <summary>
@@ -529,6 +458,12 @@
     private List<NodeModel> Nodes = [];
     private DateTime lastStreamRender = DateTime.MinValue;
 
+    // CHAT_STYLE_EDGES (волна 3): личные настройки отображения (localStorage,
+    // UiPrefs — тот же ключ, что у страницы чата и Settings). Волна 4: стиль
+    // рёбер графа (реестр в workspace.js, выбор переживает перезагрузку).
+    private bool ShowSignatures = true;
+    private string EdgeStyle = "line";
+
     protected override void OnInitialized()
     {
         Hub.Changed += OnChanged;
@@ -562,7 +497,29 @@
                 }
             }
 
-            if (loadedDraft)
+            // CHAT_STYLE_EDGES (волна 3/4): личные настройки (подписи) и стиль
+            // рёбер графа. localStorage/JS-модуль недоступны — дефолты
+            // (подписи вкл, прямые линии); косметика не убивает circuit.
+            var loadedPrefs = false;
+            try
+            {
+                var prefsJson = await JS.InvokeAsync<string?>("getItem", UiPrefs.StorageKey);
+                ShowSignatures = UiPrefs.Parse(prefsJson).ShowSignatures;
+
+                var style = await JS.InvokeAsync<string?>("workspace.getEdgeStyle");
+                if (!string.IsNullOrEmpty(style))
+                {
+                    EdgeStyle = style;
+                }
+
+                loadedPrefs = true;
+            }
+            catch
+            {
+                // best-effort
+            }
+
+            if (loadedDraft || loadedPrefs)
             {
                 StateHasChanged();
             }
@@ -604,6 +561,12 @@
     private void Rebuild()
     {
         var nodes = new List<NodeModel>();
+
+        // CHAT_STYLE_EDGES (волна 4): рёбра-потоки — кто писал в каждую ноду.
+        // Формат "fromId:epochMs,...": свежесть («пульс») считает workspace.js
+        // по своим часам, атрибут не протухает между перерисовками .NET.
+        var links = Supervisor.Links.List();
+
         foreach (var session in Supervisor.Sessions)
         {
             var agent = session.Agent;
@@ -617,6 +580,9 @@
                 Session = session,
                 LiveTail = Hub.GetStream(agent.Id),
                 CurrentTool = Hub.GetCurrentTool(agent.Id),
+                FlowIn = string.Join(",", links
+                    .Where(l => l.ToAgentId == agent.Id.Value)
+                    .Select(l => $"{l.FromAgentId}:{l.LastAt.ToUnixTimeMilliseconds()}")),
             };
 
             var conversation = session.ConversationSnapshot();
@@ -839,9 +805,6 @@
     private IReadOnlyList<ChatMessage> ConversationOf(NodeModel node) =>
         node.Session?.ConversationSnapshot() ?? node.Messages;
 
-    private Task CopyMessageAsync(ChatMessage message) =>
-        Copy(ChatExport.BuildMessageText(message));
-
     private Task Copy(string text) =>
         JS.InvokeVoidAsync("copyToClipboard", text).AsTask();
 
@@ -936,67 +899,56 @@
             new AgentId(node.Id), string.IsNullOrEmpty(value) ? null : value);
     }
 
-    // — Ссылка на воркера из spawn_agent —
+    // — CHAT_STYLE_EDGES: цвет ноды, подпись живого стрима, стиль рёбер —
 
-    private static readonly System.Text.RegularExpressions.Regex SpawnIdRegex =
-        new(@"id=([0-9a-f]{8})", System.Text.RegularExpressions.RegexOptions.Compiled);
-
-    private static bool TryParseSpawnedAgentId(string toolResult, out AgentId agentId)
+    /// <summary>
+    /// Цвет рамки ноды = цвет профиля (волна 3). Санитизация через ChatStyle
+    /// (профиль — пользовательский JSON). Нет цвета — пустая строка
+    /// (фолбэк: CSS var(--border)).
+    /// </summary>
+    private static string NodeAccentStyle(NodeModel node)
     {
-        var match = SpawnIdRegex.Match(toolResult);
-        if (match.Success)
-        {
-            agentId = new AgentId(match.Groups[1].Value);
-            return true;
-        }
-
-        agentId = default;
-        return false;
+        var color = ChatStyle.SanitizeColor(node.Session?.Profile.Color);
+        return color is null ? "" : $"border-color:{color};";
     }
 
     /// <summary>
-    /// Живой воркер из результата spawn_agent (для ссылки «воркер … →»
-    /// в карточке tool-вызова): воркер мёртв/не найден — ссылки нет.
+    /// Подпись пузыря живого стрима (волна 3): профиль + слот/модель текущего
+    /// хода. LastServerId — реально использованный endpoint; модель — из
+    /// конфигурации серверов (в самом сообщении их ещё нет — оно генерируется).
     /// </summary>
-    private (AgentId Id, AgentSession Session)? FindSpawnedChild(NodeModel node, ToolCall call)
+    private string? LiveSignature(NodeModel node)
     {
-        if (call.Name != "spawn_agent")
+        if (node.Session?.LastServerId is not { } serverId)
         {
             return null;
         }
 
-        var result = node.Messages.FirstOrDefault(m =>
-            m.Role == ChatRole.Tool && m.ToolCallId == call.Id);
-        if (result is null || !TryParseSpawnedAgentId(result.Content, out var childId))
-        {
-            return null;
-        }
-
-        var session = Supervisor.FindSession(childId);
-        return session is null ? null : (childId, session);
+        var model = Slots.Endpoints.FirstOrDefault(e => e.Id == serverId)?.Model;
+        return ChatStyle.AssistantSignature(node.Session.Agent.ProfileId, model, serverId);
     }
 
-    // — Мета-строка сообщения: время + расход токенов —
-
-    private static string? MetaText(ChatMessage message)
+    /// <summary>
+    /// Стиль рёбер графа (волна 4): реестр пресетов в workspace.js, выбор
+    /// переживает перезагрузку (localStorage).
+    /// </summary>
+    private async Task OnEdgeStyleChange(ChangeEventArgs e)
     {
-        if (message.Timestamp is null && message.Usage is null)
+        var value = e.Value?.ToString();
+        if (string.IsNullOrEmpty(value))
         {
-            return null;
+            return;
         }
 
-        var parts = new List<string>();
-        if (message.Timestamp is { } stamp)
+        EdgeStyle = value;
+        try
         {
-            parts.Add(stamp.ToString("HH:mm:ss"));
+            await JS.InvokeVoidAsync("workspace.setEdgeStyle", value);
         }
-
-        if (message.Usage is { } usage)
+        catch
         {
-            parts.Add($"токены: {usage.PromptTokens} + {usage.CompletionTokens}");
+            // JS-модуль устарел/не загрузился — косметика не критична.
         }
-
-        return string.Join(" · ", parts);
     }
 
     private bool HasBadges(AgentSession session) =>

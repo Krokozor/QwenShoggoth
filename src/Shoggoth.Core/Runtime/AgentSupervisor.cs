@@ -303,6 +303,14 @@ public sealed class AgentSupervisor
     // (волна 3, W3-7) — иначе интерливинг оставляет двух «директоров».
     private readonly object _directorLock = new();
 
+    /// <summary>
+    /// Поточные связи агент→агент (CHAT_STYLE_EDGES волна 4): рёбра-потоки
+    /// графа /workspace. Пишется из Send (отправитель «agent:{id}»),
+    /// читается Workspace.razor. В памяти — иерархия персистится в state.json,
+    /// поток сообщений — эфемерная визуализация.
+    /// </summary>
+    public AgentLinkTracker Links { get; } = new();
+
     // Пауза перепроверки inbox, когда агента занял прямой ход (M-1).
     private static readonly TimeSpan BusyRetryDelay = TimeSpan.FromMilliseconds(200);
 
@@ -617,6 +625,16 @@ public sealed class AgentSupervisor
         var session = GetSession(id);
         var message = new InboxMessage(text, from, DateTimeOffset.UtcNow);
 
+        // CHAT_STYLE_EDGES (волна 4): ребро-поток в графе, если отправитель —
+        // агент. Формат «agent:{id}» задаёт ToolContext.Actor; «human»/
+        // «runtime» ребра не рисуют (человек — не нода графа).
+        if (from is { } sender
+            && sender.StartsWith("agent:", StringComparison.Ordinal)
+            && sender.Length > "agent:".Length)
+        {
+            Links.Record(sender["agent:".Length..], id.Value, message.ReceivedAt);
+        }
+
         // Очередь и её персистентность меняются атомарно (иначе гонка с dequeue
         // хода: сообщение могло бы потеряться или продублироваться).
         lock (session.InboxGate)
@@ -669,7 +687,11 @@ public sealed class AgentSupervisor
     {
         Id = session.MessageIds.Next++,
         Role = ChatRole.User,
+        // Префикс в контенте остаётся: его видит МОДЕЛЬ (кто написал).
+        // CHAT_STYLE_EDGES (волна 2): From дублируется структурно — для UI
+        // (подпись «user» / «от {имя}» вместо парсинга текста).
         Content = $"[сообщение от {message.From}] {message.Text}",
+        From = message.From,
         Timestamp = DateTimeOffset.UtcNow,
     };
 
@@ -809,7 +831,7 @@ public sealed class AgentSupervisor
                 PersistInbox(session);
             }
 
-            var (llm, llmModel) = ResolveLlm(session);
+            var (llm, llmModel, llmServerId) = ResolveLlm(session);
             var request = new AgentLoopRequest
             {
                 Conversation = session.Conversation,
@@ -817,6 +839,8 @@ public sealed class AgentSupervisor
                 MessageIds = session.MessageIds,
                 Llm = llm,
                 Model = llmModel,
+                // CHAT_STYLE_EDGES (волна 2): слот хода — для подписи сообщений.
+                ServerId = llmServerId,
                 Tools = BuildToolDefinitions(session),
                 ToolRegistry = _tools,
                 // Политика профиля применяется при исполнении тулз (H-1), а не
@@ -1266,7 +1290,7 @@ public sealed class AgentSupervisor
         return restored;
     }
 
-    private (ILlmClient Client, string? Model) ResolveLlm(AgentSession session)
+    private (ILlmClient Client, string? Model, string ServerId) ResolveLlm(AgentSession session)
     {
         var pinned = session.Agent.ServerId ?? session.Profile.ServerId;
         var (endpoint, client) =
@@ -1297,7 +1321,12 @@ public sealed class AgentSupervisor
         }
 
         // D-10 (волна 4): пустая модель (одномодельный сервер) — не отправляем.
-        return (client, string.IsNullOrWhiteSpace(endpoint.Model) ? null : endpoint.Model);
+        // CHAT_STYLE_EDGES (волна 2): endpoint.Id третьим элементом — цепляется
+        // к assistant-сообщениям (пер-сообщенческая подпись «модель@слот»).
+        return (
+            client,
+            string.IsNullOrWhiteSpace(endpoint.Model) ? null : endpoint.Model,
+            endpoint.Id);
     }
 
     /// <summary>
@@ -1878,7 +1907,9 @@ public sealed class AgentSupervisor
         CancellationToken cancellationToken,
         Action<string?>? onDelta = null)
     {
-        var (client, model) = ResolveLlm(session);
+        // Служебный вызов (суммаризация компакции): id слота не нужен —
+        // сообщение не пришивается к истории агента.
+        var (client, model, _) = ResolveLlm(session);
         var request = new LlmRequest
         {
             Messages = [new ChatMessage { Role = ChatRole.User, Content = prompt }],

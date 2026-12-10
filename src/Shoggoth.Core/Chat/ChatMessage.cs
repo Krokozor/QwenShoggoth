@@ -57,6 +57,32 @@ public sealed class ChatMessage
     /// «чтобы не раздувать chat.json», AgentLoop.cs:293-295).
     /// </summary>
     public string? PromptSnapshot { get; set; }
+
+    // ── CHAT_STYLE_EDGES (волна 2): видимость отправителя и генератора ──────
+    // Все поля nullable: старая история (поля не было) читается как null,
+    // UI деградирует мягко (подпись «агент»/«user» вместо точной).
+
+    /// <summary>
+    /// Отправитель user-сообщения: «human» — человек; «agent:{id}» — другой
+    /// агент (инжект из inbox, ToUserChatMessage); «runtime» — хост. Null —
+    /// старая история. UI подписывает сообщение («user» / «от {имя}»); модель
+    /// по-прежнему видит текстовый префикс «[сообщение от ...]» в контенте —
+    /// префикс НЕ убирается (это контекст модели, а не только UI).
+    /// </summary>
+    public string? From { get; set; }
+
+    /// <summary>
+    /// Endpoint (id из servers.json), на котором реально сгенерировано
+    /// assistant-сообщение (AgentLoop пришивает из AgentLoopRequest.ServerId).
+    /// Null — старая история. UI-подпись: «{модель}@{слот}».
+    /// </summary>
+    public string? ServerId { get; set; }
+
+    /// <summary>
+    /// Имя модели этого assistant-сообщения (endpoint.Model; может быть
+    /// пуст — D-10, одномодельные серверы). Null — старая история/не задана.
+    /// </summary>
+    public string? Model { get; set; }
 }
 
 /// <summary>Tool-вызов, запрошенный моделью.</summary>

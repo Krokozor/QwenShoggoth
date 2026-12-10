@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Shoggoth.Core.Board;
+using Shoggoth.Core.Background;
 using Shoggoth.Core.Compaction;
 using Shoggoth.Core.Git;
 using Shoggoth.Core.IO;
@@ -68,6 +69,7 @@ var serversFile = Path.Combine(configDirectory, "servers.json");
 var reposFile = Path.Combine(configDirectory, "repos.json");
 var toolsFile = Path.Combine(configDirectory, "tools.json");
 var settingsFile = Path.Combine(configDirectory, "settings.json");
+var backgroundFile = Path.Combine(configDirectory, "background.json");
 
 // D-18 (волна 4): предупреждения загрузки конфигов/профилей видны в UI
 // (баннер MainLayout), а не только в консоли — битый director.json раньше
@@ -109,6 +111,11 @@ var toolLimits = ToolLimitsStore.Load(toolsFile, message => Notice("tools", mess
 // Мутабельный синглтон: супервайзер читает значение при каждом ходе.
 var hostOptions = HostSettingsStore.Load(settingsFile, message => Notice("settings", message));
 
+// Настройки фоновых джоб (config/background.json, BACKGROUND_JOBS.md): кап
+// параллельности, endpoint'ы и системные инструкции по типам. Мутабельный
+// синглтон: раннер читает значения при каждой джобе.
+var backgroundOptions = BackgroundConfigStore.Load(backgroundFile, message => Notice("background", message));
+
 var fileStore = new JsonFileStore(dataDirectory);
 AtomicFile.Warning = message => Notice("atomic", message);
 
@@ -134,7 +141,8 @@ builder.Services.AddSingleton<SlotManager>(services => new SlotManager(
     // старого baseUrl (иначе OpenAiLlmClient с HttpClient течёт).
     onClientEvict: baseUrl => llmClients.TryRemove(baseUrl, out _)));
 builder.Services.AddSingleton(new ConfigPaths(
-    configDirectory, profilesDir, serversFile, reposFile, toolsFile, dataDirectory));
+    configDirectory, profilesDir, serversFile, reposFile, toolsFile, dataDirectory, backgroundFile,
+    settingsFile));
 builder.Services.AddSingleton<KanbanService>(sp => new KanbanService(
     sp.GetRequiredService<ITaskBoard>(),
     sp.GetRequiredService<IEventLog>()));
@@ -185,6 +193,36 @@ builder.Services.AddSingleton(sp => new RebuildService(
     sp.GetRequiredService<IProcessRunner>(),
     sp.GetRequiredService<AgentSupervisor>(),
     sp.GetRequiredService<KanbanService>()));
+
+// Фоновые джобы (BACKGROUND_JOBS.md): «хвостовая» очередь низкоприоритетных
+// операций на слотах. Очередь + реестр типов + раннер (наименьший приоритет слотов).
+builder.Services.AddSingleton(backgroundOptions);
+builder.Services.AddSingleton<IBackgroundJobStore>(_ => new JsonBackgroundJobStore(fileStore));
+builder.Services.AddSingleton(sp => new BackgroundJobQueue(
+    sp.GetRequiredService<IBackgroundJobStore>()));
+
+// Версионирование описаний карточек (волна 2): отдельный стор + сервис.
+builder.Services.AddSingleton<ITaskDescriptionStore>(_ => new JsonTaskDescriptionStore(fileStore));
+builder.Services.AddSingleton(sp => new TaskDescriptionService(
+    sp.GetRequiredService<ITaskDescriptionStore>(),
+    sp.GetRequiredService<KanbanService>(),
+    sp.GetRequiredService<IEventLog>()));
+
+builder.Services.AddSingleton(sp =>
+{
+    var registry = new BackgroundJobTypeRegistry();
+    registry.Register(new KanbanBeautifyJobType(
+        sp.GetRequiredService<KanbanService>(),
+        sp.GetRequiredService<TaskDescriptionService>()));
+    return registry;
+});
+builder.Services.AddSingleton(sp => new BackgroundJobRunner(
+    sp.GetRequiredService<BackgroundJobQueue>(),
+    sp.GetRequiredService<BackgroundJobTypeRegistry>(),
+    sp.GetRequiredService<BackgroundJobOptions>(),
+    sp.GetRequiredService<SlotManager>(),
+    sp.GetRequiredService<IEventLog>()));
+builder.Services.AddHostedService<BackgroundJobRunnerService>();
 builder.Services.AddHostedService<SupervisorWakeService>();
 builder.Services.AddHostedService<DetachedProcessWatcher>();
 

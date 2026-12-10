@@ -260,13 +260,20 @@ textarea { resize: vertical; min-height: 60px; }
 .chat-message.role-assistant { border-left-color: var(--ok); }
 .chat-message.role-tool { border-left-color: var(--warn); }
 
-.chat-role {
+/* CHAT_STYLE_EDGES (волна 3): строка подписи над контентом сообщения —
+   «user» / «от {имя}» / «{тип} · {модель}@{слот}». Отдельная строка (решение
+   владельца 2026-12-10). Компакт (настройка «подписи в чатах» выкл) — строка
+   не рендерится вовсе. Заменяет мёртвый .chat-role (не использовался). */
+.chat-signature {
     font-size: 11px;
     text-transform: uppercase;
     letter-spacing: 0.5px;
     color: var(--muted);
     margin-bottom: 4px;
+    user-select: none;
 }
+.chat-signature.role-user { color: var(--accent); }
+.chat-signature.role-assistant { color: var(--ok); }
 
 .chat-content { white-space: pre-wrap; word-break: break-word; }
 
@@ -968,6 +975,7 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     stroke: var(--accent);
     stroke-width: 2;
     opacity: 0.5;
+    fill: none; /* path-пресеты (CHAT_STYLE_EDGES волна 4): без заливки контура */
 }
 
 .ws-node {
@@ -1365,3 +1373,94 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 }
 
 .ws-node-footer .btn { padding: 4px 8px; }
+
+/* ── CHAT_STYLE_EDGES: цвета профилей, настройки, рёбра графа ────────────── */
+
+/* Чип цвета профиля (Настройки → Профили агентов). */
+.color-chip {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    margin-left: 6px;
+    vertical-align: middle;
+    border: 1px solid var(--border);
+}
+
+/* Ряд «пикер + hex-инпут» в форме профиля (простой путь: нативный
+   input type=color + текстовое поле, синхронизированы через одно поле). */
+.color-picker-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+.color-picker-row input[type="color"] {
+    width: 42px;
+    height: 30px;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--panel-2);
+    cursor: pointer;
+    flex-shrink: 0;
+}
+.color-picker-row input:not([type="color"]) { flex: 1; }
+
+/* Тумблеры настроек (Настройки → Интерфейс). */
+.checkbox-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    user-select: none;
+}
+.checkbox-row input[type="checkbox"] { accent-color: var(--accent); }
+
+/* Селектор стиля рёбер в тулбаре /workspace (волна 4). */
+.ws-edge-style-select {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 8px;
+    font: inherit;
+    font-size: 12px;
+}
+
+/* Рёбра графа: пресеты (реестр в workspace.js: line/tentacle/pulse/glow)
+   и потоки сообщений. Иерархия спавна — «толстые ленивые щупальца»,
+   поток — «тонкие дёргающиеся» (открытый вопрос №1 WORKSPACE_V2 закрыт).
+   Анимации — только CSS (GPU-friendly): drawEdges вызывается на каждый
+   pointermove при драге, фильтры SVG в пресетах не используем. */
+.ws-edge--tentacle { opacity: 0.55; }
+
+.ws-edge--pulse {
+    stroke-dasharray: 6 6;
+    animation: ws-edge-crawl 1.2s linear infinite;
+}
+@keyframes ws-edge-crawl { to { stroke-dashoffset: -12; } }
+
+.ws-edge--glow {
+    opacity: 0.85;
+    filter: drop-shadow(0 0 3px var(--accent));
+}
+
+/* Ребро-поток: кто кому писал (data-flow-in на нодах → workspace.js). */
+.ws-edge-flow {
+    stroke: var(--warn);
+    stroke-width: 1.2;
+    opacity: 0.4;
+    stroke-dasharray: 3 5;
+}
+
+/* Свежий поток (последние ~10 c): пульс — «щупальце дёргается, когда рой
+   передаёт мысль». Свежесть считает JS по data-атрибутам (epochMs). */
+.ws-edge-fresh {
+    stroke: var(--ok);
+    opacity: 0.9;
+    animation: ws-edge-fresh-pulse 0.9s ease-in-out infinite;
+}
+@keyframes ws-edge-fresh-pulse {
+    0%, 100% { opacity: 0.9; }
+    50% { opacity: 0.25; }
+}

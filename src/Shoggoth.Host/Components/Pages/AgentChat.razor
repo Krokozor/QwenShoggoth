@@ -8,7 +8,6 @@
 @inject IJSRuntime JS
 @implements IDisposable
 @using Microsoft.AspNetCore.Components
-@using Microsoft.AspNetCore.Components.Rendering
 @using Shoggoth.Core.Compaction
 @using System.Text
 @using System.IO
@@ -138,9 +137,26 @@ else
         @{
             var conversation = session.ConversationSnapshot();
         }
+        @* CHAT_STYLE_EDGES (волна 1): рендер сообщений — общий компонент
+           MessageView (тот же, что в /workspace: подписи, цвет профиля,
+           хирургия истории — в одном месте). *@
         @foreach (var message in conversation)
         {
-            @RenderMessage(message, conversation)
+            <MessageView Message="message"
+                         Conversation="conversation"
+                         Session="session"
+                         Editing="@(editingId == message.Id)"
+                         EditContent="editContent"
+                         EditReasoning="editReasoning"
+                         CanEditHistory="@(session is { } es && !es.Running && !es.Compacting)"
+                         ShowSignatures="ShowSignatures"
+                         OnEditReasoningInput="OnEditReasoningInput"
+                         OnEditContentInput="OnEditContentInput"
+                         OnSaveEdit="SaveEdit"
+                         OnCancelEdit="CancelEdit"
+                         OnStartEdit="StartEdit"
+                         OnRollback="Rollback"
+                         OnReroll="Reroll" />
         }
 
         @* Живой стрим текущего хода: размышления + печатающийся ответ. *@
@@ -150,7 +166,14 @@ else
         }
         @if (live is { } stream && (stream.Content.Length > 0 || stream.Reasoning.Length > 0))
         {
-            <div class="chat-message role-assistant streaming">
+            <div class="chat-message role-assistant streaming" style="@LiveAccentStyle">
+                @if (ShowSignatures && LiveSignature is { } liveSig)
+                {
+                    <div class="chat-signature role-assistant"
+                         title="Профиль, модель и слот, которые генерируют ответ прямо сейчас">
+                        @liveSig
+                    </div>
+                }
                 @if (stream.Reasoning.Length > 0)
                 {
                     <details class="reasoning" open="@(stream.Content.Length == 0)">
@@ -337,6 +360,10 @@ else
     private string editContent = "";
     private string editReasoning = "";
 
+    // CHAT_STYLE_EDGES (волна 3): личные настройки отображения (localStorage,
+    // UiPrefs — тот же ключ, что у /workspace и Settings).
+    private bool ShowSignatures = true;
+
     // Статусная строка: отчёты о действиях (скопировано/сохранено).
     private string statusText = "";
 
@@ -380,13 +407,26 @@ else
             if (!string.IsNullOrEmpty(saved))
             {
                 draft = saved;
-                StateHasChanged();
             }
         }
         catch
         {
             // localStorage недоступен — драфт не критичен.
         }
+
+        // CHAT_STYLE_EDGES (волна 3): подписи сообщений (личные настройки,
+        // localStorage). Недоступен — дефолт (подписи вкл).
+        try
+        {
+            var prefsJson = await JS.InvokeAsync<string?>("getItem", UiPrefs.StorageKey);
+            ShowSignatures = UiPrefs.Parse(prefsJson).ShowSignatures;
+        }
+        catch
+        {
+            // best-effort
+        }
+
+        StateHasChanged();
 
         // Открыть историю с конца (QP: полная пересборка → force, независимо
         // от позиции пользователя).
@@ -502,6 +542,37 @@ else
 
     private void CancelEdit() => editingId = null;
 
+    private void OnEditReasoningInput(ChangeEventArgs e) => editReasoning = e.Value?.ToString() ?? "";
+
+    private void OnEditContentInput(ChangeEventArgs e) => editContent = e.Value?.ToString() ?? "";
+
+    // — CHAT_STYLE_EDGES (волна 3): цвет и подпись пузыря живого стрима —
+
+    /// <summary>Цвет рамки живого пузыря = цвет профиля (санитизированный).</summary>
+    private string? LiveAccentStyle =>
+        ChatStyle.SanitizeColor(session?.Profile.Color) is { } color
+            ? $"border-left-color:{color};"
+            : null;
+
+    /// <summary>
+    /// Подпись живого стрима: профиль + слот/модель текущего хода
+    /// (LastServerId — реально использованный endpoint; модель — из
+    /// конфигурации серверов; в самом сообщении их ещё нет — оно генерируется).
+    /// </summary>
+    private string? LiveSignature
+    {
+        get
+        {
+            if (session?.LastServerId is not { } serverId)
+            {
+                return null;
+            }
+
+            var model = Slots.Endpoints.FirstOrDefault(e => e.Id == serverId)?.Model;
+            return ChatStyle.AssistantSignature(session.Agent.ProfileId, model, serverId);
+        }
+    }
+
     private void SaveEdit()
     {
         if (session is null || editingId is not { } id)
@@ -540,26 +611,6 @@ else
         var (_, message) = await Supervisor.RerollLastAsync(session.Agent.Id);
         statusText = message;
     }
-
-    /// <summary>
-    /// Разбор результата spawn_agent («Агент '...' заспавнен: id=xxxxxxxx»):
-    /// id воркера для ссылки «чат воркера →» в карточке tool-вызова.
-    /// </summary>
-    private static bool TryParseSpawnedAgentId(string toolResult, out AgentId agentId)
-    {
-        var match = spawnIdRegex.Match(toolResult);
-        if (match.Success)
-        {
-            agentId = new AgentId(match.Groups[1].Value);
-            return true;
-        }
-
-        agentId = default;
-        return false;
-    }
-
-    private static readonly System.Text.RegularExpressions.Regex spawnIdRegex =
-        new(@"id=([0-9a-f]{8})", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     // Статус-точка кнопки-группы: ошибка хода > идёт ход > inbox не пуст.
     private string? GroupDotClass => session is null
@@ -809,45 +860,6 @@ else
         }
     }
 
-    /// <summary>
-    /// Мета-строка сообщения: время + расход токенов (QP-паттерн: Timestamp +
-    /// TokenInfo в шапке, MessageViewModel.cs:183-190, 339-344). Null-поля
-    /// скрываются: старая история (без метки/usage) рендерится как раньше.
-    /// Номера последовательности — дальний диапазон (1500+), вне зон
-    /// tool-карточек (20+i*6) и кнопки «копировать» (1000+).
-    /// </summary>
-    private static void AppendMeta(RenderTreeBuilder builder, ChatMessage message, int seq)
-    {
-        var ts = message.Timestamp;
-        var usage = message.Usage;
-        if (ts is null && usage is null)
-        {
-            return;
-        }
-
-        builder.OpenElement(seq, "div");
-        builder.AddAttribute(seq + 1, "class", "chat-meta");
-
-        var text = new StringBuilder();
-        if (ts is { } stamp)
-        {
-            text.Append(stamp.ToString("HH:mm:ss"));
-        }
-
-        if (usage is not null)
-        {
-            if (text.Length > 0)
-            {
-                text.Append(" · ");
-            }
-
-            text.Append($"токены: {usage.PromptTokens} + {usage.CompletionTokens}");
-        }
-
-        builder.AddContent(seq + 2, text.ToString());
-        builder.CloseElement();
-    }
-
     private Task Copy(string text) =>
         JS.InvokeVoidAsync("copyToClipboard", text).AsTask();
 
@@ -858,248 +870,6 @@ else
             _ = Send();
         }
     }
-
-    private RenderFragment RenderMessage(ChatMessage message, IReadOnlyList<ChatMessage> conversation) => builder =>
-    {
-        switch (message.Role)
-        {
-            case ChatRole.System:
-                builder.OpenElement(0, "details");
-                builder.AddAttribute(1, "class", "chat-message msg-system");
-                builder.OpenElement(2, "summary");
-                builder.AddContent(3, "system");
-                builder.CloseElement();
-                builder.OpenElement(4, "pre");
-                builder.AddContent(5, message.Content);
-                builder.CloseElement();
-                builder.CloseElement();
-                break;
-
-            case ChatRole.Tool:
-                builder.OpenElement(0, "div");
-                builder.AddAttribute(1, "class", "chat-message role-tool");
-                AppendMeta(builder, message, 1510);
-                builder.OpenElement(2, "details");
-                builder.AddAttribute(3, "class", "tool-call");
-                builder.OpenElement(4, "summary");
-                builder.AddContent(5, $"← результат ({message.ToolCallId})");
-                builder.CloseElement();
-                builder.OpenElement(6, "pre");
-                builder.AddContent(7, message.Content);
-                builder.CloseElement();
-                builder.CloseElement();
-                builder.CloseElement();
-                break;
-
-            default:
-                builder.OpenElement(0, "div");
-                builder.AddAttribute(1, "class", $"chat-message role-{message.Role}");
-
-                // Мета: время + токены сообщения (QP-паттерн шапки сообщения).
-                AppendMeta(builder, message, 1500);
-
-                // Снапшот промпта (QP-кнопка «промпт»): виден только если
-                // настройка SavePrompts (config/settings.json) была включена
-                // на момент генерации (дефолт — выкл: промпт жжёт память).
-                if (!string.IsNullOrWhiteSpace(message.PromptSnapshot))
-                {
-                    builder.OpenElement(1600, "details");
-                    builder.AddAttribute(1601, "class", "prompt-snapshot");
-                    builder.AddAttribute(1602, "title",
-                        "Что модель реально видела на момент генерации: снапшот запроса (роль, контент, tool-вызовы)");
-                    builder.OpenElement(1603, "summary");
-                    builder.AddContent(1604, "промпт");
-                    builder.CloseElement();
-                    builder.OpenElement(1605, "pre");
-                    builder.AddContent(1606, message.PromptSnapshot);
-                    builder.CloseElement();
-                    builder.CloseElement();
-                }
-
-                var editing = editingId == message.Id;
-                var canEditHistory = session is { } historySession
-                    && !historySession.Running
-                    && !historySession.Compacting;
-
-                if (editing)
-                {
-                    // Инлайн-редактор (QP EditMessageWindow): мысли + контент.
-                    builder.OpenElement(1200, "div");
-                    builder.AddAttribute(1201, "class", "message-editor");
-
-                    builder.OpenElement(1202, "label");
-                    builder.AddContent(1203, "мысли (reasoning)");
-                    builder.OpenElement(1204, "textarea");
-                    builder.AddAttribute(1205, "rows", 3);
-                    builder.AddAttribute(1206, "value", editReasoning);
-                    builder.AddAttribute(1207, "oninput",
-                        EventCallback.Factory.Create<string>(this, value => editReasoning = value));
-                    builder.CloseElement();
-                    builder.CloseElement();
-
-                    builder.OpenElement(1210, "label");
-                    builder.AddContent(1211, "контент");
-                    builder.OpenElement(1212, "textarea");
-                    builder.AddAttribute(1213, "rows", 5);
-                    builder.AddAttribute(1214, "value", editContent);
-                    builder.AddAttribute(1215, "oninput",
-                        EventCallback.Factory.Create<string>(this, value => editContent = value));
-                    builder.CloseElement();
-                    builder.CloseElement();
-
-                    builder.OpenElement(1220, "div");
-                    builder.AddAttribute(1221, "class", "toolbar");
-                    builder.OpenElement(1222, "button");
-                    builder.AddAttribute(1223, "class", "btn btn-primary");
-                    builder.AddAttribute(1224, "title",
-                        "Сохранить правку сообщения (история персистится, правки уйдут в следующие ходы)");
-                    builder.AddAttribute(1225, "onclick", EventCallback.Factory.Create(this, SaveEdit));
-                    builder.AddContent(1226, "сохранить");
-                    builder.CloseElement();
-                    builder.OpenElement(1230, "button");
-                    builder.AddAttribute(1231, "class", "btn");
-                    builder.AddAttribute(1232, "title", "Отменить правку без изменений");
-                    builder.AddAttribute(1233, "onclick", EventCallback.Factory.Create(this, CancelEdit));
-                    builder.AddContent(1234, "отмена");
-                    builder.CloseElement();
-                    builder.CloseElement();
-                    builder.CloseElement();
-                }
-                else
-                {
-                    // Размышления к сообщению (персистятся в истории).
-                    if (!string.IsNullOrWhiteSpace(message.Reasoning))
-                    {
-                        builder.OpenElement(2, "details");
-                        builder.AddAttribute(3, "class", "reasoning");
-                        builder.OpenElement(4, "summary");
-                        builder.AddContent(5, "Думал(а)");
-                        builder.CloseElement();
-                        builder.OpenElement(6, "pre");
-                        builder.AddContent(7, message.Reasoning);
-                        builder.CloseElement();
-                        builder.CloseElement();
-                    }
-
-                    if (!string.IsNullOrWhiteSpace(message.Content))
-                    {
-                        builder.OpenElement(8, "div");
-                        builder.AddAttribute(9, "class", "chat-content markdown");
-                        builder.AddContent(10,
-                            (MarkupString)AgentMarkdown.Render(message.Content));
-                        builder.CloseElement();
-                    }
-                }
-
-                // Tool-вызовы модели — карточки со свёрнутыми аргументами.
-                // Аргументы — читаемым показом (ToolCallText.UnescapeForDisplay):
-                // «\n»-эскейпы и «\u041F»-кракозябры превращаются в нормальный текст.
-                // Шаг 12 (не 6): у карточки spawn_agent есть ещё ссылка на воркера
-                // (5 элементов); номера не должны пересекаться у соседних карточек
-                // (волна 2, P3-24).
-                for (var i = 0; i < message.ToolCalls.Count; i++)
-                {
-                    var call = message.ToolCalls[i];
-                    builder.OpenElement(20 + i * 12, "details");
-                    builder.AddAttribute(21 + i * 12, "class", "tool-call");
-                    builder.OpenElement(22 + i * 12, "summary");
-                    builder.AddContent(23 + i * 12, $"→ {call.Name}");
-                    builder.CloseElement();
-                    builder.OpenElement(24 + i * 12, "pre");
-                    builder.AddContent(25 + i * 12,
-                        ToolCallText.UnescapeForDisplay(call.ArgumentsJson));
-                    builder.CloseElement();
-
-                    // spawn_agent: ссылка на чат воркера с живым статусом
-                    // (QP: чат субагента в пузыре spawn-вызова — лёгкая версия:
-                    // воркер мёртв/не найден — ссылки нет, тулза сама по себе).
-                    if (call.Name == "spawn_agent")
-                    {
-                        var result = conversation.FirstOrDefault(m =>
-                            m.Role == ChatRole.Tool && m.ToolCallId == call.Id);
-                        if (result is not null
-                            && TryParseSpawnedAgentId(result.Content, out var childId)
-                            && Supervisor.FindSession(childId) is { } child)
-                        {
-                            builder.OpenElement(26 + i * 12, "a");
-                            builder.AddAttribute(27 + i * 12, "href",
-                                $"/agents/{childId.Value}/chat");
-                            builder.AddAttribute(28 + i * 12, "class", "spawn-link");
-                            builder.AddAttribute(29 + i * 12, "title",
-                                $"Открыть чат воркера {child.Agent.Name} (состояние: {child.Agent.State})");
-                            builder.AddContent(30 + i * 12,
-                                $"воркер {child.Agent.Name} ({child.Agent.State}) →");
-                            builder.CloseElement();
-                        }
-                    }
-
-                    // Закрытие details карточки: без него при НЕСКОЛЬКИХ
-                    // параллельных tool-вызовах следующая карточка вкладывалась
-                    // бы в предыдущую (стек рендера не поднимался наверх), а
-                    // кнопка «копировать» оседала внутри последней карточки.
-                    builder.CloseElement();
-                }
-
-                if (!editing)
-                {
-                    // Копировать: если есть что копировать (контент, мысли или
-                    // tool-вызовы) — QP копирует сообщение целиком, с мыслями.
-                    if (!string.IsNullOrWhiteSpace(message.Content)
-                        || !string.IsNullOrWhiteSpace(message.Reasoning)
-                        || message.ToolCalls.Count > 0)
-                    {
-                        // Дальний диапазон — вне зоны tool-карточек (P3-24).
-                        builder.OpenElement(1000, "button");
-                        builder.AddAttribute(1001, "class", "btn btn-copy");
-                        builder.AddAttribute(1002, "title",
-                            "Копировать сообщение (с мыслями и tool-вызовами) в буфер обмена");
-                        builder.AddAttribute(1003, "onclick",
-                            EventCallback.Factory.Create(this, () => Copy(ChatExport.BuildMessageText(message))));
-                        builder.AddContent(1004, "копировать");
-                        builder.CloseElement();
-                    }
-
-                    // Хирургия истории (QP: правка/откат/реролл) — только когда
-                    // агент не в ходе: иначе цикл мутирует разговор параллельно.
-                    if (canEditHistory)
-                    {
-                        builder.OpenElement(1010, "button");
-                        builder.AddAttribute(1011, "class", "btn btn-copy");
-                        builder.AddAttribute(1012, "title",
-                            "Править сообщение (мысли и контент): правки человека попадут в историю и следующие ходы");
-                        builder.AddAttribute(1013, "onclick",
-                            EventCallback.Factory.Create(this, () => StartEdit(message)));
-                        builder.AddContent(1014, "правка");
-                        builder.CloseElement();
-
-                        builder.OpenElement(1020, "button");
-                        builder.AddAttribute(1021, "class", "btn btn-copy");
-                        builder.AddAttribute(1022, "title",
-                            "Откатить от этого сообщения: удалить его и всё после. Группа tool-вызовов не рвётся — откат пойдёт к её началу.");
-                        builder.AddAttribute(1023, "onclick",
-                            EventCallback.Factory.Create(this, () => Rollback(message)));
-                        builder.AddContent(1024, "откат");
-                        builder.CloseElement();
-
-                        if (message.Role == ChatRole.Assistant
-                            && !conversation.Any(m => m.Role == ChatRole.Assistant && m.Id > message.Id))
-                        {
-                            builder.OpenElement(1030, "button");
-                            builder.AddAttribute(1031, "class", "btn btn-copy");
-                            builder.AddAttribute(1032, "title",
-                                "Реролл: удалить это сообщение и всё после него (включая следующие сообщения человека) и сгенерировать ответ заново");
-                            builder.AddAttribute(1033, "onclick",
-                                EventCallback.Factory.Create(this, Reroll));
-                            builder.AddContent(1034, "реролл");
-                            builder.CloseElement();
-                        }
-                    }
-                }
-
-                builder.CloseElement();
-                break;
-        }
-    };
 
     public void Dispose()
     {

@@ -1,0 +1,281 @@
+@* CHAT_STYLE_EDGES (волна 1): общий рендер сообщения чата — единый источник
+   правды для /workspace и /agents/{id}/chat. Раньше две копии разметки
+   расходились (структура tool-результата, обёртка msg-actions, подписи).
+
+   Волна 3 — подписи отправителей: отдельная строка над контентом (решение
+   владельца 2026-12-10): «user» (человек), «от {имя}» (сообщение агента из
+   inbox), «{тип} · {модель}@{слот}» (assistant). Компакт (ShowSignatures=
+   false) — строка не рендерится вовсе: шапка не занимает место.
+
+   Цвет рамки assistant = цвет профиля (AgentProfile.Color, санитизированный
+   через ChatStyle.SanitizeColor — профиль пользовательский JSON). *@
+@using Shoggoth.Core.Chat
+@using Shoggoth.Core.Agents
+@inject AgentSupervisor Supervisor
+@inject IJSRuntime JS
+
+@if (Message.Role == ChatRole.System)
+{
+    <details class="chat-message msg-system">
+        <summary>system</summary>
+        <pre>@Message.Content</pre>
+    </details>
+}
+else if (Message.Role == ChatRole.Tool)
+{
+    <div class="chat-message role-tool">
+        @if (MetaText is { } toolMeta)
+        {
+            <div class="chat-meta">@toolMeta</div>
+        }
+        <details class="tool-call">
+            <summary>← результат (@Message.ToolCallId)</summary>
+            <pre>@Message.Content</pre>
+        </details>
+    </div>
+}
+else
+{
+    <div class="chat-message role-@RoleClass" style="@AccentStyle">
+        @if (ShowSignatures && Signature is { } signature)
+        {
+            <div class="chat-signature role-@RoleClass" title="@SignatureTitle">@signature</div>
+        }
+        @if (MetaText is { } meta)
+        {
+            <div class="chat-meta">@meta</div>
+        }
+        @if (!string.IsNullOrWhiteSpace(Message.PromptSnapshot))
+        {
+            <details class="prompt-snapshot"
+                     title="Что модель реально видела на момент генерации: снапшот запроса (роль, контент, tool-вызовы)">
+                <summary>промпт</summary>
+                <pre>@Message.PromptSnapshot</pre>
+            </details>
+        }
+        @if (Editing)
+        {
+            <div class="message-editor">
+                <label>мысли (reasoning)
+                    <textarea rows="3" value="@EditReasoning" @oninput="OnEditReasoningInput"></textarea>
+                </label>
+                <label>контент
+                    <textarea rows="5" value="@EditContent" @oninput="OnEditContentInput"></textarea>
+                </label>
+                <div class="toolbar">
+                    <button class="btn btn-primary"
+                            title="Сохранить правку сообщения (история персистится, правки уйдут в следующие ходы)"
+                            @onclick="OnSaveEdit">сохранить</button>
+                    <button class="btn" title="Отменить правку без изменений"
+                            @onclick="OnCancelEdit">отмена</button>
+                </div>
+            </div>
+        }
+        else
+        {
+            @if (!string.IsNullOrWhiteSpace(Message.Reasoning))
+            {
+                <details class="reasoning">
+                    <summary>Думал(а)</summary>
+                    <pre>@Message.Reasoning</pre>
+                </details>
+            }
+            @if (!string.IsNullOrWhiteSpace(Message.Content))
+            {
+                <div class="chat-content markdown">
+                    @((MarkupString)AgentMarkdown.Render(Message.Content))
+                </div>
+            }
+        }
+        @foreach (var call in Message.ToolCalls)
+        {
+            <details class="tool-call">
+                <summary>→ @call.Name</summary>
+                <pre>@ToolCallText.UnescapeForDisplay(call.ArgumentsJson)</pre>
+            </details>
+            @if (FindSpawnedChild(call) is { } spawned)
+            {
+                <a class="spawn-link" href="@($"/agents/{spawned.Id.Value}/chat")"
+                   title="@($"Открыть чат воркера {spawned.Session.Agent.Name} (состояние: {spawned.Session.Agent.State})")">
+                    воркер @spawned.Session.Agent.Name (@spawned.Session.Agent.State) →
+                </a>
+            }
+        }
+        @if (!Editing)
+        {
+            <div class="msg-actions">
+                @if (!string.IsNullOrWhiteSpace(Message.Content)
+                     || !string.IsNullOrWhiteSpace(Message.Reasoning)
+                     || Message.ToolCalls.Count > 0)
+                {
+                    <button class="btn btn-copy"
+                            title="Копировать сообщение (с мыслями и tool-вызовами) в буфер обмена"
+                            @onclick="() => CopyAsync(Message)">копировать</button>
+                }
+                @if (CanEditHistory)
+                {
+                    <button class="btn btn-copy"
+                            title="Править сообщение (мысли и контент): правки человека попадут в историю и следующие ходы"
+                            @onclick="() => OnStartEdit.InvokeAsync(Message)">правка</button>
+                    <button class="btn btn-copy"
+                            title="Откатить от этого сообщения: удалить его и всё после. Группа tool-вызовов не рвётся — откат пойдёт к её началу."
+                            @onclick="() => OnRollback.InvokeAsync(Message)">откат</button>
+                    @if (Message.Role == ChatRole.Assistant
+                          && !Conversation.Any(m => m.Role == ChatRole.Assistant && m.Id > Message.Id))
+                    {
+                        <button class="btn btn-copy"
+                                title="Реролл: удалить это сообщение и всё после него (включая следующие сообщения человека) и сгенерировать ответ заново"
+                                @onclick="OnReroll">реролл</button>
+                    }
+                }
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public ChatMessage Message { get; set; } = null!;
+
+    /// <summary>
+    /// Разговор для контекста: spawn-ссылки (результат tool-вызова) и проверка
+    /// «последний ли assistant» (реролл). Страница передаёт свой снимок
+    /// (workspace — хвост ноды, чат — полный разговор).
+    /// </summary>
+    [Parameter] public IReadOnlyList<ChatMessage> Conversation { get; set; } = [];
+
+    /// <summary>Сессия агента: профиль для подписи «тип» и цвет рамки.</summary>
+    [Parameter] public AgentSession? Session { get; set; }
+
+    [Parameter] public bool Editing { get; set; }
+    [Parameter] public string EditContent { get; set; } = "";
+    [Parameter] public string EditReasoning { get; set; } = "";
+
+    /// <summary>Хирургия истории доступна (агент не в ходе, не на компакции).</summary>
+    [Parameter] public bool CanEditHistory { get; set; }
+
+    /// <summary>
+    /// Подписи отправителей (настройка «Интерфейс», localStorage). Выкл —
+    /// компактный вид: шапка подписи не рендерится, сообщения различаются
+    /// цветами рамок.
+    /// </summary>
+    [Parameter] public bool ShowSignatures { get; set; } = true;
+
+    [Parameter] public EventCallback<ChangeEventArgs> OnEditReasoningInput { get; set; }
+    [Parameter] public EventCallback<ChangeEventArgs> OnEditContentInput { get; set; }
+    [Parameter] public EventCallback OnSaveEdit { get; set; }
+    [Parameter] public EventCallback OnCancelEdit { get; set; }
+    [Parameter] public EventCallback<ChatMessage> OnStartEdit { get; set; }
+    [Parameter] public EventCallback<ChatMessage> OnRollback { get; set; }
+    [Parameter] public EventCallback OnReroll { get; set; }
+
+    private string RoleClass => Message.Role.ToString().ToLowerInvariant();
+
+    /// <summary>
+    /// Цвет рамки assistant-сообщения = цвет профиля. Null — атрибут style не
+    /// рендерится (фолбэк: цвет роли из CSS).
+    /// </summary>
+    private string? AccentStyle
+    {
+        get
+        {
+            var color = Message.Role == ChatRole.Assistant
+                ? ChatStyle.SanitizeColor(Session?.Profile.Color)
+                : null;
+            return color is null ? null : $"border-left-color:{color};";
+        }
+    }
+
+    /// <summary>
+    /// Строка подписи: user — «user»/«от {имя}»; assistant — «{тип} ·
+    /// {модель}@{слот}». Null — нечего подписывать (старая история без полей
+    /// у assistant деградирует в «агент», не в null).
+    /// </summary>
+    private string? Signature => Message.Role switch
+    {
+        ChatRole.User => ChatStyle.UserSignature(
+            Message.From,
+            ChatStyle.ParseAgentFrom(Message.From) is { } fromId
+                ? Supervisor.FindSession(new AgentId(fromId))?.Agent.Name
+                : null),
+        ChatRole.Assistant => ChatStyle.AssistantSignature(
+            Session?.Agent.ProfileId, Message.Model, Message.ServerId),
+        _ => null,
+    };
+
+    private string? SignatureTitle => Message.Role switch
+    {
+        ChatRole.User => ChatStyle.ParseAgentFrom(Message.From) is not null
+            ? "Сообщение другого агента (инжект из inbox)"
+            : "Сообщение человека",
+        ChatRole.Assistant => "Профиль, модель и слот, сгенерировавшие сообщение",
+        _ => null,
+    };
+
+    // — Мета-строка: время + расход токенов (QP-паттерн шапки сообщения) —
+
+    private static string? BuildMetaText(ChatMessage message)
+    {
+        if (message.Timestamp is null && message.Usage is null)
+        {
+            return null;
+        }
+
+        var parts = new List<string>();
+        if (message.Timestamp is { } stamp)
+        {
+            parts.Add(stamp.ToString("HH:mm:ss"));
+        }
+
+        if (message.Usage is { } usage)
+        {
+            parts.Add($"токены: {usage.PromptTokens} + {usage.CompletionTokens}");
+        }
+
+        return string.Join(" · ", parts);
+    }
+
+    private string? MetaText => BuildMetaText(Message);
+
+    // — Ссылка на воркера из результата spawn_agent —
+
+    private static readonly System.Text.RegularExpressions.Regex SpawnIdRegex =
+        new(@"id=([0-9a-f]{8})", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static bool TryParseSpawnedAgentId(string toolResult, out AgentId agentId)
+    {
+        var match = SpawnIdRegex.Match(toolResult);
+        if (match.Success)
+        {
+            agentId = new AgentId(match.Groups[1].Value);
+            return true;
+        }
+
+        agentId = default;
+        return false;
+    }
+
+    /// <summary>
+    /// Живой воркер из результата spawn_agent: воркер мёртв/не найден —
+    /// ссылки нет, тулза сама по себе.
+    /// </summary>
+    private (AgentId Id, AgentSession Session)? FindSpawnedChild(ToolCall call)
+    {
+        if (call.Name != "spawn_agent")
+        {
+            return null;
+        }
+
+        var result = Conversation.FirstOrDefault(m =>
+            m.Role == ChatRole.Tool && m.ToolCallId == call.Id);
+        if (result is null || !TryParseSpawnedAgentId(result.Content, out var childId))
+        {
+            return null;
+        }
+
+        var session = Supervisor.FindSession(childId);
+        return session is null ? null : (childId, session);
+    }
+
+    private async Task CopyAsync(ChatMessage message) =>
+        await JS.InvokeVoidAsync("copyToClipboard", ChatExport.BuildMessageText(message));
+}

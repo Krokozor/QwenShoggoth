@@ -30,6 +30,15 @@ public sealed class AgentProfile
     /// <summary>Пиннинг сервера (id endpoint'а из servers.json); null = любой доступный.</summary>
     public string? ServerId { get; set; }
 
+    /// <summary>
+    /// Цвет отображения профиля (CHAT_STYLE_EDGES волна 3): «#rrggbb» или null.
+    /// UI: рамка assistant-сообщений, шапка ноды в /workspace, карточка в
+    /// /agents — «директор одним цветом, воркеры другим». Перед попаданием в
+    /// style-атрибут валидируется ChatStyle.SanitizeColor (профиль —
+    /// пользовательский JSON: CSS-инъекция через конфиг недопустима).
+    /// </summary>
+    public string? Color { get; set; }
+
     public AgentLimits Limits { get; set; } = new();
 }
 

@@ -1,0 +1,47 @@
+using System.Text.Json;
+
+namespace Shoggoth.Host;
+
+/// <summary>
+/// Личные настройки интерфейса (CHAT_STYLE_EDGES волна 3): localStorage
+/// ЭТОГО браузера. Пер-браузерные сознательно: у нас多人-доступ из нескольких
+/// браузеров (DESIGN §0), а то, что одному наблюдателю шум, другому —
+/// рабочая видимость. Серверные настройки (SavePrompts) — другая сущность:
+/// config/settings.json, видны всем (HostRuntimeOptions).
+///
+/// Битый/пустой JSON → дефолты (та же политика, что у конфигов хоста).
+/// </summary>
+public static class UiPrefs
+{
+    public const string StorageKey = "shoggoth.ui-prefs-v1";
+
+    public sealed class Prefs
+    {
+        /// <summary>
+        /// Подписи сообщений в чатах («user» / «от {имя}» / «тип · модель@слот»).
+        /// Выкл — компактный вид: шапка подписи скрыта, сообщения различаются
+        /// цветами рамок. Дефолт — вкл.
+        /// </summary>
+        public bool ShowSignatures { get; set; } = true;
+    }
+
+    /// <summary>Разобрать сохранённые настройки; null/битый JSON → дефолты.</summary>
+    public static Prefs Parse(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return new Prefs();
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<Prefs>(json) ?? new Prefs();
+        }
+        catch (JsonException)
+        {
+            return new Prefs();
+        }
+    }
+
+    public static string Serialize(Prefs prefs) => JsonSerializer.Serialize(prefs);
+}

@@ -140,6 +140,11 @@ public sealed class AgentLoop
                 Usage = usage,
                 Timestamp = DateTimeOffset.UtcNow,
                 PromptSnapshot = promptSnapshot,
+                // CHAT_STYLE_EDGES (волна 2): кто реально сгенерировал — слот
+                // и модель хода. Подпись «{модель}@{слот}» в UI; null при
+                // прямом запуске цикла (тесты) — деградация мягкая.
+                ServerId = request.ServerId,
+                Model = request.Model,
             };
             foreach (var call in toolCalls)
             {

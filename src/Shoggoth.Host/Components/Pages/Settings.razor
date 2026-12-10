@@ -1,9 +1,14 @@
 @page "/settings"
+@using Shoggoth.Core.Background
 @inject ConfigPaths Paths
 @inject SlotManager Slots
 @inject AgentSupervisor Supervisor
 @inject GitWorkspace Workspace
 @inject ToolLimitsOptions Limits
+@inject BackgroundJobOptions BackgroundOptions
+@inject BackgroundJobTypeRegistry JobTypes
+@inject IJSRuntime JS
+@inject HostRuntimeOptions HostOptions
 
 <h1>Настройки</h1>
 
@@ -19,6 +24,12 @@
     </button>
     <button class="btn @(Tab == TabTools ? "btn-primary" : "")" @onclick="() => Tab = TabTools">
         Инструменты
+    </button>
+    <button class="btn @(Tab == TabBackground ? "btn-primary" : "")" @onclick="() => Tab = TabBackground">
+        Фоновые задачи
+    </button>
+    <button class="btn @(Tab == TabUi ? "btn-primary" : "")" @onclick="() => Tab = TabUi">
+        Интерфейс
     </button>
 </div>
 
@@ -141,7 +152,14 @@ else if (Tab == TabProfiles)
         {
             <tr>
                 <td><code>@profile.Id</code></td>
-                <td>@profile.Name</td>
+                <td>
+                    @profile.Name
+                    @if (ChatStyle.SanitizeColor(profile.Color) is { } chip)
+                    {
+                        <span class="color-chip" style="background:@chip"
+                              title="Профильный цвет: рамки сообщений и ноды этого типа"></span>
+                    }
+                </td>
                 <td class="muted">
                     @(profile.AllowedTools.Count == 0
                         ? "все"
@@ -173,6 +191,15 @@ else if (Tab == TabProfiles)
                 </label>
                 <label>Пиннутый сервер (id или пусто)
                     <input @bind="ProfileFormServerId" />
+                </label>
+                <label>Цвет профиля (пикер или hex; пусто = цвет роли по умолчанию)
+                    <span class="color-picker-row">
+                        <input type="color"
+                               value="@(ProfileFormColor.Length == 7 && ProfileFormColor.StartsWith('#') ? ProfileFormColor : "#6ea8fe")"
+                               @onchange="e => ProfileFormColor = e.Value?.ToString() ?? ProfileFormColor"
+                               title="Пикер: выбрать цвет рамочки сообщений и шапки ноды" />
+                        <input @bind="ProfileFormColor" placeholder="#rrggbb или пусто" />
+                    </span>
                 </label>
                 <label>Макс. ходов на задачу
                     <input type="number" @bind="ProfileFormMaxTurns" />
@@ -297,7 +324,7 @@ else if (Tab == TabRepos)
         </div>
     </div>
 }
-else
+else if (Tab == TabTools)
 {
     <p class="muted">
         Лимиты вывода тулз (config/tools.json). Защита контекста: капы строк/совпадений,
@@ -383,12 +410,99 @@ else
         <button class="btn" @onclick="LoadToolLimits">Сбросить к сохранённым</button>
     </div>
 }
+else if (Tab == TabBackground)
+{
+    <p class="muted">
+        «Хвостовая» очередь низкоприоритетных операций на слотах (config/background.json).
+        Джобы берут слот только когда агентам не нужно (приоритет ниже агентов).
+        Сохранение действует немедленно — раннер читает значения при каждой джобе.
+    </p>
+
+    <div class="panel">
+        <h2>Общие</h2>
+        <div class="form-grid">
+            <label>Параллельных джоб
+                <input type="number" min="1" @bind="BackgroundConcurrency" />
+            </label>
+            <label>Кап попыток
+                <input type="number" min="1" @bind="BackgroundMaxAttempts" />
+            </label>
+            <label>Кулдаун повтора, с
+                <input type="number" min="0" @bind="BackgroundRetryCooldown" />
+            </label>
+        </div>
+    </div>
+
+    @foreach (var type in JobTypes.All.OrderBy(t => t.Id, StringComparer.Ordinal))
+    {
+        var typeOptions = BackgroundOptions.GetOrAddType(type.Id);
+        <div class="panel">
+            <h2>@type.DisplayName <code class="muted">@type.Id</code></h2>
+            <label>
+                <input type="checkbox" @bind="typeOptions.Enabled" /> Включено
+            </label>
+            <label class="field">
+                Разрешённые endpoint'ы (через запятую; пусто = любой доступный)
+                <input @bind="AllowedEndpointsText[type.Id]"
+                       placeholder="@string.Join(", ", Slots.Endpoints.Select(e => e.Id))" />
+            </label>
+            <label class="field">Системная инструкция (что за операция)
+                <textarea rows="4" @bind="typeOptions.SystemPrompt"
+                          placeholder="Например: Ты — редактор. Переработай текст задачи: раскрой смысл, добавь детали, сохрани стиль."></textarea>
+            </label>
+        </div>
+    }
+
+    <div class="toolbar">
+        <button class="btn btn-primary" @onclick="SaveBackground">Сохранить</button>
+    </div>
+}
+else if (Tab == TabUi)
+{
+    @* CHAT_STYLE_EDGES (волна 3): личные настройки отображения. Сознательно
+       два механизма: «подписи» — localStorage этого браузера (мультибраузерный
+       доступ, у каждого наблюдателя свои предпочтения), «промпты» — серверный
+       config/settings.json (виден всем). *@
+    <p class="muted">
+        Личные настройки отображения: живут в localStorage <b>этого браузера</b>
+        (у нас多人-доступ — у каждого наблюдателя свои предпочтения).
+        Серверные настройки рантайма — в config/settings.json, видны всем.
+    </p>
+
+    <div class="panel">
+        <h2>Чат</h2>
+        <label class="checkbox-row">
+            <input type="checkbox" @bind="ShowSignatures" @bind:after="PersistShowSignatures" />
+            Подписи сообщений (user / от {имя} / тип · модель@слот)
+        </label>
+        <p class="muted">
+            Выкл — компактный вид: шапки подписей скрыты (не занимают место),
+            сообщения различаются цветами рамок. Мета-строка (время · токены)
+            остаётся. Действует на /workspace и /agents/{id}/chat.
+        </p>
+    </div>
+
+    <div class="panel">
+        <h2>Рантайм (серверно, config/settings.json)</h2>
+        <label class="checkbox-row">
+            <input type="checkbox" @bind="SavePrompts" @bind:after="PersistSavePrompts" />
+            Сохранять снапшоты промптов (кнопка «промпт» в чате)
+        </label>
+        <p class="muted">
+            Полный промпт — копия растущего чата на каждую итерацию: запись в
+            историю раздувает history.jsonl. Дефолт — выкл. Действует на новые
+            сообщения (старые снапшоты не ретроактивны).
+        </p>
+    </div>
+}
 
 @code {
     private const int TabServers = 0;
     private const int TabProfiles = 1;
     private const int TabRepos = 2;
     private const int TabTools = 3;
+    private const int TabBackground = 4;
+    private const int TabUi = 5;
 
     private int Tab = TabServers;
     private string? status;
@@ -541,6 +655,7 @@ else
     private string ProfileFormAllowed = "";
     private string ProfileFormDenied = "";
     private string ProfileFormServerId = "";
+    private string ProfileFormColor = "";
     private int ProfileFormMaxTurns = 200;
     private int ProfileFormMaxToolCalls = 50;
     private double ProfileFormTemperature = 0.2;
@@ -567,6 +682,7 @@ else
         ProfileFormAllowed = "";
         ProfileFormDenied = "";
         ProfileFormServerId = "";
+        ProfileFormColor = "";
         ProfileFormMaxTurns = 200;
         ProfileFormMaxToolCalls = 50;
         ProfileFormTemperature = 0.2;
@@ -594,6 +710,7 @@ else
         ProfileFormAllowed = string.Join(", ", profile.AllowedTools);
         ProfileFormDenied = string.Join(", ", profile.DeniedTools);
         ProfileFormServerId = profile.ServerId ?? "";
+        ProfileFormColor = profile.Color ?? "";
         ProfileFormMaxTurns = profile.Limits.MaxTurns;
         ProfileFormMaxToolCalls = profile.Limits.MaxToolCallsPerTurn;
         ProfileFormTemperature = profile.Limits.Temperature;
@@ -637,6 +754,15 @@ else
             return;
         }
 
+        // CHAT_STYLE_EDGES (волна 3): цвет — строго #rrggbb или пусто.
+        // Битое значение не сохраняем молча (профиль — конфиг пользователя).
+        if (!string.IsNullOrWhiteSpace(ProfileFormColor)
+            && ChatStyle.SanitizeColor(ProfileFormColor) is null)
+        {
+            status = "Ошибка: цвет профиля — hex вида #rrggbb или пусто.";
+            return;
+        }
+
         var profile = new AgentProfile
         {
             Id = id,
@@ -646,6 +772,7 @@ else
             AllowedTools = ParseToolList(ProfileFormAllowed),
             DeniedTools = ParseToolList(ProfileFormDenied),
             ServerId = string.IsNullOrWhiteSpace(ProfileFormServerId) ? null : ProfileFormServerId.Trim(),
+            Color = ChatStyle.SanitizeColor(ProfileFormColor),
             Limits = new AgentLimits
             {
                 MaxTurns = Math.Max(1, ProfileFormMaxTurns),
@@ -789,7 +916,65 @@ else
     private int FormAutoCapThresholdKb;
     private int FormAutoCapPreviewKb;
 
-    protected override void OnInitialized() => LoadToolLimits();
+    protected override void OnInitialized()
+    {
+        LoadToolLimits();
+        LoadBackground();
+        // Серверная настройка рантайма (мутабельный синглтон HostRuntimeOptions).
+        SavePrompts = HostOptions.SavePrompts;
+    }
+
+    // ── Интерфейс (CHAT_STYLE_EDGES волна 3) ──────────────────────────────
+
+    private bool ShowSignatures = true;
+    private bool SavePrompts;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        // Личные настройки — из localStorage этого браузера (UiPrefs).
+        // Недоступен — дефолт (подписи вкл).
+        try
+        {
+            var json = await JS.InvokeAsync<string?>("getItem", UiPrefs.StorageKey);
+            ShowSignatures = UiPrefs.Parse(json).ShowSignatures;
+        }
+        catch
+        {
+            // best-effort
+        }
+
+        StateHasChanged();
+    }
+
+    private async Task PersistShowSignatures()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("setItem", UiPrefs.StorageKey,
+                UiPrefs.Serialize(new UiPrefs.Prefs { ShowSignatures = ShowSignatures }));
+            status = "Настройка сохранена (этот браузер).";
+        }
+        catch
+        {
+            status = "Не удалось сохранить: localStorage недоступен.";
+        }
+    }
+
+    private void PersistSavePrompts()
+    {
+        // Write-through: мутабельный синглтон + файл. Супервайзер читает
+        // значение при каждом ходе — действует немедленно, без рестарта.
+        HostOptions.SavePrompts = SavePrompts;
+        HostSettingsStore.Save(Paths.SettingsFile, HostOptions);
+        status = SavePrompts
+            ? "Сохранение промптов включено (действует на новые сообщения)."
+            : "Сохранение промптов выключено.";
+    }
 
     private void LoadToolLimits()
     {
@@ -850,5 +1035,44 @@ else
 
         ToolLimitsStore.Save(Paths.ToolsFile, Limits);
         status = "Лимиты сохранены (config/tools.json) — действуют немедленно.";
+    }
+
+    // ── Фоновые задачи (config/background.json) ───────────────────────────
+
+    /// <summary>Текст разрешённых endpoint'ов по id типа (парсится при сохранении).</summary>
+    private readonly Dictionary<string, string> AllowedEndpointsText = new(StringComparer.Ordinal);
+
+    private int BackgroundConcurrency;
+    private int BackgroundMaxAttempts;
+    private int BackgroundRetryCooldown;
+
+    private void LoadBackground()
+    {
+        BackgroundConcurrency = BackgroundOptions.Concurrency;
+        BackgroundMaxAttempts = BackgroundOptions.MaxAttempts;
+        BackgroundRetryCooldown = BackgroundOptions.RetryCooldownSeconds;
+        AllowedEndpointsText.Clear();
+        foreach (var type in JobTypes.All)
+        {
+            AllowedEndpointsText[type.Id] = string.Join(
+                ", ", BackgroundOptions.GetOrAddType(type.Id).AllowedEndpoints);
+        }
+    }
+
+    private void SaveBackground()
+    {
+        BackgroundOptions.Concurrency = Math.Max(1, BackgroundConcurrency);
+        BackgroundOptions.MaxAttempts = Math.Max(1, BackgroundMaxAttempts);
+        BackgroundOptions.RetryCooldownSeconds = Math.Max(0, BackgroundRetryCooldown);
+        foreach (var type in JobTypes.All)
+        {
+            if (AllowedEndpointsText.TryGetValue(type.Id, out var text))
+            {
+                BackgroundOptions.GetOrAddType(type.Id).AllowedEndpoints = ParseToolList(text);
+            }
+        }
+
+        BackgroundConfigStore.Save(Paths.BackgroundFile, BackgroundOptions);
+        status = "Настройки фоновых задач сохранены (config/background.json) — действуют немедленно.";
     }
 }

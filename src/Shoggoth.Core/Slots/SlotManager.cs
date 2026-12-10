@@ -210,6 +210,42 @@ public sealed class SlotManager
         return (endpoint, Wrap(endpoint, slotPriority, agentId));
     }
 
+    /// <summary>
+    /// Endpoint + клиент из РАЗРЕШЁННОГО списка (фоновые джобы, BACKGROUND_JOBS.md):
+    /// лучший доступный из <paramref name="allowedIds"/> (по priority, затем id).
+    /// Пустой/null список — любой доступный endpoint. Null — в списке нет доступного
+    /// endpoint'а: джоба ждёт (это НЕ отказ, попытка не тратится).
+    /// </summary>
+    public (ServerEndpoint Endpoint, ILlmClient Client)? TryResolveFromAllowed(
+        IReadOnlyList<string>? allowedIds, int slotPriority, string? actorId = null)
+    {
+        ServerEndpoint? endpoint;
+        lock (_gate)
+        {
+            endpoint = _endpoints
+                .Where(e => (allowedIds is null || allowedIds.Count == 0 || allowedIds.Contains(e.Id))
+                            && IsAvailable(e))
+                .OrderByDescending(e => e.Priority)
+                .ThenBy(e => e.Id, StringComparer.Ordinal)
+                .FirstOrDefault();
+        }
+
+        if (endpoint is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return (endpoint, Wrap(endpoint, slotPriority, actorId));
+        }
+        catch (InvalidOperationException)
+        {
+            // endpoint удалён между выбором и обёрткой — как «нет доступного».
+            return null;
+        }
+    }
+
     /// <summary>Шлюз слотов endpoint'а (для тестов и дашборда: Active/WaitCount).</summary>
     public PriorityGate? GetGate(string serverId)
     {

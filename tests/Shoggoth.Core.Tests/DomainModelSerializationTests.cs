@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
+using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
 using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 using Xunit;
@@ -86,5 +87,43 @@ public class DomainModelSerializationTests
 
         Assert.Equal(8, a.Value.Length);
         Assert.NotEqual(a, b);
+    }
+
+    [Fact]
+    public void ChatMessage_RoundTrip_SignatureFields()
+    {
+        // CHAT_STYLE_EDGES (волна 2): From/ServerId/Model переживают
+        // round-trip history.jsonl (подписи «от {имя}»/«модель@слот»).
+        var msg = new ChatMessage
+        {
+            Id = 7,
+            Role = ChatRole.Assistant,
+            Content = "hi",
+            From = "human",
+            ServerId = "slot-2",
+            Model = "qwen",
+        };
+
+        var restored = JsonSerializer.Deserialize<ChatMessage>(
+            JsonSerializer.Serialize(msg, Options), Options);
+
+        Assert.NotNull(restored);
+        Assert.Equal("human", restored!.From);
+        Assert.Equal("slot-2", restored.ServerId);
+        Assert.Equal("qwen", restored.Model);
+    }
+
+    [Fact]
+    public void ChatMessage_OldHistory_MissingSignatureFields_Null()
+    {
+        // Старая история (полей не было): null — UI деградирует мягко
+        // (подпись «агент»/«user» вместо точной).
+        var restored = JsonSerializer.Deserialize<ChatMessage>(
+            """{"id":3,"role":"User","content":"old"}""", Options);
+
+        Assert.NotNull(restored);
+        Assert.Null(restored!.From);
+        Assert.Null(restored.ServerId);
+        Assert.Null(restored.Model);
     }
 }

@@ -31,6 +31,14 @@ public sealed class AgentLoopRequest
     /// </summary>
     public string? Model { get; init; }
 
+    /// <summary>
+    /// Endpoint (id из servers.json), разрешённый для хода (ResolveLlm).
+    /// Цепляется к assistant-сообщениям (CHAT_STYLE_EDGES волна 2):
+    /// пер-сообщенческая подпись «модель@слот» в UI. Null — прямой запуск
+    /// цикла (тесты).
+    /// </summary>
+    public string? ServerId { get; init; }
+
     /// <summary>Тулзы, рекламируемые модели (реестр + терминальные).</summary>
     public IReadOnlyList<ToolDefinition> Tools { get; init; } = [];
 

@@ -7,12 +7,14 @@
 @inject IEventLog Events
 @inject LiveHub Hub
 @inject NavigationManager Nav
+@inject TaskDescriptionService Descriptions
+@inject BackgroundJobRunner Background
 @implements IDisposable
 
 @if (card is null)
 {
     <h1>Задача не найдена</h1>
-    <p><a href="/">К канбану</a></p>
+    <p><a href="/kanban">К канбану</a></p>
 }
 else
 {
@@ -31,10 +33,51 @@ else
         }
     </div>
 
-    @if (!string.IsNullOrWhiteSpace(card.Description))
-    {
-        <p class="description">@card.Description</p>
-    }
+    <h2>Описание</h2>
+    <div class="panel">
+        <p class="description" style="white-space: pre-wrap;">@DisplayedDescription</p>
+
+        @if (VisibleVersions.Count > 0)
+        {
+            <div class="toolbar">
+                <button class="btn" disabled="@(ViewIndex <= 0)" @onclick="PrevVersion" title="предыдущая версия">←</button>
+                <span class="muted">@(ViewIndex + 1)/@VisibleVersions.Count</span>
+                <button class="btn" disabled="@(ViewIndex >= VisibleVersions.Count - 1)" @onclick="NextVersion" title="следующая версия">→</button>
+                @if (ViewedVersion is not null && !IsViewingCurrent)
+                {
+                    <button class="btn" @onclick="MakeCurrent">Сделать текущей</button>
+                }
+                @if (CanHideViewed)
+                {
+                    <button class="btn btn-danger" @onclick="HideVersion" title="скрыть версию (оригинал не удаляется)">✕</button>
+                }
+                <span class="badge">@SourceLabel(ViewedVersion?.Source)</span>
+            </div>
+        }
+    </div>
+
+    <div class="panel">
+        <h3>Бьютифай</h3>
+        <p class="muted">
+            Опиши, как переработать текст — джоба встанет в очередь и выполнится на
+            свободном слоте (низкий приоритет, агентам не мешается). Оригиналы и все
+            варианты хранятся в версиях описания.
+        </p>
+        <textarea rows="3" @bind="beautifyInstruction"
+                  placeholder="Реинтерпретируй задачу более развёрнуто…"></textarea>
+        <div class="toolbar">
+            <button class="btn btn-primary" @onclick="@(() => Beautify(false))">Поставить в очередь</button>
+            @if (VisibleVersions.Count > 0)
+            {
+                <button class="btn" @onclick="@(() => Beautify(true))">Реролл ↻</button>
+            }
+        </div>
+        @if (beautifyMessage is not null)
+        {
+            <div class="message">@beautifyMessage</div>
+        }
+    </div>
+
     @if (!string.IsNullOrWhiteSpace(card.AcceptanceCriteria))
     {
         <h2>Acceptance criteria</h2>
@@ -280,6 +323,7 @@ else
         card = Board.Find(TaskId);
         statusChoice = card?.Status.ToString() ?? "";
         LoadEditFields();
+        RefreshVersions();
         Hub.Changed += OnChanged;
     }
 
@@ -296,6 +340,120 @@ else
         editAcceptance = card.AcceptanceCriteria;
     }
 
+    // ── Версии описания (BACKGROUND_JOBS.md волна 2) ──────────────────────
+
+    private List<TaskDescriptionVersion> AllVersions { get; set; } = [];
+
+    private int ViewIndex { get; set; }
+
+    private string beautifyInstruction = "";
+
+    private string? beautifyMessage;
+
+    private List<TaskDescriptionVersion> VisibleVersions =>
+        AllVersions.Where(v => !v.Hidden).ToList();
+
+    private TaskDescriptionVersion? ViewedVersion =>
+        VisibleVersions.Count > 0 && ViewIndex >= 0 && ViewIndex < VisibleVersions.Count
+            ? VisibleVersions[ViewIndex]
+            : null;
+
+    private string DisplayedDescription => ViewedVersion?.Text ?? card?.Description ?? "";
+
+    private bool IsViewingCurrent =>
+        ViewedVersion is not null && card is not null && ViewedVersion.Id == card.DescriptionVersionId;
+
+    private bool CanHideViewed =>
+        ViewedVersion is not null && ViewedVersion.Source != DescriptionVersionSource.Original;
+
+    private void RefreshVersions()
+    {
+        AllVersions = card is null ? [] : [.. Descriptions.List(card.Id)];
+        var visible = VisibleVersions;
+        var currentId = card?.DescriptionVersionId;
+        var idx = currentId is null ? -1 : visible.FindIndex(v => v.Id == currentId);
+        ViewIndex = idx >= 0 ? idx : Math.Max(0, visible.Count - 1);
+    }
+
+    private void PrevVersion()
+    {
+        if (ViewIndex > 0)
+        {
+            ViewIndex--;
+        }
+    }
+
+    private void NextVersion()
+    {
+        if (ViewIndex < VisibleVersions.Count - 1)
+        {
+            ViewIndex++;
+        }
+    }
+
+    private void MakeCurrent()
+    {
+        if (card is null || ViewedVersion is null)
+        {
+            return;
+        }
+
+        Descriptions.Select(card.Id, ViewedVersion.Id, "human");
+        card = Board.Find(card.Id) ?? card; // DescriptionVersionId сменился
+        RefreshVersions();
+    }
+
+    private void HideVersion()
+    {
+        if (card is null || ViewedVersion is null)
+        {
+            return;
+        }
+
+        Descriptions.Hide(card.Id, ViewedVersion.Id, "human");
+        card = Board.Find(card.Id) ?? card;
+        RefreshVersions();
+    }
+
+    private void Beautify(bool reroll)
+    {
+        if (card is null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(beautifyInstruction))
+        {
+            beautifyMessage = "Введи инструкцию для переработки текста.";
+            return;
+        }
+
+        Descriptions.EnsureOriginal(card);
+        var payload = JsonSerializer.Serialize(new
+        {
+            taskId = card.Id,
+            instruction = beautifyInstruction,
+            selection = (string?)null,
+            reroll,
+        });
+        Background.Enqueue(
+            KanbanBeautifyJobType.TypeId,
+            payload,
+            [new BackgroundJobStep { Instruction = beautifyInstruction }]);
+        beautifyMessage = reroll
+            ? "Реролл в очереди — выполнится на свободном слоте."
+            : "Бьютифай в очереди — выполнится на свободном слоте.";
+    }
+
+    private static string SourceLabel(DescriptionVersionSource? source) => source switch
+    {
+        DescriptionVersionSource.Original => "оригинал",
+        DescriptionVersionSource.Beautify => "бьютифай",
+        DescriptionVersionSource.Reroll => "реролл",
+        DescriptionVersionSource.Manual => "правка",
+        _ => "",
+    };
+
     private void SaveEdits()
     {
         if (card is null)
@@ -303,7 +461,17 @@ else
             return;
         }
 
-        Board.Update(card.Id, editTitle, editDescription, editPriority, editAcceptance, "human");
+        // Заголовок/приоритет/критерии — через доску (описание не трогаем).
+        Board.Update(card.Id, editTitle, card.Description, editPriority, editAcceptance, "human");
+
+        // Описание — новой Manual-версией (если изменилось), с фиксацией оригинала.
+        if (editDescription != card.Description)
+        {
+            var current = Board.Find(card.Id) ?? card;
+            Descriptions.EnsureOriginal(current);
+            Descriptions.Add(card.Id, editDescription, DescriptionVersionSource.Manual, null, "human");
+        }
+
         actionMessage = "Задача обновлена.";
     }
 
@@ -322,6 +490,7 @@ else
     {
         card = Board.Find(TaskId);
         taskEventsCache = null; // событие канбана/агента — скорее всего, есть новое
+        RefreshVersions();
         StateHasChanged();
     });
 

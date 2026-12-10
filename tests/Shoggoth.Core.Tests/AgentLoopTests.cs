@@ -369,6 +369,49 @@ public class AgentLoopTests
         Assert.Null(conversation[1].Usage); // tool-ответ не генерировался
     }
 
+    [Fact]
+    public async Task AssistantMessage_StampsServerIdAndModel()
+    {
+        // CHAT_STYLE_EDGES (волна 2): пер-сообщенческая подпись «модель@слот» —
+        // цикл пришивает слот и модель запроса к assistant-сообщению.
+        var client = new ScriptedLlmClient();
+        client.EnqueueText("Готово.");
+        var conversation = new List<ChatMessage>();
+
+        await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = conversation,
+            Llm = client,
+            Model = "qwen-test",
+            ServerId = "slot-2",
+            Context = NewContext(),
+        });
+
+        var assistant = Assert.Single(conversation);
+        Assert.Equal("slot-2", assistant.ServerId);
+        Assert.Equal("qwen-test", assistant.Model);
+    }
+
+    [Fact]
+    public async Task AssistantMessage_DirectRun_NoServerId()
+    {
+        // Прямой запуск цикла (ServerId не задан) — подпись деградирует мягко.
+        var client = new ScriptedLlmClient();
+        client.EnqueueText("Готово.");
+        var conversation = new List<ChatMessage>();
+
+        await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = conversation,
+            Llm = client,
+            Context = NewContext(),
+        });
+
+        var assistant = Assert.Single(conversation);
+        Assert.Null(assistant.ServerId);
+        Assert.Null(assistant.Model);
+    }
+
     private static ToolContext NewContext() => new() { AgentId = AgentId.New() };
 
     private sealed class EchoTool : ITool

@@ -53,6 +53,12 @@ public sealed class TaskCard
 
     public string AcceptanceCriteria { get; set; } = "";
 
+    /// <summary>
+    /// Id текущей версии описания (BACKGROUND_JOBS.md волна 2). Null — до первого
+    /// версионирования (оригинал ещё не зафиксирован в сторе версий).
+    /// </summary>
+    public string? DescriptionVersionId { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     public DateTimeOffset? UpdatedAt { get; set; }
