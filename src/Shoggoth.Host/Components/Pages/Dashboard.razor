@@ -43,13 +43,15 @@
 </div>
 
 <h2>Серверные слоты</h2>
-<p class="muted">Ресурсы для агентов: слоты endpoint'ов (ёмкость = -np), занятые и в очереди.</p>
+<p class="muted">Ресурсы для агентов: слоты endpoint'ов (ёмкость = -np), занятые и в очереди.
+Занято: какие чаты сейчас держат аренду слота и с какого момента (§16.2).</p>
 <table class="data-table">
     <thead>
         <tr>
             <th>Endpoint</th>
             <th>Модель</th>
             <th>Занято / ёмкость</th>
+            <th>Держатели</th>
             <th>В очереди</th>
             <th>Статус</th>
         </tr>
@@ -58,11 +60,28 @@
         @foreach (var endpoint in Slots.Endpoints)
         {
             var gate = Slots.GetGate(endpoint.Id);
+            var holders = Slots.Usage.List().Where(l => l.ServerId == endpoint.Id).ToList();
             <tr>
                 <td><code>@endpoint.Id</code></td>
                 <td class="muted">@(string.IsNullOrEmpty(endpoint.Model) ? "—" : endpoint.Model)</td>
                 <td>
                     <strong>@(gate?.Active ?? 0)</strong> / @(gate?.Capacity ?? endpoint.MaxParallel)
+                </td>
+                <td>
+                    @if (holders.Count == 0)
+                    {
+                        <span class="muted">—</span>
+                    }
+                    else
+                    {
+                        foreach (var lease in holders)
+                        {
+                            <span class="slot-holder"
+                                  title="Аренда с @lease.AcquiredAt.LocalDateTime.ToString("HH:mm:ss")">
+                                @AgentName(lease.AgentId) · @Elapsed(lease.AcquiredAt)
+                            </span>
+                        }
+                    }
                 </td>
                 <td>@(gate?.WaitCount ?? 0)</td>
                 <td>
@@ -105,6 +124,21 @@ else
             .OrderByDescending(e => e.Seq)
             .Take(15)
             .ToList();
+
+    /// <summary>Имя агента-держателя аренды; мёртвый/неизвестный id — как есть.</summary>
+    private string AgentName(string agentId) =>
+        Supervisor.Sessions.FirstOrDefault(s => s.Agent.Id.Value == agentId)?.Agent.Name
+        ?? agentId;
+
+    private static string Elapsed(DateTimeOffset since)
+    {
+        var span = DateTimeOffset.UtcNow - since;
+        return span.TotalSeconds < 60
+            ? $"{(int)span.TotalSeconds}с"
+            : span.TotalMinutes < 60
+                ? $"{(int)span.TotalMinutes}мин"
+                : $"{(int)span.TotalHours}ч";
+    }
 
     private static string Ru(TaskStatus status) => status switch
     {

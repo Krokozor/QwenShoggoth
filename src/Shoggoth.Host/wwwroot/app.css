@@ -332,6 +332,30 @@ textarea { resize: vertical; min-height: 60px; }
     padding: 2px 6px;
 }
 
+/* CHAT_SLOTS: селектор пиннинга сервера на карточке чата (/agents). */
+.server-pin-select {
+    max-width: 140px;
+    padding: 2px 6px;
+}
+
+/* CHAT_SLOTS: тот же селектор в хедере ноды /workspace — компактнее. */
+.ws-server-pin {
+    max-width: 110px;
+    font-size: 12px;
+}
+
+/* CHAT_SLOTS: держатели аренды слота на дашборде (§16.2). */
+.slot-holder {
+    display: inline-block;
+    margin: 1px 6px 1px 0;
+    padding: 1px 8px;
+    border-radius: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
 .event-list {
     list-style: none;
     padding: 0;
@@ -1212,3 +1236,132 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     margin-top: 6px;
     font-size: 13px;
 }
+
+/* ── Рабочее пространство: паритет с чатом агента — бейджи ноды, панели,
+   действия сообщений, статусная строка ─────────────────────────────────── */
+
+/* Ряд бейджей под шапкой ноды: токены / inbox / задача / сжатие / процессы. */
+.ws-node-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 5px 10px;
+    border-bottom: 1px solid var(--border);
+}
+
+.ws-node-meta .badge { font-size: 11px; }
+
+/* Компактная кнопка в шапке ноды («стоп» — отмена хода). */
+.btn-xs {
+    padding: 1px 6px;
+    font-size: 11px;
+}
+
+/* Панели ноды (память / файлы / события) между телом чата и вводом. */
+.ws-node-panels {
+    border-top: 1px solid var(--border);
+    max-height: 45%;
+    overflow-y: auto;
+    padding: 6px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ws-panel {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 8px;
+    background: var(--panel-2);
+}
+
+.ws-panel-title {
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 4px;
+}
+
+.ws-panel-title small { font-weight: 400; }
+
+.ws-panel details { margin: 4px 0; }
+.ws-panel summary { cursor: pointer; color: var(--muted); }
+.ws-panel .markdown { font-size: 12px; margin-top: 4px; }
+
+.ws-panel-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 120px;
+    overflow-y: auto;
+}
+
+.ws-panel-list button {
+    text-align: left;
+    background: none;
+    border: none;
+    color: var(--accent);
+    cursor: pointer;
+    font-size: 12px;
+    padding: 2px 4px;
+    border-radius: 4px;
+}
+
+.ws-panel-list button:hover { background: var(--panel); }
+
+.ws-panel-file {
+    margin: 6px 0 0;
+    max-height: 140px;
+    overflow: auto;
+    font-size: 11px;
+    white-space: pre-wrap;
+    border-top: 1px solid var(--border);
+    padding-top: 6px;
+}
+
+.ws-panel .event-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 140px;
+    overflow-y: auto;
+}
+
+.ws-panel .event-list li {
+    font-size: 11px;
+    padding: 2px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.ws-panel .event-list code {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* Ряд действий сообщения: копировать / правка / откат / реролл. */
+.msg-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 4px;
+}
+
+.msg-actions .btn-copy { margin-top: 0; }
+
+/* Статусная строка ноды: ошибка хода + отчёты о действиях. */
+.ws-node-status {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px 10px 6px;
+    font-size: 11px;
+    border-top: 1px solid var(--border);
+}
+
+/* Компактный селектор усилия в футере ноды (узел 320px — тесно). */
+.ws-node-footer .effort-select {
+    max-width: 96px;
+    font-size: 11px;
+    padding: 4px;
+}
+
+.ws-node-footer .btn { padding: 4px 8px; }

@@ -106,6 +106,15 @@ public sealed class AgentSession
     public DateTimeOffset? LastErrorAt { get; set; }
 
     /// <summary>
+    /// Endpoint, реально использованный последним ходом (id). Ставится в
+    /// ResolveLlm; НЕ персистится (сбрасывается при рестарте, как токены).
+    /// UI показывает фолбэк: если отличается от эффективного пиннинга
+    /// (Agent.ServerId ?? Profile.ServerId) — пиннутый сервер лёг/недоступен,
+    /// ходы уходят на доступный (CHAT_SLOTS, волна 1).
+    /// </summary>
+    public string? LastServerId { get; set; }
+
+    /// <summary>
     /// Накопленный расход токенов (статистика сессии; сбрасывается при рестарте).
     /// </summary>
     public long PromptTokens { get; set; }
@@ -329,7 +338,8 @@ public sealed class AgentSupervisor
         bool persistent = false,
         string? taskId = null,
         int slotPriority = 0,
-        AgentId? spawnedBy = null)
+        AgentId? spawnedBy = null,
+        string? serverId = null)
     {
         if (!_profiles.TryGetValue(profileId, out var profile))
         {
@@ -343,6 +353,16 @@ public sealed class AgentSupervisor
         if (!string.IsNullOrWhiteSpace(taskId) && _kanban.Find(taskId) is null)
         {
             throw new InvalidOperationException($"Задача {taskId} не найдена на доске");
+        }
+
+        // CHAT_SLOTS (волна 1): пиннинг сервера валидируется по конфигу —
+        // иначе агент получает ServerId на удалённый endpoint и молча
+        // фолбэчится на весь ход (образ D-19: отказ до мутации памяти).
+        if (!string.IsNullOrWhiteSpace(serverId) &&
+            !_slots.Endpoints.Any(e => e.Id == serverId))
+        {
+            throw new InvalidOperationException(
+                $"Endpoint '{serverId}' не найден в конфигурации серверов");
         }
 
         // AgentId — 32 бита: коллизия маловероятна, но молча перезаписать
@@ -365,6 +385,7 @@ public sealed class AgentSupervisor
                 CurrentTaskId = taskId,
                 SlotPriority = slotPriority,
                 SpawnedBy = spawnedBy,
+                ServerId = string.IsNullOrWhiteSpace(serverId) ? null : serverId,
             },
             Profile = profile,
         };
@@ -390,7 +411,7 @@ public sealed class AgentSupervisor
         {
             Type = "agent.spawned",
             PayloadJson = JsonSerializer.Serialize(
-                new { id = id.Value, name, profileId, persistent, taskId, slotPriority, spawnedBy = spawnedBy?.Value },
+                new { id = id.Value, name, profileId, persistent, taskId, slotPriority, spawnedBy = spawnedBy?.Value, serverId },
                 DomainJson.Options),
             Actor = "system",
         });
@@ -1249,7 +1270,31 @@ public sealed class AgentSupervisor
     {
         var pinned = session.Agent.ServerId ?? session.Profile.ServerId;
         var (endpoint, client) =
-            _slots.ResolveWithEndpoint(pinned, session.Agent.SlotPriority);
+            _slots.ResolveWithEndpoint(pinned, session.Agent.SlotPriority, session.Agent.Id.Value);
+
+        // CHAT_SLOTS (волна 1): честный фолбэк. Пиннутый endpoint упал/недоступен —
+        // ход уходит на доступный. Событие slot.fallback пишется ТОЛЬКО при смене
+        // LastServerId (иначе каждый ход при лежащем сервере засорял бы журнал):
+        // первый фолбэк на X — событие; повторный фолбэк на тот же X — тишина;
+        // смена цели фолбэка (X→Y) — снова событие.
+        var previous = session.LastServerId;
+        session.LastServerId = endpoint.Id;
+        if (pinned is not null && endpoint.Id != pinned && previous != endpoint.Id)
+        {
+            _events.Append(new DomainEvent
+            {
+                Type = "slot.fallback",
+                PayloadJson = JsonSerializer.Serialize(
+                    new
+                    {
+                        agent = session.Agent.Id.Value,
+                        pinned,
+                        actual = endpoint.Id,
+                    },
+                    DomainJson.Options),
+                Actor = "system",
+            });
+        }
 
         // D-10 (волна 4): пустая модель (одномодельный сервер) — не отправляем.
         return (client, string.IsNullOrWhiteSpace(endpoint.Model) ? null : endpoint.Model);
@@ -1269,6 +1314,42 @@ public sealed class AgentSupervisor
         session.Agent.SlotPriority = priority;
         _store?.SaveState(ToRecord(session));
         SafeEvents.Invoke(SessionsChanged, OnEventError);
+        return true;
+    }
+
+    /// <summary>
+    /// Пиннинг чата на endpoint сервера (горячо, CHAT_SLOTS волна 1):
+    /// null — авто (профильный ServerId либо любой доступный по приоритету).
+    /// Валидация: endpoint должен быть в конфигурации (SlotManager.Endpoints) —
+    /// иначе пиннинг вёл бы к постоянному тихому фолбэку. Write-through в
+    /// state.json (поле ServerId в рекорде уже есть) + домен-событие.
+    /// Возвращает false, если агент не найден.
+    /// </summary>
+    public bool SetServerPin(AgentId id, string? serverId)
+    {
+        if (!_sessions.TryGetValue(id, out var session))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(serverId) &&
+            !_slots.Endpoints.Any(e => e.Id == serverId))
+        {
+            throw new InvalidOperationException(
+                $"Endpoint '{serverId}' не найден в конфигурации серверов");
+        }
+
+        session.Agent.ServerId = string.IsNullOrWhiteSpace(serverId) ? null : serverId;
+        _store?.SaveState(ToRecord(session));
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
+        _events.Append(new DomainEvent
+        {
+            Type = "agent.server_pinned",
+            PayloadJson = JsonSerializer.Serialize(
+                new { agent = id.Value, serverId = session.Agent.ServerId },
+                DomainJson.Options),
+            Actor = "system",
+        });
         return true;
     }
 

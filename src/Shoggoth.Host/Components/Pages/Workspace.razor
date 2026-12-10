@@ -3,8 +3,13 @@
 @inject LiveHub Hub
 @inject PinnedFilesService Pinned
 @inject AgentFileService Files
+@inject IAgentStore Store
+@inject DetachedProcessManager Detached
+@inject SlotManager Slots
 @inject IJSRuntime JS
 @implements IDisposable
+@using Shoggoth.Core.Compaction
+@using System.IO
 
 <div class="ws-toolbar">
     <button class="btn" @onclick="FitAsync">Вписать</button>
@@ -51,6 +56,7 @@
             }
             else
             {
+                var ui = Ui(node.Id);
                 <div class="ws-node @(Collapsed.Contains(node.Id) ? "collapsed" : "")"
                      data-agent-id="@node.Id"
                      data-parent="@node.ParentId"
@@ -62,19 +68,115 @@
                             <small class="muted">@node.Id</small>
                         </span>
                         <span class="badge state-@node.State">@node.State</span>
-                        <span class="ws-header-actions">
+                        <div class="ws-header-actions">
+                            @* CHAT_SLOTS: пиннинг сервера на чат. workspace.js игнорирует
+                               select в pointerdown — drag хедера не конфликтует с выбором. *@
+                            <select class="server-pin-select ws-server-pin"
+                                    title="Сервер для ходов этого чата: — = сервер выбирает сам (по приоритету); пиннутый сервер лёг — ходы уходят на доступный с предупреждением"
+                                    @onchange="e => OnServerPinChange(e, node)">
+                                <option value="" selected="@(node.Session?.Agent.ServerId is null)">— (авто)</option>
+                                @foreach (var endpoint in Slots.Endpoints)
+                                {
+                                    <option value="@endpoint.Id"
+                                            selected="@(node.Session?.Agent.ServerId == endpoint.Id)">
+                                        @endpoint.Id@(Slots.GetState(endpoint.Id) == EndpointState.Up ? "" : " (лежит)")
+                                    </option>
+                                }
+                            </select>
+                            @if (node.Session is { Running: true })
+                            {
+                                <button class="btn btn-danger btn-xs" title="Остановить текущий ход агента. Частичный вывод будет сохранён в историю разговора."
+                                        @onclick="() => CancelTurn(node.Id)">стоп</button>
+                            }
+                            <div class="popup-group">
+                                <button class="btn btn-icon" title="Операции над чатом: копирование, сохранение, панели, компакция"
+                                        @onclick="() => ToggleMenu(node.Id)">⋮</button>
+                                @if (ui.MenuOpen)
+                                {
+                                    <div class="popup-menu">
+                                        <button @onclick="() => CopyChatAsync(node)"
+                                                title="Скопировать весь разговор в буфер обмена">Скопировать чат</button>
+                                        <button @onclick="() => SaveChatAsync(node)"
+                                                title="Скачать весь разговор в .md (обход ограничений буфера обмена)">Сохранить в файл…</button>
+                                        <hr />
+                                        <button @onclick="() => ToggleMemory(node.Id)"
+                                                title="Показать/скрыть слои памяти агента (L1/L2/L3) — сводки сжатых сегментов разговора">
+                                            Память агента
+                                        </button>
+                                        <button @onclick="() => CompactNowAsync(node)" disabled="@(!CanCompact(node))"
+                                                title="@CompactTitle(node)">Сжать контекст</button>
+                                        <hr />
+                                        <button @onclick="() => ToggleFiles(node.Id)"
+                                                title="Показать/скрыть файлы рабочего каталога агента">Файлы агента</button>
+                                        <button @onclick="() => ToggleEvents(node.Id)"
+                                                title="Показать/скрыть ленту последних событий агента">Последние события</button>
+                                    </div>
+                                }
+                            </div>
                             <button class="btn btn-icon" title="свернуть/развернуть"
                                     @onclick="() => ToggleCollapse(node.Id)">
                                 @(Collapsed.Contains(node.Id) ? "▸" : "▾")
                             </button>
                             <a class="btn btn-icon" title="полный чат"
                                href="@($"/agents/{node.Id}/chat")">⤢</a>
-                        </span>
+                        </div>
                     </div>
+
+                    @if (node.Session is { } session && HasBadges(session))
+                    {
+                        <div class="ws-node-meta" @onclick:stopPropagation="true">
+                            @if (IsFallback(session))
+                            {
+                                <span class="badge badge-down"
+                                      title="Пиннутый сервер @(EffectivePin(session)) недоступен — ходы уходят на @(session.LastServerId). Пока сервер не восстановится, чат работает на нём.">
+                                    фолбэк: @session.LastServerId
+                                </span>
+                            }
+                            <span class="badge" title="Накопленный расход токенов за сессию: prompt / completion">
+                                @session.PromptTokens.ToString("N0") / @session.CompletionTokens.ToString("N0") ток.
+                            </span>
+                            @if (session.Inbox.Count > 0)
+                            {
+                                <span class="badge badge-agent"
+                                      title="Сообщения в inbox — вольются в разговор при ближайшей возможности: во время хода — после инструментов, до следующего вызова модели; в простое — на ближайшем ходе агента">
+                                    inbox: @session.Inbox.Count
+                                </span>
+                            }
+                            @if (session.Agent.CurrentTaskId is { } task)
+                            {
+                                <span class="badge" title="Текущая задача агента на канбане">задача @task</span>
+                            }
+                            @if (session.Compacting)
+                            {
+                                <span class="badge badge-agent"
+                                      title="Идёт компакция контекста: сводка разговора сжимается в слои памяти (L1/L2/L3)">
+                                    сжатие…
+                                </span>
+                            }
+                            @{
+                                var detachedCount = Detached.List(session.Agent.Id).Count;
+                            }
+                            @if (detachedCount > 0)
+                            {
+                                <a class="badge badge-agent" href="/processes"
+                                   title="У агента есть фоновые процессы (shell detach / PTY) — открыть страницу «Процессы»">
+                                    процессы: @detachedCount
+                                </a>
+                            }
+                        </div>
+                    }
 
                     @if (!Collapsed.Contains(node.Id))
                     {
                         <div class="ws-node-body" @onclick:stopPropagation="true">
+                            @if (node.Session is { LastCompactedAt: { } compactedAt })
+                            {
+                                <div class="compaction-banner"
+                                     title="Разговор сжат в слои памяти: сводка старых сегментов — в «Памяти агента», хвост сохранён дословно. До сжатия история была забэкапена.">
+                                    ⧖ История сжата: @compactedAt.LocalDateTime.ToString("HH:mm:ss")
+                                    (компакций: @node.Session.CompactionCount)
+                                </div>
+                            }
                             @if (node.Truncated)
                             {
                                 <p class="muted ws-empty">
@@ -95,24 +197,63 @@
                                     case ChatRole.Tool:
                                         <details class="chat-message role-tool">
                                             <summary class="tool-call">← результат (@msg.ToolCallId)</summary>
+                                            @if (MetaText(msg) is { } toolMeta)
+                                            {
+                                                <div class="chat-meta">@toolMeta</div>
+                                            }
                                             <pre>@msg.Content</pre>
                                         </details>
                                         break;
 
                                     default:
                                         <div class="chat-message role-@msg.Role.ToString().ToLowerInvariant()">
-                                            @if (!string.IsNullOrWhiteSpace(msg.Reasoning))
+                                            @if (MetaText(msg) is { } meta)
                                             {
-                                                <details class="reasoning">
-                                                    <summary>Думал(а)</summary>
-                                                    <pre>@msg.Reasoning</pre>
+                                                <div class="chat-meta">@meta</div>
+                                            }
+                                            @if (!string.IsNullOrWhiteSpace(msg.PromptSnapshot))
+                                            {
+                                                <details class="prompt-snapshot"
+                                                         title="Что модель реально видела на момент генерации: снапшот запроса (роль, контент, tool-вызовы)">
+                                                    <summary>промпт</summary>
+                                                    <pre>@msg.PromptSnapshot</pre>
                                                 </details>
                                             }
-                                            @if (!string.IsNullOrWhiteSpace(msg.Content))
+                                            @if (ui.EditMessageId == msg.Id)
                                             {
-                                                <div class="chat-content markdown">
-                                                    @((MarkupString)AgentMarkdown.Render(msg.Content))
+                                                <div class="message-editor">
+                                                    <label>мысли (reasoning)
+                                                        <textarea rows="3" value="@ui.EditReasoning"
+                                                                  @oninput="e => OnEditReasoningInput(node.Id, e)"></textarea>
+                                                    </label>
+                                                    <label>контент
+                                                        <textarea rows="5" value="@ui.EditContent"
+                                                                  @oninput="e => OnEditContentInput(node.Id, e)"></textarea>
+                                                    </label>
+                                                    <div class="toolbar">
+                                                        <button class="btn btn-primary"
+                                                                title="Сохранить правку сообщения (история персистится, правки уйдут в следующие ходы)"
+                                                                @onclick="() => SaveEdit(node)">сохранить</button>
+                                                        <button class="btn" title="Отменить правку без изменений"
+                                                                @onclick="() => CancelEdit(node)">отмена</button>
+                                                    </div>
                                                 </div>
+                                            }
+                                            else
+                                            {
+                                                @if (!string.IsNullOrWhiteSpace(msg.Reasoning))
+                                                {
+                                                    <details class="reasoning">
+                                                        <summary>Думал(а)</summary>
+                                                        <pre>@msg.Reasoning</pre>
+                                                    </details>
+                                                }
+                                                @if (!string.IsNullOrWhiteSpace(msg.Content))
+                                                {
+                                                    <div class="chat-content markdown">
+                                                        @((MarkupString)AgentMarkdown.Render(msg.Content))
+                                                    </div>
+                                                }
                                             }
                                             @foreach (var call in msg.ToolCalls)
                                             {
@@ -120,6 +261,42 @@
                                                     <summary>→ @call.Name</summary>
                                                     <pre>@ToolCallText.UnescapeForDisplay(call.ArgumentsJson)</pre>
                                                 </details>
+                                                @if (FindSpawnedChild(node, call) is { } spawned)
+                                                {
+                                                    <a class="spawn-link" href="@($"/agents/{spawned.Id.Value}/chat")"
+                                                       title="@($"Открыть чат воркера {spawned.Session.Agent.Name} (состояние: {spawned.Session.Agent.State})")">
+                                                        воркер @spawned.Session.Agent.Name (@spawned.Session.Agent.State) →
+                                                    </a>
+                                                }
+                                            }
+                                            @if (ui.EditMessageId is null)
+                                            {
+                                                <div class="msg-actions">
+                                                    @if (!string.IsNullOrWhiteSpace(msg.Content)
+                                                         || !string.IsNullOrWhiteSpace(msg.Reasoning)
+                                                         || msg.ToolCalls.Count > 0)
+                                                    {
+                                                        <button class="btn btn-copy"
+                                                                title="Копировать сообщение (с мыслями и tool-вызовами) в буфер обмена"
+                                                                @onclick="() => CopyMessageAsync(msg)">копировать</button>
+                                                    }
+                                                    @if (CanEditHistory(node))
+                                                    {
+                                                        <button class="btn btn-copy"
+                                                                title="Править сообщение (мысли и контент): правки человека попадут в историю и следующие ходы"
+                                                                @onclick="() => StartEdit(node, msg)">правка</button>
+                                                        <button class="btn btn-copy"
+                                                                title="Откатить от этого сообщения: удалить его и всё после. Группа tool-вызовов не рвётся — откат пойдёт к её началу."
+                                                                @onclick="() => Rollback(node, msg)">откат</button>
+                                                        @if (msg.Role == ChatRole.Assistant
+                                                              && !node.Messages.Any(m => m.Role == ChatRole.Assistant && m.Id > msg.Id))
+                                                        {
+                                                            <button class="btn btn-copy"
+                                                                    title="Реролл: удалить это сообщение и всё после него (включая следующие сообщения человека) и сгенерировать ответ заново"
+                                                                    @onclick="() => RerollAsync(node)">реролл</button>
+                                                        }
+                                                    }
+                                                </div>
                                             }
                                         </div>
                                         break;
@@ -128,23 +305,42 @@
                             @if (node.LiveTail is { } live && (live.Content.Length > 0 || live.Reasoning.Length > 0))
                             {
                                 <div class="chat-message role-assistant streaming">
-                                    @if (live.Reasoning.Length > 0 && live.Content.Length == 0)
+                                    @if (live.Reasoning.Length > 0)
                                     {
-                                        <details class="reasoning" open>
+                                        <details class="reasoning" open="@(live.Content.Length == 0)">
                                             <summary>Думает…</summary>
                                             <pre>@live.Reasoning</pre>
                                         </details>
                                     }
                                     <div class="chat-content markdown">
                                         @((MarkupString)AgentMarkdown.Render(live.Content))
-                                        <span class="cursor">▍</span>
+                                        @* Курсор — только пока текст реально печатается: если
+                                           исполняется тулз, модель уже не генерирует. *@
+                                        @if (node.CurrentTool is null)
+                                        {
+                                            <span class="cursor">▍</span>
+                                        }
                                     </div>
                                 </div>
                             }
                             @if (node.CurrentTool is { } tool)
                             {
-                                <div class="chat-message role-tool streaming-tool">
+                                <div class="chat-message role-tool streaming-tool"
+                                     title="Тулз исполняется прямо сейчас — по завершении результат появится в разговоре">
                                     <span class="tool-running">→ @tool</span> <span class="muted">выполняется…</span>
+                                </div>
+                            }
+                            @if (node.Session is { Compacting: true } compacting)
+                            {
+                                <div class="compaction-preview">
+                                    <div class="compaction-preview-head">
+                                        <strong>Сжатие контекста…</strong>
+                                        <span class="muted">@compacting.CompactionStage</span>
+                                    </div>
+                                    @if (!string.IsNullOrEmpty(compacting.CompactionPreview))
+                                    {
+                                        <pre>@compacting.CompactionPreview</pre>
+                                    }
                                 </div>
                             }
                             @if (node.Messages.Count == 0 && node.LiveTail is null && node.CurrentTool is null)
@@ -153,14 +349,111 @@
                             }
                         </div>
 
+                        @if (ui.MemoryOpen || ui.FilesOpen || ui.EventsOpen)
+                        {
+                            <div class="ws-node-panels" @onclick:stopPropagation="true">
+                                @if (ui.MemoryOpen)
+                                {
+                                    <div class="ws-panel">
+                                        <div class="ws-panel-title">
+                                            Память агента <small class="muted">L1 / L2 / L3</small>
+                                        </div>
+                                        @if (ui.Layers is null || ui.Layers.IsEmpty)
+                                        {
+                                            <p class="muted ws-empty">
+                                                Память пуста: компакций ещё не было.
+                                            </p>
+                                        }
+                                        else
+                                        {
+                                            <details open>
+                                                <summary>L3 (свежее)</summary>
+                                                <div class="markdown">@((MarkupString)AgentMarkdown.Render(ui.Layers.L3 ?? "(пусто)"))</div>
+                                            </details>
+                                            <details open>
+                                                <summary>L2 (середина)</summary>
+                                                <div class="markdown">@((MarkupString)AgentMarkdown.Render(ui.Layers.L2 ?? "(пусто)"))</div>
+                                            </details>
+                                            <details>
+                                                <summary>L1 (история)</summary>
+                                                <div class="markdown">@((MarkupString)AgentMarkdown.Render(ui.Layers.L1 ?? "(пусто)"))</div>
+                                            </details>
+                                        }
+                                    </div>
+                                }
+                                @if (ui.FilesOpen)
+                                {
+                                    <div class="ws-panel">
+                                        <div class="ws-panel-title">
+                                            Файлы агента <small class="muted">@ui.FilesRoot</small>
+                                        </div>
+                                        <div class="ws-panel-list">
+                                            @foreach (var path in ui.FileList)
+                                            {
+                                                <button @onclick="() => OpenAgentFile(node, path)">@path</button>
+                                            }
+                                        </div>
+                                        @if (ui.OpenFileContent is not null)
+                                        {
+                                            <pre class="ws-panel-file">@ui.OpenFileContent</pre>
+                                        }
+                                    </div>
+                                }
+                                @if (ui.EventsOpen)
+                                {
+                                    <div class="ws-panel">
+                                        <div class="ws-panel-title">Последние события</div>
+                                        <ul class="event-list">
+                                            @foreach (var agentEvent in Hub.RecentEvents(new AgentId(node.Id)))
+                                            {
+                                                <li><code>@ChatExport.DescribeEvent(agentEvent)</code></li>
+                                            }
+                                        </ul>
+                                    </div>
+                                }
+                            </div>
+                        }
+
                         <div class="ws-node-footer" @onclick:stopPropagation="true">
+                            @if (node.Session is { } nodeSession)
+                            {
+                                <select class="effort-select" value="@(nodeSession.ReasoningEffortOverride ?? "")"
+                                        @onchange="e => OnEffortChanged(node, e)"
+                                        title="Усилие размышления для ходов этого агента: оверрайд значения профиля, действует со следующего хода. «профиль» — без оверрайда.">
+                                    <option value="">профиль@(nodeSession.Profile.Limits.ReasoningEffort is { } profileEffort ? $" ({profileEffort})" : "")</option>
+                                    <option value="low">low</option>
+                                    <option value="medium">medium</option>
+                                    <option value="high">high</option>
+                                </select>
+                            }
                             <input value="@GetDraft(node.Id)"
                                    @oninput="e => OnDraftInput(node.Id, e)"
                                    @onkeydown="e => OnDraftKeyDown(node.Id, e)"
                                    placeholder="Сообщение агенту (Enter — отправить)" />
-                            <button class="btn btn-primary" title="Отправить сообщение агенту"
+                            <button class="btn btn-continue" title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход."
+                                    disabled="@(!CanContinue(node))"
+                                    @onclick="() => ContinueAsync(node)">▶</button>
+                            <button class="btn btn-primary" title="Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе."
                                     @onclick="() => SendAsync(node.Id)">➤</button>
                         </div>
+
+                        @if (node.Session is { } statusSession
+                              && (statusSession.LastError is not null || !string.IsNullOrEmpty(ui.StatusText)))
+                        {
+                            <div class="ws-node-status" @onclick:stopPropagation="true">
+                                @if (statusSession.LastError is { } lastError)
+                                {
+                                    <span class="chat-status-error"
+                                          title="Ошибка последнего хода агента; сотрётся после успешного хода">
+                                        ⚠ ошибка хода@(statusSession.LastErrorAt is { } at ? $" ({at:HH:mm})" : ""): @lastError
+                                    </span>
+                                }
+                                @if (!string.IsNullOrEmpty(ui.StatusText))
+                                {
+                                    <span class="muted">@ui.StatusText</span>
+                                }
+                            </div>
+                        }
                     }
 
                     <div class="ws-resize" title="потянуть — изменить размер"></div>
@@ -194,12 +487,33 @@
         public required string Name { get; init; }
         public NodeKind Kind { get; init; }
         public string State { get; init; } = "";
+        public AgentSession? Session { get; init; }
         public List<ChatMessage> Messages { get; set; } = [];
         public bool Truncated { get; set; }
         public (string Content, string Reasoning)? LiveTail { get; set; }
         public string? CurrentTool { get; set; }
         public double AutoX { get; set; }
         public double AutoY { get; set; }
+    }
+
+    /// <summary>
+    /// UI-состояние ноды, переживающее перестроения списка нод: меню, панели,
+    /// инлайн-редактор сообщения, статусная строка. Ключ — id агента.
+    /// </summary>
+    private sealed class NodeUi
+    {
+        public bool MenuOpen;
+        public bool MemoryOpen;
+        public bool FilesOpen;
+        public bool EventsOpen;
+        public string StatusText = "";
+        public int? EditMessageId;
+        public string EditContent = "";
+        public string EditReasoning = "";
+        public AgentLayers? Layers;
+        public IReadOnlyList<string> FileList = [];
+        public string? FilesRoot;
+        public string? OpenFileContent;
     }
 
     private sealed record ReaderView(string AgentName, string Path, string Content);
@@ -209,6 +523,7 @@
 
     private readonly HashSet<string> Collapsed = [];
     private readonly Dictionary<string, string> _drafts = [];
+    private readonly Dictionary<string, NodeUi> _uis = [];
     private DateTime _lastDraftSave = DateTime.MinValue;
     private ReaderView? reader;
     private List<NodeModel> Nodes = [];
@@ -255,7 +570,16 @@
 
         // Залипание скролла нод к концу: при первой отрисовке — принудительно,
         // дальше — только если пользователь не уехал читать историю.
-        await JS.InvokeVoidAsync("workspace.pinBodies", firstRender);
+        // Best-effort: если JS-модуль устарел/не загрузился (нет функции),
+        // косметика не должна убивать circuit — страница важнее залипания.
+        try
+        {
+            await JS.InvokeVoidAsync("workspace.pinBodies", firstRender);
+        }
+        catch
+        {
+            // залипание скролла — best-effort
+        }
     }
 
     private void OnChanged() => InvokeAsync(() =>
@@ -290,6 +614,7 @@
                 Name = agent.Name,
                 Kind = NodeKind.Agent,
                 State = agent.State.ToString(),
+                Session = session,
                 LiveTail = Hub.GetStream(agent.Id),
                 CurrentTool = Hub.GetCurrentTool(agent.Id),
             };
@@ -397,6 +722,323 @@
         {
             Collapsed.Add(id);
         }
+    }
+
+    // — Меню ноды «⋮» и панели (паритет с меню «Чат» на странице агента) —
+
+    private NodeUi Ui(string agentId)
+    {
+        if (!_uis.TryGetValue(agentId, out var ui))
+        {
+            _uis[agentId] = ui = new NodeUi();
+        }
+
+        return ui;
+    }
+
+    private void ToggleMenu(string agentId)
+    {
+        var ui = Ui(agentId);
+        ui.MenuOpen = !ui.MenuOpen;
+    }
+
+    private void ToggleMemory(string agentId)
+    {
+        var ui = Ui(agentId);
+        ui.MemoryOpen = !ui.MemoryOpen;
+        ui.MenuOpen = false;
+        if (ui.MemoryOpen)
+        {
+            ui.Layers = Store.LoadLayers(agentId);
+        }
+    }
+
+    private void ToggleFiles(string agentId)
+    {
+        var ui = Ui(agentId);
+        ui.FilesOpen = !ui.FilesOpen;
+        ui.MenuOpen = false;
+        if (ui.FilesOpen)
+        {
+            var id = new AgentId(agentId);
+            ui.FilesRoot = Files.ResolveRoot(id);
+            ui.FileList = Files.List(id);
+            ui.OpenFileContent = null;
+        }
+    }
+
+    private void ToggleEvents(string agentId)
+    {
+        var ui = Ui(agentId);
+        ui.EventsOpen = !ui.EventsOpen;
+        ui.MenuOpen = false;
+    }
+
+    private void OpenAgentFile(NodeModel node, string path)
+    {
+        var (ok, content, error) = Files.Read(new AgentId(node.Id), path);
+        Ui(node.Id).OpenFileContent = ok ? content : $"Ошибка: {error}";
+    }
+
+    // — Компакция контекста —
+
+    private bool CanCompact(NodeModel node) => node.Session is { } s
+        && Supervisor.CompactionEnabled
+        && !s.Running
+        && !s.Compacting;
+
+    private string CompactTitle(NodeModel node) => !Supervisor.CompactionEnabled
+        ? "Компакция не настроена (нет хранилища/опций)"
+        : node.Session is { Running: true }
+            ? "Агент занят: компакция возможна в простое (иначе — автоматически после хода)"
+            : "Сжать историю разговора в слои памяти: сводка старых сегментов + ротация L1/L2/L3. Перед компакцией делается бэкап истории.";
+
+    private async Task CompactNowAsync(NodeModel node)
+    {
+        var ui = Ui(node.Id);
+        ui.MenuOpen = false;
+        var (_, message) = await Supervisor.CompactNowAsync(new AgentId(node.Id));
+        ui.StatusText = message;
+        if (ui.MemoryOpen)
+        {
+            ui.Layers = Store.LoadLayers(node.Id);
+        }
+
+        StateHasChanged();
+    }
+
+    // — Копирование / сохранение чата —
+
+    private async Task CopyChatAsync(NodeModel node)
+    {
+        Ui(node.Id).MenuOpen = false;
+        await Copy(ChatExport.BuildChatText(ConversationOf(node)));
+        Ui(node.Id).StatusText = "Чат скопирован в буфер обмена";
+    }
+
+    private async Task SaveChatAsync(NodeModel node)
+    {
+        var ui = Ui(node.Id);
+        ui.MenuOpen = false;
+        var agentName = node.Session?.Agent.Name ?? node.Name;
+        var rawName = $"chat_{agentName}_{DateTime.Now:yyyy-MM-dd_HH-mm}.md";
+        var name = string.Join("_", rawName.Split(Path.GetInvalidFileNameChars(), StringSplitOptions.RemoveEmptyEntries));
+        try
+        {
+            await JS.InvokeVoidAsync("downloadFile", name,
+                ChatExport.BuildChatText(ConversationOf(node)));
+            ui.StatusText = $"Чат сохранён: {name}";
+        }
+        catch (Exception ex)
+        {
+            ui.StatusText = $"Не удалось сохранить чат: {ex.Message}";
+        }
+    }
+
+    /// <summary>Полный разговор сессии (не усечённый снимок ноды) для экспорта.</summary>
+    private IReadOnlyList<ChatMessage> ConversationOf(NodeModel node) =>
+        node.Session?.ConversationSnapshot() ?? node.Messages;
+
+    private Task CopyMessageAsync(ChatMessage message) =>
+        Copy(ChatExport.BuildMessageText(message));
+
+    private Task Copy(string text) =>
+        JS.InvokeVoidAsync("copyToClipboard", text).AsTask();
+
+    // — Хирургия истории (правка / откат / реролл) —
+
+    private bool CanEditHistory(NodeModel node) => node.Session is { } s
+        && !s.Running
+        && !s.Compacting;
+
+    private void StartEdit(NodeModel node, ChatMessage message)
+    {
+        var ui = Ui(node.Id);
+        ui.EditMessageId = message.Id;
+        ui.EditContent = message.Content;
+        ui.EditReasoning = message.Reasoning ?? "";
+    }
+
+    private void CancelEdit(NodeModel node) => Ui(node.Id).EditMessageId = null;
+
+    private void OnEditReasoningInput(string agentId, ChangeEventArgs e) =>
+        Ui(agentId).EditReasoning = e.Value?.ToString() ?? "";
+
+    private void OnEditContentInput(string agentId, ChangeEventArgs e) =>
+        Ui(agentId).EditContent = e.Value?.ToString() ?? "";
+
+    private void SaveEdit(NodeModel node)
+    {
+        var ui = Ui(node.Id);
+        if (ui.EditMessageId is not { } id)
+        {
+            return;
+        }
+
+        var ok = Supervisor.EditMessage(new AgentId(node.Id), id, ui.EditContent, ui.EditReasoning);
+        ui.StatusText = ok
+            ? "Сообщение обновлено"
+            : "Не удалось обновить: агент занят или сообщение не найдено";
+        ui.EditMessageId = null;
+    }
+
+    private void Rollback(NodeModel node, ChatMessage message)
+    {
+        var ui = Ui(node.Id);
+        var ok = Supervisor.TruncateFrom(new AgentId(node.Id), message.Id);
+        ui.StatusText = ok
+            ? $"Откат выполнен: сообщения от #{message.Id} удалены"
+            : "Откат не выполнен: агент занят или system-сообщение";
+        ui.EditMessageId = null;
+    }
+
+    private async Task RerollAsync(NodeModel node)
+    {
+        var ui = Ui(node.Id);
+        var (_, message) = await Supervisor.RerollLastAsync(new AgentId(node.Id));
+        ui.StatusText = message;
+    }
+
+    // — Ход агента: отмена, продолжение, усилие размышления —
+
+    private void CancelTurn(string agentId) =>
+        Supervisor.CancelTurn(new AgentId(agentId));
+
+    private bool CanContinue(NodeModel node) => node.Session is { } s
+        && s.Agent.State != AgentState.Running
+        && s.ConversationSnapshot() is { Count: > 0 } conv
+        && conv[^1].Role != ChatRole.System;
+
+    private async Task ContinueAsync(NodeModel node)
+    {
+        var id = new AgentId(node.Id);
+
+        // Агент мог быть убит между рендером и кликом.
+        if (Supervisor.FindSession(id) is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await Supervisor.ContinueTurnAsync(id);
+        }
+        catch (InvalidOperationException)
+        {
+            // Убит между проверкой и вызовом — тихо (состояние покажет бейдж).
+        }
+    }
+
+    private void OnEffortChanged(NodeModel node, ChangeEventArgs e)
+    {
+        var value = e.Value?.ToString();
+        Supervisor.SetReasoningEffort(
+            new AgentId(node.Id), string.IsNullOrEmpty(value) ? null : value);
+    }
+
+    // — Ссылка на воркера из spawn_agent —
+
+    private static readonly System.Text.RegularExpressions.Regex SpawnIdRegex =
+        new(@"id=([0-9a-f]{8})", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static bool TryParseSpawnedAgentId(string toolResult, out AgentId agentId)
+    {
+        var match = SpawnIdRegex.Match(toolResult);
+        if (match.Success)
+        {
+            agentId = new AgentId(match.Groups[1].Value);
+            return true;
+        }
+
+        agentId = default;
+        return false;
+    }
+
+    /// <summary>
+    /// Живой воркер из результата spawn_agent (для ссылки «воркер … →»
+    /// в карточке tool-вызова): воркер мёртв/не найден — ссылки нет.
+    /// </summary>
+    private (AgentId Id, AgentSession Session)? FindSpawnedChild(NodeModel node, ToolCall call)
+    {
+        if (call.Name != "spawn_agent")
+        {
+            return null;
+        }
+
+        var result = node.Messages.FirstOrDefault(m =>
+            m.Role == ChatRole.Tool && m.ToolCallId == call.Id);
+        if (result is null || !TryParseSpawnedAgentId(result.Content, out var childId))
+        {
+            return null;
+        }
+
+        var session = Supervisor.FindSession(childId);
+        return session is null ? null : (childId, session);
+    }
+
+    // — Мета-строка сообщения: время + расход токенов —
+
+    private static string? MetaText(ChatMessage message)
+    {
+        if (message.Timestamp is null && message.Usage is null)
+        {
+            return null;
+        }
+
+        var parts = new List<string>();
+        if (message.Timestamp is { } stamp)
+        {
+            parts.Add(stamp.ToString("HH:mm:ss"));
+        }
+
+        if (message.Usage is { } usage)
+        {
+            parts.Add($"токены: {usage.PromptTokens} + {usage.CompletionTokens}");
+        }
+
+        return string.Join(" · ", parts);
+    }
+
+    private bool HasBadges(AgentSession session) =>
+        session.Inbox.Count > 0
+        || session.Agent.CurrentTaskId is not null
+        || session.Compacting
+        || Detached.List(session.Agent.Id).Count > 0
+        || IsFallback(session);
+
+    // — Пиннинг сервера на чат (CHAT_SLOTS, волна 2) —
+
+    /// <summary>
+    /// Эффективный пиннинг: пер-чат ServerId либо профильный. Null — авто
+    /// (любой доступный endpoint по приоритету).
+    /// </summary>
+    private static string? EffectivePin(AgentSession session) =>
+        session.Agent.ServerId ?? session.Profile.ServerId;
+
+    /// <summary>Пиннутый сервер недоступен, ходы ушли на другой (LastServerId).</summary>
+    private static bool IsFallback(AgentSession session) =>
+        EffectivePin(session) is { } pin
+        && session.LastServerId is { } last
+        && last != pin;
+
+    private void OnServerPinChange(ChangeEventArgs e, NodeModel node)
+    {
+        if (node.Session is not { } session)
+        {
+            return;
+        }
+
+        var value = e.Value?.ToString();
+        var serverId = string.IsNullOrWhiteSpace(value) ? null : value;
+
+        // Endpoint мог быть удалён из конфига между рендером и сменой —
+        // SetServerPin бросил бы; перерисовка уберёт протухший option.
+        if (serverId is not null && !Slots.Endpoints.Any(x => x.Id == serverId))
+        {
+            return;
+        }
+
+        Supervisor.SetServerPin(session.Agent.Id, serverId);
     }
 
     // — Ввод сообщения в ноде (драфт — тот же ключ, что у страницы чата) —

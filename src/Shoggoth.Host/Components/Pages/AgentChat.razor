@@ -4,6 +4,7 @@
 @inject AgentFileService Files
 @inject IAgentStore Store
 @inject DetachedProcessManager Detached
+@inject SlotManager Slots
 @inject IJSRuntime JS
 @implements IDisposable
 @using Microsoft.AspNetCore.Components
@@ -26,6 +27,13 @@ else
               title="Состояние агента: Idle — простой; Running — идёт ход; Waiting — ждёт сообщений inbox; Dead — агент уничтожен">
             @session.Agent.State
         </span>
+        @if (IsFallback(session))
+        {
+            <span class="badge badge-down"
+                  title="Пиннутый сервер @(EffectivePin(session)) недоступен — ходы уходят на @(session.LastServerId). Пока сервер не восстановится, чат работает на нём.">
+                фолбэк: @session.LastServerId
+            </span>
+        }
         @if (session.Agent.CurrentTaskId is { } task)
         {
             <span class="badge" title="Текущая задача агента на канбане">задача @task</span>
@@ -64,6 +72,20 @@ else
                 отменить ход
             </button>
         }
+
+        @* CHAT_SLOTS: пиннинг сервера на чат (то же состояние, что в /agents и /workspace). *@
+        <select class="server-pin-select"
+                title="Сервер для ходов этого чата: — = сервер выбирает сам (по приоритету); пиннутый сервер лёг — ходы уходят на доступный с предупреждением"
+                @onchange="OnServerPinChange">
+            <option value="" selected="@(session.Agent.ServerId is null)">— (авто)</option>
+            @foreach (var endpoint in Slots.Endpoints)
+            {
+                <option value="@endpoint.Id"
+                        selected="@(session.Agent.ServerId == endpoint.Id)">
+                    @endpoint.Id@(Slots.GetState(endpoint.Id) == EndpointState.Up ? "" : " (лежит)")
+                </option>
+            }
+        </select>
 
         <span class="toolbar-spacer"></span>
 
@@ -281,7 +303,7 @@ else
             <ul class="event-list">
                 @foreach (var agentEvent in recentEvents)
                 {
-                    <li><code>@DescribeEvent(agentEvent)</code></li>
+                    <li><code>@ChatExport.DescribeEvent(agentEvent)</code></li>
                 }
             </ul>
         }
@@ -566,7 +588,7 @@ else
         }
 
         chatMenuOpen = false;
-        await Copy(BuildChatText(session.ConversationSnapshot()));
+        await Copy(ChatExport.BuildChatText(session.ConversationSnapshot()));
         statusText = "Чат скопирован в буфер обмена";
     }
 
@@ -582,68 +604,13 @@ else
         var name = string.Join("_", rawName.Split(Path.GetInvalidFileNameChars(), StringSplitOptions.RemoveEmptyEntries));
         try
         {
-            await JS.InvokeVoidAsync("downloadFile", name, BuildChatText(session.ConversationSnapshot()));
+            await JS.InvokeVoidAsync("downloadFile", name, ChatExport.BuildChatText(session.ConversationSnapshot()));
             statusText = $"Чат сохранён: {name}";
         }
         catch (Exception ex)
         {
             statusText = $"Не удалось сохранить чат: {ex.Message}";
         }
-    }
-
-    /// <summary>
-    /// Весь чат в markdown-подобный текст (формат QP BuildChatText,
-    /// MessageCommandsViewModel.cs:181-197): role-заголовки, reasoning,
-    /// контент, tool-вызовы. Общий для копирования и сохранения.
-    /// </summary>
-    private static string BuildChatText(IReadOnlyList<ChatMessage> messages)
-    {
-        var sb = new StringBuilder();
-        foreach (var message in messages)
-        {
-            sb.Append("### ").Append(message.Role.ToString().ToLowerInvariant()).Append('\n');
-            if (!string.IsNullOrWhiteSpace(message.Reasoning))
-            {
-                sb.Append("[reasoning]\n").Append(message.Reasoning).Append('\n');
-            }
-
-            if (!string.IsNullOrWhiteSpace(message.Content))
-            {
-                sb.Append(message.Content).Append('\n');
-            }
-
-            foreach (var call in message.ToolCalls)
-            {
-                sb.Append("[tool call] ").Append(call.Name).Append('\n')
-                    .Append(ToolCallText.UnescapeForDisplay(call.ArgumentsJson)).Append('\n');
-            }
-
-            sb.Append('\n');
-        }
-
-        return sb.ToString();
-    }
-
-    /// <summary>
-    /// Копирование одного сообщения (QP CopyMessage: мысли + tool-вызовы +
-    /// контент — MessageCommandsViewModel.cs:157-169).
-    /// </summary>
-    private static string BuildMessageText(ChatMessage message)
-    {
-        var sb = new StringBuilder();
-        if (!string.IsNullOrWhiteSpace(message.Reasoning))
-        {
-            sb.Append("[мысли]\n").Append(message.Reasoning).Append('\n');
-        }
-
-        foreach (var call in message.ToolCalls)
-        {
-            sb.Append("[tool call] ").Append(call.Name).Append('\n')
-                .Append(ToolCallText.UnescapeForDisplay(call.ArgumentsJson)).Append('\n');
-        }
-
-        sb.Append(message.Content);
-        return sb.ToString();
     }
 
     private void OpenFile(string path)
@@ -771,6 +738,41 @@ else
         {
             Supervisor.CancelTurn(session.Agent.Id);
         }
+    }
+
+    // — Пиннинг сервера на чат (CHAT_SLOTS, волна 2) —
+
+    /// <summary>
+    /// Эффективный пиннинг: пер-чат ServerId либо профильный. Null — авто
+    /// (любой доступный endpoint по приоритету).
+    /// </summary>
+    private static string? EffectivePin(AgentSession session) =>
+        session.Agent.ServerId ?? session.Profile.ServerId;
+
+    /// <summary>Пиннутый сервер недоступен, ходы ушли на другой (LastServerId).</summary>
+    private static bool IsFallback(AgentSession session) =>
+        EffectivePin(session) is { } pin
+        && session.LastServerId is { } last
+        && last != pin;
+
+    private void OnServerPinChange(ChangeEventArgs e)
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        var value = e.Value?.ToString();
+        var serverId = string.IsNullOrWhiteSpace(value) ? null : value;
+
+        // Endpoint мог быть удалён из конфига между рендером и сменой —
+        // SetServerPin бросил бы; перерисовка уберёт протухший option.
+        if (serverId is not null && !Slots.Endpoints.Any(x => x.Id == serverId))
+        {
+            return;
+        }
+
+        Supervisor.SetServerPin(session.Agent.Id, serverId);
     }
 
     /// <summary>
@@ -1052,7 +1054,7 @@ else
                         builder.AddAttribute(1002, "title",
                             "Копировать сообщение (с мыслями и tool-вызовами) в буфер обмена");
                         builder.AddAttribute(1003, "onclick",
-                            EventCallback.Factory.Create(this, () => Copy(BuildMessageText(message))));
+                            EventCallback.Factory.Create(this, () => Copy(ChatExport.BuildMessageText(message))));
                         builder.AddContent(1004, "копировать");
                         builder.CloseElement();
                     }
@@ -1098,22 +1100,6 @@ else
                 break;
         }
     };
-
-    private static string DescribeEvent(AgentEvent agentEvent) => agentEvent switch
-    {
-        AssistantMessageEvent m => $"assistant: {Truncate(m.Message.Content, 100)}",
-        ToolCallStartedEvent t => $"→ {t.Name}({Truncate(ToolCallText.UnescapeForDisplay(t.ArgumentsJson), 60)})",
-        ToolCallFinishedEvent t => $"← {t.Name}: {Truncate(t.Result, 60)}",
-        TerminalToolCalledEvent t => $"терминал: {t.Name}",
-        AgentDoneEvent d => d.FinalText is null
-            ? "ход завершён (терминальная тулза)"
-            : $"ход завершён: {Truncate(d.FinalText, 100)}",
-        AgentErrorEvent e => $"ОШИБКА: {e.Message}",
-        _ => agentEvent.GetType().Name,
-    };
-
-    private static string Truncate(string text, int max) =>
-        string.IsNullOrEmpty(text) ? "" : text.Length <= max ? text : text[..max] + "…";
 
     public void Dispose()
     {

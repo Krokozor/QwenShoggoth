@@ -1,0 +1,233 @@
+using System.Text.Json;
+using Shoggoth.Core.Agents;
+using Shoggoth.Core.Board;
+using Shoggoth.Core.Events;
+using Shoggoth.Core.Runtime;
+using Shoggoth.Core.Slots;
+using Shoggoth.Core.Testing;
+using Shoggoth.Core.Tools;
+using Shoggoth.Infrastructure.Storage;
+using Xunit;
+
+namespace Shoggoth.Core.Tests;
+
+/// <summary>
+/// CHAT_SLOTS (волна 1): пер-чат пиннинг сервера (SetServerPin / Spawn serverId),
+/// персист и восстановление, честный фолбэк (событие slot.fallback + LastServerId,
+/// анти-спам при повторных ходах на того же цель фолбэка).
+/// </summary>
+public class ChatSlotsTests : IDisposable
+{
+    private readonly string _root =
+        Path.Combine(Path.GetTempPath(), "shoggoth_chatslots_" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly JsonFileStore _fileStore;
+    private readonly FileAgentStore _agentStore;
+    private readonly FileEventLog _events;
+    private readonly KanbanService _kanban;
+    private readonly InMemoryToolRegistry _tools = new();
+    private readonly ScriptedLlmClient _llm = new();
+    private readonly SlotManager _slots;
+
+    public ChatSlotsTests()
+    {
+        _fileStore = new JsonFileStore(_root);
+        _agentStore = new FileAgentStore(_fileStore);
+        _events = new FileEventLog(_fileStore);
+        _kanban = new KanbanService(new JsonTaskBoard(_fileStore), _events);
+
+        // "bad" — самый приоритетный (10), но в тестах фолбэка принудительно Down;
+        // "test" (5) — цель фолбэка по умолчанию; "test2" (1) — вторая цель.
+        _slots = new SlotManager(
+            [
+                new ServerEndpoint { Id = "bad", BaseUrl = "http://bad/v1", Priority = 10 },
+                new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1", Priority = 5 },
+                new ServerEndpoint { Id = "test2", BaseUrl = "http://test2/v1", Priority = 1 },
+            ],
+            _ => _llm);
+    }
+
+    private AgentSupervisor CreateSupervisor()
+    {
+        var supervisor = new AgentSupervisor(_tools, _events, _kanban, _slots, _agentStore);
+        supervisor.RegisterProfile(new AgentProfile
+        {
+            Id = "worker",
+            Name = "Worker",
+            SystemPrompt = "Ты — исполнитель.",
+        });
+        return supervisor;
+    }
+
+    /// <summary>Уронить endpoint в Down (порог отказов по умолчанию — 3).</summary>
+    private void ForceDown(string endpointId)
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            _slots.ReportFailure(endpointId);
+        }
+    }
+
+    private List<DomainEvent> EventsOfType(string type) =>
+        _events.Read().Where(e => e.Type == type).ToList();
+
+    // — SetServerPin —
+
+    [Fact]
+    public void SetServerPin_SetsAndPersists()
+    {
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "W-1");
+
+        Assert.True(supervisor.SetServerPin(id, "test2"));
+
+        Assert.Equal("test2", supervisor.GetSession(id).Agent.ServerId);
+        Assert.Equal("test2", _agentStore.LoadState(id.Value)!.ServerId);
+
+        var pinned = EventsOfType("agent.server_pinned");
+        Assert.Single(pinned);
+        using var doc = JsonDocument.Parse(pinned[0].PayloadJson);
+        Assert.Equal(id.Value, doc.RootElement.GetProperty("agent").GetString());
+        Assert.Equal("test2", doc.RootElement.GetProperty("serverId").GetString());
+    }
+
+    [Fact]
+    public void SetServerPin_UnknownEndpoint_ThrowsWithoutMutation()
+    {
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "W-1");
+
+        Assert.Throws<InvalidOperationException>(() => supervisor.SetServerPin(id, "nope"));
+        Assert.Null(supervisor.GetSession(id).Agent.ServerId);
+        Assert.Empty(EventsOfType("agent.server_pinned"));
+    }
+
+    [Fact]
+    public void SetServerPin_Null_ClearsPin()
+    {
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "W-1", serverId: "test2");
+
+        supervisor.SetServerPin(id, null);
+
+        Assert.Null(supervisor.GetSession(id).Agent.ServerId);
+        Assert.Null(_agentStore.LoadState(id.Value)!.ServerId);
+    }
+
+    [Fact]
+    public void SetServerPin_UnknownAgent_ReturnsFalse()
+    {
+        var supervisor = CreateSupervisor();
+        Assert.False(supervisor.SetServerPin(new AgentId("deadbeef"), "test2"));
+    }
+
+    [Fact]
+    public void SetServerPin_RestoresAfterRestart()
+    {
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "W-1");
+        supervisor.SetServerPin(id, "test2");
+
+        // «рестарт»: новый супервайзер на том же сторе.
+        var restarted = CreateSupervisor();
+        restarted.RestoreSessions();
+
+        Assert.Equal("test2", restarted.GetSession(id).Agent.ServerId);
+    }
+
+    // — Spawn c serverId —
+
+    [Fact]
+    public async Task Spawn_WithServerId_UsesPinnedEndpoint()
+    {
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "W-1", serverId: "test2");
+        _llm.EnqueueText("Готово");
+
+        await supervisor.RunTurnAsync(id);
+
+        Assert.Equal("test2", supervisor.GetSession(id).LastServerId);
+    }
+
+    [Fact]
+    public void Spawn_UnknownServerId_Throws()
+    {
+        var supervisor = CreateSupervisor();
+        Assert.Throws<InvalidOperationException>(
+            () => supervisor.Spawn("worker", "W-1", serverId: "nope"));
+    }
+
+    // — Честный фолбэк —
+
+    [Fact]
+    public async Task Fallback_PinnedDown_EventsOncePerState()
+    {
+        ForceDown("bad");
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "W-1", serverId: "bad");
+
+        _llm.EnqueueText("Ход 1");
+        await supervisor.RunTurnAsync(id);
+
+        // Пиннутый "bad" лёг — ход ушёл на лучший доступный ("test", приоритет 5).
+        Assert.Equal("test", supervisor.GetSession(id).LastServerId);
+        var fallbacks = EventsOfType("slot.fallback");
+        Assert.Single(fallbacks);
+        using (var doc = JsonDocument.Parse(fallbacks[0].PayloadJson))
+        {
+            Assert.Equal("bad", doc.RootElement.GetProperty("pinned").GetString());
+            Assert.Equal("test", doc.RootElement.GetProperty("actual").GetString());
+        }
+
+        // Второй ход: фолбэк на ТОГО ЖЕ endpoint — событие не повторяется (анти-спам).
+        _llm.EnqueueText("Ход 2");
+        await supervisor.RunTurnAsync(id);
+
+        Assert.Equal("test", supervisor.GetSession(id).LastServerId);
+        Assert.Single(EventsOfType("slot.fallback"));
+    }
+
+    [Fact]
+    public async Task Fallback_TargetChange_EventsAgain()
+    {
+        ForceDown("bad");
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "W-1", serverId: "bad");
+
+        _llm.EnqueueText("Ход 1");
+        await supervisor.RunTurnAsync(id);
+        Assert.Equal("test", supervisor.GetSession(id).LastServerId);
+
+        // Цель фолбэка тоже легла — ход уехал на "test2": смена состояния → событие.
+        ForceDown("test");
+        _llm.EnqueueText("Ход 2");
+        await supervisor.RunTurnAsync(id);
+
+        Assert.Equal("test2", supervisor.GetSession(id).LastServerId);
+        var fallbacks = EventsOfType("slot.fallback");
+        Assert.Equal(2, fallbacks.Count);
+        using var doc = JsonDocument.Parse(fallbacks[1].PayloadJson);
+        Assert.Equal("test2", doc.RootElement.GetProperty("actual").GetString());
+    }
+
+    [Fact]
+    public async Task Fallback_NoPin_NoEvent()
+    {
+        // Без пиннинга выбор endpoint'а — штатный (авто по приоритету),
+        // событие slot.fallback не пишется даже при Down у приоритетного.
+        ForceDown("bad");
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "W-1");
+
+        _llm.EnqueueText("Готово");
+        await supervisor.RunTurnAsync(id);
+
+        Assert.Equal("test", supervisor.GetSession(id).LastServerId);
+        Assert.Empty(EventsOfType("slot.fallback"));
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, true); }
+        catch { /* уборка фикстуры — не критична */ }
+    }
+}

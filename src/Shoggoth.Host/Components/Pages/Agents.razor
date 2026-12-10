@@ -1,6 +1,7 @@
 @page "/agents"
 @inject AgentSupervisor Supervisor
 @inject LiveHub Hub
+@inject SlotManager Slots
 @inject IJSRuntime JS
 @implements IDisposable
 
@@ -21,6 +22,14 @@
             <input type="number" @bind="spawnSlotPriority"
                    title="Приоритет серверных слотов: при нехватке слотов агенты с большим приоритетом обслуживаются раньше"
                    placeholder="Приоритет слотов" />
+            <select @bind="spawnServerId"
+                    title="Пиннинг сервера для агента: — = авто (профильный сервер либо любой доступный по приоритету)">
+                <option value="">— (авто)</option>
+                @foreach (var endpoint in Slots.Endpoints)
+                {
+                    <option value="@endpoint.Id">@endpoint.Id</option>
+                }
+            </select>
             <button class="btn btn-primary" @onclick="SpawnAgent">Спавнить</button>
         </div>
     }
@@ -51,6 +60,14 @@ else
                     {
                         <span class="badge badge-down" title="@session.LastError">⚠ ошибка</span>
                     }
+                    @if (EffectivePin(session) is { } pin
+                         && session.LastServerId is { } last && last != pin)
+                    {
+                        <span class="badge badge-down"
+                              title="Пиннутый сервер @pin недоступен — ходы уходят на @last. Пока сервер не восстановится, чат работает на нём.">
+                            фолбэк: @last
+                        </span>
+                    }
                     @if (session.Agent.CurrentTaskId is { } task)
                     {
                         <span class="badge" title="текущая задача">задача @task</span>
@@ -59,6 +76,18 @@ else
                         @session.PromptTokens.ToString("N0") / @session.CompletionTokens.ToString("N0")
                     </span>
                     <span class="spacer"></span>
+                    <select class="server-pin-select"
+                            title="Сервер для ходов этого чата: — = сервер выбирает сам (по приоритету); пиннутый сервер лёг — ходы уходят на доступный с предупреждением"
+                            @onchange="e => OnServerPinChange(e, session)">
+                        <option value="" selected="@(session.Agent.ServerId is null)">— (авто)</option>
+                        @foreach (var endpoint in Slots.Endpoints)
+                        {
+                            <option value="@endpoint.Id"
+                                    selected="@(session.Agent.ServerId == endpoint.Id)">
+                                @endpoint.Id@(Slots.GetState(endpoint.Id) == EndpointState.Up ? "" : " (лежит)")
+                            </option>
+                        }
+                    </select>
                     <input type="number" class="slot-priority-input"
                            value="@session.Agent.SlotPriority"
                            title="приоритет на серверные слоты (Enter — применить)"
@@ -129,6 +158,7 @@ else
     private string spawnProfile = "";
     private string spawnName = "";
     private int spawnSlotPriority;
+    private string spawnServerId = "";
 
     private readonly HashSet<string> pinned = [];
     private readonly HashSet<string> collapsed = [];
@@ -294,6 +324,28 @@ else
         }
     }
 
+    /// <summary>
+    /// Эффективный пиннинг чата: пер-чат ServerId либо профильный (CHAT_SLOTS).
+    /// Null — авто (любой доступный endpoint по приоритету).
+    /// </summary>
+    private static string? EffectivePin(AgentSession session) =>
+        session.Agent.ServerId ?? session.Profile.ServerId;
+
+    private void OnServerPinChange(ChangeEventArgs e, AgentSession session)
+    {
+        var value = e.Value?.ToString();
+        var serverId = string.IsNullOrWhiteSpace(value) ? null : value;
+
+        // Endpoint мог быть удалён из конфига между рендером и сменой —
+        // SetServerPin бросил бы; перерисовка уберёт протухший option.
+        if (serverId is not null && !Slots.Endpoints.Any(x => x.Id == serverId))
+        {
+            return;
+        }
+
+        Supervisor.SetServerPin(session.Agent.Id, serverId);
+    }
+
     private void OnSendKey(KeyboardEventArgs e, AgentSession session)
     {
         if (e.Key == "Enter")
@@ -331,10 +383,12 @@ else
         }
 
         var name = string.IsNullOrWhiteSpace(spawnName) ? spawnProfile : spawnName;
-        Supervisor.Spawn(spawnProfile, name, slotPriority: spawnSlotPriority);
+        Supervisor.Spawn(spawnProfile, name, slotPriority: spawnSlotPriority,
+            serverId: string.IsNullOrWhiteSpace(spawnServerId) ? null : spawnServerId);
         showSpawnForm = false;
         spawnName = "";
         spawnSlotPriority = 0;
+        spawnServerId = "";
     }
 
     private async Task KillAsync(AgentId id) => await Supervisor.Kill(id);

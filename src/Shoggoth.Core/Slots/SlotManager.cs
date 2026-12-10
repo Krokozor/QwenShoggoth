@@ -37,6 +37,12 @@ public sealed class SlotManager
     /// </summary>
     public TimeSpan SlotWaitTimeout { get; }
 
+    /// <summary>
+    /// Учёт аренд слотов (DESIGN.md §16.2): кто из агентов сейчас держит
+    /// endpoint и с какого момента (дашборд «занято: имена»).
+    /// </summary>
+    public SlotUsageTracker Usage { get; } = new();
+
     public SlotManager(
         IEnumerable<ServerEndpoint> endpoints,
         Func<string, ILlmClient> clientFactory,
@@ -187,19 +193,21 @@ public sealed class SlotManager
     /// <summary>
     /// Клиент для агента с приоритетом на серверные слоты (DESIGN.md §5.2):
     /// при нехватке слотов endpoint'а очереди обслуживаются по убыванию приоритета.
+    /// <paramref name="agentId"/> — если задан, аренда фиксируется в
+    /// <see cref="Usage"/> («кто какой слот занимает», §16.2).
     /// </summary>
-    public ILlmClient Resolve(string? pinnedServerId, int slotPriority) =>
-        Wrap(ResolveEndpoint(pinnedServerId), slotPriority);
+    public ILlmClient Resolve(string? pinnedServerId, int slotPriority, string? agentId = null) =>
+        Wrap(ResolveEndpoint(pinnedServerId), slotPriority, agentId);
 
     /// <summary>
     /// Endpoint + клиент для агента (D-10, волна 4): вызывающему нужно имя модели
     /// выбранного endpoint'а — оно уходит в тело LLM-запроса.
     /// </summary>
     public (ServerEndpoint Endpoint, ILlmClient Client) ResolveWithEndpoint(
-        string? pinnedServerId, int slotPriority)
+        string? pinnedServerId, int slotPriority, string? agentId = null)
     {
         var endpoint = ResolveEndpoint(pinnedServerId);
-        return (endpoint, Wrap(endpoint, slotPriority));
+        return (endpoint, Wrap(endpoint, slotPriority, agentId));
     }
 
     /// <summary>Шлюз слотов endpoint'а (для тестов и дашборда: Active/WaitCount).</summary>
@@ -282,7 +290,7 @@ public sealed class SlotManager
         return true;
     }
 
-    private ILlmClient Wrap(ServerEndpoint endpoint, int slotPriority)
+    private ILlmClient Wrap(ServerEndpoint endpoint, int slotPriority, string? agentId)
     {
         // Гейт читаем под тем же локом, что и мутации endpoint'ов: иначе
         // конкурентный RemoveEndpoint даст KeyNotFoundException.
@@ -299,6 +307,7 @@ public sealed class SlotManager
                 endpoint.Id,
                 gate,
                 slotPriority,
+                agentId,
                 this);
         }
     }
@@ -316,6 +325,7 @@ public sealed class SlotManager
         private readonly string _serverId;
         private readonly PriorityGate _gate;
         private readonly int _slotPriority;
+        private readonly string? _agentId;
         private readonly SlotManager _manager;
 
         public SlotLeaseLlmClient(
@@ -323,12 +333,14 @@ public sealed class SlotManager
             string serverId,
             PriorityGate gate,
             int slotPriority,
+            string? agentId,
             SlotManager manager)
         {
             _inner = inner;
             _serverId = serverId;
             _gate = gate;
             _slotPriority = slotPriority;
+            _agentId = agentId;
             _manager = manager;
         }
 
@@ -339,6 +351,13 @@ public sealed class SlotManager
             // Ждём серверный слот (приоритетная очередь, DESIGN.md §5.2).
             // До получения аренды — стрима нет, репортинга здоровья нет.
             await AcquireSlotAsync(cancellationToken);
+
+            // Аренда получена — фиксируем в учёте занятости (§16.2). Если
+            // agentId не задан (сервисные вызовы, тесты) — учёт не ведём.
+            if (_agentId is not null)
+            {
+                _manager.Usage.Acquire(_agentId, _serverId);
+            }
 
             // yield в try с catch запрещён (CS1626) — ведём enumerator вручную:
             // перехватываем ошибку стрима для классификации здоровья, успех
@@ -400,6 +419,14 @@ public sealed class SlotManager
                 //   исключение) нейтрален для здоровья endpoint'а (W3-3).
                 try
                 {
+                    // Снятие аренды из учёта — в том же finally, что и у шлюза:
+                    // исключение из DisposeAsync не должно пропускать Release
+                    // (иначе «застывший» держатель в вечной занятости на дашборде).
+                    if (_agentId is not null)
+                    {
+                        _manager.Usage.Release(_agentId, _serverId);
+                    }
+
                     _gate.Release();
 
                     if (completed)

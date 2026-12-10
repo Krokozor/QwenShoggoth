@@ -221,7 +221,26 @@ app.Use(async (context, next) =>
     await next();
 });
 
-app.UseStaticFiles();
+// Локалхост-приложение: JS/CSS браузер не должен кэшировать молча. Иначе
+// после подмены версии watchdog'ом браузер выполняет СТАРЫЙ скрипт (без
+// cache-busting у <script src>): новый серверный код зовёт функцию, которой
+// в старом JS нет → JSException и смерть circuit (инцидент: stale
+// workspace.js без pinBodies). no-cache = ревалидация каждый запрос:
+// ETag/Last-Modified проставляет сам middleware, неизменное отдаётся 304.
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = ctx =>
+    {
+        var path = ctx.Context.Request.Path.Value;
+        if (path is not null
+            && (path.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith(".mjs", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith(".css", StringComparison.OrdinalIgnoreCase)))
+        {
+            ctx.Context.Response.Headers.CacheControl = "no-cache";
+        }
+    },
+});
 app.UseAntiforgery();
 
 // Опциональный ключ для /api/* (Shoggoth:ApiKey). Blazor UI работает через
