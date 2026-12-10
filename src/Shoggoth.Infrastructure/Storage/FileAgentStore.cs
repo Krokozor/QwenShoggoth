@@ -111,6 +111,20 @@ public sealed class FileAgentStore : IAgentStore
         }
     }
 
+    public string ResolveAgentPath(string agentId, string relativePath) =>
+        _store.Resolve(Path.Combine(AgentDir(agentId), relativePath));
+
+    public string SaveAttachment(string agentId, string content)
+    {
+        lock (_gate)
+        {
+            var name = $"att_{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}_{Guid.NewGuid().ToString("N")[..8]}.txt";
+            var relative = Path.Combine(AgentDir(agentId), "attachments", name);
+            _store.WriteText(relative, content);
+            return _store.Resolve(relative);
+        }
+    }
+
     private IReadOnlyList<T> ReadJsonl<T>(string relativePath)
     {
         lock (_gate)

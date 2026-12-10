@@ -36,9 +36,11 @@ public static class ProfileLoader
 
                 result.Add(profile);
             }
-            catch (JsonException ex)
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
             {
-                warning?.Invoke($"{Path.GetFileName(file)}: битый JSON — пропущен ({ex.Message})");
+                // D-15 (волна 4): битый файл ИЛИ сбой IO — профиль пропускается,
+                // старт хоста не роняем.
+                warning?.Invoke($"{Path.GetFileName(file)}: пропущен ({ex.Message})");
             }
         }
 

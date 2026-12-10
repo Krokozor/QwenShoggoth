@@ -3,13 +3,23 @@ using Shoggoth.Core.Storage;
 
 namespace Shoggoth.Infrastructure.Storage;
 
-/// <summary>Канбан на JSON-файле: board/tasks.json (материализованное состояние, §8.2).</summary>
+/// <summary>
+/// Канбан на JSON-файле: board/tasks.json (материализованное состояние, §8.2).
+///
+/// D-12 (волна 4): доска держится в памяти как снимок — List()/Find() больше
+/// не читают файл (раньше: 10 чтений tasks.json на рендер канбана). Файл —
+/// персистентный слой: каждая мутация снимок + полную запись.
+///
+/// Допущение: единственный писатель — рантайм-процесс (§8.1). Внешняя правка
+/// файла «на живую» снимком не подхватывается (до рестарта) — осознанный trade-off.
+/// </summary>
 public sealed class JsonTaskBoard : ITaskBoard
 {
     private const string FileName = "board/tasks.json";
 
     private readonly JsonFileStore _store;
     private readonly object _gate = new();
+    private List<TaskCard>? _snapshot;
 
     public JsonTaskBoard(JsonFileStore store) => _store = store;
 
@@ -17,8 +27,7 @@ public sealed class JsonTaskBoard : ITaskBoard
     {
         lock (_gate)
         {
-            var board = _store.Read<BoardFile>(FileName);
-            return board?.Tasks ?? [];
+            return Snapshot;
         }
     }
 
@@ -26,18 +35,18 @@ public sealed class JsonTaskBoard : ITaskBoard
     {
         lock (_gate)
         {
-            var board = _store.Read<BoardFile>(FileName) ?? new BoardFile();
-            var index = board.Tasks.FindIndex(t => t.Id == card.Id);
+            var tasks = Snapshot;
+            var index = tasks.FindIndex(t => t.Id == card.Id);
             if (index >= 0)
             {
-                board.Tasks[index] = card;
+                tasks[index] = card;
             }
             else
             {
-                board.Tasks.Add(card);
+                tasks.Add(card);
             }
 
-            _store.Write(FileName, board);
+            _store.Write(FileName, new BoardFile { Tasks = tasks });
         }
     }
 
@@ -45,16 +54,21 @@ public sealed class JsonTaskBoard : ITaskBoard
     {
         lock (_gate)
         {
-            var board = _store.Read<BoardFile>(FileName);
-            if (board is null)
+            var tasks = Snapshot;
+            if (tasks.RemoveAll(task => task.Id == taskId) > 0)
             {
-                return;
+                _store.Write(FileName, new BoardFile { Tasks = tasks });
             }
+        }
+    }
 
-            if (board.Tasks.RemoveAll(task => task.Id == taskId) > 0)
-            {
-                _store.Write(FileName, board);
-            }
+    /// <summary>Снимок (под _gate): ленивое чтение файла при первом обращении.</summary>
+    private List<TaskCard> Snapshot
+    {
+        get
+        {
+            _snapshot ??= _store.Read<BoardFile>(FileName)?.Tasks ?? [];
+            return _snapshot;
         }
     }
 

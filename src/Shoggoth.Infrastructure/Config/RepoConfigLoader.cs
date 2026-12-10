@@ -25,9 +25,11 @@ public static class RepoConfigLoader
                 File.ReadAllText(path), DomainJson.Options);
             return repos ?? [];
         }
-        catch (JsonException ex)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
-            warning?.Invoke($"repos.json: битый JSON — конфиг игнорируется ({ex.Message})");
+            // D-15 (волна 4): битый файл ИЛИ сбой IO — конфиг игнорируется,
+            // старт хоста не роняем.
+            warning?.Invoke($"repos.json: {ex.Message} — конфиг игнорируется");
             return [];
         }
     }

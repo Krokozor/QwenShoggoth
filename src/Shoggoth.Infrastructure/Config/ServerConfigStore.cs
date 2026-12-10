@@ -25,9 +25,11 @@ public static class ServerConfigStore
                 File.ReadAllText(path), DomainJson.Options);
             return endpoints ?? [];
         }
-        catch (JsonException ex)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
-            warning?.Invoke($"servers.json: битый JSON — конфиг игнорируется ({ex.Message})");
+            // D-15 (волна 4): битый файл ИЛИ сбой IO — конфиг игнорируется, но
+            // старт хоста не роняем (раньше IOException пролетал наружу).
+            warning?.Invoke($"servers.json: {ex.Message} — конфиг игнорируется");
             return [];
         }
     }

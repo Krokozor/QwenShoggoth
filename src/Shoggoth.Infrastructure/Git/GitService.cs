@@ -8,9 +8,19 @@ namespace Shoggoth.Infrastructure.Git;
 /// Git через CLI (без библиотечных зависимостей, DESIGN.md §9.4). ArgumentList —
 /// инъекция аргументов невозможна (урок QP). Timeout → kill всего дерева процессов
 /// + partial output («сколько успело» — ценная диагностика, §16.6).
+///
+/// D-7 (волна 4): чтение пайпов ограничено grace-дедлайном (раньше был дубликат
+/// ProcessRunner с тем же дефектом — вечное ожидание пайпов, которые держит потомок).
 /// </summary>
 public sealed class GitService : IGitService
 {
+    private readonly TimeSpan _pipeReadGrace;
+
+    public GitService(TimeSpan? pipeReadGrace = null)
+    {
+        _pipeReadGrace = pipeReadGrace ?? ProcessSupport.DefaultPipeReadGrace;
+    }
+
     public async Task<GitResult> RunAsync(
         string workDir,
         IReadOnlyList<string> arguments,
@@ -40,8 +50,9 @@ public sealed class GitService : IGitService
             return new GitResult(false, -1, "", $"Не удалось запустить git: {ex.Message}");
         }
 
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
+        // W5-4: чтение с капом (ReadToEndAsync без капа — OOM хоста на гигантском выводе).
+        var stdoutTask = ProcessSupport.ReadCappedAsync(process.StandardOutput);
+        var stderrTask = ProcessSupport.ReadCappedAsync(process.StandardError);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
@@ -52,25 +63,38 @@ public sealed class GitService : IGitService
         }
         catch (OperationCanceledException)
         {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch
-            {
-                // процесс уже мёртв
-            }
+            ProcessSupport.KillTree(process);
 
-            var stderr = await SafeAsync(stderrTask);
-            var timeoutNote = $"Таймаут {timeoutSeconds}s — процесс убит";
+            var (stdout, _) = await ProcessSupport.SafeAsync(stdoutTask);
+            var (stderr, _) = await ProcessSupport.SafeAsync(stderrTask);
+
+            // D-7: внешняя отмена — не таймаут.
+            var note = cancellationToken.IsCancellationRequested
+                ? "Процесс отменён вызывающей стороной (git)"
+                : $"Таймаут {timeoutSeconds}s — процесс убит";
             return new GitResult(
                 false,
                 -1,
-                await SafeAsync(stdoutTask),
-                string.IsNullOrWhiteSpace(stderr) ? timeoutNote : stderr + "\n" + timeoutNote);
+                stdout,
+                string.IsNullOrWhiteSpace(stderr) ? note : stderr + "\n" + note);
         }
 
-        return new GitResult(process.ExitCode == 0, process.ExitCode, await stdoutTask, await stderrTask);
+        // D-7: пайпы читаем с grace-дедлайном.
+        var (output, error, pipesStuck, truncated) = await ProcessSupport.ReadOutputAfterExitAsync(
+            stdoutTask, stderrTask, process, _pipeReadGrace);
+        if (pipesStuck)
+        {
+            var note = $"Вывод не дочитан за {_pipeReadGrace.TotalSeconds:F0}s — " +
+                       "дерево процессов убито (потомок держал пайпы)";
+            error = string.IsNullOrWhiteSpace(error) ? note : error + "\n" + note;
+        }
+
+        if (truncated)
+        {
+            output += $"\n[вывод обрезан: превышен лимит {ProcessSupport.DefaultMaxOutputChars / 1024 / 1024} МБ символов]";
+        }
+
+        return new GitResult(process.ExitCode == 0, process.ExitCode, output, error);
     }
 
     public Task<GitResult> StatusAsync(string workDir, CancellationToken cancellationToken = default) =>
@@ -142,13 +166,6 @@ public sealed class GitService : IGitService
             ["show-ref", "--verify", "--quiet", $"refs/heads/{branch}"],
             cancellationToken);
         return result.ExitCode == 0;
-    }
-
-    /// <summary>Best-effort чтение вывода убитого процесса (короткий дедлайн).</summary>
-    private static async Task<string> SafeAsync(Task<string> task)
-    {
-        var completed = await Task.WhenAny(task, Task.Delay(500));
-        return completed == task && task.IsCompletedSuccessfully ? task.Result : "";
     }
 
     private static bool StartsWithDash(string? value) =>

@@ -13,23 +13,34 @@ public sealed class FileEventLog : IEventLog
 {
     private const string FileName = "board/events.jsonl";
 
-    /// <summary>Порог ротации журнала (волна 2, P3-26): 10 МБ.</summary>
-    private const long MaxFileSizeBytes = 10 * 1024 * 1024;
+    /// <summary>Порог ротации журнала по умолчанию (волна 2, P3-26): 10 МБ.</summary>
+    public const long DefaultMaxFileSizeBytes = 10 * 1024 * 1024;
 
     /// <summary>Сколько архивов хранить (старшие удаляются).</summary>
     private const int MaxArchives = 3;
 
     private readonly JsonFileStore _store;
     private readonly object _gate = new();
+    private readonly long _maxFileSizeBytes;
     private long _lastSeq;
 
-    public FileEventLog(JsonFileStore store)
+    public FileEventLog(JsonFileStore store, long maxFileSizeBytes = DefaultMaxFileSizeBytes)
     {
         _store = store;
-        // Восстанавливаем счётчик последовательностей из существующего журнала.
-        foreach (var ev in ReadAll())
+        _maxFileSizeBytes = maxFileSizeBytes;
+
+        // Восстанавливаем счётчик последовательностей. Seq монотонно растёт по
+        // цепочке файлов: максимум — в текущем журнале; если он ротирован и ещё
+        // не пересоздан — в самом свежем архиве (иначе после рестарта в окне
+        // между ротацией и первым Append seq начали бы дубликоваться).
+        var current = _store.Resolve(FileName);
+        var source = File.Exists(current) ? current : LatestArchivePath();
+        if (source is not null)
         {
-            _lastSeq = Math.Max(_lastSeq, ev.Seq);
+            foreach (var ev in ReadFile(source))
+            {
+                _lastSeq = Math.Max(_lastSeq, ev.Seq);
+            }
         }
     }
 
@@ -50,19 +61,28 @@ public sealed class FileEventLog : IEventLog
     {
         lock (_gate)
         {
-            return ReadAll();
+            // D-14 (волна 4): цепочка архивов + текущий журнал. Иначе после первой
+            // ротации страницы «События»/«Поиск» теряют всю историю. Файлы
+            // хронологичны по метке в имени, seq монотонен по цепочке — порядок
+            // склейки уже отсортирован.
+            var result = new List<DomainEvent>();
+            foreach (var file in ChainFiles())
+            {
+                result.AddRange(ReadFile(file));
+            }
+
+            return result;
         }
     }
 
     /// <summary>
     /// Ротация по размеру (волна 2, P3-26): events.jsonl → events-&lt;timestamp&gt;.jsonl,
-    /// хранится последние <see cref="MaxArchives"/> архивов. Read() видит только
-    /// текущий журнал — страницы UI читают bounded-объём.
+    /// хранится последние <see cref="MaxArchives"/> архивов.
     /// </summary>
     private void RotateIfNeeded()
     {
         var path = _store.Resolve(FileName);
-        if (!File.Exists(path) || new FileInfo(path).Length < MaxFileSizeBytes)
+        if (!File.Exists(path) || new FileInfo(path).Length < _maxFileSizeBytes)
         {
             return;
         }
@@ -102,9 +122,34 @@ public sealed class FileEventLog : IEventLog
         }
     }
 
-    private IReadOnlyList<DomainEvent> ReadAll()
+    /// <summary>Архивы (по имени = хронологически) + текущий журнал самым свежим.</summary>
+    private IEnumerable<string> ChainFiles()
     {
-        var path = _store.Resolve(FileName);
+        var dir = Path.GetDirectoryName(_store.Resolve(FileName))!;
+        if (Directory.Exists(dir))
+        {
+            foreach (var archive in Directory.EnumerateFiles(dir, "events-*.jsonl")
+                         .OrderBy(file => Path.GetFileName(file), StringComparer.Ordinal))
+            {
+                yield return archive;
+            }
+        }
+
+        yield return _store.Resolve(FileName);
+    }
+
+    private string? LatestArchivePath()
+    {
+        var dir = Path.GetDirectoryName(_store.Resolve(FileName))!;
+        return Directory.Exists(dir)
+            ? Directory.EnumerateFiles(dir, "events-*.jsonl")
+                .OrderByDescending(file => Path.GetFileName(file), StringComparer.Ordinal)
+                .FirstOrDefault()
+            : null;
+    }
+
+    private static IReadOnlyList<DomainEvent> ReadFile(string path)
+    {
         if (!File.Exists(path))
         {
             return [];

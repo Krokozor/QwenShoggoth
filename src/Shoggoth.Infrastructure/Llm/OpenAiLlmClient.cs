@@ -91,12 +91,15 @@ public sealed class OpenAiLlmClient : ILlmClient, IDisposable
                 break; // EOF
             }
 
-            if (!line.StartsWith("data: ", StringComparison.Ordinal))
+            // Строгий SSE допускает и "data:{...}" без пробела — принимаем оба
+            // варианта (иначе поток с сервером без пробела «оборвётся» без
+            // finish_reason и ход завершится ошибкой).
+            if (!line.StartsWith("data:", StringComparison.Ordinal))
             {
                 continue;
             }
 
-            var data = line["data: ".Length..];
+            var data = line["data:".Length..].TrimStart(' ');
             if (data == "[DONE]")
             {
                 sawDone = true;
@@ -132,6 +135,14 @@ public sealed class OpenAiLlmClient : ILlmClient, IDisposable
             ["temperature"] = request.Temperature,
             ["max_tokens"] = request.MaxTokens,
         };
+
+        // D-10 (волна 4): модель из конфига endpoint'а. Без неё vLLM с
+        // --served-model-name, OpenRouter и мульти-модельные серверы отвергают
+        // запрос или уводят его на дефолтную модель сервера.
+        if (!string.IsNullOrWhiteSpace(request.Model))
+        {
+            payload["model"] = request.Model;
+        }
 
         // Семплер: отправляем только заданное (null = дефолт сервера).
         if (request.TopP is { } topP) payload["top_p"] = topP;

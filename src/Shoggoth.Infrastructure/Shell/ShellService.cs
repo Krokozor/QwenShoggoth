@@ -1,0 +1,263 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using Shoggoth.Core.Tools.Shell;
+
+namespace Shoggoth.Infrastructure.Shell;
+
+/// <summary>
+/// Реализация IShellService поверх ProcessSupport (tree-kill, grace-чтение пайпов —
+/// те же грабли, что уже решены в GitService/ProcessRunner, D-7). Паттерн запуска —
+/// как в QP ShellTool: cmd /c по умолчанию, powershell через -EncodedCommand
+/// (кавычки и не-ASCII безопасны по построению).
+///
+/// Windows-only (cmd/powershell): на других ОС возвращает понятную ошибку,
+/// а не крах (тулзы на не-Windows хосте всё равно не регистрируются).
+/// </summary>
+public sealed class ShellService : IShellService
+{
+    /// <summary>Потолок вывода одного процесса (W5-4): защита хоста от OOM.</summary>
+    private readonly int _maxOutputChars;
+
+    public ShellService()
+        : this(ProcessSupport.DefaultMaxOutputChars)
+    {
+    }
+
+    public ShellService(int maxOutputChars) => _maxOutputChars = Math.Max(maxOutputChars, 1);
+
+    public async Task<ShellRunResult> RunAsync(
+        string workDir,
+        string command,
+        string interpreter,
+        int timeoutSeconds,
+        CancellationToken cancellationToken = default)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return new ShellRunResult(-1, "", "shell-тулза доступна только на Windows (cmd/powershell)");
+        }
+
+        var powershell = string.Equals(interpreter, "powershell", StringComparison.OrdinalIgnoreCase);
+        var startInfo = powershell
+            ? new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = "-NoProfile -NonInteractive -EncodedCommand " +
+                            Convert.ToBase64String(Encoding.Unicode.GetBytes(WrapPowerShell(command))),
+                WorkingDirectory = workDir,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                // PowerShell-преамбула выставляет [Console]::OutputEncoding=UTF8 —
+                // читаем как UTF-8, иначе кириллица приедет мохибэком из OEM-кодовой.
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+            }
+            : new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = "/c " + command,
+                WorkingDirectory = workDir,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+
+        using var process = new Process { StartInfo = startInfo };
+        try
+        {
+            process.Start();
+        }
+        catch (Exception ex)
+        {
+            return new ShellRunResult(-1, "", $"Не удалось запустить процесс: {ex.Message}");
+        }
+
+        // W5-4: чтение с капом — без него одна команда с гигантским выводом
+        // материализовала бы гигабайты в строке и роняла хост по OOM.
+        var stdoutTask = ProcessSupport.ReadCappedAsync(process.StandardOutput, _maxOutputChars);
+        var stderrTask = ProcessSupport.ReadCappedAsync(process.StandardError, _maxOutputChars);
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(Math.Max(timeoutSeconds, 1)));
+
+        try
+        {
+            await process.WaitForExitAsync(timeoutCts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            ProcessSupport.KillTree(process);
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                // Внешняя отмена (ход отменён): без kill процесс-сирота жил бы дальше.
+                throw;
+            }
+
+            // Таймаут: «сколько успело» — ценная диагностика (лог сервера, прогресс).
+            var (partialStdout, _) = await ProcessSupport.SafeAsync(stdoutTask);
+            var (partialStderr, _) = await ProcessSupport.SafeAsync(stderrTask);
+            return new ShellRunResult(
+                -1,
+                partialStdout,
+                partialStderr,
+                TimedOut: true,
+                PartialOutput: partialStdout + partialStderr);
+        }
+
+        // Пайпы читаем с grace-дедлайном (D-7): потомок мог унаследовать хендлы.
+        var (output, error, pipesStuck, truncated) = await ProcessSupport.ReadOutputAfterExitAsync(
+            stdoutTask, stderrTask, process);
+        if (pipesStuck)
+        {
+            error += "\n[вывод не дочитан: потомок держал пайпы, дерево убито]";
+        }
+
+        if (truncated)
+        {
+            output += $"\n[вывод обрезан: превышен лимит {_maxOutputChars / 1024 / 1024} МБ символов — " +
+                      "сузь команду (перенаправь вывод в файл, отфильтруй) ]";
+        }
+
+        return new ShellRunResult(process.ExitCode, output, error);
+    }
+
+    public Task<(Process Process, string LogPath)> StartDetachedAsync(
+        string workDir,
+        string command,
+        string interpreter,
+        string logPath,
+        CancellationToken cancellationToken = default)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            throw new PlatformNotSupportedException("detach-режим shell доступен только на Windows");
+        }
+
+        // W5-7 (волна 5): токен раньше игнорировался — отмена до старта должна
+        // отменять, а не запускать процесс в никуда.
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var directory = Path.GetDirectoryName(logPath);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        // Редирект делает САМА cmd-обёртка: stdio-пайпов НЕТ — иначе дочерний
+        // процесс (сервер, игра) удержал бы пайп, и wait вечно висел бы.
+        var commandLine = string.Equals(interpreter, "powershell", StringComparison.OrdinalIgnoreCase)
+            ? "powershell -NoProfile -NonInteractive -EncodedCommand " +
+              Convert.ToBase64String(Encoding.Unicode.GetBytes(WrapPowerShell(command)))
+            : command;
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "cmd.exe",
+            Arguments = $"/c {commandLine} > \"{logPath}\" 2>&1",
+            WorkingDirectory = workDir,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+
+        var process = Process.Start(startInfo)
+                      ?? throw new InvalidOperationException("не удалось запустить detach-процесс");
+        return Task.FromResult((process, logPath));
+    }
+
+    /// <summary>
+    /// Обёртка PowerShell: гашение progress-потока (при редиректе stdout прогресс
+    /// вываливается в CLIXML-шум) + UTF-8 кодировки консоли (кириллица не гниёт).
+    /// </summary>
+    internal static string WrapPowerShell(string command) =>
+        "$ProgressPreference='SilentlyContinue'; " +
+        "[Console]::InputEncoding=[Text.Encoding]::UTF8; " +
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " +
+        command;
+
+    /// <summary>
+    /// Живые дети процесса (порт QP DetachManager.FindLiveChildrenAsync): WMI через
+    /// PowerShell (Get-CimInstance Win32_Process по ParentProcessId) — без зависимости
+    /// на System.Management. Best-effort: при любой проблеме (WMI недоступно, таймаут,
+    /// парсинг) — пустой список, исключений нет. Для паттерна «start»: cmd-обёртка
+    /// вышла сразу, а потомок (игра/сервер) жив — его надо найти и трекать.
+    /// </summary>
+    public async Task<IReadOnlyList<ChildProcessInfo>> FindLiveChildrenAsync(
+        int parentPid,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new List<ChildProcessInfo>();
+        if (!OperatingSystem.IsWindows() || cancellationToken.IsCancellationRequested)
+        {
+            return result;
+        }
+
+        try
+        {
+            var psi = new ProcessStartInfo(
+                "powershell.exe",
+                $"-NoProfile -NonInteractive -Command \"(Get-CimInstance Win32_Process -Filter 'ParentProcessId={parentPid}') | ConvertTo-Json -Compress\"")
+            {
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using var ps = Process.Start(psi);
+            if (ps is null)
+            {
+                return result;
+            }
+
+            var json = await ps.StandardOutput
+                .ReadToEndAsync()
+                .WaitAsync(TimeSpan.FromSeconds(15), cancellationToken);
+            if (!ps.WaitForExit(2000))
+            {
+                try
+                {
+                    ps.Kill();
+                }
+                catch (InvalidOperationException)
+                {
+                    // уже завершился
+                }
+
+                return result;
+            }
+
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                return result;
+            }
+
+            using var doc = JsonDocument.Parse(json);
+            var elements = doc.RootElement.ValueKind == JsonValueKind.Array
+                ? doc.RootElement.EnumerateArray().ToList()
+                : [doc.RootElement];
+            foreach (var element in elements)
+            {
+                if (element.ValueKind != JsonValueKind.Object
+                    || !element.TryGetProperty("ProcessId", out var pidElement)
+                    || pidElement.ValueKind != JsonValueKind.Number)
+                {
+                    continue;
+                }
+
+                var name = element.TryGetProperty("Name", out var nameElement)
+                    ? nameElement.GetString() ?? "?"
+                    : "?";
+                result.Add(new ChildProcessInfo(pidElement.GetInt32(), name));
+            }
+        }
+        catch
+        {
+            // best-effort: WMI недоступно / таймаут / парсинг — детей нет, ошибки нет
+        }
+
+        return result;
+    }
+}

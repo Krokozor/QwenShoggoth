@@ -7,9 +7,20 @@ namespace Shoggoth.Infrastructure.SelfBuild;
 /// Запуск процессов через Process + ArgumentList (инъекция аргументов
 /// невозможна — урок QP). Timeout → kill всего дерева + partial output
 /// («сколько успело» — ценная диагностика, §16.6).
+///
+/// D-7 (волна 4): чтение пайпов ограничено grace-дедлайном (иначе потомок,
+/// унаследовавший stdout/stderr, вешает раннер навсегда), а внешняя отмена
+/// отличается от таймаута в диагнозе.
 /// </summary>
 public sealed class ProcessRunner : IProcessRunner
 {
+    private readonly TimeSpan _pipeReadGrace;
+
+    public ProcessRunner(TimeSpan? pipeReadGrace = null)
+    {
+        _pipeReadGrace = pipeReadGrace ?? ProcessSupport.DefaultPipeReadGrace;
+    }
+
     public async Task<ProcessResult> RunAsync(
         string executable,
         IReadOnlyList<string> arguments,
@@ -44,8 +55,9 @@ public sealed class ProcessRunner : IProcessRunner
             return new ProcessResult(false, -1, "", $"Не удалось запустить {executable}: {ex.Message}");
         }
 
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
+        // W5-4: чтение с капом (ReadToEndAsync без капа — OOM хоста на гигантском выводе).
+        var stdoutTask = ProcessSupport.ReadCappedAsync(process.StandardOutput);
+        var stderrTask = ProcessSupport.ReadCappedAsync(process.StandardError);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
@@ -56,32 +68,37 @@ public sealed class ProcessRunner : IProcessRunner
         }
         catch (OperationCanceledException)
         {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch
-            {
-                // процесс уже мёртв
-            }
+            ProcessSupport.KillTree(process);
 
-            var stderr = await SafeAsync(stderrTask);
-            var timeoutNote = $"Таймаут {timeoutSeconds}s — процесс убит";
+            var (stdout, _) = await ProcessSupport.SafeAsync(stdoutTask);
+            var (stderr, _) = await ProcessSupport.SafeAsync(stderrTask);
+
+            // D-7: внешняя отмена (shutdown хоста, отмена пересборки) — не таймаут.
+            var note = cancellationToken.IsCancellationRequested
+                ? $"Процесс отменён вызывающей стороной ({executable})"
+                : $"Таймаут {timeoutSeconds}s — процесс убит";
             return new ProcessResult(
                 false, -1,
-                await SafeAsync(stdoutTask),
-                string.IsNullOrWhiteSpace(stderr) ? timeoutNote : stderr + "\n" + timeoutNote);
+                stdout,
+                string.IsNullOrWhiteSpace(stderr) ? note : stderr + "\n" + note);
         }
 
-        return new ProcessResult(
-            process.ExitCode == 0, process.ExitCode,
-            await stdoutTask, await stderrTask);
-    }
+        // D-7: пайпы читаем с grace-дедлайном — потомок с унаследованными хендлами
+        // не должен вешать раннер навсегда.
+        var (output, error, pipesStuck, truncated) = await ProcessSupport.ReadOutputAfterExitAsync(
+            stdoutTask, stderrTask, process, _pipeReadGrace);
+        if (pipesStuck)
+        {
+            var note = $"Вывод не дочитан за {_pipeReadGrace.TotalSeconds:F0}s — " +
+                       "дерево процессов убито (потомок держал пайпы)";
+            error = string.IsNullOrWhiteSpace(error) ? note : error + "\n" + note;
+        }
 
-    /// <summary>Best-effort чтение вывода убитого процесса (короткий дедлайн).</summary>
-    private static async Task<string> SafeAsync(Task<string> task)
-    {
-        var completed = await Task.WhenAny(task, Task.Delay(500));
-        return completed == task && task.IsCompletedSuccessfully ? task.Result : "";
+        if (truncated)
+        {
+            output += $"\n[вывод обрезан: превышен лимит {ProcessSupport.DefaultMaxOutputChars / 1024 / 1024} МБ символов]";
+        }
+
+        return new ProcessResult(process.ExitCode == 0, process.ExitCode, output, error);
     }
 }
