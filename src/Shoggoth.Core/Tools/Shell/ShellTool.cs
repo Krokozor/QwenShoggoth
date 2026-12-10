@@ -10,6 +10,8 @@ namespace Shoggoth.Core.Tools.Shell;
 /// - sync (по умолчанию): таймаут → kill дерева + partial output; отмена → kill + rethrow;
 /// - detach=true: фоновый процесс без пайпов, лог в data/agents/&lt;id&gt;/detach/,
 ///   переживает ход; выход отслеживает DetachedProcessManager → wake агента;
+///   паттерн «start» (cmd-обёртка вышла сразу, потомок жив) — потомок находится
+///   через WMI и трекается вместо умершей обёртки (порт QP FindLiveChildrenAsync);
 /// - action=list: свои detach-процессы (pid, команда, лог).
 ///
 /// «Опасные команды» (QP DangerousPatterns): осознанно БЕЗ confirm-диалога —
@@ -120,24 +122,64 @@ public sealed class ShellTool : ITool
             return $"Error: не удалось запустить detach-процесс: {ex.Message}";
         }
 
-        _detached.Track(context.AgentId, process.Id, command, logPath, process);
+        // pid фиксируем ДО трекинга: объект Process может быть диспознут поллингом
+        // хоста (Forget/PollExits) — после диспоза доступ к .Id/.HasExited бросает.
+        var pid = process.Id;
+        _detached.Track(context.AgentId, pid, command, logPath, process);
 
         // Короткий поллинг (100 мс, до 2 с): поймать мгновенный краш (опечатка в
-        // пути и т.п.) — раньше фиксированная пауза (урок QP).
+        // пути и т.п.) — раньше фиксированная пауза (урок QP). Диспоз поллингом
+        // хоста (гонка) считаем «процесс мёртв».
         var deadline = DateTime.UtcNow.AddSeconds(2);
-        while (!process.HasExited && DateTime.UtcNow < deadline)
+        var exited = false;
+        while (DateTime.UtcNow < deadline)
         {
+            try
+            {
+                if (process.HasExited)
+                {
+                    exited = true;
+                    break;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                exited = true;
+                break;
+            }
+
             await Task.Delay(100, cancellationToken);
         }
 
-        if (process.HasExited)
+        if (exited)
         {
-            var tail = ReadLogTail(logPath, 10);
             var exitCode = SafeExitCode(process);
+
+            // Обёртка мертва — снимаем с трекинга (тулз уже отчитался), иначе
+            // поллинг хоста пришлёт лишнее «процесс завершился» поверх ответа.
+            _detached.Forget(context.AgentId, pid, exitCode);
+
+            // Паттерн «start»: cmd умер, но породил живого потомка (порт QP
+            // DetachManager.FindLiveChildrenAsync) — находим и трекать его, иначе
+            // процесс живёт неучтённым и агент не узнает о его завершении.
+            var children = await _shell.FindLiveChildrenAsync(pid, cancellationToken);
+            foreach (var child in children)
+            {
+                _detached.Track(context.AgentId, child.Pid, command, logPath);
+            }
+
+            if (children.Count > 0)
+            {
+                var names = string.Join(", ", children.Select(c => $"{c.Name} (pid {c.Pid})"));
+                return $"detached: shell завершился (код {exitCode}), но породил {names} — " +
+                       $"трекаю их, о завершении придёт уведомление. Лог: {logPath}";
+            }
+
+            var tail = ReadLogTail(logPath, 10);
             return $"detached: процесс завершился сразу (код {exitCode}). Лог: {logPath}{tail}";
         }
 
-        return $"detached: запущен (pid {process.Id}). Лог: {logPath}\n" +
+        return $"detached: запущен (pid {pid}). Лог: {logPath}\n" +
                "Процесс переживает ход; о завершении придёт уведомление. " +
                "Список своих фоновых процессов: shell action=list.";
     }

@@ -1,0 +1,263 @@
+using System.Text.Json;
+using Shoggoth.Core.Agents;
+using Shoggoth.Core.Tools.Shell;
+using Xunit;
+
+namespace Shoggoth.Core.Tests;
+
+/// <summary>
+/// DetachedProcessManager: персист processes.json (переживает рестарт хоста),
+/// батч-уведомления о выходах, Forget (без лишнего уведомления), потолок записей.
+/// </summary>
+public class DetachedProcessManagerTests : IDisposable
+{
+    private readonly string _root =
+        Path.Combine(Path.GetTempPath(), "shoggoth_detachmgr_" + Guid.NewGuid().ToString("N")[..8]);
+
+    private readonly List<System.Diagnostics.Process> _started = [];
+
+    public DetachedProcessManagerTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose()
+    {
+        foreach (var process in _started)
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+            catch (Exception)
+            {
+                // best-effort уборка
+            }
+
+            process.Dispose();
+        }
+
+        try
+        {
+            Directory.Delete(_root, true);
+        }
+        catch (IOException)
+        {
+            // best-effort
+        }
+    }
+
+    /// <summary>Зеркало персистентной записи менеджера (для проверок файла).</summary>
+    private sealed record PersistedRecord(
+        int Pid,
+        string Command,
+        string LogPath,
+        DateTimeOffset StartedAt,
+        bool Alive,
+        int? ExitCode,
+        DateTimeOffset? ExitedAt);
+
+    private string RecordsPath(AgentId agentId) => Path.Combine(_root, agentId.Value + ".json");
+
+    private DetachedProcessManager NewManager()
+    {
+        var manager = new DetachedProcessManager();
+        manager.ResolveRecordsPath = RecordsPath;
+        return manager;
+    }
+
+    private System.Diagnostics.Process Start(string command)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c " + command)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        var process = System.Diagnostics.Process.Start(psi)!;
+        _started.Add(process);
+        return process;
+    }
+
+    private List<PersistedRecord> ReadRecords(AgentId agentId)
+    {
+        var path = RecordsPath(agentId);
+        return File.Exists(path)
+            ? JsonSerializer.Deserialize<List<PersistedRecord>>(File.ReadAllText(path)) ?? []
+            : [];
+    }
+
+    [Fact]
+    public async Task Track_PersistsRecord_ExitMarksDead()
+    {
+        var agent = AgentId.New();
+        var manager = NewManager();
+        var exits = new List<DetachedExit>();
+        manager.OnExit = batch => exits.AddRange(batch);
+
+        var process = Start("ping -n 2 127.0.0.1"); // ~1 с жизни
+        var pid = process.Id; // до PollExits: менеджер диспозит объект Process
+        manager.Track(agent, pid, "ping test", "log.txt", process);
+
+        var record = Assert.Single(ReadRecords(agent));
+        Assert.Equal(pid, record.Pid);
+        Assert.True(record.Alive);
+
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (exits.Count == 0 && DateTime.UtcNow < deadline)
+        {
+            manager.PollExits();
+            await Task.Delay(100);
+        }
+
+        var exit = Assert.Single(exits);
+        Assert.Equal(pid, exit.Pid);
+
+        record = Assert.Single(ReadRecords(agent));
+        Assert.False(record.Alive);
+        Assert.NotNull(record.ExitedAt);
+    }
+
+    [Fact]
+    public async Task LoadAgent_ReTracksSurvivor_ExitNotifiedAfterRestart()
+    {
+        var agent = AgentId.New();
+        var process = Start("ping -n 6 127.0.0.1"); // ~5 с — переживёт «рестарт»
+        var pid = process.Id;
+
+        // «Первая жизнь»: трек и персист.
+        var manager1 = NewManager();
+        manager1.Track(agent, pid, "ping survivor", "log.txt", process);
+        Assert.True(ReadRecords(agent).Single().Alive);
+
+        // «Рестарт хоста»: новый менеджер, загрузка реестра агента.
+        var manager2 = NewManager();
+        var exits = new List<DetachedExit>();
+        manager2.OnExit = batch => exits.AddRange(batch);
+        manager2.LoadAgent(agent);
+
+        var info = Assert.Single(manager2.List(agent));
+        Assert.Equal(pid, info.Pid);
+
+        // Процесс завершится — поллинг уведомит (трекинг пережил рестарт).
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (exits.Count == 0 && DateTime.UtcNow < deadline)
+        {
+            manager2.PollExits();
+            await Task.Delay(100);
+        }
+
+        var exit = Assert.Single(exits);
+        Assert.Equal(pid, exit.Pid);
+    }
+
+    [Fact]
+    public void LoadAgent_DiedDuringDowntime_ExitFired()
+    {
+        var agent = AgentId.New();
+        var process = Start("cmd /c exit 0");
+        process.WaitForExit();
+        var pid = process.Id;
+
+        // Записали живым и НЕ поллили — «процесс умер, пока хост стоял».
+        var manager1 = NewManager();
+        manager1.Track(agent, pid, "doomed", "log.txt", process);
+
+        var manager2 = NewManager();
+        var exits = new List<DetachedExit>();
+        manager2.OnExit = batch => exits.AddRange(batch);
+        manager2.LoadAgent(agent);
+
+        var exit = Assert.Single(exits);
+        Assert.Equal(pid, exit.Pid);
+        Assert.Equal(-1, exit.ExitCode); // код умершего в простое процесса недоступен
+        Assert.Empty(manager2.List(agent));
+    }
+
+    [Fact]
+    public void LoadAgent_CorruptFile_StartsFresh()
+    {
+        var agent = AgentId.New();
+        File.WriteAllText(RecordsPath(agent), "{ это не json");
+
+        var manager = NewManager();
+        manager.LoadAgent(agent); // не бросает
+        Assert.Empty(manager.List(agent));
+
+        // Дальнейший Track работает и перезаписывает файл валидными данными.
+        var process = Start("cmd /c exit 0");
+        manager.Track(agent, process.Id, "cmd", "log.txt", process);
+        Assert.NotEmpty(ReadRecords(agent));
+    }
+
+    [Fact]
+    public void PollExits_Batch_SingleOnExitCall()
+    {
+        var agent = AgentId.New();
+        var manager = NewManager();
+        var batches = new List<List<DetachedExit>>();
+        manager.OnExit = batch => batches.Add(batch.ToList());
+
+        var p1 = Start("cmd /c exit 0");
+        var p2 = Start("cmd /c exit 0");
+        p1.WaitForExit();
+        p2.WaitForExit();
+        manager.Track(agent, p1.Id, "cmd1", "log1", p1);
+        manager.Track(agent, p2.Id, "cmd2", "log2", p2);
+
+        manager.PollExits();
+
+        // Оба выхода — ОДНИМ вызовом OnExit (батч, а не по сообщению на процесс).
+        var batch = Assert.Single(batches);
+        Assert.Equal(2, batch.Count);
+    }
+
+    [Fact]
+    public void Forget_RemovesEntry_NoNotification_RecordMarkedDead()
+    {
+        var agent = AgentId.New();
+        var manager = NewManager();
+        var notified = false;
+        manager.OnExit = _ => notified = true;
+
+        var process = Start("ping -n 6 127.0.0.1");
+        var pid = process.Id; // Forget диспозит объект Process
+        manager.Track(agent, pid, "ping forget", "log.txt", process);
+
+        manager.Forget(agent, pid, 0);
+        Assert.Empty(manager.List(agent));
+
+        manager.PollExits();
+        Assert.False(notified);
+
+        // В processes.json запись помечена мёртвой (аудит «что было»).
+        var record = Assert.Single(ReadRecords(agent));
+        Assert.False(record.Alive);
+        Assert.Equal(0, record.ExitCode);
+    }
+
+    [Fact]
+    public void Records_Capped_KeepAliveAndNewest()
+    {
+        var agent = AgentId.New();
+
+        // 60 мёртвых записей в файле (потолок менеджера — 50).
+        var seed = Enumerable.Range(1, 60).Select(i => new PersistedRecord(
+            Pid: 100000 + i,
+            Command: $"old-{i}",
+            LogPath: "log",
+            StartedAt: DateTimeOffset.UtcNow.AddMinutes(-60 + i),
+            Alive: false,
+            ExitCode: 0,
+            ExitedAt: DateTimeOffset.UtcNow.AddMinutes(-59 + i))).ToList();
+        File.WriteAllText(RecordsPath(agent), JsonSerializer.Serialize(seed));
+
+        var manager = NewManager();
+        var process = Start("ping -n 6 127.0.0.1");
+        var pid = process.Id;
+        manager.Track(agent, pid, "fresh", "log.txt", process);
+
+        var records = ReadRecords(agent);
+        Assert.True(records.Count <= 50, $"records: {records.Count}");
+        Assert.Contains(records, r => r.Pid == pid && r.Alive);
+    }
+}

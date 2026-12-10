@@ -1,5 +1,8 @@
 namespace Shoggoth.Core.Tools.Shell;
 
+/// <summary>Дочерний процесс: pid + имя образа (для репорта агенту).</summary>
+public sealed record ChildProcessInfo(int Pid, string Name);
+
 /// <summary>Результат синхронного запуска команды.</summary>
 /// <param name="ExitCode">Код выхода процесса (-1 — не получен).</param>
 /// <param name="Output">stdout.</param>
@@ -45,5 +48,14 @@ public interface IShellService
         string command,
         string interpreter,
         string logPath,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Живые дочерние процессы данного pid (WMI, best-effort): для паттерна
+    /// «start» — shell-обёртка вышла сразу, а потомок (игра, сервер) жив.
+    /// При любой проблеме возвращает пустой список (исключений не бросает).
+    /// </summary>
+    Task<IReadOnlyList<ChildProcessInfo>> FindLiveChildrenAsync(
+        int parentPid,
         CancellationToken cancellationToken = default);
 }

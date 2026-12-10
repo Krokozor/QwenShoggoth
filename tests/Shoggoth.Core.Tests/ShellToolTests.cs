@@ -122,7 +122,13 @@ public class ShellToolTests : IDisposable
         }
 
         var exits = new List<DetachedExit>();
-        _manager.OnExit = exit => exits.Add(exit);
+        _manager.OnExit = batch =>
+        {
+            foreach (var exit in batch)
+            {
+                exits.Add(exit);
+            }
+        };
 
         // ping -n 4 ≈ 3с — дольше 2-секундного поллинга мгновенного краша,
         // поэтому тулз вернёт «запущен (pid ...)», а не «завершился сразу».
@@ -164,6 +170,87 @@ public class ShellToolTests : IDisposable
             """{"command":"this_command_does_not_exist_12345","detach":true}""", _context);
 
         Assert.Contains("завершился сразу", result);
+    }
+
+    [Fact]
+    public async Task Detach_CmdExitsButChildAlive_ChildTrackedAndNotified()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var exits = new List<DetachedExit>();
+        _manager.OnExit = batch =>
+        {
+            foreach (var exit in batch)
+            {
+                exits.Add(exit);
+            }
+        };
+
+        // Паттерн «start»: cmd-обёртка выходит сразу, ping живёт как её потомок.
+        // Тулз должна найти потомка через WMI, трекать его и не отчитаться
+        // «завершился сразу» (иначе процесс жил бы неучтённым — дыра QP-порта).
+        var result = await CreateTool().ExecuteAsync(
+            """{"command":"start /b ping -n 8 127.0.0.1","detach":true}""", _context);
+
+        Assert.Contains("породил", result);
+        // Имя образа из WMI может быть в любом регистре («PING.EXE»).
+        Assert.Contains("ping.exe", result.ToLowerInvariant());
+        Assert.DoesNotContain("завершился сразу", result);
+
+        // Потомок в трекинге: виден в action=list.
+        var list = await CreateTool().ExecuteAsync("""{"action":"list"}""", _context);
+        Assert.Contains("ping", list);
+
+        // Ждём завершения потомка и поллинга: уведомление приходит один раз
+        // (обёртка снята с трекинга через Forget — лишнего «процесс завершился» нет).
+        var deadline = DateTime.UtcNow.AddSeconds(25);
+        while (exits.Count == 0 && DateTime.UtcNow < deadline)
+        {
+            _manager.PollExits();
+            await Task.Delay(100);
+        }
+
+        var exit = Assert.Single(exits);
+        Assert.Contains("ping", exit.Command);
+    }
+
+    [Fact]
+    public async Task FindLiveChildren_PingChildOfCmd_Found()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // cmd /c ping: cmd ЖДЁТ ping, ping — его прямой потомок (ParentProcessId).
+        var psi = new System.Diagnostics.ProcessStartInfo(
+            "cmd.exe", "/c ping -n 8 127.0.0.1 > nul")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        using var parent = System.Diagnostics.Process.Start(psi)!;
+        try
+        {
+            var children = await _shell.FindLiveChildrenAsync(parent.Id);
+            Assert.Contains(
+                children,
+                c => c.Name.Equals("ping.exe", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            try
+            {
+                parent.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException)
+            {
+                // уже завершился
+            }
+        }
     }
 
     // ── W5-4 (волна 5): кап вывода процесса ───────────────────────────────

@@ -117,6 +117,9 @@ public sealed class PtyStartTool : ITool
 
         if (!_pty.IsRunning(pid))
         {
+            // Процесс мёртв — снимаем с трекинга (тулз уже отчитался), иначе
+            // поллинг хоста пришлёт лишнее «процесс завершился» поверх ответа.
+            _detached.Forget(context.AgentId, pid, -1);
             var tail = ReadLogTail(logPath, 10);
             return $"pty: процесс завершился сразу. Лог: {logPath}{tail}";
         }

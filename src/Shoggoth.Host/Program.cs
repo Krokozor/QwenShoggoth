@@ -278,27 +278,55 @@ if (OperatingSystem.IsWindows())
 app.Services.GetRequiredService<InMemoryToolRegistry>().Register(
     new RebuildTool(app.Services.GetRequiredService<RebuildService>()));
 
-// Выход detach/PTY-процесса → уведомление агенту (inbox + wake). Мёртвому агенту
-// уведомление не нужно; ошибка Send не роняет поллинг (менеджер изолирует вызов
-// и рапортует через OnError — W5-6 волны 5).
-app.Services.GetRequiredService<DetachedProcessManager>().OnExit = exit =>
-{
-    if (!supervisor.IsAgentAlive(exit.AgentId))
-    {
-        return;
-    }
+// Выход detach/PTY-процесса → уведомление агенту (inbox + wake). Батч: все
+// выходы одного цикла поллинга — одно сообщение на агента. Мёртвому агенту
+// уведомление не нужно; ошибка Send не роняет поллинг и не съедает батч:
+// каждая группа изолирована (агент мог быть убит между IsAgentAlive и Send),
+// сбой рапортует OnError (культура W5-6 волны 5).
+var detachedManager = app.Services.GetRequiredService<DetachedProcessManager>();
+var agentStore = app.Services.GetRequiredService<IAgentStore>();
 
-    supervisor.Send(
-        exit.AgentId,
-        $"Фоновый процесс {exit.Pid} ({exit.Command}) завершился, код выхода {exit.ExitCode}. " +
-        $"Лог: {exit.LogPath}",
-        from: "runtime");
+// Реестр detach-процессов переживает рестарт хоста (processes.json в каталоге
+// агента): выжившие перерегистрируются, смерти простоя репортятся агенту.
+detachedManager.ResolveRecordsPath = agentId =>
+    agentStore.ResolveAgentPath(agentId.Value, Path.Combine("detach", "processes.json"));
+
+detachedManager.OnExit = exits =>
+{
+    foreach (var group in exits.GroupBy(exit => exit.AgentId))
+    {
+        try
+        {
+            if (!supervisor.IsAgentAlive(group.Key))
+            {
+                continue;
+            }
+
+            var text = group.Count() == 1
+                ? FormatDetachedExit(group.Single())
+                : "Фоновые процессы завершились:\n"
+                    + string.Join("\n", group.Select(exit => "- " + FormatDetachedExit(exit)));
+            supervisor.Send(group.Key, text, from: "runtime");
+        }
+        catch (Exception ex)
+        {
+            detachedManager.OnError?.Invoke(
+                $"DetachedProcessManager: сбой уведомления агента {group.Key.Value}: {ex.Message}");
+        }
+    }
 };
-app.Services.GetRequiredService<DetachedProcessManager>().OnError = message =>
+detachedManager.OnError = message =>
     Console.Error.WriteLine($"[detached] {message}");
 
 var restoredSessions = supervisor.RestoreSessions();
 app.Logger.LogInformation("Восстановлено сессий агентов: {Restored}", restoredSessions);
+
+// Перерегистрировать detach-процессы, пережившие рестарт (уведомления о их
+// выходах продолжают работать; смерти во время простоя уйдут в inbox агентов).
+foreach (var session in supervisor.Sessions)
+{
+    detachedManager.LoadAgent(session.Agent.Id);
+}
 
 if (supervisor.DirectorId is null && profiles.Any(profile => profile.Id == "director"))
 {
@@ -334,6 +362,16 @@ string? FindRepoRoot()
     }
 
     return null;
+}
+
+// Строка уведомления о завершении detach-процесса. ExitCode < 0 — код неизвестен
+// (процесс умер, пока хост был остановлен, либо хендл уже недоступен).
+static string FormatDetachedExit(Shoggoth.Core.Tools.Shell.DetachedExit exit)
+{
+    var code = exit.ExitCode >= 0
+        ? $"код выхода {exit.ExitCode}"
+        : "код выхода неизвестен (процесс завершился, пока хост был остановлен)";
+    return $"pid {exit.Pid} ({exit.Command}): {code}. Лог: {exit.LogPath}";
 }
 
 // Одноразовая миграция legacy-состояния (C-1): из ContentRoot (src/Shoggoth.Host
