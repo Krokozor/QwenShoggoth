@@ -150,9 +150,11 @@ public sealed class RebuildService
     private void PruneOldArtifacts()
     {
         string? active;
+        string? lastGood;
         try
         {
             active = VersionPointer.Read(RunDir);
+            lastGood = LastGoodPointer.Read(RunDir);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -164,7 +166,8 @@ public sealed class RebuildService
         var versions = Directory.EnumerateDirectories(RunDir)
             .Select(d => Path.GetFileName(d)!)
             .Where(n => IsVersionDirName(n))
-            .Where(name => active is null || name != active)
+            .Where(name => (active is null || name != active)
+                        && (lastGood is null || name != lastGood)) // откат должен быть чем откатывать
             .OrderBy(name => name, StringComparer.Ordinal)
             .ToList();
         foreach (var name in versions.Take(Math.Max(0, versions.Count - KeepVersions)))

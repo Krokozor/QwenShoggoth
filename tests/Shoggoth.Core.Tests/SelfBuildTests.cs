@@ -251,6 +251,65 @@ public class WatchdogLoopTests : IDisposable
         Assert.Equal(1, await loop.RunAsync());
     }
 
+    [Fact]
+    public async Task CrashLoop_RollsBackToLastGood()
+    {
+        // QP SwapService-паттерн: v1 стабильна (прогон > healthyRun), v2 крашится.
+        // Хронология: v1(здоров, ребилд→v2) → v2×3 крашей → GiveUp → откат
+        // pointer'а на v1 → v1(здоров, «ребилд»→v3-missing) → нечего запускать.
+        Directory.CreateDirectory(Path.Combine(_runDir, "v2"));
+        File.WriteAllText(Path.Combine(_runDir, "v2", "Shoggoth.Host.exe"), "fake exe");
+
+        var launched = new List<string>();
+        var loop = new WatchdogLoop(
+            launch: async (exe, _) =>
+            {
+                var version = Path.GetFileName(Path.GetDirectoryName(exe)!);
+                launched.Add(version);
+                if (version == "v1")
+                {
+                    await Task.Delay(250); // здоровый прогон (> healthyRun=100ms)
+                    File.WriteAllText(
+                        Path.Combine(_runDir, RestartRequest.MarkerFileName), "now");
+                    VersionPointer.Write(_runDir, launched.Count == 1 ? "v2" : "v3-missing");
+                    return RestartRequest.ExitCode;
+                }
+
+                return 1; // краш без следа (< healthyRun)
+            },
+            runDir: _runDir,
+            maxConsecutiveCrashes: 3,
+            healthyRun: TimeSpan.FromMilliseconds(100),
+            restartDelay: TimeSpan.Zero);
+
+        var result = await loop.RunAsync();
+
+        Assert.Equal(1, result); // v3-missing: exe не найден — нечего запускать
+        Assert.Equal(new[] { "v1", "v2", "v2", "v2", "v1" }, launched);
+        Assert.Equal(
+            "v1",
+            File.ReadAllText(Path.Combine(_runDir, LastGoodPointer.FileName)).Trim());
+    }
+
+    [Fact]
+    public async Task CrashLoop_LastGoodIsCrashingVersion_GivesUp()
+    {
+        // Откат на саму себя бессмысленен — сдаёмся как раньше.
+        File.WriteAllText(Path.Combine(_runDir, LastGoodPointer.FileName), "v1\n");
+
+        var launches = 0;
+        var loop = new WatchdogLoop(
+            launch: (_, _) => { launches++; return Task.FromResult(1); },
+            runDir: _runDir,
+            maxConsecutiveCrashes: 2,
+            healthyRun: TimeSpan.FromHours(1),
+            restartDelay: TimeSpan.Zero);
+
+        Assert.Equal(1, await loop.RunAsync());
+        Assert.Equal(2, launches);
+        Assert.Equal("v1", VersionPointer.Read(_runDir));
+    }
+
     public void Dispose() => VersionPointerTests.TryDelete(_root);
 }
 

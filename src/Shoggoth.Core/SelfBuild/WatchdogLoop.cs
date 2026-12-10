@@ -6,6 +6,13 @@ namespace Shoggoth.Core.SelfBuild;
 /// Цикл ватчдога: запустить версию из pointer → дождаться выхода → решить по
 /// <see cref="WatchdogPolicy"/> → повторить. Локер запускается через инъекцию
 /// (тестируется фейковым локером без реальных процессов).
+///
+/// Стабильные версии (QP SwapService-паттерн): прогон дольше healthyRun делает
+/// версию «последней стабильной» (<see cref="LastGoodPointer"/>). Если текущая
+/// версия крашится в цикле (GiveUp), pointer откатывается на последнюю стабильную
+/// и та запускается — сломанный билд заменяется рабочим, а не «кладём и зовём
+/// человека» (человека зовём, только если откатываться некуда или сломался сам
+/// откат).
 /// </summary>
 public sealed class WatchdogLoop
 {
@@ -39,6 +46,7 @@ public sealed class WatchdogLoop
     public async Task<int> RunAsync(CancellationToken cancellationToken = default)
     {
         var consecutiveCrashes = 0;
+        var lastGood = ReadLastGood();
 
         while (!cancellationToken.IsCancellationRequested)
         {
@@ -98,9 +106,24 @@ public sealed class WatchdogLoop
             }
 
             stopwatch.Stop();
-            consecutiveCrashes = stopwatch.Elapsed >= _healthyRun
-                ? 0
-                : consecutiveCrashes + 1;
+            var healthy = stopwatch.Elapsed >= _healthyRun;
+            consecutiveCrashes = healthy ? 0 : consecutiveCrashes + 1;
+
+            // Прогон дольше healthyRun — доказательство, что версия стартует и
+            // работает: фиксируем её последней стабильной (переживает рестарт
+            // надзирателя — файл в run/).
+            if (healthy && lastGood != version)
+            {
+                lastGood = version;
+                try
+                {
+                    LastGoodPointer.Write(_runDir, version);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _log?.Invoke($"не удалось записать {LastGoodPointer.FileName}: {ex.Message}");
+                }
+            }
 
             var markerPath = Path.Combine(_runDir, RestartRequest.MarkerFileName);
             var marker = File.Exists(markerPath);
@@ -110,6 +133,26 @@ public sealed class WatchdogLoop
             switch (action)
             {
                 case WatchdogAction.GiveUp:
+                    // Откат (QP SwapService): если есть последняя стабильная и она
+                    // отлична от сломанной — возвращаем pointer на неё и продолжаем
+                    // с ней. Откатываться некуда (или это сама «стабильная») —
+                    // сдаёмся и зовём человека.
+                    if (lastGood is not null && lastGood != version)
+                    {
+                        _log?.Invoke(
+                            $"Краш-цикл — откат pointer'а на стабильную {lastGood} (сломана {version})");
+                        try
+                        {
+                            VersionPointer.Write(_runDir, lastGood);
+                            consecutiveCrashes = 0;
+                            break; // цикл перечитает pointer и поднимет стабильную
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            _log?.Invoke($"не удалось записать pointer при откате: {ex.Message}");
+                        }
+                    }
+
                     _log?.Invoke($"Сдался после {consecutiveCrashes} крашей подряд");
                     return 1;
 
@@ -132,5 +175,22 @@ public sealed class WatchdogLoop
         }
 
         return 0;
+    }
+
+    /// <summary>
+    /// Последняя стабильная версия (null — нет/нечитаема). Чтение best-effort:
+    /// битый файл не должен мешать надзирателю стартовать.
+    /// </summary>
+    private string? ReadLastGood()
+    {
+        try
+        {
+            return LastGoodPointer.Read(_runDir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log?.Invoke($"не удалось прочитать {LastGoodPointer.FileName}: {ex.Message}");
+            return null;
+        }
     }
 }

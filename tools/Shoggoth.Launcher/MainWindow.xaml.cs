@@ -189,6 +189,17 @@ public partial class MainWindow : Window
             version = null;
         }
 
+        // Последняя стабильная версия (цель отката watchdog'а) — best-effort.
+        string? stable;
+        try
+        {
+            stable = LastGoodPointer.Read(_runDir);
+        }
+        catch
+        {
+            stable = null;
+        }
+
         var watchdogRunning = IsProcessRunning(WatchdogProcessName);
         var hostRunning = IsProcessRunning(HostProcessName);
         var health = "—";
@@ -207,7 +218,8 @@ public partial class MainWindow : Window
         }
 
         StatusText.Text =
-            $"Версия: {version ?? "—"}   |   Watchdog: {(watchdogRunning ? "запущен" : "остановлен")}   |   " +
+            $"Версия: {version ?? "—"}   |   Стабильная: {stable ?? "—"}   |   " +
+            $"Watchdog: {(watchdogRunning ? "запущен" : "остановлен")}   |   " +
             $"Хост: {(hostRunning ? "запущен" : "остановлен")}   |   Health: {health}";
     }
 
