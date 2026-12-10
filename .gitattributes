@@ -1,0 +1,18 @@
+# Нормализация: в репозитории храним LF
+* text=auto
+
+# Windows-скрипты и решения — CRLF при checkout
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.sln text eol=crlf
+*.slnx text eol=crlf
+
+# Бинарика
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
