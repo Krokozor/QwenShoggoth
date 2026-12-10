@@ -5,7 +5,10 @@
 > вывода в attachments, shell detach + DetachedProcessManager + wake при выходе),
 > P2 (pty_start/send/read, ConPTY). Лимиты — config/tools.json + UI «Настройки →
 > Инструменты». Тесты: FileToolsTests, ShellToolTests, ToolOutputCapsTests,
-> ToolLimitsStoreTests. Не сделано из §5: персист processes.json (кандидат v2).
+> ToolLimitsStoreTests, DetachedProcessManagerTests.
+> Доделано из §5 (2026-12-10): персист processes.json (LoadAgent при старте —
+> выжившие перерегистрируются, смерти простоя репортятся), WMI-трекинг потомков
+> для паттерна «start» (порт QP FindLiveChildrenAsync), батч-уведомления о выходах.
 
 > Источник: `V:\QwenPlayground\src\QwenPlayground.Core\Tools\` (Builtins + инфраструктура)
 > и `QwenPlayground.App\Desktop\`. Дата: 2026-12-10.
