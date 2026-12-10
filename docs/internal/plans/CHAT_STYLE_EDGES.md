@@ -111,7 +111,7 @@
   - тумблер «подписи в чатах» (`ShowSignatures`, дефолт — вкл) → **localStorage**
     (ключ вида `shoggoth.ui-prefs-v1`, запись через JS — образец: localStorage
     лэйаута в `workspace.js:8` и черновики). Личное предпочтение наблюдателя, а
-   多人-доступ из нескольких браузеров (`DESIGN.md` §0) — серверным settings.json
+    многопользовательский доступ из нескольких браузеров (`DESIGN.md` §0) — серверным settings.json
     это делать не надо.
   - бонус: тумблер `SavePrompts` — сейчас правится только руками в
     `config/settings.json`; `HostSettingsStore.Save` уже существует

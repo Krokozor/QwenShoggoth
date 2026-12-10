@@ -198,9 +198,15 @@ public static class Api
             return Results.Ok(new { versionId = version.Id });
         });
 
-        // Очередь фоновых джоб (дашборд/диагностика).
+        // Очередь фоновых джоб (дашборд/диагностика). Одиночный GET — цель
+        // Location-заголовка POST beautify.
         app.MapGet("/api/background/jobs", (BackgroundJobQueue queue) =>
             Results.Ok(queue.List()));
+
+        app.MapGet("/api/background/jobs/{id}", (BackgroundJobQueue queue, string id) =>
+            queue.Get(id) is { } job
+                ? Results.Ok(job)
+                : Results.NotFound());
 
         // ── Файлы агента (UI_PLAN §B4) ────────────────────────────────────
 

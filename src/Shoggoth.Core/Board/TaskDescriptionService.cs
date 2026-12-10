@@ -154,15 +154,21 @@ public sealed class TaskDescriptionService
             return false;
         }
 
-        version.Hidden = true;
-        _store.Save(version);
-        _events.Append(new DomainEvent
+        // Под локом — как Add/EnsureOriginal (иначе гонка с параллельной
+        // записью версии; событие — внутри, по конвенции класса).
+        lock (_gate)
         {
-            Type = "task.description_version_hidden",
-            PayloadJson = JsonSerializer.Serialize(
-                new { task = taskId, version = versionId, actor }, DomainJson.Options),
-            Actor = actor,
-        });
+            version.Hidden = true;
+            _store.Save(version);
+            _events.Append(new DomainEvent
+            {
+                Type = "task.description_version_hidden",
+                PayloadJson = JsonSerializer.Serialize(
+                    new { task = taskId, version = versionId, actor }, DomainJson.Options),
+                Actor = actor,
+            });
+        }
+
         return true;
     }
 
