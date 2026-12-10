@@ -104,6 +104,57 @@ public class LlmClientTests
         Assert.DoesNotContain("chat_template_kwargs", body);
     }
 
+    [Fact]
+    public async Task Model_SentWhenSet()
+    {
+        // D-10 (волна 4): имя модели из конфига endpoint'а должно попадать
+        // в тело запроса — иначе vLLM/OpenRouter/мульти-модельные серверы
+        // отвергают запрос или уводят его на дефолтную модель.
+        var handler = new SseHandler("data: [DONE]");
+        var client = new OpenAiLlmClient("http://x/v1", handler);
+
+        await foreach (var _ in client.StreamAsync(
+                new LlmRequest { Messages = [], Model = "qwen-35b" }))
+        {
+        }
+
+        Assert.Contains("\"model\":\"qwen-35b\"", handler.LastBody!);
+    }
+
+    [Fact]
+    public async Task Model_EmptyOrNull_OmittedFromPayload()
+    {
+        var handler = new SseHandler("data: [DONE]");
+        var client = new OpenAiLlmClient("http://x/v1", handler);
+
+        await foreach (var _ in client.StreamAsync(new LlmRequest { Messages = [], Model = "" }))
+        {
+        }
+
+        Assert.DoesNotContain("\"model\"", handler.LastBody!);
+    }
+
+    [Fact]
+    public async Task Sse_DataWithoutSpace_Parsed()
+    {
+        // Мелочь (волна 4): строгий SSE допускает "data:{...}" без пробела —
+        // такие серверы раньше «обрывались» без finish_reason.
+        var sse = string.Join("\n",
+            """data:{"choices":[{"delta":{"content":"привет"}}]}""",
+            "data:[DONE]");
+        var handler = new SseHandler(sse);
+        var client = new OpenAiLlmClient("http://x/v1", handler);
+
+        var chunks = new List<LlmChunk>();
+        await foreach (var chunk in client.StreamAsync(new LlmRequest { Messages = [] }))
+        {
+            chunks.Add(chunk);
+        }
+
+        Assert.Contains(chunks,
+            c => c.Kind == LlmChunkKind.ContentDelta && c.Text == "привет");
+    }
+
     private sealed class SseHandler : HttpMessageHandler
     {
         private readonly string _sse;

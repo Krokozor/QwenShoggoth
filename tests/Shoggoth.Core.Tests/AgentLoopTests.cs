@@ -82,6 +82,39 @@ public class AgentLoopTests
     }
 
     [Fact]
+    public async Task TerminalTool_DeniedByProfile_NotRouted()
+    {
+        // Новое finding (верификация волны 4): терминальные тулзы тоже под
+        // политикой профиля — запрещённая DeniedTools не маршрутизируется
+        // (H-1 закрыт полностью, а не только для тулз реестра).
+        var client = new ScriptedLlmClient();
+        client.EnqueueToolCall(TerminalTools.ReportDone, "{\"result\":\"all done\"}");
+        client.EnqueueText("Сделал.");
+        var conversation = new List<ChatMessage>();
+
+        var events = await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = conversation,
+            Llm = client,
+            ToolRegistry = new InMemoryToolRegistry(),
+            Context = NewContext(),
+            Profile = new AgentProfile
+            {
+                Id = "restricted",
+                Name = "Restricted",
+                DeniedTools = [TerminalTools.ReportDone],
+            },
+        });
+
+        Assert.DoesNotContain(events, e => e is TerminalToolCalledEvent);
+        Assert.Contains(events, e => e is AgentDoneEvent { FinalText: "Сделал." });
+
+        // разговор well-formed: тул получила ответ-отказ, а не повисла
+        Assert.Contains(conversation,
+            m => m.Role == ChatRole.Tool && m.Content.Contains("не разрешена"));
+    }
+
+    [Fact]
     public async Task IterationLimit_ErrorEvent()
     {
         var client = new ScriptedLlmClient();

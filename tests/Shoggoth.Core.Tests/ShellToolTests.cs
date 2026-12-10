@@ -1,0 +1,243 @@
+using Shoggoth.Core.Agents;
+using Shoggoth.Core.Tools;
+using Shoggoth.Core.Tools.Shell;
+using Shoggoth.Infrastructure.Shell;
+using Xunit;
+
+namespace Shoggoth.Core.Tests;
+
+/// <summary>
+/// shell-тулза: синхронный запуск, таймаут с partial output, powershell-интерпретатор,
+/// detach + трекинг выходов. Windows-only (cmd/powershell) — на других ОС скип.
+/// </summary>
+public class ShellToolTests : IDisposable
+{
+    private readonly string _root =
+        Path.Combine(Path.GetTempPath(), "shoggoth_shelltools_" + Guid.NewGuid().ToString("N")[..8]);
+
+    private readonly ToolLimitsOptions _limits = new();
+    private readonly ShellService _shell = new();
+    private readonly DetachedProcessManager _manager = new();
+    private readonly ToolContext _context;
+
+    public ShellToolTests()
+    {
+        Directory.CreateDirectory(_root);
+        _context = new ToolContext
+        {
+            AgentId = AgentId.New(),
+            WorkDir = _root,
+            ResolveAgentPath = relative => Path.Combine(_root, "_data", relative),
+        };
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_root, true);
+        }
+        catch (IOException)
+        {
+            // best-effort
+        }
+    }
+
+    private ShellTool CreateTool() => new(_limits, _shell, _manager);
+
+    [Fact]
+    public async Task Run_Echo_ExitCodeAndOutput()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var result = await CreateTool().ExecuteAsync(
+            """{"command":"echo hello"}""", _context);
+
+        Assert.Contains("exit code: 0", result);
+        Assert.Contains("hello", result);
+    }
+
+    [Fact]
+    public async Task Run_NonZeroExitCode_Reported()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var result = await CreateTool().ExecuteAsync(
+            """{"command":"exit /b 3"}""", _context);
+
+        Assert.Contains("exit code: 3", result);
+    }
+
+    [Fact]
+    public async Task Run_Timeout_KillsAndReportsPartial()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // ping -n 6 ≈ 5 секунд; таймаут 1s → kill + сообщение о таймауте.
+        var result = await CreateTool().ExecuteAsync(
+            """{"command":"ping -n 6 127.0.0.1 > nul","timeout_seconds":1}""", _context);
+
+        Assert.Contains("таймаут", result);
+    }
+
+    [Fact]
+    public async Task Run_Powershell_UnicodeSafe()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var result = await CreateTool().ExecuteAsync(
+            """{"command":"Write-Output 'привет мир'","interpreter":"powershell"}""", _context);
+
+        Assert.Contains("exit code: 0", result);
+        Assert.Contains("привет мир", result);
+    }
+
+    [Fact]
+    public async Task Run_NoWorkDir_Error()
+    {
+        var context = new ToolContext { AgentId = AgentId.New() };
+        var result = await CreateTool().ExecuteAsync("""{"command":"echo hi"}""", context);
+
+        Assert.Contains("нет рабочей директории", result);
+    }
+
+    [Fact]
+    public async Task Detach_TracksProcess_ListShowsIt_ExitNotified()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var exits = new List<DetachedExit>();
+        _manager.OnExit = exit => exits.Add(exit);
+
+        // ping -n 4 ≈ 3с — дольше 2-секундного поллинга мгновенного краша,
+        // поэтому тулз вернёт «запущен (pid ...)», а не «завершился сразу».
+        var result = await CreateTool().ExecuteAsync(
+            """{"command":"ping -n 4 127.0.0.1","detach":true}""", _context);
+
+        Assert.Contains("detached", result);
+        Assert.Contains("pid", result);
+
+        // Список своих процессов виден агенту.
+        var list = await CreateTool().ExecuteAsync("""{"action":"list"}""", _context);
+        Assert.Contains("pid", list);
+
+        // Ждём завершения процесса и поллинга.
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (exits.Count == 0 && DateTime.UtcNow < deadline)
+        {
+            _manager.PollExits();
+            await Task.Delay(100);
+        }
+
+        Assert.Single(exits);
+        Assert.Equal(0, exits[0].ExitCode);
+
+        // Лог процесса существует и непуст (вывод ping перенаправлен туда).
+        Assert.True(File.Exists(exits[0].LogPath));
+        Assert.NotEmpty(await File.ReadAllTextAsync(exits[0].LogPath));
+    }
+
+    [Fact]
+    public async Task Detach_ImmediateCrash_ReportsWithLogTail()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var result = await CreateTool().ExecuteAsync(
+            """{"command":"this_command_does_not_exist_12345","detach":true}""", _context);
+
+        Assert.Contains("завершился сразу", result);
+    }
+
+    // ── W5-4 (волна 5): кап вывода процесса ───────────────────────────────
+
+    [Fact]
+    public async Task Run_OutputExceedsCap_TruncatedWithNote()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // Кап 500 символов; команда выдаёт ~5000 — хвост отбрасывается (drain),
+        // процесс не блокируется, в выводе пометка об обрезке.
+        var shell = new ShellService(maxOutputChars: 500);
+        var tool = new ShellTool(_limits, shell, _manager);
+        var result = await tool.ExecuteAsync(
+            """{"command":"powershell -NoProfile -Command \"'x' * 5000\"","interpreter":"powershell"}""",
+            _context);
+
+        Assert.Contains("обрезан", result);
+        // Полный вывод (5000 символов) не материализовался: результат ограничен
+        // капом + пометкой + заголовком.
+        Assert.True(result.Length < 1500, $"result too long: {result.Length}");
+    }
+
+    [Fact]
+    public async Task Run_OutputWithinCap_NotTruncated()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var shell = new ShellService(maxOutputChars: 100_000);
+        var tool = new ShellTool(_limits, shell, _manager);
+        // ASCII — cmd печатает в OEM-кодировке, кириллица без chcp исказилась бы.
+        var result = await tool.ExecuteAsync("""{"command":"echo cap-ok"}""", _context);
+
+        Assert.Contains("cap-ok", result);
+        Assert.DoesNotContain("обрезан", result);
+    }
+
+    // ── W5-6 (волна 5): ошибки OnExit рапортуются, не глушатся ────────────
+
+    [Fact]
+    public void DetachedManager_OnExitThrows_ReportedViaOnError_PollingSurvives()
+    {
+        var errors = new List<string>();
+        var exits = new List<DetachedExit>();
+        _manager.OnExit = _ => throw new InvalidOperationException("boom");
+        _manager.OnError = errors.Add;
+
+        // Поллинг без трacking-записей — пустой, но не падает.
+        _manager.PollExits();
+        Assert.Empty(errors);
+
+        // Записи нет — эмулируем через Track + немедленный выход процесса.
+        var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c exit 0")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        using var process = System.Diagnostics.Process.Start(psi)!;
+        _manager.Track(AgentId.New(), process.Id, "cmd /c exit 0", "log.txt", process);
+
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (exits.Count == 0 && errors.Count == 0 && DateTime.UtcNow < deadline)
+        {
+            _manager.PollExits();
+            Thread.Sleep(50);
+        }
+
+        // OnExit бросает → ошибка ушла в OnError, поллинг жив.
+        Assert.Contains(errors, e => e.Contains("boom"));
+    }
+}

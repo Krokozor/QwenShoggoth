@@ -86,6 +86,26 @@ public class GitToolsTests : IDisposable
     }
 
     [Fact]
+    public async Task Commit_PathsString_OnlyThatFile()
+    {
+        // D-3 (волна 4): модель сериализовала один путь строкой («paths»: "a.txt")
+        // — коммит должен захватить только этот файл, а не всё (add -A).
+        File.WriteAllText(Path.Combine(_worktree, "a.txt"), "a");
+        File.WriteAllText(Path.Combine(_worktree, "b.txt"), "b");
+
+        var commit = await new GitCommitTool(_git).ExecuteAsync(
+            "{\"message\":\"only a\",\"paths\":\"a.txt\"}", _context);
+        Assert.Contains("exit 0", commit);
+
+        // b.txt остался незакоммиченным — значит add -A НЕ выполнялся
+        var status = await new GitStatusTool(_git).ExecuteAsync("{}", _context);
+        Assert.Contains("b.txt", status);
+
+        var log = await new GitLogTool(_git).ExecuteAsync("{}", _context);
+        Assert.Contains("only a", log);
+    }
+
+    [Fact]
     public async Task Commit_MissingMessage_Error()
     {
         var result = await new GitCommitTool(_git).ExecuteAsync("{}", _context);

@@ -98,6 +98,46 @@ public class ManagementToolsTests : IDisposable
     }
 
     [Fact]
+    public async Task SpawnAgent_Tool_UnknownTask_Error()
+    {
+        // D-19 (волна 4): task_id валидируется по доске — агент с фейковой
+        // задачей не спавнится, директор получает честный Error.
+        var tool = new SpawnAgentTool(_supervisor);
+        var result = await tool.ExecuteAsync(
+            "{\"profile_id\":\"worker\",\"task_id\":\"T-999\"}", NewContext());
+
+        Assert.StartsWith("Error", result);
+        Assert.Contains("T-999", result);
+        Assert.Empty(_supervisor.Sessions);
+    }
+
+    [Fact]
+    public async Task SpawnAgent_Tool_WithTask_AssignsItFully()
+    {
+        // D-19: task_id — это полное назначение (assignee на карточке +
+        // уведомление в inbox), а не просто CurrentTaskId.
+        var card = _kanban.Create("Задача");
+        var tool = new SpawnAgentTool(_supervisor);
+        var result = await tool.ExecuteAsync(
+            $"{{\"profile_id\":\"worker\",\"name\":\"Исполнитель-1\",\"task_id\":\"{card.Id}\"}}",
+            NewContext());
+
+        Assert.Contains("назначена", result);
+        var spawned = Assert.Single(_supervisor.Sessions);
+        Assert.Equal(card.Id, spawned.Agent.CurrentTaskId);
+        Assert.Equal(spawned.Agent.Id, _kanban.Find(card.Id)!.Assignee);
+        Assert.Contains(spawned.Inbox, m => m.Text.Contains(card.Id));
+    }
+
+    [Fact]
+    public void Spawn_UnknownTask_Throws()
+    {
+        // D-19: валидация — единая точка для всех путей спавна (тулза, API, бутстрап).
+        Assert.Throws<InvalidOperationException>(() =>
+            _supervisor.Spawn("worker", "W", taskId: "T-999"));
+    }
+
+    [Fact]
     public async Task SendToAgent_Tool_EnqueuesInbox()
     {
         var id = _supervisor.Spawn("worker", "Worker-1");

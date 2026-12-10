@@ -28,6 +28,62 @@ public class ContextCompactorTests
     }
 
     [Fact]
+    public void FindBoundary_NoSystemPrompt_CountsAllMessages()
+    {
+        // D-13 (волна 4): без system на индексе 0 считаются все сообщения.
+        var conversation = new List<ChatMessage>
+        {
+            new() { Id = 1, Role = ChatRole.User, Content = "У" },
+            new() { Id = 2, Role = ChatRole.Assistant, Content = "А" },
+            new() { Id = 3, Role = ChatRole.User, Content = "У" },
+            new() { Id = 4, Role = ChatRole.Assistant, Content = "А" },
+            new() { Id = 5, Role = ChatRole.User, Content = "У" },
+        };
+        var options = new CompactionOptions { MinMessagesToCompact = 2, KeepRatio = 0.3 };
+
+        // head=0, total=5, keep=round(1.5)=2 → boundary = 5 - 2 = 3
+        Assert.Equal(3, ContextCompactor.FindBoundary(conversation, options));
+    }
+
+    [Fact]
+    public async Task CompactAsync_ConversationWithoutSystem_FirstMessageGoesToSummary()
+    {
+        // D-13 (волна 4): профиль без SystemPrompt легально начинает разговор с
+        // пользовательского хода — компакция не должна молча его терять.
+        var conversation = new List<ChatMessage>
+        {
+            new() { Id = 1, Role = ChatRole.User, Content = "Первое сообщение" },
+            new() { Id = 2, Role = ChatRole.Assistant, Content = "Ответ 2" },
+            new() { Id = 3, Role = ChatRole.User, Content = "Сообщение 3" },
+            new() { Id = 4, Role = ChatRole.Assistant, Content = "Ответ 4" },
+            new() { Id = 5, Role = ChatRole.User, Content = "Сообщение 5" },
+            new() { Id = 6, Role = ChatRole.Assistant, Content = "Ответ 6" },
+        };
+        var options = new CompactionOptions { MinMessagesToCompact = 2, KeepRatio = 0.3 };
+
+        string? summarizePrompt = null;
+        var result = await new ContextCompactor().CompactAsync(
+            conversation,
+            new AgentLayers(),
+            "Системный промпт",
+            (prompt, _) =>
+            {
+                summarizePrompt ??= prompt;
+                return Task.FromResult("Сводка");
+            },
+            options);
+
+        Assert.NotNull(result);
+        // Первое сообщение не потеряно: попало в сегмент сводки
+        Assert.Contains("Первое сообщение", summarizePrompt);
+        // Хвост сохранён дословно (keep = round(6 * 0.3) = 2 → boundary = 4)
+        Assert.Equal(3, result!.Conversation.Count); // system + 2 хвостовых
+        Assert.Equal(ChatRole.System, result.Conversation[0].Role);
+        Assert.Equal("Сообщение 5", result.Conversation[1].Content);
+        Assert.Equal("Ответ 6", result.Conversation[2].Content);
+    }
+
+    [Fact]
     public void FindBoundary_KeepsTailByRatio()
     {
         var conversation = SystemConversation(10); // system + 9

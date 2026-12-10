@@ -95,6 +95,35 @@ public class KanbanServiceTests : IDisposable
         Assert.Null(service.Move("T-999", TaskStatus.Done, "human"));
     }
 
+    [Fact]
+    public void Changed_SubscriberThrows_MutationSucceeds_AndErrorJournaled()
+    {
+        // D-8 (волна 4): исключение UI-подписчика Changed не ломает мутацию
+        // доски и не исполняется под локом канбана.
+        var service = CreateService(out var store);
+        service.Changed += () => throw new InvalidOperationException("UI упал");
+
+        var card = service.Create("Задача"); // не бросает
+
+        Assert.NotNull(card);
+        Assert.Single(service.List());
+        Assert.Contains(new FileEventLog(store).Read(),
+            e => e.Type == "system.event_error");
+    }
+
+    [Fact]
+    public void Create_TitleTrimmed_WhitespaceRejected()
+    {
+        // Мелочь (волна 4): карточку из пробелов создать нельзя, title триммится.
+        var service = CreateService(out _);
+
+        var card = service.Create("  Задача  ");
+        Assert.Equal("Задача", card.Title);
+
+        Assert.Throws<ArgumentException>(() => service.Create("   "));
+        Assert.Throws<ArgumentException>(() => service.Create(""));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, true); }

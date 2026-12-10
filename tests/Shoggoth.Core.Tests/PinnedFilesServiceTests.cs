@@ -76,6 +76,34 @@ public class PinnedFilesServiceTests : IDisposable
         Assert.Empty(service.List());
     }
 
+    [Fact]
+    public void CorruptFile_WarningReported()
+    {
+        // D-15 (волна 4): битый файл виден оператору, а не молча съеден.
+        File.WriteAllText(FilePath, "{ not json");
+        var warnings = new List<string>();
+        var service = new PinnedFilesService(FilePath, warnings.Add);
+
+        Assert.Empty(service.List());
+        Assert.Contains(warnings, w => w.Contains("pinned-files.json", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void LockedFile_DoesNotThrow_StartsEmpty()
+    {
+        // D-15 (волна 4): IOException при чтении (файл занят) не должен ронять
+        // старт хоста — конструктор вызывается при разрешении DI.
+        File.WriteAllText(FilePath, "[]");
+        using var blocker = new FileStream(
+            FilePath, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        var warnings = new List<string>();
+        var service = new PinnedFilesService(FilePath, warnings.Add);
+
+        Assert.Empty(service.List());
+        Assert.NotEmpty(warnings);
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, true); }

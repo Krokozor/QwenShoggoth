@@ -61,6 +61,39 @@ public class GitWorkspaceTests : IDisposable
     }
 
     [Fact]
+    public async Task EnsureWorktree_ForksFromBaseBranch_NotHead()
+    {
+        // D-4 (волна 4): ветка задачи форкается от BaseBranch, а не от текущего
+        // HEAD — репозиторий, оставленный на feature-ветке, не должен засорять задачи.
+        await _git.RunAsync(_repo, ["checkout", "-b", "feature"]);
+        File.WriteAllText(Path.Combine(_repo, "feature.txt"), "f");
+        await _git.RunAsync(_repo, ["add", "."]);
+        await _git.RunAsync(_repo, ["commit", "-m", "feature commit"]);
+
+        var result = await _workspace.EnsureWorktreeAsync(Repo(), "T-1", "agent1");
+        Assert.True(result.Success, result.Combined);
+
+        var log = await _git.RunAsync(_repo, ["log", "task/T-1", "--oneline"]);
+        Assert.True(log.Success, log.Combined);
+        Assert.Contains("init", log.Output);
+        Assert.DoesNotContain("feature commit", log.Output);
+    }
+
+    [Fact]
+    public async Task EnsureWorktree_MissingBaseBranch_Fails()
+    {
+        // Битый конфиг (BaseBranch отсутствует в репозитории) — явный отказ,
+        // а не тихий форк от HEAD.
+        var broken = new RepoConfig { Name = "broken", Path = _repo, BaseBranch = "no-such-branch" };
+
+        var result = await _workspace.EnsureWorktreeAsync(broken, "T-2", "agent1");
+
+        Assert.False(result.Success);
+        Assert.Contains("no-such-branch", result.Combined);
+        Assert.False(await _git.BranchExistsAsync(_repo, "task/T-2"));
+    }
+
+    [Fact]
     public async Task MergeAgentIntoTask_MergesChanges()
     {
         await _workspace.EnsureWorktreeAsync(Repo(), "T-1", "agent1");

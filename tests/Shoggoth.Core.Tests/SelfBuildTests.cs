@@ -546,6 +546,31 @@ public class RebuildServiceTests : IDisposable
         Assert.Equal(VersionPointer.Read(_runDir), restartedVersion);
     }
 
+    [Fact]
+    public async Task RebuildTool_NoHook_GracefulRestart_RequestRaised()
+    {
+        // D-9 (волна 4): тулза без hook'а больше не убивает процесс
+        // Environment.Exit'ом — она поднимает запрос рестарта (хост
+        // останавливается штатно и выходит с кодом 42).
+        var raised = 0;
+        void Handler() => raised++;
+        RestartRequest.Requested += Handler;
+        try
+        {
+            var tool = new RebuildTool(_service);
+            var result = await tool.ExecuteAsync("{}", NewContext());
+
+            Assert.Contains("пересобран", result);
+            Assert.Contains("рестарт", result);
+            Assert.Equal(1, raised);
+            Assert.True(File.Exists(Path.Combine(_runDir, RestartRequest.MarkerFileName)));
+        }
+        finally
+        {
+            RestartRequest.Requested -= Handler;
+        }
+    }
+
     private static ToolContext NewContext() => new() { AgentId = AgentId.New() };
 
     public void Dispose() => VersionPointerTests.TryDelete(_root);

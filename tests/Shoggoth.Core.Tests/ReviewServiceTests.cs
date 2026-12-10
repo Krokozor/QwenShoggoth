@@ -116,6 +116,57 @@ public class ReviewServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Approve_DirectorPolicy_CleansTaskWorktreeAndBranches()
+    {
+        // D-5 (волна 4): после Done _task-worktree и ветка задачи не остаются
+        // копиться (диск + git worktree list).
+        var (card, _) = await PrepareAsync();
+
+        var result = await _review.ReviewAsync(card.Id, ReviewVerdict.Approve, null, "director");
+
+        Assert.True(result.Success, result.Message);
+
+        // _task-worktree убран
+        Assert.False(Directory.Exists(_workspace.GetTaskWorktreePath(card.Id)));
+
+        // ветка задачи убрана (в base смержена — безопасное -d прошло)
+        Assert.False(await _git.BranchExistsAsync(_repo, GitWorkspace.GetTaskBranch(card.Id)));
+    }
+
+    [Fact]
+    public async Task MergeManually_CleansTaskWorktreeAndBranch()
+    {
+        var (card, _) = await PrepareAsync(policy: MergePolicy.Human);
+        await _review.ReviewAsync(card.Id, ReviewVerdict.Approve, null, "director");
+
+        var result = await _review.MergeManuallyAsync(card.Id, "human");
+
+        Assert.True(result.Success, result.Message);
+        Assert.False(Directory.Exists(_workspace.GetTaskWorktreePath(card.Id)));
+        Assert.False(await _git.BranchExistsAsync(_repo, GitWorkspace.GetTaskBranch(card.Id)));
+    }
+
+    [Fact]
+    public async Task CleanupTask_UnmergedBranch_Kept()
+    {
+        // D-5: безопасное удаление — неслитая работа остаётся в git.
+        var card = _kanban.Create("Задача");
+        var repo = _workspace.ResolveRepo(null)!;
+
+        await _git.RunAsync(_repo, ["checkout", "-b", GitWorkspace.GetTaskBranch(card.Id)]);
+        File.WriteAllText(Path.Combine(_repo, "unmerged.txt"), "x");
+        await _git.RunAsync(_repo, ["add", "."]);
+        await _git.RunAsync(_repo, ["commit", "-m", "unmerged work"]);
+        await _git.RunAsync(_repo, ["checkout", "main"]);
+
+        var cleanup = await _workspace.CleanupTaskAsync(repo, card.Id);
+
+        Assert.True(cleanup.Success, cleanup.Combined);
+        Assert.True(await _git.BranchExistsAsync(
+            _repo, GitWorkspace.GetTaskBranch(card.Id))); // ветка на месте
+    }
+
+    [Fact]
     public async Task Approve_HumanPolicy_AwaitsHumanMerge()
     {
         var (card, _) = await PrepareAsync(policy: MergePolicy.Human);
@@ -251,6 +302,24 @@ public class KillWorktreeTests : IDisposable
         // ветка агента живёт — работа не потеряна
         Assert.True(await _git.BranchExistsAsync(
             _repo, GitWorkspace.GetAgentBranch(card.Id, agentId.Value)));
+    }
+
+    [Fact]
+    public async Task Kill_CardDeleted_SingleRepo_StillCleansUp()
+    {
+        // Новое finding (верификация волны 4): карточка исчезла — в однорепо-воркспейсе
+        // уборка однозначна и выполняется (регрессии нет); пропуск со следом
+        // в журнале — только мультирепо-случай.
+        var card = _kanban.Create("Задача");
+        var agentId = _supervisor.Spawn("worker", "Worker-1");
+        await _supervisor.AssignTask(agentId, card.Id);
+        var worktree = _supervisor.GetSession(agentId).WorkDir!;
+
+        _kanban.Delete(card.Id, "human");
+        var killed = await _supervisor.Kill(agentId);
+
+        Assert.True(killed);
+        Assert.False(Directory.Exists(worktree));
     }
 
     public void Dispose()

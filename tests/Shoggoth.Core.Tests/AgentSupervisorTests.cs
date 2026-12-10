@@ -89,6 +89,41 @@ public class AgentSupervisorTests : IDisposable
     }
 
     [Fact]
+    public async Task RunTurn_EndpointModel_ReachesLlmRequest()
+    {
+        // D-10 (волна 4): имя модели выбранного endpoint'а должно доходить
+        // до LlmRequest (и далее — в тело запроса к серверу).
+        var slots = new SlotManager(
+            [new ServerEndpoint { Id = "ep", BaseUrl = "http://test/v1", Model = "qwen-35b" }],
+            _ => _llm);
+        var supervisor = new AgentSupervisor(_tools, _events, _kanban, slots);
+        supervisor.RegisterProfile(new AgentProfile
+        {
+            Id = "worker",
+            Name = "Worker",
+            SystemPrompt = "Ты — исполнитель.",
+        });
+        var id = supervisor.Spawn("worker", "Worker-1");
+        _llm.EnqueueText("ok");
+
+        await supervisor.RunTurnAsync(id);
+
+        Assert.Equal("qwen-35b", _llm.Requests[^1].Model);
+    }
+
+    [Fact]
+    public async Task RunTurn_EmptyEndpointModel_NotSent()
+    {
+        // Пустая модель (одномодельный сервер) — в запросе модели нет.
+        var id = _supervisor.Spawn("worker", "Worker-1"); // фикстурный endpoint без Model
+        _llm.EnqueueText("ok");
+
+        await _supervisor.RunTurnAsync(id);
+
+        Assert.Null(_llm.Requests[^1].Model);
+    }
+
+    [Fact]
     public async Task RunTurn_ReportDone_MovesTaskToReview()
     {
         var card = _kanban.Create("Тестовая задача");
@@ -100,6 +135,24 @@ public class AgentSupervisorTests : IDisposable
         Assert.Equal(TerminalTools.ReportDone, outcome.TerminalTool);
         Assert.Equal(TaskStatus.Review, _kanban.Find(card.Id)!.Status);
         Assert.Equal("готово", _supervisor.GetSession(id).LastReport);
+    }
+
+    [Fact]
+    public async Task RunTurn_ReportDone_UnassignedCard_AssignsReportingAgent()
+    {
+        // D-19 (волна 4): report_done по карточке без исполнителя — отчитавшийся
+        // агент становится фактическим исполнителем, иначе последующий approve
+        // упал бы с «нет исполнителя — мерджить нечего».
+        var card = _kanban.Create("Задача");
+        var id = _supervisor.Spawn("worker", "Worker-1", taskId: card.Id);
+        Assert.Null(_kanban.Find(card.Id)!.Assignee); // Spawn не назначает — карточка без исполнителя
+        _llm.EnqueueToolCall(TerminalTools.ReportDone, "{\"result\":\"готово\"}");
+
+        var outcome = await _supervisor.RunTurnAsync(id);
+
+        Assert.Equal(TerminalTools.ReportDone, outcome.TerminalTool);
+        Assert.Equal(id, _kanban.Find(card.Id)!.Assignee);
+        Assert.Equal(TaskStatus.Review, _kanban.Find(card.Id)!.Status);
     }
 
     [Fact]

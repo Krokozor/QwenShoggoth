@@ -135,6 +135,56 @@ public class AgentSupervisorPersistenceTests : IDisposable
     }
 
     [Fact]
+    public void RestoreSessions_MissingProfile_SkipsAndJourneys()
+    {
+        // D-18 (волна 4): сессия с исчезнувшим профилем не восстанавливается
+        // молча — в журнале событий остаётся след agent.restore_skipped.
+        var supervisor = CreateSupervisor();
+        supervisor.Spawn("worker", "Worker-1");
+
+        var restarted = new AgentSupervisor(_tools, _events, _kanban, _slots, _agentStore);
+        var restored = restarted.RestoreSessions();
+
+        Assert.Equal(0, restored);
+        Assert.Contains(_events.Read(), e => e.Type == "agent.restore_skipped");
+    }
+
+    [Fact]
+    public void RestoreSessions_DirectorSelection_BySpawnOrder_NotUpdatedAt()
+    {
+        // D-22 (волна 4): «старший директор» — первый по SpawnOrder (то же
+        // правило, что у ReelectDirector), а не по UpdatedAt (кто дольше не
+        // сохранялся). При инверсии UpdatedAt старое правило выбирало после
+        // рестарта другого директора.
+        AgentSupervisor WithDirector()
+        {
+            var supervisor = CreateSupervisor();
+            supervisor.RegisterProfile(new AgentProfile
+            {
+                Id = "director",
+                Name = "Director",
+                SystemPrompt = "Ты — директор.",
+            });
+            return supervisor;
+        }
+
+        var supervisor = WithDirector();
+        var dir1 = supervisor.Spawn("director", "Dir-1"); // SpawnOrder = 1
+        var dir2 = supervisor.Spawn("director", "Dir-2"); // SpawnOrder = 2
+
+        // Dir-1 «сохранялся недавно»: UpdatedAt новее, чем у Dir-2.
+        var record = _agentStore.LoadState(dir1.Value)!;
+        record.UpdatedAt = DateTimeOffset.UtcNow.AddHours(1);
+        _agentStore.SaveState(record);
+
+        var restarted = WithDirector();
+        restarted.RestoreSessions();
+
+        // По SpawnOrder старший — Dir-1 (UpdatedAt-сортировка выбрала бы Dir-2).
+        Assert.Equal(dir1, restarted.DirectorId);
+    }
+
+    [Fact]
     public async Task RestoreSessions_RunningOrphan_BecomesIdle()
     {
         var supervisor = CreateSupervisor();
@@ -150,6 +200,103 @@ public class AgentSupervisorPersistenceTests : IDisposable
 
         // Сирота сбрасывается в idle (§8.3).
         Assert.Equal(AgentState.Idle, restarted.GetSession(id).Agent.State);
+    }
+
+    [Fact]
+    public async Task RestoreSessions_NonEmptyInbox_LeadsToTurn()
+    {
+        // D-6 (волна 4): поручение, поставленное в inbox до рестарта, не должно
+        // висеть мёртвым грузом — wake-цикл обязан обработать восстановленный inbox.
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "Worker-1");
+        supervisor.Send(id, "Поручение директора"); // inbox персистится, ход не исполнен
+
+        var restarted = CreateSupervisor();
+        restarted.RestoreSessions();
+
+        _llm.EnqueueText("Выполнено");
+        using var cts = new CancellationTokenSource();
+        var loop = restarted.RunWakeLoopAsync(cts.Token);
+
+        try
+        {
+            // Ждём завершения восстановленного хода (история персистится в конце).
+            List<ChatMessage> history = [];
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline)
+            {
+                history = _agentStore.LoadHistory(id.Value).ToList();
+                if (history.Any(m => m.Role == ChatRole.Assistant
+                        && m.Content.Contains("Выполнено")))
+                {
+                    break;
+                }
+
+                await Task.Delay(20);
+            }
+
+            Assert.Empty(restarted.GetSession(id).Inbox);
+            Assert.Contains(history,
+                m => m.Role == ChatRole.User && m.Content.Contains("Поручение директора"));
+            Assert.Contains(history,
+                m => m.Role == ChatRole.Assistant && m.Content.Contains("Выполнено"));
+        }
+        finally
+        {
+            cts.Cancel();
+            try { await loop; }
+            catch (OperationCanceledException) { /* shutdown цикла — штатно */ }
+        }
+    }
+
+    [Fact]
+    public async Task TurnEnded_SubscriberThrows_TurnStillPersists()
+    {
+        // D-8 (волна 4): исключение подписчика события не должно срывать
+        // критический путь хода (EndTurn, SaveHistory, SaveState) — иначе агент
+        // залипает в Running, а история теряется.
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "Worker-1");
+        supervisor.TurnEnded += _ => throw new InvalidOperationException("подписчик упал");
+        _llm.EnqueueText("Готово");
+
+        var outcome = await supervisor.RunTurnAsync(id);
+
+        Assert.Null(outcome.Error);
+        Assert.Equal(AgentState.Idle, supervisor.GetSession(id).Agent.State);
+        var history = _agentStore.LoadHistory(id.Value);
+        Assert.Contains(history,
+            m => m.Role == ChatRole.Assistant && m.Content.Contains("Готово"));
+        var record = _agentStore.LoadState(id.Value);
+        Assert.Equal(AgentState.Idle, record!.State);
+    }
+
+    [Fact]
+    public async Task SessionsChanged_SubscriberThrows_RunTurnDoesNotThrow()
+    {
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "Worker-1");
+        supervisor.SessionsChanged += () => throw new InvalidOperationException("UI упал");
+        _llm.EnqueueText("Готово");
+
+        var outcome = await supervisor.RunTurnAsync(id); // не бросает
+
+        Assert.Null(outcome.Error);
+        Assert.Equal(AgentState.Idle, supervisor.GetSession(id).Agent.State);
+    }
+
+    [Fact]
+    public async Task OnAgentEvent_SubscriberThrows_OutcomeStaysClean()
+    {
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "Worker-1");
+        supervisor.OnAgentEvent += (_, _) => throw new InvalidOperationException("подписчик упал");
+        _llm.EnqueueText("Готово");
+
+        var outcome = await supervisor.RunTurnAsync(id);
+
+        Assert.Null(outcome.Error); // исключение не протекло в исход хода
+        Assert.Equal("Готово", outcome.FinalText);
     }
 
     [Fact]
