@@ -11,7 +11,7 @@ public static class FileTools
     {
         registry.Register(new ReadFileTool(limits));
         registry.Register(new WriteFileTool());
-        registry.Register(new EditFileTool());
+        registry.Register(new EditFileTool(limits));
         registry.Register(new GrepTool(limits));
     }
 }

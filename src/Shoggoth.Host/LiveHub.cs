@@ -5,9 +5,6 @@ using Shoggoth.Core.Todo;
 
 namespace Shoggoth.Host;
 
-/// <summary>Вопрос агента человеку (ask_director без директора) — для баннера UI.</summary>
-public sealed record AttentionItem(string Question, DateTimeOffset At, bool Dismissed);
-
 /// <summary>
 /// Тулз, исполняющийся прямо сейчас (TOOL_VISIBILITY волна 3): имя, аргументы,
 /// живой вывод (чанки ToolOutputEvent) и момент старта (таймер UI).
@@ -18,27 +15,20 @@ public sealed record LiveTool(string Name, string? ArgumentsJson, string Output,
 /// Хаб live-обновлений UI (DESIGN.md §10): агрегирует события канбана, супервайзера
 /// и ходов агентов; компоненты подписываются на <see cref="Changed"/> и перерисовываются
 /// (InvokeAsync(StateHasChanged) — события приходят из фоновых потоков wake-цикла).
-/// Видимость отказов (P0): вопросы агентов человеку копятся в <see cref="Attention"/>
-/// и показываются баннером, а не теряются.
 /// </summary>
 public sealed class LiveHub : IDisposable
 {
     private const int RecentEventsCap = 50;
-    private const int AttentionCap = 20;
 
     private readonly object _gate = new();
     private readonly Dictionary<AgentId, List<AgentEvent>> _recent = new();
     private readonly Dictionary<AgentId, StreamState> _streams = new();
     private readonly Dictionary<AgentId, DateTime> _lastStreamRaise = new();
-    private readonly List<AttentionItem> _attention = new();
     private readonly AgentSupervisor _supervisor;
     private readonly KanbanService _kanban;
     private readonly TodoService _todos;
 
     public event Action? Changed;
-
-    /// <summary>Появился/скрыт вопрос агенту человеку.</summary>
-    public event Action? AttentionChanged;
 
     /// <summary>Пришёл фрагмент стрима (токен/размышление) — для живого чата.</summary>
     public event Action<AgentId>? StreamChanged;
@@ -72,7 +62,6 @@ public sealed class LiveHub : IDisposable
         _todos = todos;
         _supervisor.OnAgentEvent += OnAgentEvent;
         _supervisor.SessionsChanged += OnSessionsChanged;
-        _supervisor.OnHumanAttention += OnHumanAttention;
         _supervisor.TurnEnded += OnTurnEnded;
         _supervisor.CompactionChanged += OnCompactionChanged;
         _kanban.Changed += RaiseChanged;
@@ -139,57 +128,6 @@ public sealed class LiveHub : IDisposable
                 }
             }
         }
-    }
-
-    private void OnHumanAttention(string question)
-    {
-        lock (_gate)
-        {
-            _attention.Add(new AttentionItem(question, DateTimeOffset.UtcNow, false));
-            if (_attention.Count > AttentionCap)
-            {
-                _attention.RemoveAt(0);
-            }
-        }
-
-        RaiseChanged();
-        AttentionChanged?.Invoke();
-    }
-
-    /// <summary>Вопросы агентов человеку (неотклонённые — для баннера).</summary>
-    public IReadOnlyList<AttentionItem> Attention
-    {
-        get { lock (_gate) return _attention.ToList(); }
-    }
-
-    public void DismissAttention(DateTimeOffset at)
-    {
-        lock (_gate)
-        {
-            // W3-11: dismiss по метке времени (стабильный идентификатор) — индекс
-            // съезжает при переполнении капа (RemoveAt(0)), и ✕ из старого рендера
-            // dismiss-ил бы не тот вопрос.
-            for (var i = 0; i < _attention.Count; i++)
-            {
-                if (_attention[i].At == at)
-                {
-                    _attention[i] = _attention[i] with { Dismissed = true };
-                    break;
-                }
-            }
-        }
-
-        AttentionChanged?.Invoke();
-    }
-
-    public void ClearAttention()
-    {
-        lock (_gate)
-        {
-            _attention.Clear();
-        }
-
-        AttentionChanged?.Invoke();
     }
 
     private void OnAgentEvent(AgentId agentId, AgentEvent agentEvent)
@@ -410,7 +348,6 @@ public sealed class LiveHub : IDisposable
     {
         _supervisor.OnAgentEvent -= OnAgentEvent;
         _supervisor.SessionsChanged -= OnSessionsChanged;
-        _supervisor.OnHumanAttention -= OnHumanAttention;
         _supervisor.TurnEnded -= OnTurnEnded;
         _supervisor.CompactionChanged -= OnCompactionChanged;
         _kanban.Changed -= RaiseChanged;

@@ -9,7 +9,7 @@ namespace Shoggoth.Infrastructure.Storage;
 /// Журнал событий: append-only JSONL (board/events.jsonl, §6.2/§8.2).
 /// Единственный писатель — рантайм; битые строки пропускаются (журнал не падает).
 /// </summary>
-public sealed class FileEventLog : IEventLog
+public sealed class FileEventLog : IEventLog, IDisposable
 {
     private const string FileName = "board/events.jsonl";
 
@@ -23,6 +23,13 @@ public sealed class FileEventLog : IEventLog
     private readonly object _gate = new();
     private readonly long _maxFileSizeBytes;
     private long _lastSeq;
+
+    // Аудит (производительность): постоянный писатель вместо File.AppendAllText
+    // на каждое событие — раньше каждый Append открывал/закрывал файл (тысячи
+    // open/close при активной работе агентов). AutoFlush — каждая строка сразу
+    // в ОС-буфер (краш не теряет журнал). Share-модули и ротацию см. GetWriter.
+    private StreamWriter? _writer;
+    private string? _writerPath;
 
     public FileEventLog(JsonFileStore store, long maxFileSizeBytes = DefaultMaxFileSizeBytes)
     {
@@ -51,10 +58,35 @@ public sealed class FileEventLog : IEventLog
             ev.Seq = ++_lastSeq;
             RotateIfNeeded();
             var line = JsonSerializer.Serialize(ev, JsonFileStore.CompactOptions);
-            var path = _store.Resolve(FileName);
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.AppendAllText(path, line + Environment.NewLine, Encoding.UTF8);
+            GetWriter().WriteLine(line);
         }
+    }
+
+    /// <summary>
+    /// Постоянный писатель журнала (создаётся при первом Append, переиспользуется).
+    /// Вызывается под _gate.
+    /// </summary>
+    private StreamWriter GetWriter()
+    {
+        var path = _store.Resolve(FileName);
+        if (_writer is not null && string.Equals(_writerPath, path, StringComparison.Ordinal))
+        {
+            return _writer;
+        }
+
+        _writer?.Dispose();
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        // FileShare.ReadWrite|Delete: журнал читают другие экземпляры FileEventLog
+        // (KanbanService при старте, UI) и его могут удалить/переместить извне
+        // (тесты «рестарта», миграции). ReadWrite — потому что читатели открывают
+        // файл с Share.ReadWrite (File.ReadLines с Share.Read дал бы sharing
+        // violation против нашего Write-хендла). Штатная ротация закрывает
+        // писатель до перемещения файла.
+        var stream = new FileStream(
+            path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        _writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true };
+        _writerPath = path;
+        return _writer;
     }
 
     public IReadOnlyList<DomainEvent> Read()
@@ -86,6 +118,12 @@ public sealed class FileEventLog : IEventLog
         {
             return;
         }
+
+        // Писатель закрываем ДО перемещения: File.Move на открытый файл падает.
+        // Следующий Append пересоздаст журнал (FileMode.Append создаст новый).
+        _writer?.Dispose();
+        _writer = null;
+        _writerPath = null;
 
         var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff");
         var archivePath = _store.Resolve($"board/events-{stamp}.jsonl");
@@ -156,7 +194,15 @@ public sealed class FileEventLog : IEventLog
         }
 
         var result = new List<DomainEvent>();
-        foreach (var line in File.ReadLines(path))
+        // Аудит: журнал может быть занят постоянным писателем (другой экземпляр
+        // FileEventLog) — File.ReadLines (FileShare.Read) упал бы с sharing
+        // violation. Открываем ReadWrite|Delete: сосуществуем с писателем и с
+        // внешним удалением/перемещением файла.
+        using var stream = new FileStream(
+            path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        string? line;
+        while ((line = reader.ReadLine()) is not null)
         {
             if (string.IsNullOrWhiteSpace(line))
             {
@@ -178,5 +224,20 @@ public sealed class FileEventLog : IEventLog
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Закрыть писатель журнала. DI-контейнер вызывает при остановке хоста
+    /// (синглтон IDisposable); AutoFlush и так не теряет данные, диспоз —
+    /// вежливость и детерминированность для тестов.
+    /// </summary>
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _writer?.Dispose();
+            _writer = null;
+            _writerPath = null;
+        }
     }
 }

@@ -25,10 +25,21 @@ public static class DomainEventTypes
     public const string AgentKilled = "agent.killed";
     public const string AgentRestoreSkipped = "agent.restore_skipped";
     public const string AgentServerPinned = "agent.server_pinned";
-    public const string AgentReportDone = "agent.report_done";
-    public const string AgentAskedDirector = "agent.asked_director";
-    public const string AgentNeedsHuman = "agent.needs_human";
+    public const string AgentFinalAnswerTarget = "agent.final_answer_target";
+    // agent.report_done / agent.asked_director / agent.needs_human удалены
+    // вместе с тулзами report_done/ask_director и баннером внимания человеку
+    // (DIRECTOR_PROTOCOL, волна 1): их заменяет agent.final_report. Старые
+    // записи журнала этих типов читаются как есть (Type — строка wire-формата).
+    public const string AgentFinalReport = "agent.final_report";
+    public const string AgentReattached = "agent.reattached";
     public const string AgentSentMessage = "agent.sent_message";
+
+    /// <summary>
+    /// Ход агента упал в wake-цикле с необработанным исключением (аудит: раньше
+    /// ошибка молча глоталась — баг в ходе был невидим; состояние персистентно,
+    /// следующее событие снова разбудит агента, но след в журнале обязателен).
+    /// </summary>
+    public const string AgentWakeFailed = "agent.wake_failed";
 
     // ── review.* (ревью и мердж, DESIGN.md §9.2) ─────────────────────────────
     public const string ReviewApproved = "review.approved";

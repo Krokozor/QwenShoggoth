@@ -365,11 +365,40 @@ public class LlmClientTests
             parts[0]["image_url"]?["url"]?.GetValue<string>());
     }
 
+    [Fact]
+    public async Task ApiKey_Set_AuthorizationBearerHeaderSent()
+    {
+        // Аудит: эндпоинты с авторизацией (OpenRouter/прокси) требуют Bearer-ключ.
+        var handler = new SseHandler("data: [DONE]");
+        var client = new OpenAiLlmClient("http://x/v1", handler, apiKey: "tok-123");
+
+        await foreach (var _ in client.StreamAsync(new LlmRequest { Messages = [] }))
+        {
+        }
+
+        Assert.Equal("Bearer tok-123", handler.LastAuthorization);
+    }
+
+    [Fact]
+    public async Task ApiKey_Null_NoAuthorizationHeader()
+    {
+        var handler = new SseHandler("data: [DONE]");
+        var client = new OpenAiLlmClient("http://x/v1", handler);
+
+        await foreach (var _ in client.StreamAsync(new LlmRequest { Messages = [] }))
+        {
+        }
+
+        Assert.Null(handler.LastAuthorization);
+    }
+
     private sealed class SseHandler : HttpMessageHandler
     {
         private readonly string _sse;
 
         public string? LastBody { get; private set; }
+
+        public string? LastAuthorization { get; private set; }
 
         public SseHandler(string sse) => _sse = sse;
 
@@ -380,6 +409,9 @@ public class LlmClientTests
             LastBody = request.Content is null
                 ? null
                 : await request.Content.ReadAsStringAsync(cancellationToken);
+            LastAuthorization = request.Headers.TryGetValues("Authorization", out var values)
+                ? string.Join(", ", values)
+                : null;
 
             return new HttpResponseMessage(HttpStatusCode.OK)
             {

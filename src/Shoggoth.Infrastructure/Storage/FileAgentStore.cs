@@ -86,6 +86,21 @@ public sealed class FileAgentStore : IAgentStore
     public void SaveHistory(string agentId, IReadOnlyList<ChatMessage> messages) =>
         WriteJsonl(Path.Combine(AgentDir(agentId), HistoryFileName), messages);
 
+    /// <summary>
+    /// Дописать хвост разговора в history.jsonl (fast path конца хода — весь
+    /// батч одним AppendText). Вызывающий гарантирует, что messages —
+    /// продолжение уже сохранённого (AgentSession.HistoryPersistedCount).
+    /// </summary>
+    public void AppendHistory(string agentId, IReadOnlyList<ChatMessage> messages)
+    {
+        if (messages.Count == 0)
+        {
+            return; // нечего дописывать (ход без новых сообщений)
+        }
+
+        AppendJsonl(Path.Combine(AgentDir(agentId), HistoryFileName), messages);
+    }
+
     public IReadOnlyList<InboxMessage> LoadInbox(string agentId) =>
         ReadJsonl<InboxMessage>(Path.Combine(AgentDir(agentId), InboxFileName));
 
@@ -253,14 +268,27 @@ public sealed class FileAgentStore : IAgentStore
     {
         lock (_gate)
         {
-            var sb = new StringBuilder();
-            foreach (var item in items)
-            {
-                sb.Append(JsonSerializer.Serialize(item, JsonFileStore.CompactOptions));
-                sb.Append('\n');
-            }
-
-            _store.WriteText(relativePath, sb.ToString());
+            _store.WriteText(relativePath, SerializeJsonl(items));
         }
+    }
+
+    private void AppendJsonl<T>(string relativePath, IReadOnlyList<T> items)
+    {
+        lock (_gate)
+        {
+            _store.AppendText(relativePath, SerializeJsonl(items));
+        }
+    }
+
+    private static string SerializeJsonl<T>(IReadOnlyList<T> items)
+    {
+        var sb = new StringBuilder();
+        foreach (var item in items)
+        {
+            sb.Append(JsonSerializer.Serialize(item, JsonFileStore.CompactOptions));
+            sb.Append('\n');
+        }
+
+        return sb.ToString();
     }
 }

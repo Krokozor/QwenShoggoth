@@ -1,0 +1,36 @@
+@* Слои памяти агента L1/L2/L3 (DESIGN §16.5): сводки сжатых сегментов разговора.
+   L3 — свежее, L1 — глубокое (слияния). Пусто — компакций ещё не было.
+   Вынесено из AgentChat.razor (аудит: разрез бог-страницы — панель связна и
+   только отображает данные, состояние слоёв остаётся на странице). *@
+@using Shoggoth.Core.Compaction
+
+<div class="panel agent-memory">
+    <h2>Память агента <small class="muted">L1 / L2 / L3</small></h2>
+    @if (Layers is null || Layers.IsEmpty)
+    {
+        <p class="muted">
+            Память пуста: компакций ещё не было. После компакции здесь появятся
+            сводки сегментов разговора (L3 — свежее, L1 — глубокое).
+        </p>
+    }
+    else
+    {
+        <details open>
+            <summary>L3 (свежее)</summary>
+            <div class="markdown">@((MarkupString)AgentMarkdown.Render(Layers.L3 ?? "(пусто)"))</div>
+        </details>
+        <details open>
+            <summary>L2 (середина)</summary>
+            <div class="markdown">@((MarkupString)AgentMarkdown.Render(Layers.L2 ?? "(пусто)"))</div>
+        </details>
+        <details>
+            <summary>L1 (история)</summary>
+            <div class="markdown">@((MarkupString)AgentMarkdown.Render(Layers.L1 ?? "(пусто)"))</div>
+        </details>
+    }
+</div>
+
+@code {
+    /// <summary>Слои памяти (null/пусто — компакций ещё не было).</summary>
+    [Parameter] public AgentLayers? Layers { get; set; }
+}

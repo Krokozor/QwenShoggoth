@@ -66,7 +66,7 @@ var serverUrl = builder.Configuration["Shoggoth:ServerUrl"]
 
 // Одноразовая миграция legacy-состояния (C-1): из ContentRoot (src/Shoggoth.Host
 // в dev, run/<version> в проде) в канонические repoRoot/data|config.
-MigrateLegacyState(builder.Environment.ContentRootPath, repoRoot, dataDirectory, configDirectory);
+LegacyStateMigration.Migrate(builder.Environment.ContentRootPath, repoRoot, dataDirectory, configDirectory);
 
 // Конфиг-файлы (единый источник истины для настроек; UI читает/пишет их).
 var profilesDir = Path.Combine(configDirectory, "profiles");
@@ -139,6 +139,9 @@ builder.Services.AddSingleton<IToolRegistry>(sp => sp.GetRequiredService<InMemor
 // → bytes). Песочница: путь обязан лежать строго внутри dataDirectory (traversal
 // отсечён). Файла нет / вне песочницы / битый путь → null (клиент деградирует
 // вложения в текстовую заглушку, запрос не падает).
+// Аудит: кап на инлайн — гигантский файл не тянем в память и base64; сам файл
+// по-прежнему читается тулзами, а клиент получит заглушку с размером.
+var multimodal = new MultimodalOptions();
 Func<string, byte[]?> ResolveAttachment = relative =>
 {
     try
@@ -150,7 +153,17 @@ Func<string, byte[]?> ResolveAttachment = relative =>
             return null;
         }
 
-        return File.Exists(full) ? File.ReadAllBytes(full) : null;
+        if (!File.Exists(full))
+        {
+            return null;
+        }
+
+        if (new FileInfo(full).Length > multimodal.MaxUploadBytes)
+        {
+            return null;
+        }
+
+        return File.ReadAllBytes(full);
     }
     catch (Exception)
     {
@@ -158,19 +171,40 @@ Func<string, byte[]?> ResolveAttachment = relative =>
     }
 };
 
-// Кэш клиентов по base URL: один HttpClient на endpoint. Новый HttpClient на
-// каждый LLM-вызов — исчерпание сокетов (TIME_WAIT) под многоагентной нагрузкой.
-// RetryingLlmClient (stateless): connection-level retry с бэкоффом
-// (DESIGN §5.1, волна 2, P2-5).
+// Кэш клиентов по (baseUrl, apiKey): один HttpClient на endpoint+ключ. Новый
+// HttpClient на каждый LLM-вызов — исчерпание сокетов (TIME_WAIT) под
+// многоагентной нагрузкой. RetryingLlmClient (stateless): connection-level
+// retry с бэкоффом (DESIGN §5.1, волна 2, P2-5).
 var llmClients = new System.Collections.Concurrent.ConcurrentDictionary<string, OpenAiLlmClient>(
     StringComparer.Ordinal);
+static string LlmClientCacheKey(string baseUrl, string? apiKey) =>
+    baseUrl + "\u0000" + (apiKey ?? string.Empty);
 builder.Services.AddSingleton<SlotManager>(services => new SlotManager(
     serverEndpoints,
-    baseUrl => new RetryingLlmClient(
-        llmClients.GetOrAdd(baseUrl, url => new OpenAiLlmClient(url, attachmentResolver: ResolveAttachment))),
-    // W3-9: при удалении endpoint'а / смене его URL вытеснять запись кэша
-    // старого baseUrl (иначе OpenAiLlmClient с HttpClient течёт).
-    onClientEvict: baseUrl => llmClients.TryRemove(baseUrl, out _)));
+    endpoint => new RetryingLlmClient(
+        llmClients.GetOrAdd(
+            LlmClientCacheKey(endpoint.BaseUrl, endpoint.ApiKey),
+            _ => new OpenAiLlmClient(
+                endpoint.BaseUrl,
+                attachmentResolver: ResolveAttachment,
+                apiKey: endpoint.ApiKey))),
+    // W3-9: при удалении endpoint'а / смене его URL или ключа вытеснять записи
+    // кэша старого baseUrl. Аудит: вытесненный клиент ДИСПОЗИТСЯ — раньше
+    // TryRemove(out _) ронял HttpClient (утечка сокетов на каждое изменение).
+    onClientEvict: baseUrl =>
+    {
+        var prefix = baseUrl + "\u0000";
+        foreach (var key in llmClients
+                     .Keys
+                     .Where(k => k.StartsWith(prefix, StringComparison.Ordinal))
+                     .ToList())
+        {
+            if (llmClients.TryRemove(key, out var stale))
+            {
+                stale.Dispose();
+            }
+        }
+    }));
 builder.Services.AddSingleton(new ConfigPaths(
     configDirectory, profilesDir, serversFile, reposFile, toolsFile, dataDirectory, backgroundFile,
     settingsFile));
@@ -206,7 +240,8 @@ builder.Services.AddSingleton(toolLimits);
 builder.Services.AddSingleton(hostOptions);
 // MULTIMODAL (волна 2): лимиты загрузок/компакции. Дефолты; config-файл —
 // полировка (бэклог), сейчас мутабельный синглтон без внешнего источника.
-builder.Services.AddSingleton(new MultimodalOptions());
+// Тот же инстанс читает ResolveAttachment (кап инлайн-вложений выше).
+builder.Services.AddSingleton(multimodal);
 builder.Services.AddSingleton<IShellService>(sp =>
 {
     var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("shell");
@@ -324,8 +359,8 @@ if (!string.IsNullOrWhiteSpace(apiKey))
     app.Use(async (context, next) =>
     {
         if (context.Request.Path.StartsWithSegments("/api")
-            && !string.Equals(context.Request.Headers["X-API-Key"], apiKey, StringComparison.Ordinal)
-            && !string.Equals(context.Request.Query["api-key"], apiKey, StringComparison.Ordinal))
+            && !SecureApiKeyEquals((string?)context.Request.Headers["X-API-Key"], apiKey)
+            && !SecureApiKeyEquals((string?)context.Request.Query["api-key"], apiKey))
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             return;
@@ -482,6 +517,22 @@ string? FindRepoRoot()
     return null;
 }
 
+// Сравнение API-ключа за постоянное время (аудит): string.Equals — ранний выход
+// на первом несовпавшем байте, по времени сравнения атакующий вычисляет префикс
+// ключа. FixedTimeEquals сравнивает все байты. Длина ключа не секрет — ранний
+// выход на несовпадении длин допустим.
+static bool SecureApiKeyEquals(string? provided, string expected)
+{
+    if (provided is null)
+    {
+        return false;
+    }
+
+    var a = System.Text.Encoding.UTF8.GetBytes(provided);
+    var b = System.Text.Encoding.UTF8.GetBytes(expected);
+    return a.Length == b.Length && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(a, b);
+}
+
 // Строка уведомления о завершении detach-процесса. ExitCode < 0 — код неизвестен
 // (процесс умер, пока хост был остановлен, либо хендл уже недоступен).
 static string FormatDetachedExit(Shoggoth.Core.Tools.Shell.DetachedExit exit)
@@ -492,70 +543,3 @@ static string FormatDetachedExit(Shoggoth.Core.Tools.Shell.DetachedExit exit)
     return $"pid {exit.Pid} ({exit.Command}): {code}. Лог: {exit.LogPath}";
 }
 
-// Одноразовая миграция legacy-состояния (C-1): из ContentRoot (src/Shoggoth.Host
-// в dev, run/<version> в проде) в канонические repoRoot/data|config. Best-effort:
-// копируем только если приёмник пуст, worktree не трогаем (git-метаданные
-// привязаны к абсолютным путям — пересоздаются при назначении задачи).
-void MigrateLegacyState(string contentRoot, string root, string dataDir, string configDir)
-{
-    if (Path.GetFullPath(contentRoot)
-        .Equals(Path.GetFullPath(root), StringComparison.OrdinalIgnoreCase))
-    {
-        return; // ContentRoot == корень репо — мигрировать нечего
-    }
-
-    try
-    {
-        MigrateTree(Path.Combine(contentRoot, "data"), dataDir, skipDirNames: ["workspaces"]);
-        MigrateTree(Path.Combine(contentRoot, "config"), configDir, skipDirNames: []);
-    }
-    catch (Exception ex)
-    {
-        Console.Error.WriteLine($"[migrate] не удалось перенести legacy-состояние: {ex.Message}");
-    }
-}
-
-void MigrateTree(string source, string target, string[] skipDirNames)
-{
-    if (!Directory.Exists(source) || Directory.Exists(target))
-    {
-        return; // приёмник уже есть — не перетираем (миграция одноразовая)
-    }
-
-    if (!Directory.EnumerateFileSystemEntries(source).Any())
-    {
-        return; // источник пуст
-    }
-
-    Directory.CreateDirectory(target);
-    foreach (var dir in Directory.EnumerateDirectories(source))
-    {
-        if (skipDirNames.Contains(Path.GetFileName(dir), StringComparer.OrdinalIgnoreCase))
-        {
-            continue;
-        }
-
-        CopyTree(dir, Path.Combine(target, Path.GetFileName(dir)));
-    }
-
-    foreach (var file in Directory.EnumerateFiles(source))
-    {
-        File.Copy(file, Path.Combine(target, Path.GetFileName(file)), overwrite: true);
-    }
-
-    Console.Error.WriteLine($"[migrate] {source} → {target}");
-}
-
-void CopyTree(string source, string target)
-{
-    Directory.CreateDirectory(target);
-    foreach (var file in Directory.EnumerateFiles(source))
-    {
-        File.Copy(file, Path.Combine(target, Path.GetFileName(file)), overwrite: true);
-    }
-
-    foreach (var dir in Directory.EnumerateDirectories(source))
-    {
-        CopyTree(dir, Path.Combine(target, Path.GetFileName(dir)));
-    }
-}

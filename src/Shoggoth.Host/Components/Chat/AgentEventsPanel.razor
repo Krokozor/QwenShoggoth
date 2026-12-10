@@ -1,0 +1,30 @@
+@* Последние события агента (кольцевой буфер LiveHub): ходы, tool-вызовы,
+   ошибки. Вынесено из AgentChat.razor (аудит: разрез бог-страницы — панель
+   связна и только отображает события). *@
+
+<details class="events-block" open="@Open">
+    <summary title="Последние события агента (кольцевой буфер): ходы, tool-вызовы, ошибки">
+        Последние события (@Events.Count)
+    </summary>
+    @if (Events.Count == 0)
+    {
+        <p class="muted">Событий пока нет.</p>
+    }
+    else
+    {
+        <ul class="event-list">
+            @foreach (var agentEvent in Events)
+            {
+                <li><code>@ChatExport.DescribeEvent(agentEvent)</code></li>
+            }
+        </ul>
+    }
+</details>
+
+@code {
+    /// <summary>Последние события (кольцевой буфер от LiveHub).</summary>
+    [Parameter] public IReadOnlyList<AgentEvent> Events { get; set; } = [];
+
+    /// <summary>Изначально раскрытое состояние <c>&lt;details&gt;</c>.</summary>
+    [Parameter] public bool Open { get; set; }
+}

@@ -103,6 +103,14 @@ public sealed class PriorityGate
     {
         lock (_sync)
         {
+            // Аудит: защита от двойного освобождения. Без guard'а лишний Release
+            // уводит _active в минус, и endpoint «никогда не насыщается»
+            // (ёмкость кажется безграничной). Release допустим только после Acquire.
+            if (_active <= 0)
+            {
+                return;
+            }
+
             _active--;
             CompleteNext();
         }

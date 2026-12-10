@@ -1,4 +1,5 @@
 using System.Reflection;
+using Shoggoth.Core.Agents;
 using Shoggoth.Core.Tools;
 using Shoggoth.Infrastructure.Profiles;
 using Xunit;
@@ -11,11 +12,12 @@ public class ProfileLoaderTests : IDisposable
         Path.Combine(Path.GetTempPath(), "shoggoth_profiles_" + Guid.NewGuid().ToString("N")[..8]);
 
     [Fact]
-    public void EnsureDefaults_CreatesDirectorAndWorker()
+    public void EnsureDefaults_CreatesDefaultProfiles()
     {
         ProfileLoader.EnsureDefaults(_root);
 
         Assert.True(File.Exists(Path.Combine(_root, "director.json")));
+        Assert.True(File.Exists(Path.Combine(_root, "manager.json")));
         Assert.True(File.Exists(Path.Combine(_root, "worker.json")));
     }
 
@@ -26,13 +28,19 @@ public class ProfileLoaderTests : IDisposable
 
         var profiles = ProfileLoader.Load(_root);
 
-        Assert.Equal(2, profiles.Count);
+        Assert.Equal(3, profiles.Count);
         Assert.Contains(profiles, p => p.Id == "director");
+        Assert.Contains(profiles, p => p.Id == "manager");
         var worker = profiles.Single(p => p.Id == "worker");
         // воркер не управляет канбаном/агентами
         Assert.Contains("create_task", worker.DeniedTools);
         Assert.Contains("spawn_agent", worker.DeniedTools);
         Assert.NotEmpty(worker.ResultContract);
+
+        // Иерархия ролей спавна (DESIGN §4.6): роли зашиты в дефолтные профили.
+        Assert.Equal(Agents.AgentRole.Director, profiles.Single(p => p.Id == "director").EffectiveRole);
+        Assert.Equal(Agents.AgentRole.Manager, profiles.Single(p => p.Id == "manager").EffectiveRole);
+        Assert.Equal(Agents.AgentRole.Worker, worker.EffectiveRole);
     }
 
     [Fact]

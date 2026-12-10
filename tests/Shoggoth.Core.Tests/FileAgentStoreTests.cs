@@ -171,6 +171,78 @@ public class FileAgentStoreTests : IDisposable
     }
 
     [Fact]
+    public void AppendHistory_AppendsToExisting_OrderPreserved()
+    {
+        // Аудит (append-only история): SaveHistory кладёт базу, AppendHistory
+        // дописывает хвост — LoadHistory отдаёт всё по порядку, без дублей.
+        var store = CreateStore();
+        store.SaveHistory("agent1",
+        [
+            new ChatMessage { Id = 1, Role = ChatRole.System, Content = "sys" },
+            new ChatMessage { Id = 2, Role = ChatRole.User, Content = "u1" },
+        ]);
+
+        store.AppendHistory("agent1",
+        [
+            new ChatMessage { Id = 3, Role = ChatRole.Assistant, Content = "a1" },
+            new ChatMessage { Id = 4, Role = ChatRole.Tool, Content = "t1", ToolCallId = "c1" },
+        ]);
+
+        var loaded = store.LoadHistory("agent1");
+
+        Assert.Equal(4, loaded.Count);
+        Assert.Equal([1, 2, 3, 4], loaded.Select(m => m.Id));
+        Assert.Equal("a1", loaded[2].Content);
+        Assert.Equal("c1", loaded[3].ToolCallId);
+    }
+
+    [Fact]
+    public void AppendHistory_ToMissingFile_CreatesIt()
+    {
+        // Файла истории ещё нет (первый ход) — AppendHistory создаёт его.
+        var store = CreateStore();
+
+        store.AppendHistory("agent1",
+            [new ChatMessage { Id = 1, Role = ChatRole.System, Content = "sys" }]);
+
+        var loaded = store.LoadHistory("agent1");
+        Assert.Single(loaded);
+        Assert.Equal("sys", loaded[0].Content);
+    }
+
+    [Fact]
+    public void AppendHistory_EmptyList_NoOp()
+    {
+        // Пустой батч (ход без новых сообщений) — файл не создаётся и не растёт.
+        var store = CreateStore();
+
+        store.AppendHistory("agent1", []);
+
+        Assert.Empty(store.LoadHistory("agent1"));
+        Assert.False(File.Exists(Path.Combine(_root, "agents", "agent1", "history.jsonl")));
+    }
+
+    [Fact]
+    public void AppendHistory_ThenSaveHistory_FullRewriteWins()
+    {
+        // Surgery/компакция после дозаписей делают полный SaveHistory — он
+        // замещает содержимое (append-only хвост больше не «прилипает»).
+        var store = CreateStore();
+        store.AppendHistory("agent1",
+        [
+            new ChatMessage { Id = 1, Role = ChatRole.User, Content = "old1" },
+            new ChatMessage { Id = 2, Role = ChatRole.User, Content = "old2" },
+        ]);
+
+        store.SaveHistory("agent1",
+            [new ChatMessage { Id = 1, Role = ChatRole.System, Content = "compacted" }]);
+
+        var loaded = store.LoadHistory("agent1");
+        Assert.Single(loaded);
+        Assert.Equal("compacted", loaded[0].Content);
+    }
+
+    [Fact]
     public void SaveUpload_WritesBytes_ReturnsDataRootRelativePath()
     {
         // MULTIMODAL (волна 2): байты на диск, путь — data-root-относительный

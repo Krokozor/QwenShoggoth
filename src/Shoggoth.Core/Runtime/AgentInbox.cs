@@ -1,0 +1,239 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using Shoggoth.Core.Agents;
+using Shoggoth.Core.Chat;
+using Shoggoth.Core.Events;
+using Shoggoth.Core.Serialization;
+using Shoggoth.Core.Storage;
+
+namespace Shoggoth.Core.Runtime;
+
+/// <summary>
+/// Inbox агентов (DESIGN.md §7) — вынесен из AgentSupervisor (аудит, разрез
+/// бог-класса): постановка сообщений (Send/EnqueueToAgent), слив в разговор
+/// (DrainInbox), поиск агента (FindAgent) и персистентность очереди.
+///
+/// Границы с супервайзером: очередь и её персистентность меняются атомарно под
+/// <c>InboxGate</c> сессии (иначе гонка со сливом хода: потеря/дубль сообщения);
+/// мутация разговора — под <c>ConversationGate</c> (порядок локов: InboxGate →
+/// ConversationGate). Пробуждение (<c>wake</c>) и raise SessionsChanged —
+/// колбэки супервайзера: wake-канал и live-событие остаются его собственностью.
+/// </summary>
+public sealed class AgentInbox
+{
+    private readonly ConcurrentDictionary<AgentId, AgentSession> _sessions;
+    private readonly IAgentStore? _store;
+    private readonly IEventLog _events;
+    private readonly AgentLinkTracker _links;
+    private readonly Action<AgentId> _wake;
+    private readonly Action _raiseSessionsChanged;
+
+    public AgentInbox(
+        ConcurrentDictionary<AgentId, AgentSession> sessions,
+        IAgentStore? store,
+        IEventLog events,
+        AgentLinkTracker links,
+        Action<AgentId> wake,
+        Action raiseSessionsChanged)
+    {
+        _sessions = sessions;
+        _store = store;
+        _events = events;
+        _links = links;
+        _wake = wake;
+        _raiseSessionsChanged = raiseSessionsChanged;
+    }
+
+    /// <summary>Сессия по id или исключение (гонка «убили между проверкой и Send»).</summary>
+    private AgentSession GetSession(AgentId id) =>
+        _sessions.TryGetValue(id, out var session)
+            ? session
+            : throw new InvalidOperationException($"Агент {id} не найден");
+
+    /// <summary>
+    /// Положить сообщение в inbox агента (DESIGN.md §7). Сначала файл (источник
+    /// истины), потом зеркало в сессии — при крахе сообщение не потеряется.
+    /// Разбуживание — явным ходом.
+    /// </summary>
+    /// <param name="wake">
+    /// Ставить ли агента в очередь пробуждения. false — когда вызывающий сразу
+    /// сам исполняет ход (DelegateTaskTool/Diagnostics): иначе wake-цикл гонится
+    /// с прямым ходом, и проигравший гонку убивает агента посреди обработки
+    /// (волна 3, W3-4).
+    /// </param>
+    public void Send(
+        AgentId id,
+        string text,
+        string from = Actors.Human,
+        bool wake = true,
+        IReadOnlyList<ChatAttachment>? attachments = null)
+    {
+        var session = GetSession(id);
+        var message = new InboxMessage(text, from, DateTimeOffset.UtcNow)
+        {
+            Attachments = attachments is { Count: > 0 } ? [.. attachments] : null,
+        };
+
+        // CHAT_STYLE_EDGES (волна 4): ребро-поток в графе, если отправитель —
+        // агент. Формат «agent:{id}» задаёт ToolContext.Actor; «human»/
+        // «runtime» ребра не рисуют (человек — не нода графа).
+        var senderAgentId = Actors.ParseAgentId(from);
+        if (senderAgentId is not null)
+        {
+            _links.Record(senderAgentId, id.Value, message.ReceivedAt);
+        }
+
+        // Очередь и её персистентность меняются атомарно (иначе гонка с dequeue
+        // хода: сообщение могло бы потеряться или продублироваться).
+        lock (session.InboxGate)
+        {
+            session.Inbox.Enqueue(message);
+            PersistInbox(session);
+        }
+
+        // Waiting (DESIGN §4.4): сообщение в inbox, ход ещё не стартовал — UI
+        // показывает «ждёт». Ход под тем же lock(session) ставит Running, конец
+        // хода — Idle; из Running/Dead не трогаем (гонки нет: переход только из
+        // Idle, а TryBeginTurn+Running идут под тем же локом).
+        lock (session)
+        {
+            if (session.Agent.State == AgentState.Idle)
+            {
+                session.Agent.State = AgentState.Waiting;
+            }
+        }
+
+        _raiseSessionsChanged();
+        _events.Append(new DomainEvent
+        {
+            Type = DomainEventTypes.MessageEnqueued,
+            PayloadJson = JsonSerializer.Serialize(
+                new
+                {
+                    to = id.Value,
+                    from,
+                    text,
+                    // MULTIMODAL (волна 2): пути вложений в payload (для
+                    // observability; сами байты в событии не дублируем).
+                    attachments = attachments is { Count: > 0 }
+                        ? attachments.Select(a => a.Path).ToArray()
+                        : null,
+                },
+                DomainJson.Options),
+            Actor = from,
+        });
+
+        if (wake)
+        {
+            _wake(id);
+        }
+    }
+
+    /// <summary>
+    /// Положить сообщение в inbox цели: под InboxGate (гонка с Send/dequeue),
+    /// с персистентностью (иначе сообщение теряется при рестарте — в отличие
+    /// от Send) и с пробуждением цели.
+    /// </summary>
+    public void EnqueueToAgent(AgentId target, InboxMessage message)
+    {
+        if (!_sessions.TryGetValue(target, out var session))
+        {
+            return; // получатель убит — сообщению некуда
+        }
+
+        lock (session.InboxGate)
+        {
+            session.Inbox.Enqueue(message);
+            PersistInbox(session);
+        }
+
+        _raiseSessionsChanged();
+        _wake(target);
+    }
+
+    /// <summary>
+    /// Слить ВЕСЬ inbox в разговор как user-сообщения (вход хода: супервайзер
+    /// зовёт перед стартом цикла). Под InboxGate; мутация разговора — под
+    /// ConversationGate (порядок локов: InboxGate → ConversationGate).
+    /// </summary>
+    /// <returns>
+    /// Был ли в батче не-human источник (agent/runtime/system). true — ход
+    /// автономный (триггер — задача/директор), финальный текст идёт спавнеру;
+    /// false — весь батч human (или inbox пуст) — юзер-ход, маршрутизацию
+    /// решает тогл «кому уходит ответ» (DIRECTOR_PROTOCOL, волна 2).
+    /// </returns>
+    public bool DrainInbox(AgentSession session)
+    {
+        var hasNonHumanSource = false;
+        lock (session.InboxGate)
+        {
+            while (session.Inbox.TryDequeue(out var message))
+            {
+                if (message.From != Actors.Human)
+                {
+                    hasNonHumanSource = true;
+                }
+
+                lock (session.ConversationGate)
+                {
+                    session.Conversation.Add(ToUserChatMessage(session, message));
+                }
+            }
+
+            PersistInbox(session);
+        }
+
+        return hasNonHumanSource;
+    }
+
+    /// <summary>Поиск агента по id (точному или префиксу) либо по имени.</summary>
+    public AgentSession? FindAgent(string reference)
+    {
+        foreach (var session in _sessions.Values)
+        {
+            if (string.Equals(session.Agent.Id.Value, reference, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(session.Agent.Name, reference, StringComparison.OrdinalIgnoreCase))
+            {
+                return session;
+            }
+        }
+
+        foreach (var session in _sessions.Values)
+        {
+            if (session.Agent.Id.Value.StartsWith(reference, StringComparison.OrdinalIgnoreCase))
+            {
+                return session;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Записать очередь inbox в стор (вызывается под InboxGate).</summary>
+    private void PersistInbox(AgentSession session)
+    {
+        if (_store is not null)
+        {
+            _store.SaveInbox(session.Agent.Id.Value, session.Inbox.ToList());
+        }
+    }
+
+    /// <summary>
+    /// Конвертация inbox-сообщения в user-сообщение разговора (вызывается под
+    /// InboxGate; добавление в разговор — под ConversationGate у вызывающего).
+    /// </summary>
+    private static ChatMessage ToUserChatMessage(AgentSession session, InboxMessage message) => new()
+    {
+        Id = session.MessageIds.Next++,
+        Role = ChatRole.User,
+        // Префикс в контенте остаётся: его видит МОДЕЛЬ (кто написал).
+        // CHAT_STYLE_EDGES (волна 2): From дублируется структурно — для UI
+        // (подпись «user» / «от {имя}» вместо парсинга текста).
+        Content = $"[сообщение от {message.From}] {message.Text}",
+        From = message.From,
+        Timestamp = DateTimeOffset.UtcNow,
+        // MULTIMODAL (волна 2): вложения из inbox → в разговор (ссылки, не
+        // base64). Клиент инлайнит их в запрос, если у endpoint'а есть зрение.
+        Attachments = message.Attachments is { Count: > 0 } ? [.. message.Attachments] : null,
+    };
+}

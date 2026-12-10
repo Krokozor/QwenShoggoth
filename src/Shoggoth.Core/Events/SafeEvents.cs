@@ -1,3 +1,7 @@
+using System.Text.Json;
+using Shoggoth.Core.Serialization;
+using Shoggoth.Core.Storage;
+
 namespace Shoggoth.Core.Events;
 
 /// <summary>
@@ -9,6 +13,29 @@ namespace Shoggoth.Core.Events;
 /// </summary>
 public static class SafeEvents
 {
+    /// <summary>
+    /// Стандартный репортёр исключения подписчика (D-8): пишет в журнал событий
+    /// (SystemEventError) и не бросает повторно — сбой репортёра гасится.
+    /// Общее тело для OnEventError супервайзера и канбана (аудит: дубль).
+    /// </summary>
+    public static void ReportSubscriberError(IEventLog events, Exception ex)
+    {
+        try
+        {
+            events.Append(new DomainEvent
+            {
+                Type = DomainEventTypes.SystemEventError,
+                PayloadJson = JsonSerializer.Serialize(
+                    new { error = ex.Message }, DomainJson.Options),
+                Actor = Actors.System,
+            });
+        }
+        catch
+        {
+            // Сам журнал сломан — события не должны бросать повторно.
+        }
+    }
+
     public static void Invoke(Action? handler, Action<Exception>? onError = null)
     {
         if (handler is null)

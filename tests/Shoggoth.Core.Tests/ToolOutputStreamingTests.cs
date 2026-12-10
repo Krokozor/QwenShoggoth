@@ -104,7 +104,7 @@ public class ToolOutputStreamingTests
         // Терминальная тулза не исполняется — плейсхолдер «(call routed: …)»
         // без длительности.
         var client = new ScriptedLlmClient();
-        client.EnqueueToolCall(TerminalTools.ReportDone, "{\"result\":\"ok\"}");
+        client.EnqueueToolCall(TerminalTools.SendMessage, "{\"to\":\"x\",\"text\":\"y\"}");
         var conversation = new List<ChatMessage>();
 
         await CollectAsync(new AgentLoopRequest

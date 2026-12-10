@@ -82,29 +82,9 @@ public class Wave3RegressionTests
         Assert.True(executed);
     }
 
-    // ── W3-14: report_done на уже Done-задаче не роняет ход ─────────────────────
-
-    [Fact]
-    public async Task ReportDone_OnDoneTask_DoesNotFailTurn()
-    {
-        var (supervisor, kanban, llm) = CreateSupervisorWithBoard();
-        var card = kanban.Create("Задача");
-
-        // Легальный путь в Done: Review → Done (задачу закрыли, пока агент работал).
-        kanban.Move(card.Id, TaskStatus.Review, "director");
-        kanban.Move(card.Id, TaskStatus.Done, "director");
-
-        var id = supervisor.Spawn("worker", "Воркер", taskId: card.Id);
-        llm.EnqueueToolCall(TerminalTools.ReportDone, "{\"result\":\"готово\"}");
-
-        var outcome = await supervisor.RunTurnAsync(id);
-
-        // Раньше Move(Done → Review) бросал → ход падал с LastError. Теперь — тихо.
-        Assert.Null(outcome.Error);
-        Assert.Equal(TerminalTools.ReportDone, outcome.TerminalTool);
-        // Задача осталась Done (недопустимый переход не выполнен).
-        Assert.Equal(TaskStatus.Done, kanban.Find(card.Id)!.Status);
-    }
+    // W3-14 (report_done → Review) удалён вместе с тулзой report_done
+    // (DIRECTOR_PROTOCOL, волна 1): авто-переход в Review убран — карточку
+    // двигает директор вручную (move_task + review_task).
 
     // ── W3-5: SpawnOrder персистится → счётчик спавна продолжается после рестарта ──
 

@@ -1,0 +1,40 @@
+@* Файлы рабочего каталога агента (UI_PLAN §B4): песочница — список и просмотр.
+   Вынесено из AgentChat.razor (аудит: разрез бог-страницы). Клик по файлу
+   поднимается наверх (OnOpenFile) — чтение содержимого остаётся на странице
+   (у неё доступ к AgentFileService и сессии). *@
+
+@if (Root is not null)
+{
+    <details class="agent-files" open="@Open">
+        <summary title="Файлы рабочего каталога агента (песочница): список и просмотр">
+            Файлы агента (@Files.Count) — @Root
+        </summary>
+        <div class="agent-files-list">
+            @foreach (var path in Files)
+            {
+                <button @onclick="() => OnOpenFile.InvokeAsync(path)">@path</button>
+            }
+        </div>
+        @if (Content is not null)
+        {
+            <div class="agent-file-content">@Content</div>
+        }
+    </details>
+}
+
+@code {
+    /// <summary>Корень рабочего каталога агента (null — каталога нет).</summary>
+    [Parameter] public string? Root { get; set; }
+
+    /// <summary>Относительные пути файлов.</summary>
+    [Parameter] public IReadOnlyList<string> Files { get; set; } = [];
+
+    /// <summary>Содержимое открытого файла (null — ничего не открыто).</summary>
+    [Parameter] public string? Content { get; set; }
+
+    /// <summary>Изначально раскрытое состояние <c>&lt;details&gt;</c>.</summary>
+    [Parameter] public bool Open { get; set; }
+
+    /// <summary>Клик по пути файла (страница читает содержимое).</summary>
+    [Parameter] public EventCallback<string> OnOpenFile { get; set; }
+}

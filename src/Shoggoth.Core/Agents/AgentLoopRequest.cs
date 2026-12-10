@@ -77,6 +77,15 @@ public sealed class AgentLoopRequest
     /// <summary>Жёсткий лимит tool-вызовов за ход.</summary>
     public int MaxToolCalls { get; init; } = 50;
 
+    /// <summary>
+    /// Лимит рероллов пустого ответа модели (DIRECTOR_PROTOCOL, волна 4): модель
+    /// не дала ни текста, ни тулзов — пустое assistant-сообщение в разговор НЕ
+    /// добавляется (засорение контекста, поломка well-formedness), запрос
+    /// рероллится. По исчерпании лимита — ошибка (иначе сломанная модель зациклит
+    /// ход).
+    /// </summary>
+    public int MaxEmptyRerolls { get; init; } = 2;
+
     public double Temperature { get; init; } = 0.2;
 
     public int MaxTokens { get; init; } = 4096;
@@ -111,16 +120,6 @@ public sealed class AgentLoopRequest
     /// копия растущего чата на каждую итерацию).
     /// </summary>
     public bool SavePrompts { get; init; }
-
-    /// <summary>
-    /// «Отправить при следующей возможности» (QP-паттерн QueuedMessageProvider,
-    /// AgentLoop.cs:121-134): вызывается на границах итераций (iteration &gt; 0) —
-    /// после инструментов предыдущей итерации, ПЕРЕД следующим вызовом модели.
-    /// Провайдер сам добавляет сообщение в разговор (порядок локов
-    /// InboxGate → ConversationGate) и возвращает его; цикл не добавляет повторно.
-    /// Null — очередь не вооружена (нет mid-turn инъекций).
-    /// </summary>
-    public Func<ChatMessage?>? QueuedMessageProvider { get; init; }
 
     // ── TOOL_VISIBILITY волна 3: живая консоль тулз ──
 

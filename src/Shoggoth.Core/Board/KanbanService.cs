@@ -52,23 +52,7 @@ public sealed class KanbanService
     /// D-8 (волна 4): исключение подписчика Changed фиксируется в журнале
     /// событий и не ломает мутацию доски.
     /// </summary>
-    private void OnEventError(Exception ex)
-    {
-        try
-        {
-            _events.Append(new DomainEvent
-            {
-                Type = DomainEventTypes.SystemEventError,
-                PayloadJson = JsonSerializer.Serialize(
-                    new { error = ex.Message }, DomainJson.Options),
-                Actor = Actors.System,
-            });
-        }
-        catch
-        {
-            // Сам журнал сломан — события не должны бросать повторно.
-        }
-    }
+    private void OnEventError(Exception ex) => SafeEvents.ReportSubscriberError(_events, ex);
 
     public TaskCard Create(
         string title,

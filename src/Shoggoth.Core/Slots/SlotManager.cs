@@ -14,7 +14,12 @@ public sealed class SlotManager
     private readonly List<ServerEndpoint> _endpoints;
     private readonly Dictionary<string, EndpointHealth> _health;
     private readonly Dictionary<string, PriorityGate> _gates;
-    private readonly Func<string, ILlmClient> _clientFactory;
+
+    /// <summary>
+    /// Фабрика LLM-клиента по endpoint'у (не только по BaseUrl: клиенту нужны
+    /// ApiKey и прочие поля конфигурации). Кэширование клиентов — забота хоста.
+    /// </summary>
+    private readonly Func<ServerEndpoint, ILlmClient> _clientFactory;
     private readonly Action<string>? _onClientEvict;
     private readonly object _gate = new();
 
@@ -45,7 +50,7 @@ public sealed class SlotManager
 
     public SlotManager(
         IEnumerable<ServerEndpoint> endpoints,
-        Func<string, ILlmClient> clientFactory,
+        Func<ServerEndpoint, ILlmClient> clientFactory,
         TimeSpan? downCooldown = null,
         int failureThreshold = 3,
         TimeSpan? probeTimeout = null,
@@ -113,7 +118,12 @@ public sealed class SlotManager
         }
     }
 
-    /// <summary>Обновить параметры endpoint'а (объект заменяется, здоровье и слоты сохраняются).</summary>
+    /// <summary>
+    /// Обновить параметры endpoint'а (объект заменяется, здоровье и слоты сохраняются).
+    /// <paramref name="apiKey"/> — новый Bearer-ключ (null/пусто — ключевика нет;
+    /// объект заменяется целиком, поэтому непереданный ключ сбрасывается —
+    /// вызывающий обязан передать текущее значение, если не хочет его потерять).
+    /// </summary>
     public bool UpdateEndpoint(
         string id,
         string baseUrl,
@@ -121,7 +131,8 @@ public sealed class SlotManager
         int maxParallel,
         int priority,
         int contextLimit = 0,
-        int outputLimit = 0)
+        int outputLimit = 0,
+        string? apiKey = null)
     {
         lock (_gate)
         {
@@ -132,6 +143,8 @@ public sealed class SlotManager
             }
 
             var oldBaseUrl = _endpoints[index].BaseUrl;
+            var oldApiKey = _endpoints[index].ApiKey;
+            var newApiKey = string.IsNullOrWhiteSpace(apiKey) ? null : apiKey;
             _endpoints[index] = new ServerEndpoint
             {
                 Id = id,
@@ -141,6 +154,7 @@ public sealed class SlotManager
                 Priority = priority,
                 ContextLimit = contextLimit,
                 OutputLimit = outputLimit,
+                ApiKey = newApiKey,
             };
 
             if (_gates.TryGetValue(id, out var gate))
@@ -150,8 +164,25 @@ public sealed class SlotManager
 
             // W3-9: вытеснить кэш старого baseUrl, если его больше не использует
             // ни один endpoint (иначе клиент с HttpClient течёт при смене URL).
-            if (!string.Equals(oldBaseUrl, baseUrl, StringComparison.Ordinal) &&
-                !_endpoints.Any(e => e.BaseUrl == oldBaseUrl))
+            // Аудит: смена ApiKey тоже вытесняет — кэш хоста ключуется парой
+            // (baseUrl, apiKey), иначе старая запись останется с протухшим ключом.
+            // Проверка «другие ещё используют» исключает сам обновлённый endpoint:
+            // при смене только ключа он и так остаётся с тем же baseUrl.
+            var urlOrKeyChanged =
+                !string.Equals(oldBaseUrl, baseUrl, StringComparison.Ordinal)
+                || !string.Equals(oldApiKey, newApiKey, StringComparison.Ordinal);
+            var anotherUsesOldUrl = false;
+            for (var i = 0; i < _endpoints.Count; i++)
+            {
+                if (i != index
+                    && string.Equals(_endpoints[i].BaseUrl, oldBaseUrl, StringComparison.Ordinal))
+                {
+                    anotherUsesOldUrl = true;
+                    break;
+                }
+            }
+
+            if (urlOrKeyChanged && !anotherUsesOldUrl)
             {
                 _onClientEvict?.Invoke(oldBaseUrl);
             }
@@ -339,7 +370,7 @@ public sealed class SlotManager
             }
 
             return new SlotLeaseLlmClient(
-                _clientFactory(endpoint.BaseUrl),
+                _clientFactory(endpoint),
                 endpoint.Id,
                 gate,
                 slotPriority,

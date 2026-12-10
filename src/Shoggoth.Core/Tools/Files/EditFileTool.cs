@@ -20,6 +20,17 @@ namespace Shoggoth.Core.Tools.Files;
 /// </summary>
 public sealed class EditFileTool : ITool
 {
+    // Потолок размера файла для правки (аудит, OOM-защита): edit_file держит
+    // файл целиком в памяти (ReadAllBytes), без капа гигантский лог/бинарь
+    // уронил бы хост — та же беда, от которой капы есть у read_file/grep.
+    // Лимиты мутабельны (правка из UI действует немедленно), null — дефолт.
+    private readonly ToolLimitsOptions? _limits;
+    private static readonly ReadFileLimits DefaultLimits = new();
+
+    public EditFileTool(ToolLimitsOptions? limits = null) => _limits = limits;
+
+    private long MaxEditBytes => _limits?.ReadFile.MaxFileBytes ?? DefaultLimits.MaxFileBytes;
+
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.EditFile,
@@ -54,6 +65,16 @@ public sealed class EditFileTool : ITool
         if (!File.Exists(fullPath))
         {
             return $"Error: файл не найден: {ToolPaths.Display(context, fullPath)}";
+        }
+
+        // OOM-защита (аудит): до ReadAllBytesAsync сверяем размер — иначе одна
+        // «безобидная» правка гигантского файла материализовала бы его в памяти.
+        var size = new FileInfo(fullPath).Length;
+        if (size > MaxEditBytes)
+        {
+            return $"Error: файл слишком большой ({size / 1024 / 1024} МБ > лимита " +
+                   $"{MaxEditBytes / 1024 / 1024} МБ) — edit_file держит файл в памяти. " +
+                   "Правь крупный файл точечно через shell или режь его.";
         }
 
         var bytes = await File.ReadAllBytesAsync(fullPath, cancellationToken);

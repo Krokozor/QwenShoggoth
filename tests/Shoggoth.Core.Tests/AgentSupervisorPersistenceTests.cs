@@ -80,6 +80,53 @@ public class AgentSupervisorPersistenceTests : IDisposable
     }
 
     [Fact]
+    public async Task Turn_AppendOnly_SecondTurn_NoDuplication()
+    {
+        // Аудит (append-only история): конец второго хода дописывает только
+        // НОВЫЙ хвост — сообщения первого хода не дублируются и не теряются.
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "Worker-1");
+
+        _llm.EnqueueText("первый");
+        await supervisor.RunTurnAsync(id);
+        var afterFirst = _agentStore.LoadHistory(id.Value).Count;
+
+        supervisor.Send(id, "второй");
+        _llm.EnqueueText("второй ответ");
+        await supervisor.RunTurnAsync(id);
+        var history = _agentStore.LoadHistory(id.Value);
+
+        Assert.True(history.Count > afterFirst, "второй ход должен добавить сообщения");
+        Assert.Equal(history.Count, history.Select(m => m.Id).Distinct().Count()); // нет дублей
+        Assert.Single(history, m => m.Role == ChatRole.User && m.Content.Contains("второй"));
+        Assert.Single(history, m => m.Role == ChatRole.Assistant && m.Content == "второй ответ");
+        Assert.Contains(history, m => m.Role == ChatRole.Assistant && m.Content == "первый");
+    }
+
+    [Fact]
+    public async Task Restart_ThenTurn_AppendsWithoutDuplication()
+    {
+        // Аудит: после рестарта HistoryPersistedCount восстанавливается из файла,
+        // и следующий ход дописывает хвост — без дублей восстановленной истории.
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "Worker-1");
+        _llm.EnqueueText("первый");
+        await supervisor.RunTurnAsync(id);
+
+        var restarted = CreateSupervisor();
+        restarted.RestoreSessions();
+
+        restarted.Send(id, "второй");
+        _llm.EnqueueText("второй ответ");
+        await restarted.RunTurnAsync(id);
+
+        var history = _agentStore.LoadHistory(id.Value);
+        Assert.Equal(history.Count, history.Select(m => m.Id).Distinct().Count());
+        Assert.Single(history, m => m.Role == ChatRole.User && m.Content.Contains("второй"));
+        Assert.Contains(history, m => m.Role == ChatRole.Assistant && m.Content == "первый");
+    }
+
+    [Fact]
     public async Task Send_PersistsInbox_TurnDrainsIt()
     {
         var supervisor = CreateSupervisor();
@@ -103,7 +150,7 @@ public class AgentSupervisorPersistenceTests : IDisposable
         var supervisor = CreateSupervisor();
         var card = _kanban.Create("Задача");
         var id = supervisor.Spawn("worker", "Worker-1", taskId: card.Id);
-        _llm.EnqueueToolCall(TerminalTools.ReportDone, "{\"result\":\"готово\"}");
+        _llm.EnqueueText("готово");
         await supervisor.RunTurnAsync(id);
 
         // «рестарт»: новый супервайзер на том же сторе
@@ -116,6 +163,24 @@ public class AgentSupervisorPersistenceTests : IDisposable
         Assert.Equal("готово", session.LastReport);
         Assert.True(session.Conversation.Count >= 2);
         Assert.Equal(AgentState.Idle, session.Agent.State);
+    }
+
+    [Fact]
+    public void FinalAnswerToUser_PersistsAndRestores()
+    {
+        // DIRECTOR_PROTOCOL волна 2: тогл «кому уходит ответ» персистится
+        // в state.json и восстанавливается при рестарте.
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "Worker-1");
+        Assert.True(supervisor.SetFinalAnswerToUser(id, true));
+
+        var record = _agentStore.LoadState(id.Value);
+        Assert.True(record!.FinalAnswerToUser);
+
+        // «рестарт»: новый супервайзер на том же сторе восстанавливает тогл.
+        var restarted = CreateSupervisor();
+        restarted.RestoreSessions();
+        Assert.True(restarted.GetSession(id).FinalAnswerToUser);
     }
 
     [Fact]

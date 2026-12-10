@@ -37,6 +37,13 @@ public sealed class AgentStateRecord
     /// </summary>
     public string? ReasoningEffortOverride { get; set; }
 
+    /// <summary>
+    /// Тогл «кому уходит конечный ответ» (DIRECTOR_PROTOCOL, волна 2): true —
+    /// на юзер-ходах финальный текст остаётся в чате (юзер — принимающий),
+    /// false (default) — уходит спавнеру. Write-through в state.json.
+    /// </summary>
+    public bool FinalAnswerToUser { get; set; }
+
     /// <summary>Кто заспавнил агента (id; null — корень иерархии).</summary>
     public string? SpawnedBy { get; set; }
 
@@ -73,6 +80,15 @@ public interface IAgentStore
     IReadOnlyList<ChatMessage> LoadHistory(string agentId);
 
     void SaveHistory(string agentId, IReadOnlyList<ChatMessage> messages);
+
+    /// <summary>
+    /// Дописать сообщения в конец истории (fast path, O(новых)). Вызывающий
+    /// гарантирует, что сообщения — ПРОДОЛЖЕНИЕ уже сохранённого (сколько
+    /// сохранено — знает вызывающий, см. AgentSession.HistoryPersistedCount).
+    /// Полный переписывающий <see cref="SaveHistory"/> остаётся для surgery
+    /// (правка/откат/реролл) и компакции — редких операций, заменяющих разговор.
+    /// </summary>
+    void AppendHistory(string agentId, IReadOnlyList<ChatMessage> messages);
 
     IReadOnlyList<InboxMessage> LoadInbox(string agentId);
 

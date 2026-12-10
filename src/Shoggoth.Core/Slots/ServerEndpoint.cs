@@ -33,6 +33,13 @@ public sealed class ServerEndpoint
     /// стэке владельца все движки с зрением — выставлять true в servers.json.
     /// </summary>
     public bool Vision { get; set; }
+
+    /// <summary>
+    /// Bearer-ключ для OpenAI-совместимых серверов, требующих авторизацию
+    /// (OpenRouter, прокси с токеном и т.п.). Null/пусто — заголовок не ставится
+    /// (локальные llama.cpp/vLLM без ключа). Хранится в config/servers.json.
+    /// </summary>
+    public string? ApiKey { get; set; }
 }
 
 public enum EndpointState

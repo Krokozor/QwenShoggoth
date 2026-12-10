@@ -1591,11 +1591,12 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     font-size: 12px;
 }
 
-/* Рёбра графа: пресеты (реестр в workspace.js: line/tentacle/pulse/glow)
+/* Рёбра графа: пресеты (реестр в workspace.js: line/tentacle/pulse/glow/squirm)
    и потоки сообщений. Иерархия спавна — «толстые ленивые щупальца»,
    поток — «тонкие дёргающиеся» (открытый вопрос №1 WORKSPACE_V2 закрыт).
    Анимации — только CSS (GPU-friendly): drawEdges вызывается на каждый
-   pointermove при драге, фильтры SVG в пресетах не используем. */
+   pointermove при драге, фильтры SVG в пресетах не используем.
+   Исключение — squirm: его анимирует JS-физика (rAF), CSS только рисует. */
 .ws-edge--tentacle { opacity: 0.55; }
 
 .ws-edge--pulse {
@@ -1607,6 +1608,16 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 .ws-edge--glow {
     opacity: 0.85;
     filter: drop-shadow(0 0 3px var(--accent));
+}
+
+/* Живое щупальце (squirm): форму каждый кадр считает физика Верле
+   (workspace.js), CSS только рисует — чуть толще и скруглённые концы,
+   «органика». Без фильтров: дёргаем много путей, drop-shadow дороже. */
+.ws-edge--squirm {
+    opacity: 0.6;
+    stroke-width: 2.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }
 
 /* Ребро-поток: кто кому писал (data-flow-in на нодах → workspace.js). */

@@ -130,32 +130,35 @@ public class AgentSupervisorTests : IDisposable
     }
 
     [Fact]
-    public async Task MidTurn_Send_InjectedAtNextIterationBoundary()
+    public async Task MidTurn_Send_WaitsForNextTurn()
     {
-        // Волна 3 (QP «отправить при следующей возможности»): сообщение,
-        // отправленное ВО ВРЕМЯ хода, вливается на границе итераций (после
-        // тулза, до следующего вызова модели), а не ждёт следующего хода.
+        // DIRECTOR_PROTOCOL волна 1: сообщение, пришедшее во время хода, НЕ
+        // вливается в текущий ход — ждёт в inbox следующего хода (DrainInbox на
+        // входе хода). Mid-turn инъекция убрана.
         var id = _supervisor.Spawn("worker", "Worker-1");
         var probe = new MidTurnProbeTool(
             () => _supervisor.Send(id, "mid-turn сообщение", "human", wake: false));
         _tools.Register(probe);
         _llm.EnqueueToolCall("probe", "{}");
-        _llm.EnqueueText("Продолжил с учётом сообщения.");
+        _llm.EnqueueText("Финал первого хода.");
 
-        var outcome = await _supervisor.RunTurnAsync(id);
+        var outcome1 = await _supervisor.RunTurnAsync(id);
+        Assert.Null(outcome1.Error);
 
-        Assert.Null(outcome.Error);
+        // Первый ход НЕ увидел mid-turn сообщение: system, assistant(tool),
+        // tool(ok), assistant(финал) — user-сообщения между ними нет.
+        var conv1 = _supervisor.GetSession(id).ConversationSnapshot();
+        Assert.Equal(4, conv1.Count);
+        Assert.DoesNotContain(conv1, m => m.Content.Contains("mid-turn"));
 
-        var conversation = _supervisor.GetSession(id).ConversationSnapshot();
-        // system, assistant(tool_call), tool(ok), user(mid-turn), assistant(финал)
-        Assert.Equal(5, conversation.Count);
-        Assert.Equal(ChatRole.User, conversation[3].Role);
-        Assert.Contains("mid-turn сообщение", conversation[3].Content);
-        Assert.Equal("Продолжил с учётом сообщения.", conversation[4].Content);
+        // Второй ход: DrainInbox слил сообщение, дождавшееся в inbox.
+        _llm.EnqueueText("Второй ход.");
+        var outcome2 = await _supervisor.RunTurnAsync(id);
+        Assert.Null(outcome2.Error);
 
-        // Второй запрос модели увидел внедрённое сообщение.
-        Assert.Contains(_llm.Requests[^1].Messages,
-            m => m.Role == ChatRole.User && m.Content.Contains("mid-turn"));
+        var conv2 = _supervisor.GetSession(id).ConversationSnapshot();
+        Assert.Contains(conv2,
+            m => m.Role == ChatRole.User && m.Content.Contains("mid-turn сообщение"));
     }
 
     /// <summary>Тулз-зонд: выполняет действие во время исполнения тулза (ход идёт).</summary>
@@ -217,63 +220,88 @@ public class AgentSupervisorTests : IDisposable
     }
 
     [Fact]
-    public async Task RunTurn_ReportDone_MovesTaskToReview()
+    public async Task CleanText_Worker_RoutesToSpawnerInbox()
     {
-        var card = _kanban.Create("Тестовая задача");
-        var id = _supervisor.Spawn("worker", "Worker-1", taskId: card.Id);
-        _llm.EnqueueToolCall(TerminalTools.ReportDone, "{\"result\":\"готово\"}");
-
-        var outcome = await _supervisor.RunTurnAsync(id);
-
-        Assert.Equal(TerminalTools.ReportDone, outcome.TerminalTool);
-        Assert.Equal(TaskStatus.Review, _kanban.Find(card.Id)!.Status);
-        Assert.Equal("готово", _supervisor.GetSession(id).LastReport);
-    }
-
-    [Fact]
-    public async Task RunTurn_ReportDone_UnassignedCard_AssignsReportingAgent()
-    {
-        // D-19 (волна 4): report_done по карточке без исполнителя — отчитавшийся
-        // агент становится фактическим исполнителем, иначе последующий approve
-        // упал бы с «нет исполнителя — мерджить нечего».
-        var card = _kanban.Create("Задача");
-        var id = _supervisor.Spawn("worker", "Worker-1", taskId: card.Id);
-        Assert.Null(_kanban.Find(card.Id)!.Assignee); // Spawn не назначает — карточка без исполнителя
-        _llm.EnqueueToolCall(TerminalTools.ReportDone, "{\"result\":\"готово\"}");
-
-        var outcome = await _supervisor.RunTurnAsync(id);
-
-        Assert.Equal(TerminalTools.ReportDone, outcome.TerminalTool);
-        Assert.Equal(id, _kanban.Find(card.Id)!.Assignee);
-        Assert.Equal(TaskStatus.Review, _kanban.Find(card.Id)!.Status);
-    }
-
-    [Fact]
-    public async Task RunTurn_AskDirector_RoutesToDirectorInbox()
-    {
+        // DIRECTOR_PROTOCOL волна 1: чистовой текст = отчёт спавнеру (директору).
         var directorId = _supervisor.Spawn("director", "Dir");
-        var workerId = _supervisor.Spawn("worker", "Worker-1");
-        _llm.EnqueueToolCall(TerminalTools.AskDirector, "{\"question\":\"Что делать с X?\"}");
+        var workerId = _supervisor.Spawn("worker", "Worker-1", spawnedBy: directorId);
+        _llm.EnqueueText("Задача выполнена.");
 
         var outcome = await _supervisor.RunTurnAsync(workerId);
 
-        Assert.Equal(TerminalTools.AskDirector, outcome.TerminalTool);
+        Assert.Null(outcome.Error);
+        Assert.Equal("Задача выполнена.", _supervisor.GetSession(workerId).LastReport);
         var director = _supervisor.GetSession(directorId);
         Assert.Single(director.Inbox);
-        Assert.Contains("Что делать с X?", director.Inbox.Peek().Text);
+        Assert.Contains("Задача выполнена.", director.Inbox.Peek().Text);
     }
 
     [Fact]
-    public async Task RunTurn_AskDirector_NoDirector_HumanAttention()
+    public async Task CleanText_NoSpawner_StaysInChat()
     {
-        string? attention = null;
-        _supervisor.OnHumanAttention += question => attention = question;
-        var workerId = _supervisor.Spawn("worker", "Worker-1");
-        _llm.EnqueueToolCall(TerminalTools.AskDirector, "{\"question\":\"Помогите\"}");
+        // Спавнера нет (директор на бутстрапе) — текст остаётся в чате, пуша нет.
+        var directorId = _supervisor.Spawn("director", "Dir");
+        _llm.EnqueueText("Отчёт человеку.");
+
+        var outcome = await _supervisor.RunTurnAsync(directorId);
+
+        Assert.Null(outcome.Error);
+        Assert.Equal("Отчёт человеку.", _supervisor.GetSession(directorId).LastReport);
+        Assert.Empty(_supervisor.GetSession(directorId).Inbox);
+    }
+
+    [Fact]
+    public async Task FinalAnswerToUser_UserTurn_StaysInChat_NoPush()
+    {
+        // DIRECTOR_PROTOCOL волна 2: тогл «Юзер» + юзер-ход (батч весь human) —
+        // финальный текст остаётся в чате, пуша спавнеру нет.
+        var directorId = _supervisor.Spawn("director", "Dir");
+        var workerId = _supervisor.Spawn("worker", "Worker-1", spawnedBy: directorId);
+        Assert.True(_supervisor.SetFinalAnswerToUser(workerId, true));
+
+        _supervisor.Send(workerId, "Привет, ответь мне"); // источник human
+        _llm.EnqueueText("Ответ юзеру в чат.");
 
         await _supervisor.RunTurnAsync(workerId);
 
-        Assert.Equal("Помогите", attention);
+        Assert.Equal("Ответ юзеру в чат.", _supervisor.GetSession(workerId).LastReport);
+        Assert.Empty(_supervisor.GetSession(directorId).Inbox); // тогл: пуша нет
+    }
+
+    [Fact]
+    public async Task FinalAnswerToUser_AutonomousTurn_StillPushesToSpawner()
+    {
+        // DIRECTOR_PROTOCOL волна 2: тогл «Юзер» НЕ влияет на автономный ход
+        // (в батче есть не-human источник) — отчёт всё равно уходит спавнеру
+        // (тогл не протекает в работу).
+        var directorId = _supervisor.Spawn("director", "Dir");
+        var workerId = _supervisor.Spawn("worker", "Worker-1", spawnedBy: directorId);
+        Assert.True(_supervisor.SetFinalAnswerToUser(workerId, true));
+
+        // Автономный ход: триггер — сообщение от директора (источник agent).
+        _supervisor.Send(workerId, "Работай над задачей", $"agent:{directorId.Value}");
+        _llm.EnqueueText("Отчёт по задаче.");
+
+        await _supervisor.RunTurnAsync(workerId);
+
+        Assert.Equal("Отчёт по задаче.", _supervisor.GetSession(workerId).LastReport);
+        // Тогл проигнорирован: текст запушен спавнеру (директору).
+        var director = _supervisor.GetSession(directorId);
+        Assert.Contains(director.Inbox, m => m.Text.Contains("Отчёт по задаче."));
+    }
+
+    [Fact]
+    public async Task Kill_Spawner_ReattachesOrphanToAvailableDirector()
+    {
+        // Реатач сироты (DIRECTOR_PROTOCOL §3): после убийства спавнера
+        // SpawnedBy сироты → доступный директор (ReelectDirector).
+        var director1 = _supervisor.Spawn("director", "Dir-1");
+        var director2 = _supervisor.Spawn("director", "Dir-2");
+        var workerId = _supervisor.Spawn("worker", "Worker-1", spawnedBy: director1);
+
+        await _supervisor.Kill(director1);
+
+        Assert.Equal(director2, _supervisor.GetSession(workerId).Agent.SpawnedBy);
     }
 
     [Fact]

@@ -296,12 +296,23 @@ public static class Api
                 }
             }
 
+            // Аудит: From не доверяем клиенту — подделка «agent:{id}» позволила
+            // бы инъекцию сообщений от имени другого агента (prompt injection в
+            // контекст: «директор» может сказать воркеру что угодно). Разрешены
+            // human и ЖИВЫЕ агенты; прочее — 400. UI шлёт human/пусто.
+            var from = string.IsNullOrWhiteSpace(request.From) ? Actors.Human : request.From.Trim();
+            if (!IsValidSender(from, supervisor))
+            {
+                return Results.BadRequest(
+                    new { error = $"недопустимый отправитель: {from} (human или живой агент)" });
+            }
+
             try
             {
                 supervisor.Send(
                     session.Agent.Id,
                     request.Text,
-                    string.IsNullOrWhiteSpace(request.From) ? Actors.Human : request.From,
+                    from,
                     attachments: attachments);
             }
             catch (InvalidOperationException ex)
@@ -448,6 +459,26 @@ public static class Api
         var normalized = path.Replace('\\', '/');
         return normalized.StartsWith(
             $"agents/{agentId}/uploads/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Отправитель сообщения допустим: «human» либо «agent:{id}», где агент
+    /// сейчас жив (мёртвый/выдуманный id — попытка подделки, 400).
+    /// </summary>
+    private static bool IsValidSender(string from, AgentSupervisor supervisor)
+    {
+        if (string.Equals(from, Actors.Human, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (Actors.IsAgent(from))
+        {
+            var agentId = Actors.ParseAgentId(from);
+            return agentId is not null && supervisor.IsAgentAlive(new AgentId(agentId));
+        }
+
+        return false;
     }
 
     /// <summary>Content-type для отдачи картинки по расширению (data-эндпоинт).</summary>

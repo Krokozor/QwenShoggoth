@@ -113,6 +113,20 @@ public class ConfigStoresTests : IDisposable
         Assert.Equal(0, e.Priority);
         Assert.Equal(0, e.ContextLimit);
         Assert.Equal(0, e.OutputLimit);
+        Assert.Null(e.ApiKey);
+    }
+
+    [Fact]
+    public void TryParse_ApiKey_Preserved()
+    {
+        // Аудит: импорт из экспорта бота не должен терять Bearer-ключ.
+        var parsed = ServerConfigStore.TryParse(
+            """[{"Id":"sec","BaseUrl":"https://x/v1","ApiKey":"  tok-123  "}]""",
+            out var error);
+
+        Assert.Null(error);
+        var e = Assert.Single(parsed!);
+        Assert.Equal("tok-123", e.ApiKey); // trim
     }
 
     [Theory]

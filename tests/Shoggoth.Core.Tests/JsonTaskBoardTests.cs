@@ -68,6 +68,54 @@ public class JsonTaskBoardTests : IDisposable
         Assert.Equal("Новое", card.Title);
     }
 
+    [Fact]
+    public async Task Load_ConcurrentWithSave_NeverThrows()
+    {
+        // Аудит (гонка чтения/записи): Load() отдаёт защитную копию, поэтому
+        // конкурентное перечитывание доски не должно падать «Collection was
+        // modified», пока другой поток добавляет/удаляет карточки.
+        var store = new JsonFileStore(_root);
+        var board = new JsonTaskBoard(store);
+        for (var i = 1; i <= 50; i++)
+        {
+            board.Save(new TaskCard { Id = $"T-{i}", Title = $"Карточка {i}" });
+        }
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        Exception? readError = null;
+        var readTask = Task.Run(() =>
+        {
+            try
+            {
+                while (!cts.Token.IsCancellationRequested)
+                {
+                    // Полное перечисление — именно оно падало бы на живом List
+                    // («Collection was modified») при конкурентной мутации.
+                    _ = board.Load().Count;
+                }
+            }
+            catch (Exception ex)
+            {
+                readError = ex;
+            }
+        });
+
+        var writeTask = Task.Run(() =>
+        {
+            for (var i = 51; i <= 400 && !cts.IsCancellationRequested; i++)
+            {
+                board.Save(new TaskCard { Id = $"T-{i}", Title = $"Карточка {i}" });
+                if (i % 3 == 0)
+                {
+                    board.Delete($"T-{i - 50}");
+                }
+            }
+        });
+
+        await Task.WhenAll(readTask, writeTask);
+        Assert.Null(readError);
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, true); }

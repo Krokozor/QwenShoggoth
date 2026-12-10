@@ -73,7 +73,13 @@ public sealed class BackgroundJobRunner
     /// </summary>
     public async Task RunAsync(CancellationToken cancellationToken)
     {
-        using var semaphore = new SemaphoreSlim(Math.Max(1, _options.Concurrency));
+        // Аудит: семафор НЕ диспозим (без using). Задачи-исполнители — fire-and-
+        // forget (Task.Run с CancellationToken.None): при shutdown цикл выходит,
+        // а идущие джобы всё ещё вызывают semaphore.Release() в finally. Диспоз
+        // здесь дал бы ObjectDisposedException в этих finally (unobserved).
+        // AvailableWaitHandle не трогаем — у SemaphoreSlim нет ресурса, диспоз
+        // и так no-op, так что просто оставляем его жить до GC.
+        var semaphore = new SemaphoreSlim(Math.Max(1, _options.Concurrency));
         while (!cancellationToken.IsCancellationRequested)
         {
             try

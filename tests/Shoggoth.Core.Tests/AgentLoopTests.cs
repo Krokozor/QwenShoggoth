@@ -61,7 +61,7 @@ public class AgentLoopTests
     public async Task TerminalTool_RoutedNotExecuted()
     {
         var client = new ScriptedLlmClient();
-        client.EnqueueToolCall(TerminalTools.ReportDone, "{\"result\":\"all done\"}");
+        client.EnqueueToolCall(TerminalTools.SendMessage, "{\"to\":\"x\",\"text\":\"y\"}");
         var conversation = new List<ChatMessage>();
 
         var events = await CollectAsync(new AgentLoopRequest
@@ -72,7 +72,7 @@ public class AgentLoopTests
             Context = NewContext(),
         });
 
-        Assert.Contains(events, e => e is TerminalToolCalledEvent { Name: TerminalTools.ReportDone });
+        Assert.Contains(events, e => e is TerminalToolCalledEvent { Name: TerminalTools.SendMessage });
         Assert.Contains(events, e => e is AgentDoneEvent);
 
         // плейсхолдер-ответ держит разговор well-formed
@@ -88,7 +88,7 @@ public class AgentLoopTests
         // политикой профиля — запрещённая DeniedTools не маршрутизируется
         // (H-1 закрыт полностью, а не только для тулз реестра).
         var client = new ScriptedLlmClient();
-        client.EnqueueToolCall(TerminalTools.ReportDone, "{\"result\":\"all done\"}");
+        client.EnqueueToolCall(TerminalTools.SendMessage, "{\"to\":\"x\",\"text\":\"y\"}");
         client.EnqueueText("Сделал.");
         var conversation = new List<ChatMessage>();
 
@@ -102,7 +102,7 @@ public class AgentLoopTests
             {
                 Id = "restricted",
                 Name = "Restricted",
-                DeniedTools = [TerminalTools.ReportDone],
+                DeniedTools = [TerminalTools.SendMessage],
             },
         });
 
@@ -269,58 +269,9 @@ public class AgentLoopTests
         Assert.Contains("echo:", secondAssistant.PromptSnapshot);
     }
 
-    [Fact]
-    public async Task QueuedMessageProvider_InjectedBetweenIterations()
-    {
-        // «Отправить при следующей возможности» (QP-паттерн): провайдер вызывается
-        // на границе итераций (iteration > 0), сам добавляет сообщение в разговор;
-        // следующий запрос модели его видит.
-        var client = new ScriptedLlmClient();
-        client.EnqueueToolCall("echo", "{\"text\":\"hi\"}");
-        client.EnqueueText("Принял и продолжил.");
-        var registry = new InMemoryToolRegistry();
-        registry.Register(new EchoTool());
-        var conversation = new List<ChatMessage>
-        {
-            new() { Id = 0, Role = ChatRole.System, Content = "Ты — агент." },
-        };
-
-        var providerCalls = 0;
-        ChatMessage? QueuedProvider()
-        {
-            providerCalls++;
-            var message = new ChatMessage
-            {
-                Id = 99,
-                Role = ChatRole.User,
-                Content = "[сообщение от human] mid-turn",
-            };
-            conversation.Add(message);
-            return message;
-        }
-
-        await CollectAsync(new AgentLoopRequest
-        {
-            Conversation = conversation,
-            Llm = client,
-            ToolRegistry = registry,
-            Tools = [new ToolDefinition { Name = "echo", Description = "Echo" }],
-            Context = NewContext(),
-            QueuedMessageProvider = QueuedProvider,
-        });
-
-        // Вызов ровно один: итерация 1 (итерация 0 — исключение: ход только начался).
-        Assert.Equal(1, providerCalls);
-
-        // Второй запрос модели увидел внедрённое сообщение.
-        Assert.Contains(client.Requests[1].Messages,
-            m => m.Content == "[сообщение от human] mid-turn");
-
-        // разговор: system, assistant(tool), tool, user(mid-turn), assistant(текст)
-        Assert.Equal(5, conversation.Count);
-        Assert.Equal(ChatRole.User, conversation[3].Role);
-        Assert.Equal("Принял и продолжил.", conversation[4].Content);
-    }
+    // Mid-turn инъекция убрана (DIRECTOR_PROTOCOL, волна 1): сообщение, пришедшее
+    // во время хода, ждёт следующего — inbox сливается на входе хода (DrainInbox).
+    // Маршрутизация очереди проверяется в AgentSupervisorTests.
 
     [Fact]
     public async Task AssistantMessage_CarriesUsageAndTimestamp()
@@ -410,6 +361,60 @@ public class AgentLoopTests
         var assistant = Assert.Single(conversation);
         Assert.Null(assistant.ServerId);
         Assert.Null(assistant.Model);
+    }
+
+    [Fact]
+    public async Task EmptyResponse_Rerolls_ThenReturnsText()
+    {
+        // DIRECTOR_PROTOCOL волна 4: пустой ответ (ни текста, ни тулзов) —
+        // пустое assistant-сообщение в разговор НЕ добавляется, запрос
+        // рероллится. После рерола модель даёт текст — ход завершился штатно.
+        var client = new ScriptedLlmClient();
+        client.EnqueueText("");        // 1-й: пусто → реролл
+        client.EnqueueText("Готово."); // 2-й: текст
+        var conversation = new List<ChatMessage>();
+
+        var events = await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = conversation,
+            Llm = client,
+            Context = NewContext(),
+        });
+
+        Assert.Contains(events, e => e is AgentDoneEvent { FinalText: "Готово." });
+        Assert.DoesNotContain(events, e => e is AgentErrorEvent);
+        // В разговоре один assistant (текст), пустой не добавлен.
+        var assistant = Assert.Single(conversation, m => m.Role == ChatRole.Assistant);
+        Assert.Equal("Готово.", assistant.Content);
+        // Два запроса к модели (пустой + текст).
+        Assert.Equal(2, client.Requests.Count);
+    }
+
+    [Fact]
+    public async Task EmptyResponse_Persists_ThenError()
+    {
+        // Волна 4: модель упорно возвращает пустой — после MaxEmptyRerolls
+        // (default 2) рероллов ход завершается ошибкой (сломанная модель не
+        // зациклит ход).
+        var client = new ScriptedLlmClient();
+        client.EnqueueText("");
+        client.EnqueueText("");
+        client.EnqueueText(""); // 3-й пустой — лимит исчерпан
+        var conversation = new List<ChatMessage>();
+
+        var events = await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = conversation,
+            Llm = client,
+            Context = NewContext(),
+        });
+
+        Assert.Contains(events, e => e is AgentErrorEvent);
+        Assert.DoesNotContain(events, e => e is AgentDoneEvent);
+        // Пустые assistant-сообщения в разговор не добавлены.
+        Assert.DoesNotContain(conversation, m => m.Role == ChatRole.Assistant);
+        // Три запроса (первичный + 2 рерола).
+        Assert.Equal(3, client.Requests.Count);
     }
 
     private static ToolContext NewContext() => new() { AgentId = AgentId.New() };

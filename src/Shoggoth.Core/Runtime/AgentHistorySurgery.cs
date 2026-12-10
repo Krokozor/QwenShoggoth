@@ -1,0 +1,184 @@
+using Shoggoth.Core.Agents;
+using Shoggoth.Core.Chat;
+using Shoggoth.Core.Storage;
+
+namespace Shoggoth.Core.Runtime;
+
+/// <summary>
+/// Хирургия истории (QP-паттерны: правка / откат / реролл) — вынесено из
+/// AgentSupervisor (аудит, разрез бог-класса). Работает по <see cref="AgentSession"/>:
+/// мутации разговора — под <c>ConversationGate</c> сессии (порядок локов:
+/// InboxGate → ConversationGate), снимки для персиста — через ConversationSnapshot.
+/// Реролл проводит ход колбэком супервайзера (<c>continueTurn</c>) — цикл агента
+/// остаётся в супервайзере, здесь только срезка хвоста и запуск.
+/// </summary>
+public sealed class AgentHistorySurgery
+{
+    private readonly Func<AgentId, AgentSession?> _findSession;
+    private readonly IAgentStore? _store;
+    private readonly Func<AgentId, Task<TurnOutcome>> _continueTurn;
+
+    public AgentHistorySurgery(
+        Func<AgentId, AgentSession?> findSession,
+        IAgentStore? store,
+        Func<AgentId, Task<TurnOutcome>> continueTurn)
+    {
+        _findSession = findSession;
+        _store = store;
+        _continueTurn = continueTurn;
+    }
+
+    /// <summary>
+    /// Оверрайд усилия размышления сессии (QP: комбо у ввода, write-through).
+    /// Null — значение из профиля. Действует со следующего хода.
+    /// </summary>
+    public void SetReasoningEffort(AgentId agentId, string? effort)
+    {
+        var session = _findSession(agentId);
+        if (session is null)
+        {
+            return;
+        }
+
+        session.ReasoningEffortOverride = effort;
+        _store?.SaveState(SessionRecordMapper.ToRecord(session));
+    }
+
+    /// <summary>
+    /// Правка сообщения (QP EditMessageWindow): человек правит контент и мысли.
+    /// Только когда агент не в ходе (иначе цикл мутирует разговор параллельно).
+    /// ID не переиспользуются (§16.16) — правка не трогает структуру.
+    /// </summary>
+    public bool EditMessage(AgentId agentId, int messageId, string content, string? reasoning)
+    {
+        var session = _findSession(agentId);
+        if (session is null || session.Running)
+        {
+            return false;
+        }
+
+        lock (session.ConversationGate)
+        {
+            var message = session.Conversation.FirstOrDefault(m => m.Id == messageId);
+            if (message is null)
+            {
+                return false;
+            }
+
+            message.Content = content;
+            message.Reasoning = string.IsNullOrWhiteSpace(reasoning) ? null : reasoning;
+        }
+
+        _store?.SaveHistory(agentId.Value, session.ConversationSnapshot());
+
+        // Полный SaveHistory выровнял файл с памятью — счётчик персиста = длина.
+        session.HistoryPersistedCount = session.Conversation.Count;
+        return true;
+    }
+
+    /// <summary>
+    /// Откат от сообщения (QP ChatLog.RemoveFrom): удалить сообщение и всё после.
+    /// Группа tool_calls не рвётся: если цель — tool-ответ, откат идёт до
+    /// assistant-сообщения, чьи вызовы он закрывает (иначе в разговоре остались
+    /// висячие tool_calls — сервер отклонит). System не удаляется. ID счётчик
+    /// не откатывается (§16.16: ID не переиспользуются).
+    /// </summary>
+    public bool TruncateFrom(AgentId agentId, int messageId)
+    {
+        var session = _findSession(agentId);
+        if (session is null || session.Running)
+        {
+            return false;
+        }
+
+        lock (session.ConversationGate)
+        {
+            var index = session.Conversation.FindIndex(m => m.Id == messageId);
+            if (index < 0)
+            {
+                return false;
+            }
+
+            // Хвост не может начинаться с tool-ответа — поднимаемся к владельцу
+            // группы вызовов.
+            while (index > 0 && session.Conversation[index].Role == ChatRole.Tool)
+            {
+                index--;
+            }
+
+            // System — основание разговора, не удаляется (инвариант QP ChatLog).
+            if (index == 0 && session.Conversation[0].Role == ChatRole.System)
+            {
+                return false;
+            }
+
+            session.Conversation.RemoveRange(index, session.Conversation.Count - index);
+        }
+
+        _store?.SaveHistory(agentId.Value, session.ConversationSnapshot());
+
+        // Полный SaveHistory выровнял файл с памятью (длина уменьшилась) —
+        // счётчик персиста синхронизирован.
+        session.HistoryPersistedCount = session.Conversation.Count;
+        return true;
+    }
+
+    /// <summary>
+    /// Реролл последнего assistant-сообщения (QP: rollback + regenerate):
+    /// срезать его (и всё после) и провести ход по текущему разговору.
+    /// </summary>
+    public async Task<(bool Ok, string Message)> RerollLastAsync(AgentId agentId)
+    {
+        var session = _findSession(agentId);
+        if (session is null)
+        {
+            return (false, "Агент не найден");
+        }
+
+        if (session.Running)
+        {
+            return (false, "Агент занят: реролл возможен в простое");
+        }
+
+        int targetId;
+        int removedCount;
+        lock (session.ConversationGate)
+        {
+            var index = -1;
+            for (var i = session.Conversation.Count - 1; i >= 0; i--)
+            {
+                if (session.Conversation[i].Role == ChatRole.Assistant)
+                {
+                    index = i;
+                    break;
+                }
+            }
+
+            if (index < 0)
+            {
+                return (false, "Нет assistant-сообщения для реролла");
+            }
+
+            targetId = session.Conversation[index].Id;
+            removedCount = session.Conversation.Count - index;
+        }
+
+        if (!TruncateFrom(agentId, targetId))
+        {
+            return (false, "Откат не выполнен: агент занят или сообщение не найдено");
+        }
+
+        var outcome = await _continueTurn(agentId);
+        if (outcome.Error is not null)
+        {
+            return (false, $"Реролл: ход завершился ошибкой: {outcome.Error}");
+        }
+
+        // Честность: если после ответа человек успел написать сообщение,
+        // оно срезается вместе с ответом — статус должен это говорить.
+        return removedCount > 1
+            ? (true,
+                $"Реролл выполнен: срезано {removedCount} сообщений (ответ и всё после него), сгенерировано заново")
+            : (true, "Реролл выполнен: сообщение сгенерировано заново");
+    }
+}

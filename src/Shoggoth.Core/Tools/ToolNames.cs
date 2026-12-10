@@ -53,7 +53,7 @@ public static class ToolNames
     public const string TodoWrite = "todo_write";
 
     // ── Терминальные (завершают ход, DESIGN.md §4.3) ─────────────────────────
-    public const string ReportDone = "report_done";
-    public const string AskDirector = "ask_director";
+    // report_done/ask_director удалены (DIRECTOR_PROTOCOL, волна 1): чистовой
+    // текст хода маршрутизирует начальству RouteFinalText.
     public const string SendMessage = "send_message";
 }

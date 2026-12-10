@@ -188,6 +188,17 @@ public sealed class ShellService : IShellService
               Convert.ToBase64String(Encoding.Unicode.GetBytes(WrapPowerShell(command)))
             : command;
 
+        // Аудит: cmd разбирает всю строку ЦЕЛИКОМ — несбалансированная кавычка в
+        // команде съедает редирект «> лог 2>&1» (он становится частью строки), и
+        // вывод detach-процесса молча теряется (пайпов нет, читать нечего).
+        // Починить парсинг cmd нельзя, но диагностику даём: var-предупреждение в лог.
+        if (interpreter != ShellInterpreter.PowerShell && HasUnbalancedQuotes(command))
+        {
+            _log?.Invoke(
+                "⚠ shell(detach): несбалансированные кавычки в команде — редирект лога " +
+                $"мог быть съедён cmd: {Truncate(command)}");
+        }
+
         var startInfo = new ProcessStartInfo
         {
             FileName = "cmd.exe",
@@ -206,6 +217,26 @@ public sealed class ShellService : IShellService
     /// <summary>Команда в лог — обрезанная (команды агентов бывают длинными).</summary>
     private static string Truncate(string text, int max = 160) =>
         text.Length <= max ? text : text[..max] + "…";
+
+    /// <summary>
+    /// Эвристика для диагностики detach: число двойных кавычек нечётно — cmd
+    /// считает остаток строки строкой в кавычках и проглотит редирект лога.
+    /// Точный парсинг cmd сложнее (экранирование, «&amp;» и т.п.), но для
+    /// предупреждения в лог достаточно грубого счёта.
+    /// </summary>
+    private static bool HasUnbalancedQuotes(string text)
+    {
+        var count = 0;
+        foreach (var c in text)
+        {
+            if (c == '"')
+            {
+                count++;
+            }
+        }
+
+        return count % 2 != 0;
+    }
 
     /// <summary>
     /// Обёртка PowerShell: гашение progress-потока (при редиректе stdout прогресс

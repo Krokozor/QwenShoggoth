@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using Shoggoth.Core.Agents;
@@ -31,6 +30,18 @@ public sealed class AgentSession
     public required AgentProfile Profile { get; set; }
 
     public List<ChatMessage> Conversation { get; init; } = [];
+
+    /// <summary>
+    /// Сколько сообщений разговора уже персистнуто в history.jsonl (аудит:
+    /// append-only история). Конец хода дописывает только хвост
+    /// Conversation[persisted..] — O(новых), а не O(всех). Surgery (правка/
+    /// откат/реролл) и компакция делают полный SaveHistory и сбрасывают счётчик
+    /// в Conversation.Count. На реставре = числу сообщений, прочитанных из
+    /// файла (0 — если system-промпт синтезирован, а файл пуст).
+    /// Мутируется потоком хода / surgery'ей (те под локом Running=false) —
+    /// фактически сериализованы.
+    /// </summary>
+    public int HistoryPersistedCount;
 
     public Queue<InboxMessage> Inbox { get; } = new();
 
@@ -94,7 +105,20 @@ public sealed class AgentSession
     /// </summary>
     public string? ReasoningEffortOverride { get; set; }
 
-    /// <summary>Последний отчёт (report_done).</summary>
+    /// <summary>
+    /// Тогл «кому уходит конечный ответ» (DIRECTOR_PROTOCOL, волна 2): true —
+    /// на юзер-ходах финальный текст остаётся в чате (юзер принимает роль
+    /// принимающего), false (default) — уходит спавнеру. Влияет ТОЛЬКО на
+    /// юзер-ходы (весь батч human или пустой); автономные ходы (есть не-human
+    /// источник) всегда идут спавнеру — тогл на них не влияет. Персистится
+    /// в state.json.
+    /// </summary>
+    public bool FinalAnswerToUser { get; set; }
+
+    /// <summary>
+    /// Последний отчёт: чистовой финальный текст хода (ставит RouteFinalText,
+    /// DIRECTOR_PROTOCOL §2). Читается delegate_task как отчёт делегата.
+    /// </summary>
     public string? LastReport { get; set; }
 
     /// <summary>
@@ -116,10 +140,30 @@ public sealed class AgentSession
 
     /// <summary>
     /// Накопленный расход токенов (статистика сессии; сбрасывается при рестарте).
+    /// Аудит: счётчик пишет поток хода, читает UI — Interlocked/Volatile, чтобы
+    /// инкремент не терял обновление, а чтение long не было torn (на 32-бит).
     /// </summary>
-    public long PromptTokens { get; set; }
+    private long _promptTokens;
+    private long _completionTokens;
 
-    public long CompletionTokens { get; set; }
+    public long PromptTokens
+    {
+        get => Volatile.Read(ref _promptTokens);
+        set => Volatile.Write(ref _promptTokens, value);
+    }
+
+    public long CompletionTokens
+    {
+        get => Volatile.Read(ref _completionTokens);
+        set => Volatile.Write(ref _completionTokens, value);
+    }
+
+    /// <summary>Атомарное добавление расхода хода (вызывается из цикла хода).</summary>
+    internal void AddTokens(long prompt, long completion)
+    {
+        Interlocked.Add(ref _promptTokens, prompt);
+        Interlocked.Add(ref _completionTokens, completion);
+    }
 
     // — Компакция контекста (DESIGN §16.5): видимость для UI ————————
 
@@ -129,6 +173,20 @@ public sealed class AgentSession
     public bool Compacting => Volatile.Read(ref _compacting) != 0;
 
     internal void SetCompacting(bool value) => Volatile.Write(ref _compacting, value ? 1 : 0);
+
+    // — Пауза на ошибке сервера (DIRECTOR_PROTOCOL, волна 4): видимость для UI —
+
+    private int _waitingForSlot;
+
+    /// <summary>
+    /// Агент на паузе из-за ошибки сервера (5xx): ждёт слота/восстановления
+    /// сервера (ретраит ход в рамках бюджета). Это ФЛАГ, а не новая нода
+    /// стейт-машины (Idle/Waiting/Running/Dead заняты). UI показывает
+    /// «пауза — ждёт слот».
+    /// </summary>
+    public bool WaitingForSlot => Volatile.Read(ref _waitingForSlot) != 0;
+
+    internal void SetWaitingForSlot(bool value) => Volatile.Write(ref _waitingForSlot, value ? 1 : 0);
 
     /// <summary>Стадия компакции («Суммаризация» / «Объединение слоёв») — для UI.</summary>
     public string? CompactionStage { get; set; }
@@ -159,7 +217,7 @@ public sealed class TurnOutcome
 
     public string? Error { get; set; }
 
-    /// <summary>Какая терминальная тулза вызвана (report_done / ask_director / send_message).</summary>
+    /// <summary>Какая терминальная тулза вызвана (сейчас единственная — send_message).</summary>
     public string? TerminalTool { get; set; }
 
     public string? TerminalArguments { get; set; }
@@ -214,8 +272,14 @@ public sealed class AgentSupervisor
     private readonly ToolLimitsOptions? _toolLimits;
     private readonly HostRuntimeOptions? _hostOptions;
     private readonly MultimodalOptions? _multimodal;
-    private readonly ContextCompactor _compactor = new();
     private readonly AgentLoop _loop = new();
+
+    // Коллабораторы (аудит: разрез бог-класса). Каждая область вынесена в
+    // связный класс; супервайзер оркестрирует и делегирует публичный API.
+    private readonly AgentHistorySurgery _history;
+    private readonly AgentCompactionCoordinator _compactionCoordinator;
+    private readonly AgentInbox _inbox;
+    private readonly TerminalRouter _router;
     private readonly Channel<AgentId> _wakeQueue = Channel.CreateUnbounded<AgentId>();
     private readonly RefCountedGates _turnGates = new();
     private readonly ConcurrentDictionary<AgentId, CancellationTokenSource> _turnCts = new();
@@ -224,6 +288,13 @@ public sealed class AgentSupervisor
     // только конкурентные коллекции (иначе гонки и «collection was modified»).
     private ConcurrentDictionary<string, AgentProfile> _profiles = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<AgentId, AgentSession> _sessions = new();
+
+    // AgentId записей на диске, НЕ ставших сессиями (Dead либо пропуск D-18 —
+    // профиль не найден): их state.json/history.jsonl остаются в каталоге, и
+    // новый Spawn не должен переиспользовать id — иначе затёр бы запись старого
+    // агента (а при рестарте тот «восстал» бы с чужой историей). Заполняется
+    // только в RestoreSessions (до старта обработки запросов), читается в Spawn.
+    private readonly ConcurrentDictionary<AgentId, byte> _reservedAgentIds = new();
 
     // Порядок спавна — для детерминированного переизбрания директора (P1-2).
     private long _spawnCounter;
@@ -250,38 +321,40 @@ public sealed class AgentSupervisor
         _toolLimits = toolLimits;
         _hostOptions = hostOptions;
         _multimodal = multimodal;
+
+        // Хирургия истории: сессию ищет через FindSession, ход проводит
+        // колбэком супервайзера (ContinueTurnAsync → RunTurnAsync).
+        _history = new AgentHistorySurgery(FindSession, store, id => ContinueTurnAsync(id));
+
+        // Компакция: тот же резолв LLM, что и у хода (слот/фолбэк/подпись),
+        // оповещение UI — безопасным raise'ом события CompactionChanged.
+        _compactionCoordinator = new AgentCompactionCoordinator(
+            store, compactionOptions, multimodal, events,
+            FindSession, ResolveLlm, RaiseCompactionChanged);
+
+        // Inbox: общая коллекция сессий (FindAgent/Enqueue перебирают её),
+        // wake-канал и raise SessionsChanged — собственность супервайзера.
+        _inbox = new AgentInbox(
+            _sessions, store, events, Links, Wake,
+            () => SafeEvents.Invoke(SessionsChanged, OnEventError));
+
+        // Маршрутизация терминалов: inbox — через AgentInbox. report_done/
+        // ask_director удалены (DIRECTOR_PROTOCOL, волна 1) — TerminalRouter
+        // маршрутизирует только send_message; чистовой текст ведёт RouteFinalText.
+        _router = new TerminalRouter(_inbox, events);
     }
 
     /// <summary>
     /// D-8 (волна 4): исключение подписчика публичного события не ломает вызывающий
     /// критический путь — фиксируем в журнале событий и идём дальше.
     /// </summary>
-    private void OnEventError(Exception ex)
-    {
-        try
-        {
-            _events.Append(new DomainEvent
-            {
-                Type = DomainEventTypes.SystemEventError,
-                PayloadJson = JsonSerializer.Serialize(
-                    new { error = ex.Message }, DomainJson.Options),
-                Actor = Actors.System,
-            });
-        }
-        catch
-        {
-            // Сам журнал сломан — события не должны бросать повторно.
-        }
-    }
+    private void OnEventError(Exception ex) => SafeEvents.ReportSubscriberError(_events, ex);
 
     /// <summary>Срабатывает на каждое событие каждого хода агентов (UI/харнесс).</summary>
     public event Action<AgentId, AgentEvent>? OnAgentEvent;
 
     /// <summary>Состав сессий изменился (spawn/kill/send/assign/конец хода) — для live-UI.</summary>
     public event Action? SessionsChanged;
-
-    /// <summary>Агенту нужен человек (ask_director, когда директора нет).</summary>
-    public event Action<string>? OnHumanAttention;
 
     /// <summary>
     /// Ход агента завершился ЛЮБЫМ исходом (успех/ошибка/отмена) — для очистки
@@ -300,11 +373,17 @@ public sealed class AgentSupervisor
     /// <summary>Компакция настроена (стор + опции) — кнопка «Сжать» в UI.</summary>
     public bool CompactionEnabled => _store is not null && _compaction is not null;
 
-    public AgentId? DirectorId { get; private set; }
-
     // Сериализация мутаций DirectorId: Spawn-назначение vs Kill-сброс+переизбрание
     // (волна 3, W3-7) — иначе интерливинг оставляет двух «директоров».
+    // Чтение (RouteTerminal, UI, Program) тоже идёт под тем же локом: протокол
+    // единый, а lock-free чтение nullable-структуры не атомарно (аудит).
     private readonly object _directorLock = new();
+    private AgentId? _directorId;
+
+    public AgentId? DirectorId
+    {
+        get { lock (_directorLock) return _directorId; }
+    }
 
     /// <summary>
     /// Поточные связи агент→агент (CHAT_STYLE_EDGES волна 4): рёбра-потоки
@@ -343,6 +422,20 @@ public sealed class AgentSupervisor
 
     public bool UnregisterProfile(string profileId) => _profiles.TryRemove(profileId, out _);
 
+    /// <summary>
+    /// Может ли агент роли <paramref name="spawnerRole"/> спавнить агента роли
+    /// <paramref name="targetRole"/> (DESIGN.md §4.6). Директор — любого;
+    /// менеджер — только воркера; воркер — никого. Единая точка правды иерархии
+    /// спавна (проверяется в <see cref="Spawn"/>).
+    /// </summary>
+    public static bool CanSpawn(AgentRole spawnerRole, AgentRole targetRole) => spawnerRole switch
+    {
+        AgentRole.Director => true,
+        AgentRole.Manager => targetRole == AgentRole.Worker,
+        AgentRole.Worker => false,
+        _ => false,
+    };
+
     public AgentId Spawn(
         string profileId,
         string name,
@@ -355,6 +448,27 @@ public sealed class AgentSupervisor
         if (!_profiles.TryGetValue(profileId, out var profile))
         {
             throw new InvalidOperationException($"Профиль '{profileId}' не зарегистрирован");
+        }
+
+        // Иерархия ролей спавна (DESIGN.md §4.6): директор спавнит кого угодно,
+        // менеджер — только воркеров, воркер — никого. spawnedBy=null — человек
+        // или бутстрап (API, директор при старте): без ограничений. Отказ ДО
+        // мутации памяти (образ D-19): задача/сервер не трогаем.
+        //
+        // Гвард действует, когда сессия спавнера жива. В проде context.AgentId —
+        // всегда живой агент (рантайм проставляет его в ToolContext), поэтому
+        // иерархия проверяется для всех агентских спавнов. Сессия не найдена —
+        // гонка «спавнера убили во время хода» либо тестовый вызов с фиктивным
+        // id: не блокируем (сам спавненый агент ограничен своей ролью дальше).
+        if (spawnedBy is { } spawnerId && _sessions.TryGetValue(spawnerId, out var spawner))
+        {
+            if (!CanSpawn(spawner.Profile.EffectiveRole, profile.EffectiveRole))
+            {
+                throw new InvalidOperationException(
+                    $"Роль '{spawner.Profile.Id}' ({spawner.Profile.EffectiveRole}) " +
+                    $"не может спавнить профиль '{profileId}' ({profile.EffectiveRole}). " +
+                    "Иерархия спавна: директор → любой, менеджер → только воркеры.");
+            }
         }
 
         // D-19 (волна 4): task_id валидируется по доске — иначе агент получает
@@ -377,13 +491,15 @@ public sealed class AgentSupervisor
         }
 
         // AgentId — 32 бита: коллизия маловероятна, но молча перезаписать
-        // сессию дороже, чем перепроверить.
+        // сессию дороже, чем перепроверить. Зарезервированные id (записи, не
+        // ставшие сессиями — Dead/пропуск профиля) тоже исключаем: их каталоги
+        // на диске живы, перезапись затёрла бы историю.
         AgentId id;
         do
         {
             id = AgentId.New();
         }
-        while (_sessions.ContainsKey(id));
+        while (_sessions.ContainsKey(id) || _reservedAgentIds.ContainsKey(id));
 
         var session = new AgentSession
         {
@@ -431,9 +547,9 @@ public sealed class AgentSupervisor
         {
             lock (_directorLock)
             {
-                if (DirectorId is null)
+                if (_directorId is null)
                 {
-                    DirectorId = id;
+                    _directorId = id;
                 }
             }
         }
@@ -482,22 +598,51 @@ public sealed class AgentSupervisor
         _sessions.TryRemove(id, out _);
 
         // Директор убит — сбрасываем и переизбираем (волна 2, P1-2; лок W3-7):
-        // иначе ask_director воркеров уходит в мёртвую сессию и теряется молча.
+        // иначе DirectorId висит на мёртвой сессии — сироты не к кому реаттачить,
+        // пиннинг-пикер Workspace и бутстрап-директор Program слепнут.
         lock (_directorLock)
         {
-            if (DirectorId == id)
+            if (_directorId == id)
             {
-                DirectorId = null;
+                _directorId = null;
                 ReelectDirector();
             }
         }
 
+        // Реатач сирот (DIRECTOR_PROTOCOL §3): у агентов, чей спавнер только что
+        // убит, SpawnedBy → доступный директор. Директора нет — SpawnedBy
+        // остаётся мёртвым, RouteFinalText оставит текст в чате.
+        ReattachOrphans(id);
+
         SafeEvents.Invoke(SessionsChanged, OnEventError);
 
         // Уборка worktree: ветки сохраняются (работа остаётся в git), каталог снимается.
+        // Аудит: если ход не остановился за таймаут WaitForTurnEndAsync — НЕ сносим
+        // worktree из-под живого хода (иначе файловые операции хода падают молча,
+        // а агент «пишет в пустоту»). Каталог остаётся, событие — в журнал; ветки и
+        // работа в git целы в любом случае.
         if (_gitWorkspace is not null && session.WorkDir is not null)
         {
-            await TryRemoveWorktreeAsync(session, cancellationToken);
+            if (session.Running)
+            {
+                _events.Append(new DomainEvent
+                {
+                    Type = DomainEventTypes.WorktreeCleanupSkipped,
+                    PayloadJson = JsonSerializer.Serialize(
+                        new
+                        {
+                            task = session.Agent.CurrentTaskId,
+                            agent = session.Agent.Id.Value,
+                            reason = "turn_still_running",
+                        },
+                        DomainJson.Options),
+                    Actor = Actors.System,
+                });
+            }
+            else
+            {
+                await TryRemoveWorktreeAsync(session, cancellationToken);
+            }
         }
 
         _events.Append(new DomainEvent
@@ -527,8 +672,8 @@ public sealed class AgentSupervisor
     /// <summary>
     /// Переизбрание директора после убийства (волна 2, P1-2): самый старый
     /// живой агент с профилем director. Если не осталось — DirectorId остаётся
-    /// null: ask_director уходит человеку (RouteTerminal), а новый
-    /// Spawn("director") займёт роль.
+    /// null: сироты остаются без начальства (RouteFinalText оставит их текст
+    /// в чате), а новый Spawn("director") займёт роль.
     /// </summary>
     private void ReelectDirector()
     {
@@ -538,7 +683,57 @@ public sealed class AgentSupervisor
             .FirstOrDefault();
         if (candidate is not null)
         {
-            DirectorId = candidate.Agent.Id;
+            // Вызывается из Kill под _directorLock — пишем поле напрямую.
+            _directorId = candidate.Agent.Id;
+        }
+    }
+
+    /// <summary>
+    /// Реатач сирот после смерти спавнера (DIRECTOR_PROTOCOL §3): у агентов, чей
+    /// SpawnedBy — только что убитый id, SpawnedBy → доступный директор (результат
+    /// ReelectDirector). Для v1-плоской иерархии подъём по цепочке вырождается в
+    /// «первый доступный». Директора нет — SpawnedBy остаётся мёртвым,
+    /// RouteFinalText оставит текст в чате. Событие agent.reattached — в журнал.
+    /// </summary>
+    private void ReattachOrphans(AgentId deadSpawnerId)
+    {
+        AgentId? newDirectorId;
+        lock (_directorLock)
+        {
+            newDirectorId = _directorId;
+        }
+
+        if (newDirectorId is null)
+        {
+            return; // Директора нет — сироты остаются как есть (отчёт уйдёт в чат).
+        }
+
+        foreach (var orphan in _sessions.Values)
+        {
+            if (orphan.Agent.SpawnedBy != deadSpawnerId)
+            {
+                continue;
+            }
+
+            var old = orphan.Agent.SpawnedBy;
+            orphan.Agent.SpawnedBy = newDirectorId;
+
+            if (_store is not null)
+            {
+                lock (orphan)
+                {
+                    _store.SaveState(ToRecord(orphan));
+                }
+            }
+
+            _events.Append(new DomainEvent
+            {
+                Type = DomainEventTypes.AgentReattached,
+                PayloadJson = JsonSerializer.Serialize(
+                    new { agent = orphan.Agent.Id.Value, old = old?.Value, @new = newDirectorId.Value.Value },
+                    DomainJson.Options),
+                Actor = Actors.System,
+            });
         }
     }
 
@@ -614,140 +809,18 @@ public sealed class AgentSupervisor
         }
     }
 
+    // — Inbox: логика в AgentInbox (аудит, разрез бог-класса) —
+
     /// <summary>
-    /// Положить сообщение в inbox агента (DESIGN.md §7). Сначала файл (источник
-    /// истины), потом зеркало в сессии — при крахе сообщение не потеряется.
-    /// Разбуживание — явным ходом.
+    /// Положить сообщение в inbox агента (DESIGN.md §7) — см. <see cref="AgentInbox"/>.
     /// </summary>
-    /// <param name="wake">
-    /// Ставить ли агента в очередь пробуждения. false — когда вызывающий сразу
-    /// сам исполняет ход (DelegateTaskTool/Diagnostics): иначе wake-цикл гонится
-    /// с прямым ходом, и проигравший гонку убивает агента посреди обработки
-    /// (волна 3, W3-4).
-    /// </param>
     public void Send(
         AgentId id,
         string text,
         string from = Actors.Human,
         bool wake = true,
-        IReadOnlyList<ChatAttachment>? attachments = null)
-    {
-        var session = GetSession(id);
-        var message = new InboxMessage(text, from, DateTimeOffset.UtcNow)
-        {
-            Attachments = attachments is { Count: > 0 } ? [.. attachments] : null,
-        };
-
-        // CHAT_STYLE_EDGES (волна 4): ребро-поток в графе, если отправитель —
-        // агент. Формат «agent:{id}» задаёт ToolContext.Actor; «human»/
-        // «runtime» ребра не рисуют (человек — не нода графа).
-        var senderAgentId = Actors.ParseAgentId(from);
-        if (senderAgentId is not null)
-        {
-            Links.Record(senderAgentId, id.Value, message.ReceivedAt);
-        }
-
-        // Очередь и её персистентность меняются атомарно (иначе гонка с dequeue
-        // хода: сообщение могло бы потеряться или продублироваться).
-        lock (session.InboxGate)
-        {
-            session.Inbox.Enqueue(message);
-            PersistInbox(session);
-        }
-
-        // Waiting (DESIGN §4.4): сообщение в inbox, ход ещё не стартовал — UI
-        // показывает «ждёт». Ход под тем же lock(session) ставит Running, конец
-        // хода — Idle; из Running/Dead не трогаем (гонки нет: переход только из
-        // Idle, а TryBeginTurn+Running идут под тем же локом).
-        lock (session)
-        {
-            if (session.Agent.State == AgentState.Idle)
-            {
-                session.Agent.State = AgentState.Waiting;
-            }
-        }
-
-        SafeEvents.Invoke(SessionsChanged, OnEventError);
-        _events.Append(new DomainEvent
-        {
-            Type = DomainEventTypes.MessageEnqueued,
-            PayloadJson = JsonSerializer.Serialize(
-                new
-                {
-                    to = id.Value,
-                    from,
-                    text,
-                    // MULTIMODAL (волна 2): пути вложений в payload (для
-                    // observability; сами байты в событии не дублируем).
-                    attachments = attachments is { Count: > 0 }
-                        ? attachments.Select(a => a.Path).ToArray()
-                        : null,
-                },
-                DomainJson.Options),
-            Actor = from,
-        });
-
-        if (wake)
-        {
-            Wake(id);
-        }
-    }
-
-    /// <summary>Записать очередь inbox в стор (вызывается под InboxGate).</summary>
-    private void PersistInbox(AgentSession session)
-    {
-        if (_store is not null)
-        {
-            _store.SaveInbox(session.Agent.Id.Value, session.Inbox.ToList());
-        }
-    }
-
-    /// <summary>
-    /// Конвертация inbox-сообщения в user-сообщение разговора (вызывается под
-    /// InboxGate; добавление в разговор — под ConversationGate у вызывающего).
-    /// </summary>
-    private static ChatMessage ToUserChatMessage(AgentSession session, InboxMessage message) => new()
-    {
-        Id = session.MessageIds.Next++,
-        Role = ChatRole.User,
-        // Префикс в контенте остаётся: его видит МОДЕЛЬ (кто написал).
-        // CHAT_STYLE_EDGES (волна 2): From дублируется структурно — для UI
-        // (подпись «user» / «от {имя}» вместо парсинга текста).
-        Content = $"[сообщение от {message.From}] {message.Text}",
-        From = message.From,
-        Timestamp = DateTimeOffset.UtcNow,
-        // MULTIMODAL (волна 2): вложения из inbox → в разговор (ссылки, не
-        // base64). Клиент инлайнит их в запрос, если у endpoint'а есть зрение.
-        Attachments = message.Attachments is { Count: > 0 } ? [.. message.Attachments] : null,
-    };
-
-    /// <summary>
-    /// «Отправить при следующей возможности» (QP-паттерн QueuedMessageProvider):
-    /// достать ОДНО сообщение из inbox и конвертировать в user-сообщение
-    /// разговора. Вызывается агентным циклом на границе итераций (после
-    /// инструментов предыдущей, перед следующим вызовом модели). Порядок локов:
-    /// InboxGate → ConversationGate (документированный порядок сессии).
-    /// Null — inbox пуст, инжектировать нечего.
-    /// </summary>
-    private ChatMessage? DequeueInboxMessage(AgentSession session)
-    {
-        lock (session.InboxGate)
-        {
-            if (!session.Inbox.TryDequeue(out var message))
-            {
-                return null;
-            }
-
-            var chatMessage = ToUserChatMessage(session, message);
-            lock (session.ConversationGate)
-            {
-                session.Conversation.Add(chatMessage);
-            }
-
-            PersistInbox(session);
-            return chatMessage;
-        }
-    }
+        IReadOnlyList<ChatAttachment>? attachments = null) =>
+        _inbox.Send(id, text, from, wake, attachments);
 
     /// <summary>Поставить агента в очередь пробуждения (wake-цикл крутит ходы).</summary>
     public void Wake(AgentId id) => _wakeQueue.Writer.TryWrite(id);
@@ -771,12 +844,36 @@ public sealed class AgentSupervisor
                 {
                     // shutdown — штатно
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
                     // Ошибка пробуждения не убивает цикл. Состояние персистентно;
                     // следующее событие (Send/assign/wake) снова разбудит агента.
+                    // Но молча глотать нельзя (аудит): баг в ходе был бы невидим —
+                    // след в журнале событий + консоль.
+                    ReportWakeFailure(id, ex);
                 }
             }, CancellationToken.None);
+        }
+    }
+
+    private void ReportWakeFailure(AgentId id, Exception ex)
+    {
+        Console.Error.WriteLine($"[wake] агент {id.Value}: {ex}");
+        try
+        {
+            _events.Append(new DomainEvent
+            {
+                Type = DomainEventTypes.AgentWakeFailed,
+                PayloadJson = JsonSerializer.Serialize(
+                    new { agent = id.Value, error = ex.Message },
+                    DomainJson.Options),
+                Actor = Actors.System,
+            });
+        }
+        catch (Exception appendEx)
+        {
+            // Журнал сам не пишет — хотя бы консоль уже сказала (выше).
+            Console.Error.WriteLine($"[wake] не удалось записать событие: {appendEx.Message}");
         }
     }
 
@@ -800,7 +897,10 @@ public sealed class AgentSupervisor
     /// компакция при необходимости, персистентность. Гвард «один ход на агента»:
     /// второй вызов во время Running → Busy (паттерн QP, §16.1).
     /// </summary>
-    public async Task<TurnOutcome> RunTurnAsync(AgentId id, CancellationToken cancellationToken = default)
+    public async Task<TurnOutcome> RunTurnAsync(
+        AgentId id,
+        CancellationToken cancellationToken = default,
+        bool suppressFinalTextRouting = false)
     {
         var session = GetSession(id);
         if (!session.TryBeginTurn())
@@ -841,90 +941,25 @@ public sealed class AgentSupervisor
             }
 
             // Inbox → conversation как user-сообщения (паттерн QP «отправить при
-            // следующей возможности», §16.1). Под InboxGate: Send и dequeue
-            // не должны перепутаться (иначе потеря/дубли сообщения). Мутация
-            // разговора — под ConversationGate (волна 2, P1-3).
-            lock (session.InboxGate)
-            {
-                while (session.Inbox.TryDequeue(out var message))
-                {
-                    lock (session.ConversationGate)
-                    {
-                        session.Conversation.Add(ToUserChatMessage(session, message));
-                    }
-                }
+            // следующей возможности», §16.1). Слив — в AgentInbox.DrainInbox
+            // (под InboxGate → ConversationGate; иначе потеря/дубли сообщения).
+            // Состав батча (DIRECTOR_PROTOCOL, волна 2): был ли не-human источник
+            // — от этого зависит, юзер-ход или автономный (тогл «кому уходит
+            // ответ» влияет только на юзер-ходы).
+            var hasNonHumanSource = _inbox.DrainInbox(session);
 
-                PersistInbox(session);
-            }
-
-            var (llm, llmModel, llmServerId, llmVision) = ResolveLlm(session);
-            var request = new AgentLoopRequest
-            {
-                Conversation = session.Conversation,
-                ConversationGate = session.ConversationGate,
-                MessageIds = session.MessageIds,
-                Llm = llm,
-                Model = llmModel,
-                // CHAT_STYLE_EDGES (волна 2): слот хода — для подписи сообщений.
-                ServerId = llmServerId,
-                // MULTIMODAL (волна 1): зрение endpoint'а хода — разрешает ли
-                // слот картинки (иначе вложения деградируют в заглушку).
-                AllowImages = llmVision,
-                Tools = BuildToolDefinitions(session),
-                ToolRegistry = _tools,
-                // Политика профиля применяется при исполнении тулз (H-1), а не
-                // только при их рекламировании в промпте.
-                Profile = session.Profile,
-                Context = new ToolContext
-                {
-                    AgentId = session.Agent.Id,
-                    TaskId = session.Agent.CurrentTaskId,
-                    WorkDir = session.WorkDir,
-                    // Артефакты и пути данных агента (автокаппинг вывода, detach-логи).
-                    // Null без стора — тесты/прямой запуск цикла.
-                    SaveAttachment = _store is null
-                        ? null
-                        : content => _store.SaveAttachment(session.Agent.Id.Value, content),
-                    ResolveAgentPath = _store is null
-                        ? null
-                        : relative => _store.ResolveAgentPath(session.Agent.Id.Value, relative),
-                },
-                ToolOutputCaps = _toolLimits?.AutoCap,
-                MaxIterations = session.Profile.Limits.MaxTurns,
-                MaxToolCalls = session.Profile.Limits.MaxToolCallsPerTurn,
-                Temperature = session.Profile.Limits.Temperature,
-                MaxTokens = session.Profile.Limits.MaxTokens,
-                TopP = session.Profile.Limits.TopP,
-                TopK = session.Profile.Limits.TopK,
-                PresencePenalty = session.Profile.Limits.PresencePenalty,
-                FrequencyPenalty = session.Profile.Limits.FrequencyPenalty,
-                RepetitionPenalty = session.Profile.Limits.RepetitionPenalty,
-                MinP = session.Profile.Limits.MinP,
-                Seed = session.Profile.Limits.Seed,
-                // Оверрайд сессии (комбо у ввода) приоритетнее профиля.
-                ReasoningEffort = session.ReasoningEffortOverride ?? session.Profile.Limits.ReasoningEffort,
-                EnableThinking = session.Profile.Limits.EnableThinking,
-                PreserveThinking = session.Profile.Limits.PreserveThinking,
-
-                // Волна 3 (QP-паттерны): снапшот промпта — только при включённой
-                // настройке (дефолт выкл, промпт жжёт память); очередь — inbox
-                // вливается в разговор на границах итераций («отправить при
-                // следующей возможности»), а не только на входе хода.
-                SavePrompts = _hostOptions?.SavePrompts ?? false,
-                QueuedMessageProvider = () => DequeueInboxMessage(session),
-
-                // Живая консоль (TOOL_VISIBILITY волна 3): чанки вывода тулз —
-                // тем же путём, что события генератора (SafeEvents.Invoke →
-                // OnAgentEvent). Генератор не трогаем: он заблокирован на
-                // ExecuteAsync, чанки идут мимо него из потоков чтения пайпов.
-                ToolOutputSink = (callId, chunk) => SafeEvents.Invoke(
-                    OnAgentEvent, id, new ToolOutputEvent(callId, chunk), OnEventError),
-            };
+            var request = BuildLoopRequest(session);
 
             // Overflow-retry строго один (DESIGN §16.1, волна 2, P2-5): 400 с
             // сигнатурой переполнения контекста → принудительная компакция →
             // повтор цикла. Флаг исключает зацикливание.
             var overflowRetried = false;
+
+            // Ретрай ошибки сервера (DIRECTOR_PROTOCOL, волна 4): 5xx — пауза
+            // (флаг WaitingForSlot), бэкофф-ожидание восстановления, повтор цикла.
+            // Бюджет: MaxServerRetries раз; по исчерпании — ошибка (исключение
+            // уйдёт во внешний catch).
+            var serverRetries = 0;
             while (true)
             {
                 try
@@ -942,8 +977,7 @@ public sealed class AgentSupervisor
                             case TokenUsageEvent usage:
                                 outcome.PromptTokens += usage.Usage.PromptTokens;
                                 outcome.CompletionTokens += usage.Usage.CompletionTokens;
-                                session.PromptTokens += usage.Usage.PromptTokens;
-                                session.CompletionTokens += usage.Usage.CompletionTokens;
+                                session.AddTokens(usage.Usage.PromptTokens, usage.Usage.CompletionTokens);
                                 break;
                             case AgentDoneEvent done:
                                 outcome.FinalText = done.FinalText;
@@ -951,7 +985,7 @@ public sealed class AgentSupervisor
                             case TerminalToolCalledEvent terminal:
                                 outcome.TerminalTool = terminal.Name;
                                 outcome.TerminalArguments = terminal.ArgumentsJson;
-                                RouteTerminal(session, terminal);
+                                _router.RouteTerminal(session, terminal);
                                 break;
                             case AgentErrorEvent error:
                                 outcome.Error ??= error.Message;
@@ -966,13 +1000,59 @@ public sealed class AgentSupervisor
                 catch (LlmHttpStatusException ex) when (ex.IsContextOverflow && !overflowRetried)
                 {
                     overflowRetried = true;
-                    await ForceCompactAsync(session, linkedCts.Token);
+                    await _compactionCoordinator.ForceCompactAsync(session, linkedCts.Token);
+                }
+                catch (Exception ex) when (IsRetryableServerError(ex)
+                    && serverRetries < MaxServerRetries
+                    && !linkedCts.IsCancellationRequested)
+                {
+                    // Ошибка сервера (5xx) — пауза и ожидание восстановления,
+                    // повтор цикла (DIRECTOR_PROTOCOL, волна 4). delegate_task
+                    // синхронный: пауза воркера растягивает ожидание директора —
+                    // приемлемо. По исчерпании бюджета (serverRetries >=
+                    // MaxServerRetries) фильтр не сматчится — исключение уйдёт
+                    // во внешний catch (outcome.Error).
+                    serverRetries++;
+                    session.SetWaitingForSlot(true);
+                    SafeEvents.Invoke(SessionsChanged, OnEventError);
+                    try
+                    {
+                        await Task.Delay(ServerRetryBackoff(serverRetries), linkedCts.Token);
+                    }
+                    finally
+                    {
+                        session.SetWaitingForSlot(false);
+                        SafeEvents.Invoke(SessionsChanged, OnEventError);
+                    }
+
+                    // Отмена во время ожидания: Task.Delay кинет
+                    // OperationCanceledException — она уйдёт во внешний catch
+                    // (outcome.Canceled); флаг снят в finally. По штатном
+                    // завершении цикл продолжается (повтор).
                 }
             }
 
             // Компакция после хода (ошибки компакции ход не ломают, §16.5).
             // linkedCts — чтобы CancelTurn/Kill прерывали и её.
-            await MaybeCompactAsync(session, linkedCts.Token);
+            await _compactionCoordinator.MaybeCompactAsync(session, linkedCts.Token);
+
+            // Чистовой текст = отчёт начальству (DIRECTOR_PROTOCOL, волна 1):
+            // маршрутизируем финальный текст спавнеру. Пустой текст не rout-ится
+            // (реролл — волна 4). Синхронное делегирование (delegate_task)
+            // подавляет только пуш — приоритет за результатом тула; LastReport +
+            // событие пишутся в любом случае. Волна 2: юзер-ход (весь батч human
+            // или пустой) + тогл «Юзер» — текст остаётся в чате; автономный ход
+            // (есть не-human источник) тогл игнорирует — всегда спавнеру.
+            if (outcome.Error is null
+                && !outcome.Canceled
+                && !string.IsNullOrWhiteSpace(outcome.FinalText))
+            {
+                RouteFinalText(
+                    session,
+                    outcome.FinalText!,
+                    suppressFinalTextRouting,
+                    isUserTurn: !hasNonHumanSource);
+            }
         }
         catch (OperationCanceledException) when (!linkedCts.IsCancellationRequested)
         {
@@ -1012,23 +1092,26 @@ public sealed class AgentSupervisor
                 {
                     session.Agent.State = AgentState.Idle;
                 }
-            }
 
-            // Видимость отказов (P0): ошибка хода оседает на сессии — UI показывает бейдж.
-            if (outcome.Error is not null)
-            {
-                session.LastError = outcome.Error;
-                session.LastErrorAt = DateTimeOffset.UtcNow;
-            }
-            else
-            {
-                session.LastError = null;
-                session.LastErrorAt = null;
+                // Видимость отказов (P0): ошибка хода оседает на сессии — UI
+                // показывает бейдж. Пара Error+At пишется под тем же локом, что
+                // и переход состояния, чтобы читатель под локом видел согласованную
+                // четвёрку (аудит: иначе рассинхрон Error/At между потоками).
+                if (outcome.Error is not null)
+                {
+                    session.LastError = outcome.Error;
+                    session.LastErrorAt = DateTimeOffset.UtcNow;
+                }
+                else
+                {
+                    session.LastError = null;
+                    session.LastErrorAt = null;
+                }
             }
 
             if (_store is not null)
             {
-                _store.SaveHistory(id.Value, session.ConversationSnapshot());
+                PersistHistory(session);
                 lock (session)
                 {
                     // Флаг Killed проверяется под локом в момент записи:
@@ -1046,6 +1129,129 @@ public sealed class AgentSupervisor
         }
 
         return outcome;
+    }
+
+    // — Политика ошибок сервера (DIRECTOR_PROTOCOL, волна 4) ———————————————
+
+    /// <summary>
+    /// Бюджет ретрая ошибки сервера: сколько раз повторить ход при 5xx с
+    /// бэкоффом, прежде чем объявить ошибку. Малый бюджет — транзитный сбой
+    /// сервера; при долгом отказе ход падает (очередь обработается на
+    /// следующем внешнем событии).
+    /// </summary>
+    private const int MaxServerRetries = 3;
+
+    /// <summary>
+    /// Повторяемая ли ошибка сервера (DIRECTOR_PROTOCOL, волна 4): 5xx/408/429
+    /// (<see cref="LlmHttpStatusException"/> с <c>IsClientError=false</c> — вина
+    /// сервера, а не запроса). Connection-сбои уже ретраит RetryingLlmClient
+    /// (до первого чанка); 4xx (кроме 408/429) — вина клиента, повтор бессмысленен.
+    /// </summary>
+    private static bool IsRetryableServerError(Exception ex) =>
+        ex is LlmHttpStatusException { IsClientError: false };
+
+    /// <summary>
+    /// Экспоненциальный бэкофф ретрая ошибки сервера (волна 4): 200ms, 400ms,
+    /// 800ms… (кап 2s) — даёт серверу/слоту передышку перед повтором.
+    /// </summary>
+    private static TimeSpan ServerRetryBackoff(int attempt) =>
+        TimeSpan.FromMilliseconds(Math.Min(200 * Math.Pow(2, attempt - 1), 2000));
+
+    /// <summary>
+    /// Персистентность разговора на конце хода (аудит: append-only история).
+    /// Fast path — дописать только хвост Conversation[persisted..] (O(новых),
+    /// а не O(всех)); slow path — полное переписывание, если разговор стал
+    /// короче (truncate/reroll вне хода уменьшили Conversation). Счётчик
+    /// HistoryPersistedCount держит, сколько сообщений уже на диске.
+    /// </summary>
+    private void PersistHistory(AgentSession session)
+    {
+        var snapshot = session.ConversationSnapshot();
+        var persisted = session.HistoryPersistedCount;
+        if (snapshot.Count == persisted)
+        {
+            return; // ничего нового — ход не добавил сообщений
+        }
+
+        if (snapshot.Count > persisted)
+        {
+            _store!.AppendHistory(session.Agent.Id.Value, snapshot.Skip(persisted).ToList());
+        }
+        else
+        {
+            // Разговор стал короче (сurgery вне хода) — хвост не дописать,
+            // только полным переписыванием выровнять файл с памятью.
+            _store!.SaveHistory(session.Agent.Id.Value, snapshot);
+        }
+
+        session.HistoryPersistedCount = snapshot.Count;
+    }
+
+    /// <summary>
+    /// Маршрутизирует финальный текст хода начальству (DIRECTOR_PROTOCOL §2-3):
+    /// чистовой текст = отчёт спавнеру. Адресат — <c>Agent.SpawnedBy</c>; если
+    /// живой агент — EnqueueToAgent + Wake. Спавнера нет / это сам директор —
+    /// текст остаётся в чате, пуша нет. LastReport + домен-событие пишутся
+    /// всегда (list_agents/agent_status не слепнут). Реатач сироты (спавнер
+    /// мёртв) делает Kill — к моменту этого вызова SpawnedBy уже обновлён.
+    /// <paramref name="suppressPush"/> — синхронное делегирование
+    /// (delegate_task): приоритет за результатом тула, в inbox не пушим.
+    /// <paramref name="isUserTurn"/> — юзер-ход (весь батч human или пустой):
+    /// тогда тогл «Юзер» оставляет текст в чате; автономный ход — всегда
+    /// спавнеру (тогл игнорируется, DIRECTOR_PROTOCOL волна 2).
+    /// </summary>
+    private void RouteFinalText(
+        AgentSession session,
+        string text,
+        bool suppressPush,
+        bool isUserTurn)
+    {
+        session.LastReport = text;
+        var actor = Actors.Agent(session.Agent.Id.Value);
+        _events.Append(new DomainEvent
+        {
+            Type = DomainEventTypes.AgentFinalReport,
+            PayloadJson = JsonSerializer.Serialize(
+                new { agent = session.Agent.Id.Value, report = text }, DomainJson.Options),
+            Actor = actor,
+        });
+
+        if (suppressPush)
+        {
+            return; // delegate_task: отчёт уходит результатом тула, пуша нет.
+        }
+
+        // Тогл «кому уходит ответ» (DIRECTOR_PROTOCOL, волна 2): на юзер-ходе
+        // (весь батч human или пустой) с включённым «Юзер» финальный текст
+        // остаётся в чате — юзер принял роль принимающего на свой риск.
+        // Автономный ход (isUserTurn=false, есть не-human источник) тогл
+        // игнорирует: отчёт обязан дойти до начальства.
+        if (isUserTurn && session.FinalAnswerToUser)
+        {
+            return;
+        }
+
+        var spawnerId = session.Agent.SpawnedBy;
+        if (spawnerId is null)
+        {
+            return; // Спавнера нет (директор на бутстрапе) — текст остаётся в чате.
+        }
+
+        var spawner = spawnerId.Value;
+        if (spawner == session.Agent.Id)
+        {
+            return; // Это сам директор — текст остаётся в чате.
+        }
+
+        if (FindSession(spawner) is null)
+        {
+            return; // Спавнер мёртв (сирота) — реатач делает Kill; текст остаётся в чате.
+        }
+
+        _inbox.EnqueueToAgent(
+            spawner,
+            new InboxMessage(text, actor, DateTimeOffset.UtcNow));
+        Wake(spawner);
     }
 
     /// <summary>
@@ -1214,6 +1420,9 @@ public sealed class AgentSupervisor
         {
             if (record.State == AgentState.Dead)
             {
+                // Мёртвая запись остаётся на диске (история) — id резервируем,
+                // чтобы новый Spawn не переиспользовал его и не затёр каталог.
+                _reservedAgentIds[new AgentId(record.Id)] = 0;
                 continue;
             }
 
@@ -1221,6 +1430,9 @@ public sealed class AgentSupervisor
             {
                 // D-18 (волна 4): пропуск не молчаливый — след в журнале событий
                 // (иначе сессия навсегда остаётся сиротой в state.json, а UI пуст).
+                // Id тоже резервируем: запись-сирота может «ожить» при возврате
+                // профиля, а коллизия со свежим Spawn затёрла бы её историю.
+                _reservedAgentIds[new AgentId(record.Id)] = 0;
                 _events.Append(new DomainEvent
                 {
                     Type = DomainEventTypes.AgentRestoreSkipped,
@@ -1238,6 +1450,12 @@ public sealed class AgentSupervisor
             }
 
             var conversation = _store.LoadHistory(record.Id).ToList();
+
+            // Сколько сообщений уже в файле (аудит: append-only история).
+            // Если файл пуст и system-промпт синтезирован ниже — он ещё НЕ
+            // персистнут, счётчик = 0 (первый конец хода допишет его вместе
+            // с сообщениями хода).
+            var persistedCount = conversation.Count;
             if (conversation.Count == 0 && !string.IsNullOrWhiteSpace(profile.SystemPrompt))
             {
                 conversation.Add(new ChatMessage
@@ -1246,6 +1464,7 @@ public sealed class AgentSupervisor
                     Role = ChatRole.System,
                     Content = profile.SystemPrompt,
                 });
+                persistedCount = 0;
             }
 
             var session = new AgentSession
@@ -1266,7 +1485,9 @@ public sealed class AgentSupervisor
                 },
                 Profile = profile,
                 Conversation = conversation,
+                HistoryPersistedCount = persistedCount,
                 ReasoningEffortOverride = record.ReasoningEffortOverride,
+                FinalAnswerToUser = record.FinalAnswerToUser,
                 MessageIds = new MessageIdState
                 {
                     Next = Math.Max(
@@ -1308,9 +1529,9 @@ public sealed class AgentSupervisor
             {
                 lock (_directorLock)
                 {
-                    if (DirectorId is null)
+                    if (_directorId is null)
                     {
-                        DirectorId = session.Agent.Id;
+                        _directorId = session.Agent.Id;
                     }
                 }
             }
@@ -1423,6 +1644,108 @@ public sealed class AgentSupervisor
         return true;
     }
 
+    /// <summary>
+    /// Тогл «кому уходит конечный ответ» (DIRECTOR_PROTOCOL, волна 2): true —
+    /// на юзер-ходах финальный текст остаётся в чате (юзер принимает роль
+    /// принимающего), false (default) — уходит спавнеру. Влияет только на
+    /// юзер-ходы; автономные ходы всегда уходят спавнеру. Write-through в
+    /// state.json + домен-событие. Возвращает false, если агент не найден.
+    /// </summary>
+    public bool SetFinalAnswerToUser(AgentId id, bool finalAnswerToUser)
+    {
+        if (!_sessions.TryGetValue(id, out var session))
+        {
+            return false;
+        }
+
+        session.FinalAnswerToUser = finalAnswerToUser;
+        _store?.SaveState(ToRecord(session));
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
+        _events.Append(new DomainEvent
+        {
+            Type = DomainEventTypes.AgentFinalAnswerTarget,
+            PayloadJson = JsonSerializer.Serialize(
+                new { agent = id.Value, finalAnswerToUser },
+                DomainJson.Options),
+            Actor = Actors.Human,
+        });
+        return true;
+    }
+
+    /// <summary>
+    /// Собирает запрос агентного цикла для хода: сессия → разговор, профиль →
+    /// лимиты, зарезолвленный LLM → слот/подпись. Вынесено из RunTurnAsync
+    /// (аудит): тело хода не тонет в 60-строчном инициализаторе, а маппинг
+    /// «лимиты профиля → параметры цикла» собран в одном месте (новое ограничение
+    /// не забудут в одной из двух копий).
+    /// </summary>
+    private AgentLoopRequest BuildLoopRequest(AgentSession session)
+    {
+        var (llm, llmModel, llmServerId, llmVision) = ResolveLlm(session);
+        var agentId = session.Agent.Id;
+        return new AgentLoopRequest
+        {
+            Conversation = session.Conversation,
+            ConversationGate = session.ConversationGate,
+            MessageIds = session.MessageIds,
+            Llm = llm,
+            Model = llmModel,
+            // CHAT_STYLE_EDGES (волна 2): слот хода — для подписи сообщений.
+            ServerId = llmServerId,
+            // MULTIMODAL (волна 1): зрение endpoint'а хода — разрешает ли
+            // слот картинки (иначе вложения деградируют в заглушку).
+            AllowImages = llmVision,
+            Tools = BuildToolDefinitions(session),
+            ToolRegistry = _tools,
+            // Политика профиля применяется при исполнении тулз (H-1), а не
+            // только при их рекламировании в промпте.
+            Profile = session.Profile,
+            Context = new ToolContext
+            {
+                AgentId = agentId,
+                TaskId = session.Agent.CurrentTaskId,
+                WorkDir = session.WorkDir,
+                // Артефакты и пути данных агента (автокаппинг вывода, detach-логи).
+                // Null без стора — тесты/прямой запуск цикла.
+                SaveAttachment = _store is null
+                    ? null
+                    : content => _store.SaveAttachment(agentId.Value, content),
+                ResolveAgentPath = _store is null
+                    ? null
+                    : relative => _store.ResolveAgentPath(agentId.Value, relative),
+            },
+            ToolOutputCaps = _toolLimits?.AutoCap,
+            MaxIterations = session.Profile.Limits.MaxTurns,
+            MaxToolCalls = session.Profile.Limits.MaxToolCallsPerTurn,
+            Temperature = session.Profile.Limits.Temperature,
+            MaxTokens = session.Profile.Limits.MaxTokens,
+            TopP = session.Profile.Limits.TopP,
+            TopK = session.Profile.Limits.TopK,
+            PresencePenalty = session.Profile.Limits.PresencePenalty,
+            FrequencyPenalty = session.Profile.Limits.FrequencyPenalty,
+            RepetitionPenalty = session.Profile.Limits.RepetitionPenalty,
+            MinP = session.Profile.Limits.MinP,
+            Seed = session.Profile.Limits.Seed,
+            // Оверрайд сессии (комбо у ввода) приоритетнее профиля.
+            ReasoningEffort = session.ReasoningEffortOverride ?? session.Profile.Limits.ReasoningEffort,
+            EnableThinking = session.Profile.Limits.EnableThinking,
+            PreserveThinking = session.Profile.Limits.PreserveThinking,
+
+            // Волна 3 (QP-паттерны): снапшот промпта — только при включённой
+            // настройке (дефолт выкл, промпт жжёт память). Mid-turn инъекции
+            // убраны (DIRECTOR_PROTOCOL, волна 1): сообщение во время хода
+            // ждёт следующего — inbox сливается на входе хода (DrainInbox).
+            SavePrompts = _hostOptions?.SavePrompts ?? false,
+
+            // Живая консоль (TOOL_VISIBILITY волна 3): чанки вывода тулз —
+            // тем же путём, что события генератора (SafeEvents.Invoke →
+            // OnAgentEvent). Генератор не трогаем: он заблокирован на
+            // ExecuteAsync, чанки идут мимо него из потоков чтения пайпов.
+            ToolOutputSink = (callId, chunk) => SafeEvents.Invoke(
+                OnAgentEvent, agentId, new ToolOutputEvent(callId, chunk), OnEventError),
+        };
+    }
+
     private IReadOnlyList<ToolDefinition> BuildToolDefinitions(AgentSession session)
     {
         var profile = session.Profile;
@@ -1448,355 +1771,25 @@ public sealed class AgentSupervisor
         return definitions;
     }
 
-    /// <summary>Маршрутизация терминальных тулз (DESIGN.md §4.3, §7).</summary>
-    private void RouteTerminal(AgentSession session, TerminalToolCalledEvent called)
-    {
-        var actor = Actors.Agent(session.Agent.Id.Value);
-        switch (called.Name)
-        {
-            case TerminalTools.ReportDone:
-                session.LastReport = ExtractString(called.ArgumentsJson, "result");
-                _events.Append(new DomainEvent
-                {
-                    Type = DomainEventTypes.AgentReportDone,
-                    PayloadJson = JsonSerializer.Serialize(
-                        new { agent = session.Agent.Id.Value, report = session.LastReport },
-                        DomainJson.Options),
-                    Actor = actor,
-                });
-                if (session.Agent.CurrentTaskId is { } taskId)
-                {
-                    // W3-14: задачу могли закрыть, пока агент работал — report_done
-                    // не должен ронять ход недопустимым переходом Done → Review.
-                    // Отчёт всё равно остаётся в LastReport и событии выше.
-                    var card = _kanban.Find(taskId);
-                    if (card is not null &&
-                        KanbanService.IsTransitionAllowed(card.Status, TaskStatus.Review))
-                    {
-                        // D-19 (волна 4): если у карточки нет исполнителя, отчитавшийся
-                        // агент — фактический исполнитель; без назначения последующий
-                        // approve упал бы с «нет исполнителя — мерджить нечего».
-                        if (card.Assignee is null)
-                        {
-                            _kanban.Assign(taskId, session.Agent.Id, actor);
-                        }
+    // — Маршрутизация терминальных тулз: логика в TerminalRouter (аудит) —
 
-                        _kanban.Move(taskId, TaskStatus.Review, actor);
-                    }
-                }
-                break;
+    /// <summary>Поиск агента по id (точному или префиксу) либо по имени — см. <see cref="AgentInbox"/>.</summary>
+    public AgentSession? FindAgent(string reference) => _inbox.FindAgent(reference);
 
-            case TerminalTools.AskDirector:
-                var question = ExtractString(called.ArgumentsJson, "question");
-                if (question is null)
-                {
-                    break;
-                }
+    // — Компакция: логика в AgentCompactionCoordinator (аудит, разрез бог-класса) —
 
-                if (DirectorId is { } directorId && directorId != session.Agent.Id)
-                {
-                    EnqueueToAgent(directorId, new InboxMessage(question, actor, DateTimeOffset.UtcNow));
-                    _events.Append(new DomainEvent
-                    {
-                        Type = DomainEventTypes.AgentAskedDirector,
-                        PayloadJson = JsonSerializer.Serialize(
-                            new { agent = session.Agent.Id.Value, question }, DomainJson.Options),
-                        Actor = actor,
-                    });
-                }
-                else
-                {
-                    // Сам агент — директор (или директора нет): вопрос человеку.
-                    SafeEvents.Invoke(OnHumanAttention, question, OnEventError);
-                    _events.Append(new DomainEvent
-                    {
-                        Type = DomainEventTypes.AgentNeedsHuman,
-                        PayloadJson = JsonSerializer.Serialize(
-                            new { agent = session.Agent.Id.Value, question }, DomainJson.Options),
-                        Actor = actor,
-                    });
-                }
-                break;
-
-            case TerminalTools.SendMessage:
-                var to = ExtractString(called.ArgumentsJson, "to");
-                var text = ExtractString(called.ArgumentsJson, "text");
-                if (to is null || text is null)
-                {
-                    break;
-                }
-
-                // M-11: пустой/пробельный reference не должен матчить первого
-                // попавшегося агента — FindAgent("") → StartsWith("") истина для всех.
-                if (string.IsNullOrWhiteSpace(to))
-                {
-                    break;
-                }
-
-                var target = FindAgent(to);
-                if (target is null)
-                {
-                    break; // неизвестный получатель — молча пропускаем (инцидент позже)
-                }
-
-                EnqueueToAgent(
-                    target.Agent.Id,
-                    new InboxMessage(text, actor, DateTimeOffset.UtcNow));
-                _events.Append(new DomainEvent
-                {
-                    Type = DomainEventTypes.AgentSentMessage,
-                    PayloadJson = JsonSerializer.Serialize(
-                        new { from = session.Agent.Id.Value, to = target.Agent.Id.Value, text },
-                        DomainJson.Options),
-                    Actor = actor,
-                });
-                break;
-        }
-    }
-
-    /// <summary>
-    /// Положить сообщение в inbox цели: под InboxGate (гонка с Send/dequeue),
-    /// с персистентностью (иначе сообщение теряется при рестарте — в отличие
-    /// от Send) и с пробуждением цели.
-    /// </summary>
-    private void EnqueueToAgent(AgentId target, InboxMessage message)
-    {
-        if (!_sessions.TryGetValue(target, out var session))
-        {
-            return; // получатель убит — сообщению некуда
-        }
-
-        lock (session.InboxGate)
-        {
-            session.Inbox.Enqueue(message);
-            PersistInbox(session);
-        }
-
-        SafeEvents.Invoke(SessionsChanged, OnEventError);
-        Wake(target);
-    }
-
-    /// <summary>Поиск агента по id (точному или префиксу) либо по имени.</summary>
-    public AgentSession? FindAgent(string reference)
-    {
-        foreach (var session in _sessions.Values)
-        {
-            if (string.Equals(session.Agent.Id.Value, reference, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(session.Agent.Name, reference, StringComparison.OrdinalIgnoreCase))
-            {
-                return session;
-            }
-        }
-
-        foreach (var session in _sessions.Values)
-        {
-            if (session.Agent.Id.Value.StartsWith(reference, StringComparison.OrdinalIgnoreCase))
-            {
-                return session;
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>
-    /// Минимальная компакция L1/L2/L3 (§16.5): бэкап → слоистый конвейер →
-    /// перезапись разговора. Ошибки наружу не бросаются — компакция не ломает ход.
-    /// </summary>
-    private async Task MaybeCompactAsync(AgentSession session, CancellationToken cancellationToken)
-    {
-        if (_store is null || _compaction is null)
-        {
-            return;
-        }
-
-        var snapshot = session.ConversationSnapshot();
-        // MULTIMODAL (волна 4): картинки учитываются в оценке токенов (иначе
-        // «текст маленький, картинок много» никогда не триггерит компакцию).
-        var imageTokens = _multimodal?.ImageTokenEstimate ?? 1024;
-        if (ContextCompactor.EstimateTokens(snapshot, imageTokens) < _compaction.MaxEstimatedTokens)
-        {
-            return;
-        }
-
-        await CompactCoreAsync(session, cancellationToken);
-    }
-
-    /// <summary>
-    /// Принудительная компакция для overflow-retry (DESIGN §16.1, волна 2, P2-5):
-    /// сервер отказал с «context exceeded» — сжимаем разговор и повторяем ход.
-    /// </summary>
-    private Task<CompactionOutcome> ForceCompactAsync(AgentSession session, CancellationToken cancellationToken) =>
-        _store is null || _compaction is null
-            ? Task.FromResult(CompactionOutcome.NotConfigured)
-            : CompactCoreAsync(session, cancellationToken);
-
-    /// <summary>
-    /// Ручная компакция из UI («Сжать контекст»). Занимает слот хода
-    /// (TryBeginTurn): пока идёт компакция, RunTurnAsync вернёт Busy — цикл
-    /// не мутирует разговор, пока сводка строится по снимку. Автоматическая
-    /// компакция после хода (MaybeCompactAsync) от этого не зависит: она
-    /// вызывается изнутри хода, когда слот уже занят этим же ходом.
-    /// </summary>
+    /// <summary>Ручная компакция из UI («Сжать контекст») — см. <see cref="AgentCompactionCoordinator"/>.</summary>
     public Task<(bool Ok, string Message)> CompactNowAsync(AgentId agentId) =>
-        CompactManualAsync(agentId, full: false);
+        _compactionCoordinator.CompactNowAsync(agentId);
+
+    /// <summary>Ручная «суммаризовать весь контекст» из UI — см. <see cref="AgentCompactionCoordinator"/>.</summary>
+    public Task<(bool Ok, string Message)> CompactAllNowAsync(AgentId agentId) =>
+        _compactionCoordinator.CompactAllNowAsync(agentId);
 
     /// <summary>
-    /// Ручная «суммаризовать весь контекст» из UI (QP-паттерн): тот же слоистый
-    /// конвейер, но граница — конец разговора: вся история после system уходит
-    /// в слои, в чате остаётся только system-промпт с блоком слоёв.
-    /// MinMessagesToCompact не применяется — режим явный.
+    /// Безопасный raise события CompactionChanged (культура D-8): падение
+    /// подписчика UI не прерывает компакцию. Колбэк координатора компакции.
     /// </summary>
-    public Task<(bool Ok, string Message)> CompactAllNowAsync(AgentId agentId) =>
-        CompactManualAsync(agentId, full: true);
-
-    private async Task<(bool Ok, string Message)> CompactManualAsync(AgentId agentId, bool full)
-    {
-        if (_store is null || _compaction is null)
-        {
-            return (false, "Компакция не настроена");
-        }
-
-        var session = FindSession(agentId);
-        if (session is null)
-        {
-            return (false, "Агент не найден");
-        }
-
-        if (!session.TryBeginTurn())
-        {
-            return (false, "Агент занят: компакция возможна в простое (иначе — автоматически после хода)");
-        }
-
-        try
-        {
-            var outcome = await CompactCoreAsync(session, CancellationToken.None, full);
-            return outcome switch
-            {
-                CompactionOutcome.Compacted => (true, full
-                    ? "Весь контекст суммаризован: сводка сохранена в слои памяти"
-                    : "Разговор сжат: сводка сохранена в слои памяти"),
-                CompactionOutcome.NothingToCompact => (false, full
-                    ? "Сжимать нечего: в разговоре нет сообщений после system"
-                    : "Сжимать нечего: разговор короче порога"),
-                CompactionOutcome.Failed => (false, "Компакция не удалась: история цела, см. журнал"),
-                _ => (false, "Компакция не настроена"),
-            };
-        }
-        finally
-        {
-            session.EndTurn();
-        }
-    }
-
-    private async Task<CompactionOutcome> CompactCoreAsync(
-        AgentSession session,
-        CancellationToken cancellationToken,
-        bool full = false)
-    {
-        if (_store is null || _compaction is null)
-        {
-            return CompactionOutcome.NotConfigured;
-        }
-
-        var agentId = session.Agent.Id.Value;
-        session.SetCompacting(true);
-        session.CompactionStage = full ? "Суммаризация всего контекста" : "Суммаризация";
-        session.CompactionPreview = "";
-        RaiseCompactionChanged(session.Agent.Id);
-
-        // Превью стрима (паттерн QP CompactionPreview): сводка сегмента печатается
-        // в UI по мере генерации; троттлинг ~100 мс, чтобы не топить circuit.
-        var lastRaise = DateTime.MinValue;
-        void OnSummaryDelta(string? delta)
-        {
-            session.CompactionPreview = (session.CompactionPreview ?? "") + delta;
-            var now = DateTime.UtcNow;
-            if (now - lastRaise < TimeSpan.FromMilliseconds(100))
-            {
-                return;
-            }
-
-            lastRaise = now;
-            RaiseCompactionChanged(session.Agent.Id);
-        }
-
-        // Конвейер делает до двух LLM-вызовов: сводка сегмента, затем слияние
-        // старых слоёв. Превью стримим только сводку — слияние короткое и
-        // служебное; для него достаточно стадии.
-        var summarizeCall = 0;
-        try
-        {
-            var layers = _store.LoadLayers(agentId) ?? new AgentLayers();
-            var result = await _compactor.CompactAsync(
-                session.ConversationSnapshot().ToList(),
-                layers,
-                session.Profile.SystemPrompt,
-                (prompt, ct) =>
-                {
-                    summarizeCall++;
-                    if (summarizeCall == 1)
-                    {
-                        return SummarizeAsync(session, prompt, ct, OnSummaryDelta);
-                    }
-
-                    session.CompactionStage = "Объединение слоёв";
-                    session.CompactionPreview = null;
-                    RaiseCompactionChanged(session.Agent.Id);
-                    return SummarizeAsync(session, prompt, ct);
-                },
-                _compaction,
-                full,
-                cancellationToken);
-            if (result is null)
-            {
-                return CompactionOutcome.NothingToCompact;
-            }
-
-            // Без бэкапа не сжимаем (§16.5).
-            _store.BackupHistory(agentId);
-            _store.SaveLayers(agentId, result.Layers);
-
-            // In-place замена разговора (ссылки на список остаются валидными) —
-            // под ConversationGate: читатели берут снимки (волна 2, P1-3).
-            lock (session.ConversationGate)
-            {
-                session.Conversation.Clear();
-                foreach (var message in result.Conversation)
-                {
-                    session.Conversation.Add(message);
-                }
-            }
-
-            _store.SaveHistory(agentId, session.ConversationSnapshot());
-            session.LastCompactedAt = DateTimeOffset.UtcNow;
-            session.CompactionCount++;
-            _events.Append(new DomainEvent
-            {
-                Type = DomainEventTypes.ContextCompacted,
-                PayloadJson = JsonSerializer.Serialize(new { agent = agentId }, DomainJson.Options),
-                Actor = Actors.System,
-            });
-            return CompactionOutcome.Compacted;
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            // Ошибка компакции — не ломаем ход (бэкап/история целы, §16.5).
-            return CompactionOutcome.Failed;
-        }
-        finally
-        {
-            session.SetCompacting(false);
-            session.CompactionStage = null;
-            session.CompactionPreview = null;
-            RaiseCompactionChanged(session.Agent.Id);
-        }
-    }
-
     private void RaiseCompactionChanged(AgentId agentId)
     {
         try
@@ -1805,228 +1798,31 @@ public sealed class AgentSupervisor
         }
         catch (Exception)
         {
-            // Подписчик UI упал — компакция продолжается (культура D-8).
+            // Подписчик UI упал — компакция продолжается.
         }
     }
 
-    // — Хирургия истории (QP-паттерны: правка / откат / реролл) ——————————
+    // — Хирургия истории: логика в AgentHistorySurgery (аудит, разрез бог-класса) —
 
     /// <summary>
     /// Оверрайд усилия размышления сессии (QP: комбо у ввода, write-through).
     /// Null — значение из профиля. Действует со следующего хода.
     /// </summary>
-    public void SetReasoningEffort(AgentId agentId, string? effort)
-    {
-        var session = FindSession(agentId);
-        if (session is null)
-        {
-            return;
-        }
+    public void SetReasoningEffort(AgentId agentId, string? effort) =>
+        _history.SetReasoningEffort(agentId, effort);
 
-        session.ReasoningEffortOverride = effort;
-        _store?.SaveState(ToRecord(session));
-    }
+    /// <summary>Правка сообщения (QP EditMessageWindow) — см. <see cref="AgentHistorySurgery"/>.</summary>
+    public bool EditMessage(AgentId agentId, int messageId, string content, string? reasoning) =>
+        _history.EditMessage(agentId, messageId, content, reasoning);
 
-    /// <summary>
-    /// Правка сообщения (QP EditMessageWindow): человек правит контент и мысли.
-    /// Только когда агент не в ходе (иначе цикл мутирует разговор параллельно).
-    /// ID не переиспользуются (§16.16) — правка не трогает структуру.
-    /// </summary>
-    public bool EditMessage(AgentId agentId, int messageId, string content, string? reasoning)
-    {
-        var session = FindSession(agentId);
-        if (session is null || session.Running)
-        {
-            return false;
-        }
+    /// <summary>Откат от сообщения (QP ChatLog.RemoveFrom) — см. <see cref="AgentHistorySurgery"/>.</summary>
+    public bool TruncateFrom(AgentId agentId, int messageId) =>
+        _history.TruncateFrom(agentId, messageId);
 
-        lock (session.ConversationGate)
-        {
-            var message = session.Conversation.FirstOrDefault(m => m.Id == messageId);
-            if (message is null)
-            {
-                return false;
-            }
+    /// <summary>Реролл последнего assistant-сообщения — см. <see cref="AgentHistorySurgery"/>.</summary>
+    public Task<(bool Ok, string Message)> RerollLastAsync(AgentId agentId) =>
+        _history.RerollLastAsync(agentId);
 
-            message.Content = content;
-            message.Reasoning = string.IsNullOrWhiteSpace(reasoning) ? null : reasoning;
-        }
-
-        _store?.SaveHistory(agentId.Value, session.ConversationSnapshot());
-        return true;
-    }
-
-    /// <summary>
-    /// Откат от сообщения (QP ChatLog.RemoveFrom): удалить сообщение и всё после.
-    /// Группа tool_calls не рвётся: если цель — tool-ответ, откат идёт до
-    /// assistant-сообщения, чьи вызовы он закрывает (иначе в разговоре остались
-    /// висячие tool_calls — сервер отклонит). System не удаляется. ID счётчик
-    /// не откатывается (§16.16: ID не переиспользуются).
-    /// </summary>
-    public bool TruncateFrom(AgentId agentId, int messageId)
-    {
-        var session = FindSession(agentId);
-        if (session is null || session.Running)
-        {
-            return false;
-        }
-
-        lock (session.ConversationGate)
-        {
-            var index = session.Conversation.FindIndex(m => m.Id == messageId);
-            if (index < 0)
-            {
-                return false;
-            }
-
-            // Хвост не может начинаться с tool-ответа — поднимаемся к владельцу
-            // группы вызовов.
-            while (index > 0 && session.Conversation[index].Role == ChatRole.Tool)
-            {
-                index--;
-            }
-
-            // System — основание разговора, не удаляется (инвариант QP ChatLog).
-            if (index == 0 && session.Conversation[0].Role == ChatRole.System)
-            {
-                return false;
-            }
-
-            session.Conversation.RemoveRange(index, session.Conversation.Count - index);
-        }
-
-        _store?.SaveHistory(agentId.Value, session.ConversationSnapshot());
-        return true;
-    }
-
-    /// <summary>
-    /// Реролл последнего assistant-сообщения (QP: rollback + regenerate):
-    /// срезать его (и всё после) и провести ход по текущему разговору.
-    /// </summary>
-    public async Task<(bool Ok, string Message)> RerollLastAsync(AgentId agentId)
-    {
-        var session = FindSession(agentId);
-        if (session is null)
-        {
-            return (false, "Агент не найден");
-        }
-
-        if (session.Running)
-        {
-            return (false, "Агент занят: реролл возможен в простое");
-        }
-
-        int targetId;
-        int removedCount;
-        lock (session.ConversationGate)
-        {
-            var index = -1;
-            for (var i = session.Conversation.Count - 1; i >= 0; i--)
-            {
-                if (session.Conversation[i].Role == ChatRole.Assistant)
-                {
-                    index = i;
-                    break;
-                }
-            }
-
-            if (index < 0)
-            {
-                return (false, "Нет assistant-сообщения для реролла");
-            }
-
-            targetId = session.Conversation[index].Id;
-            removedCount = session.Conversation.Count - index;
-        }
-
-        if (!TruncateFrom(agentId, targetId))
-        {
-            return (false, "Откат не выполнен: агент занят или сообщение не найдено");
-        }
-
-        var outcome = await ContinueTurnAsync(agentId);
-        if (outcome.Error is not null)
-        {
-            return (false, $"Реролл: ход завершился ошибкой: {outcome.Error}");
-        }
-
-        // Честность: если после ответа человек успел написать сообщение,
-        // оно срезается вместе с ответом — статус должен это говорить.
-        return removedCount > 1
-            ? (true,
-                $"Реролл выполнен: срезано {removedCount} сообщений (ответ и всё после него), сгенерировано заново")
-            : (true, "Реролл выполнен: сообщение сгенерировано заново");
-    }
-
-    /// <summary>
-    /// Одиночный LLM-вызов для сервисных нужд (суммаризация компакции).
-    /// <paramref name="onDelta"/> — стриминг текста наружу (живое превью UI);
-    /// вызывается на каждый контент-чанк, исключения глотать не нужно.
-    /// </summary>
-    private async Task<string> SummarizeAsync(
-        AgentSession session,
-        string prompt,
-        CancellationToken cancellationToken,
-        Action<string?>? onDelta = null)
-    {
-        // Служебный вызов (суммаризация компакции): id слота не нужен —
-        // сообщение не пришивается к истории агента. Vision не нужен — промпт
-        // суммаризации текстовый (вложений нет).
-        var (client, model, _, _) = ResolveLlm(session);
-        var request = new LlmRequest
-        {
-            Messages = [new ChatMessage { Role = ChatRole.User, Content = prompt }],
-            Model = model,
-            Temperature = session.Profile.Limits.Temperature,
-            MaxTokens = 2048,
-        };
-
-        var text = new StringBuilder();
-        await foreach (var chunk in client.StreamAsync(request, cancellationToken))
-        {
-            if (chunk.Kind == LlmChunkKind.ContentDelta)
-            {
-                text.Append(chunk.Text);
-                onDelta?.Invoke(chunk.Text);
-            }
-        }
-
-        return text.ToString();
-    }
-
-    private static AgentStateRecord ToRecord(AgentSession session) => new()
-    {
-        Id = session.Agent.Id.Value,
-        Name = session.Agent.Name,
-        ProfileId = session.Agent.ProfileId,
-        Persistent = session.Agent.Persistent,
-        CurrentTaskId = session.Agent.CurrentTaskId,
-        ServerId = session.Agent.ServerId,
-        SlotPriority = session.Agent.SlotPriority,
-        ReasoningEffortOverride = session.ReasoningEffortOverride,
-        SpawnedBy = session.Agent.SpawnedBy?.Value,
-        State = session.Agent.State,
-        SpawnOrder = session.SpawnOrder,
-        NextMessageId = session.MessageIds.Next,
-        LastReport = session.LastReport,
-        UpdatedAt = DateTimeOffset.UtcNow,
-    };
-
-    private static string? ExtractString(string argumentsJson, string property)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(
-                string.IsNullOrWhiteSpace(argumentsJson) ? "{}" : argumentsJson);
-            return document.RootElement.ValueKind == JsonValueKind.Object
-                   && document.RootElement.TryGetProperty(property, out var value)
-                   && value.ValueKind == JsonValueKind.String
-                ? value.GetString()
-                : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
+    private static AgentStateRecord ToRecord(AgentSession session) =>
+        SessionRecordMapper.ToRecord(session);
 }

@@ -21,20 +21,10 @@ public sealed class AgentLoop
     {
         var conversation = request.Conversation;
         var toolCallsExecuted = 0;
+        var emptyRerolls = 0; // волна 4: счётчик рероллов пустого ответа.
 
         for (var iteration = 0; iteration < request.MaxIterations; iteration++)
         {
-            // «Отправить при следующей возможности» (QP-паттерн, AgentLoop.cs:121-134):
-            // сообщение прислали во время хода — вставляем его в разговор ПОСЛЕ
-            // инструментов предыдущей итерации, ПЕРЕД следующим вызовом модели.
-            // Провайдер сам добавляет сообщение в разговор и возвращает его; цикл
-            // не добавляет повторно. Первая итерация — исключение: ход только
-            // начался, inbox уже слит на входе хода.
-            if (iteration > 0 && request.QueuedMessageProvider is { } queuedProvider)
-            {
-                _ = queuedProvider();
-            }
-
             // Снапшот промпта этой итерации (настройка SavePrompts, дефолт выкл —
             // промпт жжёт память). Рендерим ДО вызова: разговор — растущий список,
             // следующие итерации допишут в него. После инъекции очереди — снапшот
@@ -131,6 +121,23 @@ public sealed class AgentLoop
             // Loop guard: дедупликация в пределах одного сообщения ДО входа в разговор.
             var toolCalls = LoopGuard.RemoveDuplicates(
                 builders.Values.Select(builder => builder.ToToolCall()).ToList());
+
+            // Пустой ответ (DIRECTOR_PROTOCOL, волна 4): модель не дала ни текста,
+            // ни тулзов. Пустое assistant-сообщение засорило бы разговор (поломка
+            // well-formedness) — НЕ добавляем его, рероллим запрос. Счётчик:
+            // MaxEmptyRerolls раз, потом ошибка (иначе сломанная модель зациклит ход).
+            if (toolCalls.Count == 0 && string.IsNullOrWhiteSpace(content.ToString()))
+            {
+                if (emptyRerolls >= request.MaxEmptyRerolls)
+                {
+                    yield return new AgentErrorEvent(
+                        $"модель вернула пустой ответ ({emptyRerolls + 1} раз подряд)");
+                    yield break;
+                }
+
+                emptyRerolls++;
+                continue; // реролл: тот же разговор, пустое сообщение не добавлено.
+            }
 
             var message = new ChatMessage
             {

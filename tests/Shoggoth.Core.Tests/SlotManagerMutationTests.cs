@@ -76,6 +76,36 @@ public class SlotManagerMutationTests
         Assert.False(manager.UpdateEndpoint("nope", "http://x/v1", "", 1, 0));
     }
 
+    [Fact]
+    public void UpdateEndpoint_ApiKeyChanged_EvictsClientCache()
+    {
+        // Аудит: смена ApiKey при том же BaseUrl должна вытеснять кэш клиентов —
+        // иначе старый клиент с протухшим ключом переиспользуется ветою.
+        var evicted = new List<string>();
+        var manager = new SlotManager(
+            [Endpoint("a")],
+            _ => new StubLlmClient(),
+            onClientEvict: evicted.Add);
+
+        Assert.True(manager.UpdateEndpoint("a", "http://stub/v1", "m", 4, 0, 0, 0, "new-key"));
+
+        Assert.Equal(["http://stub/v1"], evicted);
+    }
+
+    [Fact]
+    public void UpdateEndpoint_SameApiKey_NoEviction()
+    {
+        var evicted = new List<string>();
+        var manager = new SlotManager(
+            [new ServerEndpoint { Id = "a", BaseUrl = "http://stub/v1", ApiKey = "k" }],
+            _ => new StubLlmClient(),
+            onClientEvict: evicted.Add);
+
+        // Тот же URL и тот же ключ — менять нечего, кэш не трогаем.
+        Assert.True(manager.UpdateEndpoint("a", "http://stub/v1", "m2", 4, 0, 0, 0, "k"));
+        Assert.Empty(evicted);
+    }
+
     private sealed class StubLlmClient : ILlmClient
     {
         public IAsyncEnumerable<LlmChunk> StreamAsync(

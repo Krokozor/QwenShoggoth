@@ -32,7 +32,7 @@ public class Wave2RegressionTests
     {
         // Батч [report_done, echo]: терминальная тулза НЕ последняя.
         var llm = new BatchToolCallLlmClient(
-            (TerminalTools.ReportDone, "{\"result\":\"готово\"}"),
+            (TerminalTools.SendMessage, "{\"to\":\"x\",\"text\":\"y\"}"),
             ("echo", "{}"));
         var registry = new InMemoryToolRegistry();
         registry.Register(new EchoTool());
@@ -50,7 +50,7 @@ public class Wave2RegressionTests
             events.Add(agentEvent);
         }
 
-        Assert.Contains(events, e => e is TerminalToolCalledEvent { Name: TerminalTools.ReportDone });
+        Assert.Contains(events, e => e is TerminalToolCalledEvent { Name: TerminalTools.SendMessage });
 
         // Разговор well-formed: на каждый tool_call — ровно один tool-ответ.
         var assistant = conversation.Single(m => m.Role == ChatRole.Assistant);
@@ -66,24 +66,14 @@ public class Wave2RegressionTests
     // ── P1-2: DirectorId после Kill ───────────────────────────────────────
 
     [Fact]
-    public async Task Kill_Director_ResetsDirectorId_QuestionGoesToHuman()
+    public async Task Kill_Director_ResetsDirectorId()
     {
-        var (supervisor, llm) = CreateSupervisor();
+        // Убийство единственного директора → DirectorId null (переизбирать некого).
+        var (supervisor, _) = CreateSupervisor();
         var directorId = supervisor.Spawn("director", "Дир");
-        var workerId = supervisor.Spawn("worker", "Воркер");
 
         Assert.True(await supervisor.Kill(directorId));
         Assert.Null(supervisor.DirectorId);
-
-        // Воркер задаёт вопрос директору — директора нет: вопрос должен
-        // уйти человеку (OnHumanAttention), а не потеряться молча.
-        string? attention = null;
-        supervisor.OnHumanAttention += question => attention = question;
-        llm.EnqueueToolCall(TerminalTools.AskDirector, "{\"question\":\"Что делать с X?\"}");
-
-        await supervisor.RunTurnAsync(workerId);
-
-        Assert.Equal("Что делать с X?", attention);
     }
 
     [Fact]

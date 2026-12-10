@@ -34,7 +34,8 @@ public sealed class OpenAiLlmClient : ILlmClient, IDisposable
         HttpMessageHandler? handler = null,
         TimeSpan? timeout = null,
         TimeSpan? idleTimeout = null,
-        Func<string, byte[]?>? attachmentResolver = null)
+        Func<string, byte[]?>? attachmentResolver = null,
+        string? apiKey = null)
     {
         _http = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
         _disposeHttp = handler is null;
@@ -42,6 +43,14 @@ public sealed class OpenAiLlmClient : ILlmClient, IDisposable
         if (timeout.HasValue)
         {
             _http.Timeout = timeout.Value;
+        }
+
+        // Bearer-авторизация (OpenRouter/прокси с токеном). Пустой ключ —
+        // заголовок не ставим (локальные серверы без авторизации).
+        if (!string.IsNullOrWhiteSpace(apiKey))
+        {
+            _http.DefaultRequestHeaders.TryAddWithoutValidation(
+                "Authorization", "Bearer " + apiKey);
         }
 
         _idleTimeout = idleTimeout ?? DefaultIdleTimeout;

@@ -13,7 +13,7 @@ public class SlotManagerTests
             new ServerEndpoint { Id = "low", BaseUrl = "http://low/v1", Priority = 1 },
             new ServerEndpoint { Id = "high", BaseUrl = "http://high/v1", Priority = 10 },
         ],
-        baseUrl => new MarkerLlmClient(baseUrl),
+        endpoint => new MarkerLlmClient(endpoint.BaseUrl),
         cooldown,
         failureThreshold);
 

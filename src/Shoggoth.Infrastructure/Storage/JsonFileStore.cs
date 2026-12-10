@@ -129,4 +129,26 @@ public sealed class JsonFileStore
 
     public void WriteText(string relativePath, string contents)
         => AtomicFile.WriteAllText(Resolve(relativePath), contents);
+
+    /// <summary>
+    /// Дописать в файл (создав каталог и файл при необходимости). Для
+    /// append-only JSONL (история): весь батч сообщений пишется ОДНИМ вызовом —
+    /// краш роняет либо весь батч, либо ни одного сообщения (хвост не рвётся
+    /// на части между ходами). Share.ReadWrite|Delete — сосуществование с
+    /// читателями (File.ReadAllText) и внешним удалением/перемещением файла.
+    /// </summary>
+    public void AppendText(string relativePath, string contents)
+    {
+        var path = Resolve(relativePath);
+        var directory = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        using var stream = new FileStream(
+            path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        using var writer = new StreamWriter(stream);
+        writer.Write(contents);
+    }
 }

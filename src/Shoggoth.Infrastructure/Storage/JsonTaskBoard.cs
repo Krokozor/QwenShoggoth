@@ -27,7 +27,11 @@ public sealed class JsonTaskBoard : ITaskBoard
     {
         lock (_gate)
         {
-            return Snapshot;
+            // Защитная копия (аудит): читатели перечисляют результат ВНЕ лока
+            // (KanbanService.Find/List, сериализация API), а конкурентный
+            // Save/Delete мутирует тот же List под _gate — без копии перечисление
+            // падало бы «Collection was modified». Доска мала, копия дешёвая.
+            return Snapshot.ToList();
         }
     }
 

@@ -191,6 +191,24 @@ public class FileToolsTests : IDisposable
         Assert.Contains("LINE1\r\nLINE2", content); // доминирующий EOL сохранён
     }
 
+    [Fact]
+    public async Task EditFile_TooLarge_RejectedBeforeRead()
+    {
+        // Аудит (OOM-защита): файл крупнее лимита отклоняется ДО ReadAllBytes.
+        // Лимит опускаем до 1 КБ, чтобы не плодить в тесте гигабайтный файл.
+        var limits = new ToolLimitsOptions();
+        limits.ReadFile.MaxFileBytes = 1024;
+        await File.WriteAllTextAsync(
+            Path.Combine(_root, "huge.txt"), new string('x', 4096));
+
+        var result = await new EditFileTool(limits).ExecuteAsync(
+            """{"path":"huge.txt","old_string":"x","new_string":"y"}""", _context);
+
+        Assert.Contains("слишком большой", result);
+        // Файл не тронут: правка отклонена до чтения.
+        Assert.Equal(4096, (await File.ReadAllTextAsync(Path.Combine(_root, "huge.txt"))).Length);
+    }
+
     // ── grep ─────────────────────────────────────────────────────────────
 
     [Fact]

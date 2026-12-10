@@ -39,7 +39,41 @@ public sealed class AgentProfile
     /// </summary>
     public string? Color { get; set; }
 
+    /// <summary>
+    /// Роль в иерархии спавна (DESIGN.md §4.6, §16.4). null — выводится из id
+    /// профиля: «director» → <see cref="AgentRole.Director"/>, остальные →
+    /// <see cref="AgentRole.Worker"/> (наименьшие привилегии). Иерархия заложена
+    /// в роль, а не в глубину рекурсии: кто кого может спавнить — см.
+    /// <see cref="AgentRole"/> и <c>AgentSupervisor.CanSpawn</c>.
+    /// </summary>
+    public AgentRole? Role { get; set; }
+
+    /// <summary>
+    /// Эффективная роль: явное значение из JSON либо вывод из id (legacy-профили
+    /// без поля role: «director» → Director, остальные → Worker).
+    /// </summary>
+    public AgentRole EffectiveRole =>
+        Role ?? (Id == DefaultProfiles.Director ? AgentRole.Director : AgentRole.Worker);
+
     public AgentLimits Limits { get; set; } = new();
+}
+
+/// <summary>
+/// Роль агента в иерархии спавна (DESIGN.md §4.6, §16.4). Иерархия заложена в
+/// роль, а не в глубину рекурсии: директор спавнит кого угодно, менеджер — только
+/// воркеров, воркер — никого. Проверка — в <c>AgentSupervisor.Spawn</c>
+/// (единая точка для тулз, API и бутстрапа).
+/// </summary>
+public enum AgentRole
+{
+    /// <summary>Исполнитель: никого не спавнит (лист иерархии).</summary>
+    Worker,
+
+    /// <summary>Менеджер: спавнит только воркеров.</summary>
+    Manager,
+
+    /// <summary>Директор: спавнит агента любой роли.</summary>
+    Director,
 }
 
 /// <summary>Лимиты генерации и цикла (аналог SamplerProfile, DESIGN.md §16.15).</summary>
@@ -47,6 +81,13 @@ public sealed class AgentLimits
 {
     public int MaxToolCallsPerTurn { get; set; } = 50;
 
+    /// <summary>
+    /// Потолок итераций агентного цикла на ход (AgentLoop.MaxIterations): одна
+    /// итерация = один вызов LLM + исполнение его тулз. Имя сохранено ради
+    /// совместимости wire-формата профилей (<c>maxTurns</c> в config/*.json);
+    /// семантически это «итерации цикла», а не «ходы диалога» (аудит: путаница
+    /// имён — переименование сломало бы существующие конфиги).
+    /// </summary>
     public int MaxTurns { get; set; } = 200;
 
     public double Temperature { get; set; } = 0.2;

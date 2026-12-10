@@ -139,71 +139,11 @@ else
         </div>
     </div>
 
-    @* TODO-панель (AGENT_TODO.md, QP ChatView.xaml:324-383): ручной просмотр и
-       правка плана агента НАД чатом. Чекбокс — completed/pending, «▶» —
-       in_progress, «×» — удалить, текст правится inline (сейв по потере фокуса),
-       «+»/Enter — добавить. Все правки — с источником «user» (TodoService). *@
+    @* TODO-панель (AGENT_TODO.md): логика в AgentTodoPanel (аудит: разрез
+       бог-страницы). Открытость — здесь (тулбар), мутации — в компоненте. *@
     @if (todoOpen)
     {
-        var todo = Todos.Get(new AgentId(AgentId));
-        if (todo is not null)
-        {
-        <div class="todo-panel">
-            <div class="todo-head">
-                <span class="todo-title">☑ TODO</span>
-                @if (todo.Items.Count > 0)
-                {
-                    <span class="todo-count">@todo.DoneCount/@todo.Items.Count</span>
-                    <button class="btn btn-icon todo-clear" @onclick="ClearTodo"
-                            title="Удалить все пункты (todo.json будет удалён)">очистить</button>
-                }
-                <span class="toolbar-spacer"></span>
-                <button class="btn btn-icon" @onclick="() => todoOpen = false"
-                        title="Скрыть панель TODO">×</button>
-            </div>
-            @if (todo.Items.Count == 0)
-            {
-                <p class="muted todo-empty">
-                    План пуст. Добавьте цели ниже — или агент заведёт план сам
-                    (тулза todo_write при задаче с несколькими шагами).
-                </p>
-            }
-            else
-            {
-                <div class="todo-list">
-                    @for (var i = 0; i < todo.Items.Count; i++)
-                    {
-                        var index = i;
-                        var item = todo.Items[i];
-                        <div class="todo-item @(item.Status == TodoStatus.Completed ? "done" : "") @(item.Status == TodoStatus.InProgress ? "progress" : "")">
-                            <input type="checkbox"
-                                   @key="@($"todo-cb-{index}-{item.Status}")"
-                                   checked="@(item.Status == TodoStatus.Completed)"
-                                   @onchange="@(() => ToggleDone(index))"
-                                   title="Отметить выполненным / снять отметку" />
-                            <button class="btn btn-icon todo-progress-btn"
-                                    @onclick="@(() => ToggleInProgress(index))"
-                                    title="@(item.Status == TodoStatus.InProgress ? "Снять «в работе»" : "Взять в работу")">▶</button>
-                            <span class="todo-num">@(index + 1).</span>
-                            <input class="todo-text" value="@item.Content"
-                                   @onchange="e => EditText(index, e.Value?.ToString())"
-                                   title="Текст пункта (правка сохраняется при потере фокуса; пусто — удалить пункт)" />
-                            <button class="btn btn-icon todo-remove" @onclick="@(() => RemoveTodo(index))"
-                                    title="Удалить пункт">×</button>
-                        </div>
-                    }
-                </div>
-            }
-            <div class="todo-add">
-                <input value="@newTodoText"
-                       @oninput="e => newTodoText = e.Value?.ToString() ?? string.Empty"
-                       @onkeydown="OnTodoAddKey"
-                       placeholder="Новая цель (Enter — добавить)"
-                       title="Новая цель плана TODO (Enter — добавить)" />
-                <button class="btn" @onclick="AddTodo" title="Добавить цель (или Enter)">+</button>
-            </div>
-        </div>
-        }
+        <AgentTodoPanel AgentId="AgentId" OnClose="CloseTodoPanel" />
     }
 
     <div class="chat-log" id="chat-log">
@@ -347,6 +287,12 @@ else
             <option value="medium">medium</option>
             <option value="high">high</option>
         </select>
+        <select class="effort-select" value="@(session.FinalAnswerToUser ? "user" : "spawner")"
+                @onchange="OnFinalAnswerToUserChanged"
+                title="Куда уходит конечный ответ агента на юзер-ходы (когда вы пишете агенту). «Юзер» — остаётся в чате (вы принимаете роль принимающего на свой риск); «Спавнер» — уходит директору/спавнеру. Автономные ходы (триггер — задача/директор) всегда уходят спавнеру — тогл на них не влияет.">
+            <option value="spawner">Спавнер</option>
+            <option value="user">Юзер</option>
+        </select>
         <input value="@draft" @oninput="OnDraftInput" @keydown="OnKeyDown"
                placeholder="Сообщение агенту (Enter — отправить)"
                title="Сообщение агенту. Enter — отправить; черновик переживает перезагрузку страницы." />
@@ -354,8 +300,8 @@ else
                 title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход.">
             ▶
         </button>
-        <button class="btn btn-primary" @onclick="Send"
-                title="Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе.">
+        <button class="btn btn-primary" @onclick="Send" disabled="@SendDisabled"
+                title="@SendTitle">
             Отправить
         </button>
     </div>
@@ -379,74 +325,18 @@ else
         </div>
     }
 
-    @if (filesRoot is not null)
-    {
-        <details class="agent-files" open="@filesOpen">
-            <summary title="Файлы рабочего каталога агента (песочница): список и просмотр">
-                Файлы агента (@fileList.Count) — @filesRoot
-            </summary>
-            <div class="agent-files-list">
-                @foreach (var path in fileList)
-                {
-                    <button @onclick="() => OpenFile(path)">@path</button>
-                }
-            </div>
-            @if (openFileContent is not null)
-            {
-                <div class="agent-file-content">@openFileContent</div>
-            }
-        </details>
-    }
+    @* Панель файлов: логика в AgentFilesPanel (аудит: разрез бог-страницы). *@
+    <AgentFilesPanel Root="filesRoot" Files="fileList" Content="openFileContent"
+                     Open="filesOpen" OnOpenFile="OpenFile" />
 
     @if (memoryOpen)
     {
-        @* Слои памяти L1/L2/L3 (DESIGN §16.5): сводки сжатых сегментов разговора.
-           L3 — свежее, L1 — глубокое (слияния). Пусто — компакций ещё не было. *@
-        <div class="panel agent-memory">
-            <h2>Память агента <small class="muted">L1 / L2 / L3</small></h2>
-            @if (layers is null || layers.IsEmpty)
-            {
-                <p class="muted">
-                    Память пуста: компакций ещё не было. После компакции здесь появятся
-                    сводки сегментов разговора (L3 — свежее, L1 — глубокое).
-                </p>
-            }
-            else
-            {
-                <details open>
-                    <summary>L3 (свежее)</summary>
-                    <div class="markdown">@((MarkupString)AgentMarkdown.Render(layers.L3 ?? "(пусто)"))</div>
-                </details>
-                <details open>
-                    <summary>L2 (середина)</summary>
-                    <div class="markdown">@((MarkupString)AgentMarkdown.Render(layers.L2 ?? "(пусто)"))</div>
-                </details>
-                <details>
-                    <summary>L1 (история)</summary>
-                    <div class="markdown">@((MarkupString)AgentMarkdown.Render(layers.L1 ?? "(пусто)"))</div>
-                </details>
-            }
-        </div>
+        @* Слои памяти L1/L2/L3: логика в AgentMemoryPanel (аудит: разрез бог-страницы). *@
+        <AgentMemoryPanel Layers="layers" />
     }
 
-    <details class="events-block" open="@eventsOpen">
-        <summary title="Последние события агента (кольцевой буфер): ходы, tool-вызовы, ошибки">
-            Последние события (@recentEvents.Count)
-        </summary>
-        @if (recentEvents.Count == 0)
-        {
-            <p class="muted">Событий пока нет.</p>
-        }
-        else
-        {
-            <ul class="event-list">
-                @foreach (var agentEvent in recentEvents)
-                {
-                    <li><code>@ChatExport.DescribeEvent(agentEvent)</code></li>
-                }
-            </ul>
-        }
-    </details>
+    @* Последние события: логика в AgentEventsPanel (аудит: разрез бог-страницы). *@
+    <AgentEventsPanel Events="recentEvents" Open="eventsOpen" />
 }
 
 @code {
@@ -474,11 +364,9 @@ else
     private bool memoryOpen;
     private AgentLayers? layers;
 
-    // TODO-панель (AGENT_TODO.md): открытость и ввод новой цели. Мутации —
-    // через TodoService (source=user); перерисовка — Hub.Changed → OnChanged
-    // (событие сервиса ретранслирует LiveHub, руч StateHasChanged не нужен).
+    // TODO-панель (AGENT_TODO.md): открытость. Мутации и ввод — в AgentTodoPanel
+    // (аудит: разрез бог-страницы); перерисовка — Hub.Changed → OnChanged.
     private bool todoOpen;
-    private string newTodoText = "";
 
     /// <summary>Бейдж кнопки тулбара: « 2/5» (пусто — плана нет).</summary>
     private string TodoBadge
@@ -497,90 +385,7 @@ else
 
     private void ToggleTodoPanel() => todoOpen = !todoOpen;
 
-    private void AddTodo()
-    {
-        if (session is null || string.IsNullOrWhiteSpace(newTodoText))
-        {
-            return;
-        }
-
-        Todos.Add(session.Agent.Id, newTodoText);
-        newTodoText = "";
-    }
-
-    private void OnTodoAddKey(KeyboardEventArgs e)
-    {
-        if (e.Key == "Enter")
-        {
-            AddTodo();
-        }
-    }
-
-    /// <summary>Чекбокс: completed ↔ pending.</summary>
-    private void ToggleDone(int index)
-    {
-        var status = CurrentStatus(index);
-        if (status is null)
-        {
-            return;
-        }
-
-        Todos.SetStatus(
-            session!.Agent.Id, index,
-            status == TodoStatus.Completed ? TodoStatus.Pending : TodoStatus.Completed);
-    }
-
-    /// <summary>«▶»: in_progress ↔ pending (pill-состояние «что сейчас делает агент»).</summary>
-    private void ToggleInProgress(int index)
-    {
-        var status = CurrentStatus(index);
-        if (status is null)
-        {
-            return;
-        }
-
-        Todos.SetStatus(
-            session!.Agent.Id, index,
-            status == TodoStatus.InProgress ? TodoStatus.Pending : TodoStatus.InProgress);
-    }
-
-    private void RemoveTodo(int index)
-    {
-        if (session is not null)
-        {
-            Todos.Remove(session.Agent.Id, index);
-        }
-    }
-
-    private void ClearTodo()
-    {
-        if (session is not null)
-        {
-            Todos.Clear(session.Agent.Id);
-        }
-    }
-
-    /// <summary>Inline-правка текста (сейв по потере фокуса — @onchange).</summary>
-    private void EditText(int index, string? text)
-    {
-        if (session is not null)
-        {
-            Todos.EditText(session.Agent.Id, index, text ?? "");
-        }
-    }
-
-    private TodoStatus? CurrentStatus(int index)
-    {
-        if (session is null)
-        {
-            return null;
-        }
-
-        var todo = Todos.Get(session.Agent.Id);
-        return todo is not null && index >= 0 && index < todo.Items.Count
-            ? todo.Items[index].Status
-            : null;
-    }
+    private void CloseTodoPanel() => todoOpen = false;
 
     // Хирургия истории (QP: правка/откат/реролл): состояние инлайн-редактора.
     private int? editingId;
@@ -604,6 +409,18 @@ else
     // Метка времени ошибки хода для статусной строки (« (12:33)»).
     private string ErrorTimeSuffix =>
         session?.LastErrorAt is { } at ? $" ({at:HH:mm})" : "";
+
+    // UI-поглощение ввода (DIRECTOR_PROTOCOL, волна 5): отправка гасится на
+    // генерации (Running) — юзер не отправляет посреди хода. Инпут остаётся
+    // активным (черновик персистится, «думать перед отправкой»); состояние
+    // Waiting отправку разрешает (ход ещё не идёт). Выход из поглощения —
+    // отмена хода (CancelTurn). Бэкенд-очередь (волна 1) для агент-агент
+    // сообщений не трогается.
+    private bool SendDisabled => session is { Running: true };
+
+    private string SendTitle => SendDisabled
+        ? "Агент генерирует — отправка заблокирована на время хода. Черновик сохранится; дождитесь конца хода или отмените его."
+        : "Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе.";
 
     protected override void OnInitialized()
     {
@@ -780,6 +597,19 @@ else
         var value = e.Value?.ToString();
         Supervisor.SetReasoningEffort(
             session.Agent.Id, string.IsNullOrEmpty(value) ? null : value);
+    }
+
+    private void OnFinalAnswerToUserChanged(ChangeEventArgs e)
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        // Тогл «кому уходит конечный ответ» (DIRECTOR_PROTOCOL, волна 2):
+        // «Юзер» — на юзер-ходах финальный текст остаётся в чате, иначе —
+        // спавнеру. SetFinalAnswerToUser поднимает SessionsChanged → перерисовка.
+        Supervisor.SetFinalAnswerToUser(session.Agent.Id, e.Value?.ToString() == "user");
     }
 
     // — Хирургия истории (QP: правка / откат / реролл) —
@@ -1066,6 +896,13 @@ else
 
     private async Task Send()
     {
+        // UI-поглощение ввода (DIRECTOR_PROTOCOL, волна 5): на генерации
+        // (Running) отправка гасится — кнопка disabled, Enter не срабатывает.
+        if (session is { Running: true })
+        {
+            return;
+        }
+
         // MULTIMODAL (волна 2): отправить можно и без текста, если есть вложения.
         if (session is null
             || (string.IsNullOrWhiteSpace(draft) && pendingAttachments.Count == 0))

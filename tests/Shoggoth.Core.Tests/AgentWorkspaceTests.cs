@@ -37,6 +37,12 @@ public class AgentHierarchyTests : IDisposable
             Name = "Worker",
             SystemPrompt = "Ты — исполнитель.",
         });
+        _supervisor.RegisterProfile(new AgentProfile
+        {
+            Id = "director",
+            Name = "Director",
+            SystemPrompt = "Ты — директор.",
+        });
     }
 
     private readonly InMemoryToolRegistry _tools = new();
@@ -46,7 +52,9 @@ public class AgentHierarchyTests : IDisposable
     [Fact]
     public void Spawn_WithParent_PersistedAndRestored()
     {
-        var director = _supervisor.Spawn("worker", "Дир");
+        // Иерархия спавна (DESIGN §4.6): родитель — директор (спавнит любого),
+        // ребёнок — воркер. worker→worker запрещён ролью.
+        var director = _supervisor.Spawn("director", "Дир");
         var worker = _supervisor.Spawn("worker", "Воркер", spawnedBy: director);
 
         Assert.Equal(director, _supervisor.GetSession(worker).Agent.SpawnedBy);
@@ -65,6 +73,12 @@ public class AgentHierarchyTests : IDisposable
             Id = "worker",
             Name = "Worker",
             SystemPrompt = "Ты — исполнитель.",
+        });
+        restored.RegisterProfile(new AgentProfile
+        {
+            Id = "director",
+            Name = "Director",
+            SystemPrompt = "Ты — директор.",
         });
         restored.RestoreSessions();
 

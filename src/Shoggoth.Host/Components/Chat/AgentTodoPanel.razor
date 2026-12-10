@@ -1,0 +1,143 @@
+@* TODO-план агента (AGENT_TODO.md, QP ChatView.xaml:324-383): ручной просмотр и
+   правка плана НАД чатом. Чекбокс — completed/pending, «▶» — in_progress, «×» —
+   удалить, текст правится inline (сейв по потере фокуса), «+»/Enter — добавить.
+   Все правки — с источником «user» (TodoService).
+   Вынесено из AgentChat.razor (аудит: разрез бог-страницы — панель связна,
+   владеет своим вводом и мутирует план через TodoService; перерисовка приходит
+   от родителя: TodoService.Changed → LiveHub → StateHasChanged страницы). *@
+@using Shoggoth.Core.Todo
+@inject TodoService Todos
+
+@if (todo is not null)
+{
+    <div class="todo-panel">
+        <div class="todo-head">
+            <span class="todo-title">☑ TODO</span>
+            @if (todo.Items.Count > 0)
+            {
+                <span class="todo-count">@todo.DoneCount/@todo.Items.Count</span>
+                <button class="btn btn-icon todo-clear" @onclick="ClearTodo"
+                        title="Удалить все пункты (todo.json будет удалён)">очистить</button>
+            }
+            <span class="toolbar-spacer"></span>
+            <button class="btn btn-icon" @onclick="OnClose"
+                    title="Скрыть панель TODO">×</button>
+        </div>
+        @if (todo.Items.Count == 0)
+        {
+            <p class="muted todo-empty">
+                План пуст. Добавьте цели ниже — или агент заведёт план сам
+                (тулза todo_write при задаче с несколькими шагами).
+            </p>
+        }
+        else
+        {
+            <div class="todo-list">
+                @for (var i = 0; i < todo.Items.Count; i++)
+                {
+                    var index = i;
+                    var item = todo.Items[i];
+                    <div class="todo-item @(item.Status == TodoStatus.Completed ? "done" : "") @(item.Status == TodoStatus.InProgress ? "progress" : "")">
+                        <input type="checkbox"
+                               @key="@($"todo-cb-{index}-{item.Status}")"
+                               checked="@(item.Status == TodoStatus.Completed)"
+                               @onchange="@(() => ToggleDone(index))"
+                               title="Отметить выполненным / снять отметку" />
+                        <button class="btn btn-icon todo-progress-btn"
+                                @onclick="@(() => ToggleInProgress(index))"
+                                title="@(item.Status == TodoStatus.InProgress ? "Снять «в работе»" : "Взять в работу")">▶</button>
+                        <span class="todo-num">@(index + 1).</span>
+                        <input class="todo-text" value="@item.Content"
+                               @onchange="e => EditText(index, e.Value?.ToString())"
+                               title="Текст пункта (правка сохраняется при потере фокуса; пусто — удалить пункт)" />
+                        <button class="btn btn-icon todo-remove" @onclick="@(() => RemoveTodo(index))"
+                                title="Удалить пункт">×</button>
+                    </div>
+                }
+            </div>
+        }
+        <div class="todo-add">
+            <input value="@newTodoText"
+                   @oninput="e => newTodoText = e.Value?.ToString() ?? string.Empty"
+                   @onkeydown="OnTodoAddKey"
+                   placeholder="Новая цель (Enter — добавить)"
+                   title="Новая цель плана TODO (Enter — добавить)" />
+            <button class="btn" @onclick="AddTodo" title="Добавить цель (или Enter)">+</button>
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>Id агента (план хранится в каталоге данных агента).</summary>
+    [Parameter] public string AgentId { get; set; } = "";
+
+    /// <summary>Запрос на закрытие панели (кнопка «×» в шапке).</summary>
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private string newTodoText = "";
+
+    private TodoList? todo => Todos.Get(new AgentId(AgentId));
+
+    private void AddTodo()
+    {
+        if (string.IsNullOrWhiteSpace(newTodoText))
+        {
+            return;
+        }
+
+        Todos.Add(new AgentId(AgentId), newTodoText);
+        newTodoText = "";
+    }
+
+    private void OnTodoAddKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            AddTodo();
+        }
+    }
+
+    /// <summary>Чекбокс: completed ↔ pending.</summary>
+    private void ToggleDone(int index)
+    {
+        var status = CurrentStatus(index);
+        if (status is null)
+        {
+            return;
+        }
+
+        Todos.SetStatus(
+            new AgentId(AgentId), index,
+            status == TodoStatus.Completed ? TodoStatus.Pending : TodoStatus.Completed);
+    }
+
+    /// <summary>«▶»: in_progress ↔ pending (pill-состояние «что сейчас делает агент»).</summary>
+    private void ToggleInProgress(int index)
+    {
+        var status = CurrentStatus(index);
+        if (status is null)
+        {
+            return;
+        }
+
+        Todos.SetStatus(
+            new AgentId(AgentId), index,
+            status == TodoStatus.InProgress ? TodoStatus.Pending : TodoStatus.InProgress);
+    }
+
+    private void RemoveTodo(int index) => Todos.Remove(new AgentId(AgentId), index);
+
+    private void ClearTodo() => Todos.Clear(new AgentId(AgentId));
+
+    /// <summary>Inline-правка текста (сейв по потере фокуса — @onchange).</summary>
+    private void EditText(int index, string? text) =>
+        Todos.EditText(new AgentId(AgentId), index, text ?? "");
+
+    private TodoStatus? CurrentStatus(int index)
+    {
+        var current = todo;
+        return current is not null && index >= 0 && index < current.Items.Count
+            ? current.Items[index].Status
+            : null;
+    }
+}

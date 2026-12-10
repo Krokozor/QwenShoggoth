@@ -67,14 +67,15 @@ public class AuditRegressionTests
     }
 
     [Fact]
-    public async Task AskDirector_PersistsMessageToInbox()
+    public async Task CleanTextQuestion_PersistsToDirectorInbox()
     {
+        // DIRECTOR_PROTOCOL волна 1: вопрос = чистовой текст, маршрутизируется
+        // спавнеру (директору) и переживает рестарт (лежит в сторе).
         var script = new ScriptedLlmClient();
         var fixture = new SupervisorFixture(script);
         var directorId = fixture.Supervisor.Spawn("director", "Dir");
-        var workerId = fixture.Supervisor.Spawn("worker", "W-1");
-        script.EnqueueToolCall(
-            TerminalTools.AskDirector, """{"question":"Что делать с X?"}""");
+        var workerId = fixture.Supervisor.Spawn("worker", "W-1", spawnedBy: directorId);
+        script.EnqueueText("Что делать с X?");
 
         await fixture.Supervisor.RunTurnAsync(workerId);
 

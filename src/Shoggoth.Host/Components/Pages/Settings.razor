@@ -113,6 +113,10 @@
                 Выход (токенов, 0 = неизвестен)
                 <input type="number" @bind="ServerFormOutputLimit" />
             </label>
+            <label title="Bearer-ключ для серверов, требующих авторизацию (OpenRouter, прокси с токеном). Пусто — без заголовка Authorization (локальные llama.cpp/vLLM).">
+                API-ключ
+                <input type="password" @bind="ServerFormApiKey" placeholder="(опционально, Bearer)" autocomplete="off" />
+            </label>
         </div>
         <div class="toolbar">
             <button class="btn btn-primary" @onclick="SaveServer">
@@ -197,6 +201,15 @@ else if (Tab == TabProfiles)
                 <label title="Отображаемое имя в UI (агенты, канбан). Пусто — совпадает с Id.">
                     Имя
                     <input @bind="ProfileFormName" />
+                </label>
+                <label title="Роль в иерархии спавна (DESIGN §4.6): директор спавнит кого угодно, менеджер — только воркеров, воркер — никого. Пусто — вывод из Id (director → директор, остальные → воркер).">
+                    Роль спавна
+                    <select @bind="ProfileFormRole">
+                        <option value="">— из Id —</option>
+                        <option value="Worker">Воркер</option>
+                        <option value="Manager">Менеджер</option>
+                        <option value="Director">Директор</option>
+                    </select>
                 </label>
                 <label title="Id endpoint'а (вкладка «Серверы»), за которым профиль закреплён. Пусто — любой доступный по приоритету.">
                     Пиннутый сервер (id или пусто)
@@ -566,6 +579,7 @@ else if (Tab == TabUi)
     private string ServerFormId = "";
     private string ServerFormUrl = "";
     private string ServerFormModel = "";
+    private string ServerFormApiKey = "";
     private int ServerFormPriority;
     private int ServerFormMaxParallel = 4;
     private int ServerFormContextLimit;
@@ -582,6 +596,7 @@ else if (Tab == TabUi)
         ServerFormId = endpoint.Id;
         ServerFormUrl = endpoint.BaseUrl;
         ServerFormModel = endpoint.Model;
+        ServerFormApiKey = endpoint.ApiKey ?? "";
         ServerFormPriority = endpoint.Priority;
         ServerFormMaxParallel = endpoint.MaxParallel;
         ServerFormContextLimit = endpoint.ContextLimit;
@@ -594,6 +609,7 @@ else if (Tab == TabUi)
         ServerFormId = "";
         ServerFormUrl = "";
         ServerFormModel = "";
+        ServerFormApiKey = "";
         ServerFormPriority = 0;
         ServerFormMaxParallel = 4;
         ServerFormContextLimit = 0;
@@ -628,6 +644,7 @@ else if (Tab == TabUi)
                 Priority = ServerFormPriority,
                 ContextLimit = ServerFormContextLimit,
                 OutputLimit = ServerFormOutputLimit,
+                ApiKey = string.IsNullOrWhiteSpace(ServerFormApiKey) ? null : ServerFormApiKey.Trim(),
             });
         }
         else
@@ -635,7 +652,8 @@ else if (Tab == TabUi)
             Slots.UpdateEndpoint(
                 EditingServerId, url, ServerFormModel.Trim(),
                 Math.Max(1, ServerFormMaxParallel), ServerFormPriority,
-                ServerFormContextLimit, ServerFormOutputLimit);
+                ServerFormContextLimit, ServerFormOutputLimit,
+                string.IsNullOrWhiteSpace(ServerFormApiKey) ? null : ServerFormApiKey.Trim());
         }
 
         ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
@@ -702,6 +720,7 @@ else if (Tab == TabUi)
     private string? OriginalProfileId;
     private string ProfileFormId = "";
     private string ProfileFormName = "";
+    private string ProfileFormRole = "";
     private string ProfileFormSystemPrompt = "";
     private string ProfileFormResultContract = "";
     private string ProfileFormAllowed = "";
@@ -729,6 +748,7 @@ else if (Tab == TabUi)
         OriginalProfileId = null;
         ProfileFormId = "";
         ProfileFormName = "";
+        ProfileFormRole = "";
         ProfileFormSystemPrompt = "";
         ProfileFormResultContract = "";
         ProfileFormAllowed = "";
@@ -757,6 +777,7 @@ else if (Tab == TabUi)
         OriginalProfileId = profile.Id;
         ProfileFormId = profile.Id;
         ProfileFormName = profile.Name;
+        ProfileFormRole = profile.Role?.ToString() ?? "";
         ProfileFormSystemPrompt = profile.SystemPrompt;
         ProfileFormResultContract = profile.ResultContract;
         ProfileFormAllowed = string.Join(", ", profile.AllowedTools);
@@ -819,6 +840,7 @@ else if (Tab == TabUi)
         {
             Id = id,
             Name = string.IsNullOrWhiteSpace(ProfileFormName) ? id : ProfileFormName.Trim(),
+            Role = ParseRole(ProfileFormRole),
             SystemPrompt = ProfileFormSystemPrompt,
             ResultContract = ProfileFormResultContract,
             AllowedTools = ParseToolList(ProfileFormAllowed),
@@ -880,6 +902,10 @@ else if (Tab == TabUi)
         "false" => false,
         _ => null,
     };
+
+    /// <summary>Роль спавна: пусто = null (вывод из Id профиля), иначе enum.</summary>
+    private static AgentRole? ParseRole(string value) =>
+        Enum.TryParse<AgentRole>(value, ignoreCase: true, out var role) ? role : null;
 
     // ── Репозитории ──────────────────────────────────────────────────────
 

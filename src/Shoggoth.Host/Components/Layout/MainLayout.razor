@@ -1,7 +1,5 @@
 @inherits LayoutComponentBase
-@inject LiveHub Hub
 @inject StartupNotices Notices
-@implements IDisposable
 
 <div class="shell">
     <aside class="sidebar">
@@ -57,22 +55,6 @@
                 }
             </div>
         }
-        @if (attention.Count > 0)
-        {
-            <div class="attention-banner">
-                @foreach (var item in attention)
-                {
-                    <div class="attention-item">
-                        <span>
-                            <svg class="icon" aria-hidden="true"><use href="#i-bell" /></svg>
-                            @item.Question
-                        </span>
-                        <span class="muted">@item.At.ToLocalTime().ToString("HH:mm:ss")</span>
-                        <button class="btn" @onclick="() => Dismiss(item.At)">✕</button>
-                    </div>
-                }
-            </div>
-        }
         @Body
     </main>
 </div>
@@ -99,7 +81,6 @@
 </svg>
 
 @code {
-    private IReadOnlyList<AttentionItem> attention = [];
     private readonly HashSet<string> _dismissedNotices = new(StringComparer.Ordinal);
 
     private IReadOnlyList<string> visibleNotices =>
@@ -110,26 +91,4 @@
         _dismissedNotices.Add(notice);
         StateHasChanged();
     }
-
-    protected override void OnInitialized()
-    {
-        Hub.AttentionChanged += OnAttentionChanged;
-        Refresh();
-    }
-
-    private void OnAttentionChanged() => InvokeAsync(() =>
-    {
-        Refresh();
-        StateHasChanged();
-    });
-
-    private void Refresh() =>
-        attention = Hub.Attention
-            .Where(item => !item.Dismissed)
-            .ToList();
-
-    // W3-11: dismiss по метке времени (стабильный id), а не по индексу рендера.
-    private void Dismiss(DateTimeOffset at) => Hub.DismissAttention(at);
-
-    public void Dispose() => Hub.AttentionChanged -= OnAttentionChanged;
 }

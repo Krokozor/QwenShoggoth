@@ -157,8 +157,9 @@ public static class Scenarios
     }
 
     /// <summary>
-    /// Ход агента end-to-end: задача на канбане → вызов тулзы → report_done →
-    /// задача в Review, отчёт сохранён, события записаны.
+    /// Ход агента end-to-end: задача на канбане → вызов тулзы → чистовой текст
+    /// (отчёт) → LastReport сохранён. Авто-перехода в Review больше нет
+    /// (DIRECTOR_PROTOCOL, волна 1) — карточку двигает директор вручную.
     /// </summary>
     public static async Task<int> AgentTurn()
     {
@@ -174,7 +175,7 @@ public static class Scenarios
 
             var llm = new ScriptedLlmClient();
             llm.EnqueueToolCall("read_file", "{\"path\":\"notes.txt\"}");
-            llm.EnqueueToolCall(TerminalTools.ReportDone, "{\"result\":\"Прочитал notes.txt, всё хорошо\"}");
+            llm.EnqueueText("Прочитал notes.txt, всё хорошо");
 
             var slots = new SlotManager(
                 [new ServerEndpoint { Id = "local", BaseUrl = "http://local/v1" }],
@@ -199,24 +200,18 @@ public static class Scenarios
                 failures.Add($"ошибка хода: {outcome.Error}");
             }
 
-            if (outcome.TerminalTool != TerminalTools.ReportDone)
-            {
-                failures.Add($"терминал: ожидал report_done, получил {outcome.TerminalTool ?? "(нет)"}");
-            }
-
-            if (kanban.Find(card.Id)!.Status != TaskStatus.Review)
-            {
-                failures.Add($"канбан: задача не дошла до Review (статус {kanban.Find(card.Id)!.Status})");
-            }
-
+            // Чистовой текст = отчёт начальству (DIRECTOR_PROTOCOL, волна 1):
+            // LastReport сохранён. Спавнера нет — текст остаётся в чате, пуша нет.
             if (supervisor.GetSession(workerId).LastReport != "Прочитал notes.txt, всё хорошо")
             {
                 failures.Add("отчёт: не сохранён в сессии");
             }
 
-            if (!events.Read().Any(e => e.Type == "task.status_changed"))
+            // Авто-перехода в Review больше нет (вариант А): карточку двигает
+            // директор вручную, ход воркера её не трогает.
+            if (kanban.Find(card.Id)!.Status == TaskStatus.Review)
             {
-                failures.Add("события: нет task.status_changed");
+                failures.Add("канбан: карточка сама ушла в Review (авто-переход не удалён)");
             }
 
             return Report("agent-turn", failures);
@@ -248,7 +243,7 @@ public static class Scenarios
             var agentStore = new FileAgentStore(store);
             var tools = new InMemoryToolRegistry();
             var llm = new ScriptedLlmClient();
-            llm.EnqueueToolCall(TerminalTools.ReportDone, "{\"result\":\"Отчёт сохранён\"}");
+            llm.EnqueueText("Отчёт сохранён");
             var slots = new SlotManager(
                 [new ServerEndpoint { Id = "local", BaseUrl = "http://local/v1" }],
                 _ => llm);
@@ -259,10 +254,8 @@ public static class Scenarios
             await supervisor.RunTurnAsync(workerId);
 
             var failures = new List<string>();
-            if (kanban.Find(card.Id)!.Status != TaskStatus.Review)
-            {
-                failures.Add("канбан: задача не дошла до Review");
-            }
+            // Авто-перехода в Review нет (DIRECTOR_PROTOCOL, волна 1) — карточку
+            // двигает директор вручную; ход воркера её не трогает.
 
             // «рестарт»: новый супервайзер на том же сторе
             var restarted = CreateSupervisor(tools, events, kanban, slots, agentStore);
@@ -311,8 +304,8 @@ public static class Scenarios
     }
 
     /// <summary>
-    /// Git flow e2e: assign → worktree → агент коммитит → report_done → Review →
-    /// директор аппрувит → мердж в base → Done.
+    /// Git flow e2e: assign → worktree → агент коммитит → чистовой текст (отчёт) →
+    /// директор двигает в Review → аппрувит → мердж в base → Done.
     /// </summary>
     public static async Task<int> GitReviewFlow()
     {
@@ -381,24 +374,24 @@ public static class Scenarios
             // «работа агента»: файл в worktree
             File.WriteAllText(Path.Combine(worktree, "feature.txt"), "feature code");
 
-            // ход воркера: git_status → git_commit → report_done
+            // ход воркера: git_status → git_commit → чистовой текст (отчёт)
             llm.EnqueueToolCall("git_status", "{}");
             llm.EnqueueToolCall("git_commit", "{\"message\":\"feature\"}");
-            llm.EnqueueToolCall(TerminalTools.ReportDone, "{\"result\":\"feature закоммичен\"}");
+            llm.EnqueueText("feature закоммичен");
             var workerOutcome = await supervisor.RunTurnAsync(workerId);
             if (workerOutcome.Error is not null)
             {
                 failures.Add($"ход воркера: {workerOutcome.Error}");
             }
 
-            if (kanban.Find(card.Id)!.Status != TaskStatus.Review)
-            {
-                failures.Add($"канбан: задача не дошла до Review ({kanban.Find(card.Id)!.Status})");
-            }
+            // Авто-перехода в Review нет (волна 1, вариант А): карточку директор
+            // двигает вручную своим ходом (move_task → review_task).
 
-            // ход директора: review_task approve → текстовый финал
-            // (review_task — обычная тулза, ход продолжается до терминала/текста)
+            // ход директора: move_task(review) → review_task approve → текстовый финал
+            // (авто-перехода в Review нет — директор двигает карточку вручную, вариант А)
             var directorId = supervisor.Spawn("director", "Director");
+            llm.EnqueueToolCall("move_task",
+                $"{{\"task_id\":\"{card.Id}\",\"status\":\"review\"}}");
             llm.EnqueueToolCall("review_task",
                 $"{{\"task_id\":\"{card.Id}\",\"verdict\":\"approve\"}}");
             llm.EnqueueText("Ревью завершено");

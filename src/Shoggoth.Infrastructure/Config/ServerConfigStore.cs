@@ -86,6 +86,7 @@ public static class ServerConfigStore
                 Priority = e.Priority,
                 ContextLimit = Math.Max(0, e.ContextLimit),
                 OutputLimit = Math.Max(0, e.OutputLimit),
+                ApiKey = string.IsNullOrWhiteSpace(e.ApiKey) ? null : e.ApiKey.Trim(),
             });
         }
 

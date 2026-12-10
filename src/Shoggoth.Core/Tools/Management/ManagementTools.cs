@@ -683,7 +683,11 @@ public sealed class DelegateTaskTool : ITool
         string? report;
         try
         {
-            outcome = await _supervisor.RunTurnAsync(id, cancellationToken);
+            // Синхронное делегирование: приоритет — результат тула, в inbox
+            // директора не пушим (иначе двойная доставка). LastReport + событие
+            // пишутся в любом случае (см. RouteFinalText.suppressPush).
+            outcome = await _supervisor.RunTurnAsync(
+                id, cancellationToken, suppressFinalTextRouting: true);
             // Отчёт читаем ДО убийства: после Kill сессия уже не найдётся.
             report = _supervisor.FindSession(id)?.LastReport ?? outcome.FinalText;
         }

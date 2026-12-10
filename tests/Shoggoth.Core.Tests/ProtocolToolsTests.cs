@@ -49,7 +49,7 @@ public class ProtocolToolsTests : IDisposable
     [Fact]
     public async Task DelegateTask_SpawnRunAndReturnReport()
     {
-        _llm.EnqueueToolCall(TerminalTools.ReportDone, """{"result":"Готово: всё сделано"}""");
+        _llm.EnqueueText("Готово: всё сделано");
         var tool = new DelegateTaskTool(_supervisor);
         var context = new ToolContext { AgentId = AgentId.New() };
 
@@ -64,6 +64,31 @@ public class ProtocolToolsTests : IDisposable
         // копятся с каждой делегацией. История остаётся на диске (её пишет
         // ход), состояние — Dead.
         Assert.Empty(_supervisor.Sessions);
+    }
+
+    [Fact]
+    public async Task DelegateTask_SuppressesInboxPushToCaller()
+    {
+        // Синхронное делегирование: чистовой текст делегированного воркера НЕ
+        // пушится в inbox вызывающего (приоритет — результат тула).
+        // DIRECTOR_PROTOCOL, волна 1. Вызывающий — директор: воркер не может
+        // спавнить (иерархия ролей, DESIGN §4.6).
+        _supervisor.RegisterProfile(new AgentProfile
+        {
+            Id = "director",
+            Name = "Director",
+            SystemPrompt = "Ты — директор.",
+        });
+        var callerId = _supervisor.Spawn("director", "Dir");
+        _llm.EnqueueText("отчёт от делегата");
+        var tool = new DelegateTaskTool(_supervisor);
+        var context = new ToolContext { AgentId = callerId };
+
+        var result = await tool.ExecuteAsync(
+            """{"task":"сделай X","profile":"worker","name":"Del-1"}""", context);
+
+        Assert.Contains("отчёт от делегата", result);
+        Assert.Empty(_supervisor.GetSession(callerId).Inbox);
     }
 
     [Fact]
@@ -105,7 +130,7 @@ public class ProtocolToolsTests : IDisposable
     [Fact]
     public async Task ReadAgentTool_ReturnsConversationTail()
     {
-        _llm.EnqueueToolCall(TerminalTools.ReportDone, """{"result":"отчёт"}""");
+        _llm.EnqueueText("отчёт");
         var id = _supervisor.Spawn("worker", "W-read");
         _supervisor.Send(id, "задача-маркер", "test");
         await _supervisor.RunTurnAsync(id);
@@ -133,7 +158,7 @@ public class ProtocolToolsTests : IDisposable
     [Fact]
     public async Task AgentStatusTool_ShowsStateTokensAndReport()
     {
-        _llm.EnqueueToolCall(TerminalTools.ReportDone, """{"result":"итог-работы"}""");
+        _llm.EnqueueText("итог-работы");
         var id = _supervisor.Spawn("worker", "W-status", slotPriority: 3);
         _supervisor.Send(id, "задача", "test");
         await _supervisor.RunTurnAsync(id);
