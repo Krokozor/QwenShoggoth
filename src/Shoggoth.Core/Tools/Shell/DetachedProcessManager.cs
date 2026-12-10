@@ -24,6 +24,21 @@ public sealed record DetachedProcessInfo(
     DateTimeOffset StartedAt);
 
 /// <summary>
+/// Запись реестра для UI (страница «Процессы»): живой процесс ИЛИ недавно
+/// вышедший с кодом возврата. В отличие от <see cref="DetachedProcessInfo"/>
+/// (только живые, action=list тулзы) — показывает историю запусков агента.
+/// </summary>
+public sealed record DetachedProcessRecord(
+    AgentId AgentId,
+    int Pid,
+    string Command,
+    string LogPath,
+    DateTimeOffset StartedAt,
+    bool Alive,
+    int? ExitCode,
+    DateTimeOffset? ExitedAt);
+
+/// <summary>
 /// Реестр detach-процессов агентов (порт DetachManager QP): pid → команда → лог.
 /// Поллинг выходов (Host-сервис) → батч-колбэк OnExit → wake агента.
 ///
@@ -167,6 +182,103 @@ public sealed class DetachedProcessManager
                 .Where(t => t.AgentId.Equals(agentId))
                 .Select(t => new DetachedProcessInfo(t.AgentId, t.Pid, t.Command, t.LogPath, t.StartedAt))
                 .ToList();
+        }
+    }
+
+    /// <summary>
+    /// Все записи агента (живые + вышедшие), свежее — выше: для страницы UI.
+    /// Догружает processes.json лениво (идемпотентно; на старте хоста реестры
+    /// уже загружены через <see cref="LoadAgent"/>).
+    /// </summary>
+    public IReadOnlyList<DetachedProcessRecord> ListRecords(AgentId agentId)
+    {
+        lock (_gate)
+        {
+            EnsureLoadedLocked(agentId);
+            return RecordsLocked(agentId)
+                .OrderByDescending(r => r.StartedAt)
+                .Select(r => new DetachedProcessRecord(
+                    agentId, r.Pid, r.Command, r.LogPath, r.StartedAt,
+                    r.Alive, r.ExitCode, r.ExitedAt))
+                .ToList();
+        }
+    }
+
+    /// <summary>
+    /// Убить процесс (дерево) по кнопке UI. Выход подхватит поллинг хоста —
+    /// агент получит уведомление (честность: процесс не исчезает молча).
+    /// Возвращает false, если процесс уже мёртв, не трекится или отказан доступ.
+    /// </summary>
+    public bool Kill(AgentId agentId, int pid)
+    {
+        Entry? entry;
+        lock (_gate)
+        {
+            entry = _tracked.Find(t => t.AgentId.Equals(agentId) && t.Pid == pid);
+        }
+
+        // Записи нет — процесс уже не трекится (мёртв, поллинг пометит его).
+        // Пилотироваться по pid НЕЛЬЗЯ: ОС могла перезанять его чужому процессу.
+        if (entry is null)
+        {
+            return false;
+        }
+
+        if (entry.Process is { } process)
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+                return true;
+            }
+            catch (Exception)
+            {
+                // Уже мёртв — по pid не пилотируемся (защита от PID-reuse).
+                return false;
+            }
+        }
+
+        // Хендла нет (PTY: Win32-хендл; re-track после рестарта): убиваем по
+        // pid, но сверяем время старта — pid мог быть перезанят ОС.
+        try
+        {
+            using var probe = Process.GetProcessById(pid);
+            if (IsPidRecycled(probe, entry.StartedAt))
+            {
+                return false;
+            }
+
+            probe.Kill(entireProcessTree: true);
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            return false; // процесса нет — уже мёртв.
+        }
+        catch (Exception)
+        {
+            return false; // отказ доступа и пр.
+        }
+    }
+
+    /// <summary>
+    /// Защита от PID-reuse: трекящийся процесс родился около
+    /// <paramref name="trackedStartedAt"/>; если процесс по pid стартовал
+    /// заметно позже — pid перезанят ОС чужому процессу, не убиваем его.
+    /// Допуск 30 с: время старта читается с погрешностью часов, а перезанятый
+    /// pid всегда принадлежит процессу, родившемуся после смерти исходного.
+    /// </summary>
+    private static bool IsPidRecycled(Process probe, DateTimeOffset trackedStartedAt)
+    {
+        try
+        {
+            var started = new DateTimeOffset(probe.StartTime.ToUniversalTime(), TimeSpan.Zero);
+            return started > trackedStartedAt.AddSeconds(30);
+        }
+        catch (Exception)
+        {
+            // Время старта не читается — доверяем записи (убиваем).
+            return false;
         }
     }
 

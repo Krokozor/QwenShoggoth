@@ -1,0 +1,200 @@
+@page "/processes"
+@inject AgentSupervisor Supervisor
+@inject DetachedProcessManager Detached
+@inject AgentFileService Files
+@inject IAgentStore Store
+
+<h1>Процессы</h1>
+<p class="muted">
+    Фоновые процессы, запущенные агентами (shell detach, PTY): серверы, билды, игры.
+    Переживают ход агента; по выходе агент получает уведомление в inbox.
+</p>
+
+<div class="toolbar">
+    <button class="btn" @onclick="Refresh"
+            title="Перечитать список процессов (живость и коды выхода обновляются при поллинге хоста)">
+        Обновить
+    </button>
+    @if (!string.IsNullOrEmpty(statusText))
+    {
+        <span class="muted">@statusText</span>
+    }
+</div>
+
+@if (groups.Count == 0)
+{
+    <p class="empty-state">
+        Процессов нет: агенты ничего не запускали в фоне.
+        Запустивший агент увидит процесс через тулзу shell (action=list).
+    </p>
+}
+
+@foreach (var group in groups)
+{
+    <div class="panel">
+        <h2>
+            @if (group.AgentAlive)
+            {
+                <a href="/agents/@group.AgentId/chat"
+                   title="Открыть чат агента">@group.AgentName</a>
+            }
+            else
+            {
+                <span>@group.AgentName</span>
+                <span class="badge"
+                      title="Агент мёртв, но detach-процессы пережили его — они видимы и убиваемы отсюда">
+                    агент мёртв
+                </span>
+            }
+            <small class="muted">@group.AgentId</small>
+        </h2>
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>PID</th>
+                    <th>Команда</th>
+                    <th>Запущен</th>
+                    <th>Статус</th>
+                    <th>Действия</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var record in group.Records)
+                {
+                    <tr>
+                        <td><code>@record.Pid</code></td>
+                        <td><code title="@record.Command">@Truncate(record.Command, 80)</code></td>
+                        <td>@record.StartedAt.LocalDateTime.ToString("HH:mm:ss")</td>
+                        <td>
+                            @if (record.Alive)
+                            {
+                                <span class="badge badge-ok"
+                                      title="Процесс жив (проверено по pid при последней загрузке реестра)">жив</span>
+                            }
+                            else
+                            {
+                                <span class="badge"
+                                          title="Процесс завершился; код возврата — из поллинга хоста">
+                                    вышел@(record.ExitCode is { } code ? $", код {code}" : "")
+                                </span>
+                            }
+                        </td>
+                        <td>
+                            <button class="btn" @onclick="() => OpenLog(record)"
+                                    title="Открыть лог процесса (хвост файла, до 64 КБ)">лог</button>
+                            @if (record.Alive)
+                            {
+                                <button class="btn btn-danger" @onclick="() => KillProcess(record)"
+                                        title="Убить процесс (дерево). Агент получит уведомление о выходе — процесс не исчезнет молча.">
+                                    убить
+                                </button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@if (logRecord is { } open)
+{
+    <div class="panel">
+        <h2>
+            Лог: <code>@Truncate(open.Command, 60)</code>
+            <small class="muted">pid @open.Pid</small>
+        </h2>
+        @if (logError is not null)
+        {
+            <p class="chat-status-error" title="Причина: файл лога недоступен или не читается">
+                ⚠ @logError
+            </p>
+        }
+        else
+        {
+            <pre class="diff" style="max-height: 400px; overflow: auto; margin: 0;">@logContent</pre>
+        }
+        <div class="toolbar" style="margin-top: 8px;">
+            <button class="btn" @onclick="() => logRecord = null"
+                    title="Закрыть просмотр лога">Закрыть</button>
+            <button class="btn" @onclick="() => OpenLog(open)"
+                    title="Перечитать лог (процесс мог дописать)">Обновить лог</button>
+        </div>
+    </div>
+}
+
+@code {
+    private sealed record ProcessGroup(
+        AgentId AgentId,
+        string AgentName,
+        bool AgentAlive,
+        IReadOnlyList<DetachedProcessRecord> Records);
+
+    private IReadOnlyList<ProcessGroup> groups = [];
+    private DetachedProcessRecord? logRecord;
+    private string? logContent;
+    private string? logError;
+    private string statusText = "";
+
+    protected override void OnInitialized() => Refresh();
+
+    private void Refresh()
+    {
+        var groups = new List<ProcessGroup>();
+        var liveIds = new HashSet<AgentId>();
+
+        foreach (var session in Supervisor.Sessions)
+        {
+            liveIds.Add(session.Agent.Id);
+            var records = Detached.ListRecords(session.Agent.Id);
+            if (records.Count > 0)
+            {
+                groups.Add(new ProcessGroup(
+                    session.Agent.Id, session.Agent.Name, true, records));
+            }
+        }
+
+        // Сироты мёртвых агентов: detach-процессы переживают смерть агента
+        // (Kill сессию не трогает), поэтому они обязаны быть видимы и
+        // убиваемы из UI — иначе процесс становится невидимой сиротой.
+        foreach (var state in Store.LoadAllStates())
+        {
+            var id = new AgentId(state.Id);
+            if (liveIds.Contains(id))
+            {
+                continue;
+            }
+
+            var records = Detached.ListRecords(id);
+            if (records.Count > 0)
+            {
+                var name = string.IsNullOrWhiteSpace(state.Name) ? state.Id : state.Name;
+                groups.Add(new ProcessGroup(id, name, false, records));
+            }
+        }
+
+        groups = groups
+            .OrderByDescending(group => group.Records.Max(record => record.StartedAt))
+            .ToList();
+    }
+
+    private void OpenLog(DetachedProcessRecord record)
+    {
+        logRecord = record;
+        var (ok, content, error) = Files.ReadDataFile(record.AgentId, record.LogPath);
+        logContent = ok ? content : null;
+        logError = ok ? null : error;
+    }
+
+    private void KillProcess(DetachedProcessRecord record)
+    {
+        var killed = Detached.Kill(record.AgentId, record.Pid);
+        statusText = killed
+            ? $"Процесс {record.Pid} остановлен — агент получит уведомление о выходе"
+            : $"Процесс {record.Pid} уже мёртв или больше не трекится";
+        Refresh();
+    }
+
+    private static string Truncate(string text, int max) =>
+        string.IsNullOrEmpty(text) || text.Length <= max ? text : text[..max] + "…";
+}

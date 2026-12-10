@@ -88,6 +88,12 @@ public sealed class AgentSession
     /// <summary>Worktree агента (git-сегрегация, §9.1); null — не настроен.</summary>
     public string? WorkDir { get; set; }
 
+    /// <summary>
+    /// Оверрайд усилия размышления для этой сессии (QP: комбо у ввода).
+    /// Null — берётся из профиля. Персистится в state.json.
+    /// </summary>
+    public string? ReasoningEffortOverride { get; set; }
+
     /// <summary>Последний отчёт (report_done).</summary>
     public string? LastReport { get; set; }
 
@@ -105,6 +111,30 @@ public sealed class AgentSession
     public long PromptTokens { get; set; }
 
     public long CompletionTokens { get; set; }
+
+    // — Компакция контекста (DESIGN §16.5): видимость для UI ————————
+
+    private int _compacting;
+
+    /// <summary>Идёт компакция (ручная или автоматическая) — UI показывает «сжатие…».</summary>
+    public bool Compacting => Volatile.Read(ref _compacting) != 0;
+
+    internal void SetCompacting(bool value) => Volatile.Write(ref _compacting, value ? 1 : 0);
+
+    /// <summary>Стадия компакции («Суммаризация» / «Объединение слоёв») — для UI.</summary>
+    public string? CompactionStage { get; set; }
+
+    /// <summary>
+    /// Живое превью компакции: стримящаяся сводка сегмента (паттерн QP
+    /// CompactionPreview). Null — компакция не идёт / превью ещё не начато.
+    /// </summary>
+    public string? CompactionPreview { get; set; }
+
+    /// <summary>Время последней успешной компакции (null — не было).</summary>
+    public DateTimeOffset? LastCompactedAt { get; set; }
+
+    /// <summary>Число успешных компакций за жизнь сессии.</summary>
+    public int CompactionCount { get; set; }
 }
 
 /// <summary>
@@ -138,6 +168,22 @@ public sealed class TurnOutcome
     public int CompletionTokens { get; set; }
 
     public TimeSpan Duration { get; set; }
+}
+
+/// <summary>Исход компакции контекста (для ручной кнопки UI и автоматической).</summary>
+public enum CompactionOutcome
+{
+    /// <summary>Разговор сжат: слои памяти обновлены, история заменена.</summary>
+    Compacted,
+
+    /// <summary>Сжимать нечего: разговор короче порога или сводка пуста.</summary>
+    NothingToCompact,
+
+    /// <summary>Компакция упала (ход не ломается; история и бэкап целы, §16.5).</summary>
+    Failed,
+
+    /// <summary>Компакция не настроена (нет стора/опций — тесты, прямой запуск).</summary>
+    NotConfigured,
 }
 
 /// <summary>
@@ -231,6 +277,16 @@ public sealed class AgentSupervisor
     /// не эмитит AgentDone/Error, и буфер стрима иначе прилипает к следующему ходу.
     /// </summary>
     public event Action<AgentId>? TurnEnded;
+
+    /// <summary>
+    /// Состояние компакции изменилось (старт / порция превью / конец) — UI
+    /// перерисовывает панель «сжатие…» и баннер «история сжата». Превью
+    /// троттлится до ~10 раз в секунду на агента (сам супервайзер).
+    /// </summary>
+    public event Action<AgentId>? CompactionChanged;
+
+    /// <summary>Компакция настроена (стор + опции) — кнопка «Сжать» в UI.</summary>
+    public bool CompactionEnabled => _store is not null && _compaction is not null;
 
     public AgentId? DirectorId { get; private set; }
 
@@ -771,7 +827,8 @@ public sealed class AgentSupervisor
                 RepetitionPenalty = session.Profile.Limits.RepetitionPenalty,
                 MinP = session.Profile.Limits.MinP,
                 Seed = session.Profile.Limits.Seed,
-                ReasoningEffort = session.Profile.Limits.ReasoningEffort,
+                // Оверрайд сессии (комбо у ввода) приоритетнее профиля.
+                ReasoningEffort = session.ReasoningEffortOverride ?? session.Profile.Limits.ReasoningEffort,
                 EnableThinking = session.Profile.Limits.EnableThinking,
                 PreserveThinking = session.Profile.Limits.PreserveThinking,
 
@@ -1126,6 +1183,7 @@ public sealed class AgentSupervisor
                 },
                 Profile = profile,
                 Conversation = conversation,
+                ReasoningEffortOverride = record.ReasoningEffortOverride,
                 MessageIds = new MessageIdState
                 {
                     Next = Math.Max(
@@ -1414,32 +1472,113 @@ public sealed class AgentSupervisor
     /// Принудительная компакция для overflow-retry (DESIGN §16.1, волна 2, P2-5):
     /// сервер отказал с «context exceeded» — сжимаем разговор и повторяем ход.
     /// </summary>
-    private Task ForceCompactAsync(AgentSession session, CancellationToken cancellationToken) =>
+    private Task<CompactionOutcome> ForceCompactAsync(AgentSession session, CancellationToken cancellationToken) =>
         _store is null || _compaction is null
-            ? Task.CompletedTask
+            ? Task.FromResult(CompactionOutcome.NotConfigured)
             : CompactCoreAsync(session, cancellationToken);
 
-    private async Task CompactCoreAsync(AgentSession session, CancellationToken cancellationToken)
+    /// <summary>
+    /// Ручная компакция из UI («Сжать контекст»). Занимает слот хода
+    /// (TryBeginTurn): пока идёт компакция, RunTurnAsync вернёт Busy — цикл
+    /// не мутирует разговор, пока сводка строится по снимку. Автоматическая
+    /// компакция после хода (MaybeCompactAsync) от этого не зависит: она
+    /// вызывается изнутри хода, когда слот уже занят этим же ходом.
+    /// </summary>
+    public async Task<(bool Ok, string Message)> CompactNowAsync(AgentId agentId)
     {
         if (_store is null || _compaction is null)
         {
-            return;
+            return (false, "Компакция не настроена");
+        }
+
+        var session = FindSession(agentId);
+        if (session is null)
+        {
+            return (false, "Агент не найден");
+        }
+
+        if (!session.TryBeginTurn())
+        {
+            return (false, "Агент занят: компакция возможна в простое (иначе — автоматически после хода)");
         }
 
         try
         {
-            var agentId = session.Agent.Id.Value;
+            var outcome = await CompactCoreAsync(session, CancellationToken.None);
+            return outcome switch
+            {
+                CompactionOutcome.Compacted => (true, "Разговор сжат: сводка сохранена в слои памяти"),
+                CompactionOutcome.NothingToCompact => (false, "Сжимать нечего: разговор короче порога"),
+                CompactionOutcome.Failed => (false, "Компакция не удалась: история цела, см. журнал"),
+                _ => (false, "Компакция не настроена"),
+            };
+        }
+        finally
+        {
+            session.EndTurn();
+        }
+    }
+
+    private async Task<CompactionOutcome> CompactCoreAsync(
+        AgentSession session,
+        CancellationToken cancellationToken)
+    {
+        if (_store is null || _compaction is null)
+        {
+            return CompactionOutcome.NotConfigured;
+        }
+
+        var agentId = session.Agent.Id.Value;
+        session.SetCompacting(true);
+        session.CompactionStage = "Суммаризация";
+        session.CompactionPreview = "";
+        RaiseCompactionChanged(session.Agent.Id);
+
+        // Превью стрима (паттерн QP CompactionPreview): сводка сегмента печатается
+        // в UI по мере генерации; троттлинг ~100 мс, чтобы не топить circuit.
+        var lastRaise = DateTime.MinValue;
+        void OnSummaryDelta(string? delta)
+        {
+            session.CompactionPreview = (session.CompactionPreview ?? "") + delta;
+            var now = DateTime.UtcNow;
+            if (now - lastRaise < TimeSpan.FromMilliseconds(100))
+            {
+                return;
+            }
+
+            lastRaise = now;
+            RaiseCompactionChanged(session.Agent.Id);
+        }
+
+        // Конвейер делает до двух LLM-вызовов: сводка сегмента, затем слияние
+        // старых слоёв. Превью стримим только сводку — слияние короткое и
+        // служебное; для него достаточно стадии.
+        var summarizeCall = 0;
+        try
+        {
             var layers = _store.LoadLayers(agentId) ?? new AgentLayers();
             var result = await _compactor.CompactAsync(
                 session.ConversationSnapshot().ToList(),
                 layers,
                 session.Profile.SystemPrompt,
-                (prompt, ct) => SummarizeAsync(session, prompt, ct),
+                (prompt, ct) =>
+                {
+                    summarizeCall++;
+                    if (summarizeCall == 1)
+                    {
+                        return SummarizeAsync(session, prompt, ct, OnSummaryDelta);
+                    }
+
+                    session.CompactionStage = "Объединение слоёв";
+                    session.CompactionPreview = null;
+                    RaiseCompactionChanged(session.Agent.Id);
+                    return SummarizeAsync(session, prompt, ct);
+                },
                 _compaction,
                 cancellationToken);
             if (result is null)
             {
-                return;
+                return CompactionOutcome.NothingToCompact;
             }
 
             // Без бэкапа не сжимаем (§16.5).
@@ -1458,12 +1597,15 @@ public sealed class AgentSupervisor
             }
 
             _store.SaveHistory(agentId, session.ConversationSnapshot());
+            session.LastCompactedAt = DateTimeOffset.UtcNow;
+            session.CompactionCount++;
             _events.Append(new DomainEvent
             {
                 Type = "context.compacted",
                 PayloadJson = JsonSerializer.Serialize(new { agent = agentId }, DomainJson.Options),
                 Actor = "system",
             });
+            return CompactionOutcome.Compacted;
         }
         catch (OperationCanceledException)
         {
@@ -1472,14 +1614,188 @@ public sealed class AgentSupervisor
         catch (Exception)
         {
             // Ошибка компакции — не ломаем ход (бэкап/история целы, §16.5).
+            return CompactionOutcome.Failed;
+        }
+        finally
+        {
+            session.SetCompacting(false);
+            session.CompactionStage = null;
+            session.CompactionPreview = null;
+            RaiseCompactionChanged(session.Agent.Id);
         }
     }
 
-    /// <summary>Одиночный LLM-вызов для сервисных нужд (суммаризация компакции).</summary>
+    private void RaiseCompactionChanged(AgentId agentId)
+    {
+        try
+        {
+            CompactionChanged?.Invoke(agentId);
+        }
+        catch (Exception)
+        {
+            // Подписчик UI упал — компакция продолжается (культура D-8).
+        }
+    }
+
+    // — Хирургия истории (QP-паттерны: правка / откат / реролл) ——————————
+
+    /// <summary>
+    /// Оверрайд усилия размышления сессии (QP: комбо у ввода, write-through).
+    /// Null — значение из профиля. Действует со следующего хода.
+    /// </summary>
+    public void SetReasoningEffort(AgentId agentId, string? effort)
+    {
+        var session = FindSession(agentId);
+        if (session is null)
+        {
+            return;
+        }
+
+        session.ReasoningEffortOverride = effort;
+        _store?.SaveState(ToRecord(session));
+    }
+
+    /// <summary>
+    /// Правка сообщения (QP EditMessageWindow): человек правит контент и мысли.
+    /// Только когда агент не в ходе (иначе цикл мутирует разговор параллельно).
+    /// ID не переиспользуются (§16.16) — правка не трогает структуру.
+    /// </summary>
+    public bool EditMessage(AgentId agentId, int messageId, string content, string? reasoning)
+    {
+        var session = FindSession(agentId);
+        if (session is null || session.Running)
+        {
+            return false;
+        }
+
+        lock (session.ConversationGate)
+        {
+            var message = session.Conversation.FirstOrDefault(m => m.Id == messageId);
+            if (message is null)
+            {
+                return false;
+            }
+
+            message.Content = content;
+            message.Reasoning = string.IsNullOrWhiteSpace(reasoning) ? null : reasoning;
+        }
+
+        _store?.SaveHistory(agentId.Value, session.ConversationSnapshot());
+        return true;
+    }
+
+    /// <summary>
+    /// Откат от сообщения (QP ChatLog.RemoveFrom): удалить сообщение и всё после.
+    /// Группа tool_calls не рвётся: если цель — tool-ответ, откат идёт до
+    /// assistant-сообщения, чьи вызовы он закрывает (иначе в разговоре остались
+    /// висячие tool_calls — сервер отклонит). System не удаляется. ID счётчик
+    /// не откатывается (§16.16: ID не переиспользуются).
+    /// </summary>
+    public bool TruncateFrom(AgentId agentId, int messageId)
+    {
+        var session = FindSession(agentId);
+        if (session is null || session.Running)
+        {
+            return false;
+        }
+
+        lock (session.ConversationGate)
+        {
+            var index = session.Conversation.FindIndex(m => m.Id == messageId);
+            if (index < 0)
+            {
+                return false;
+            }
+
+            // Хвост не может начинаться с tool-ответа — поднимаемся к владельцу
+            // группы вызовов.
+            while (index > 0 && session.Conversation[index].Role == ChatRole.Tool)
+            {
+                index--;
+            }
+
+            // System — основание разговора, не удаляется (инвариант QP ChatLog).
+            if (index == 0 && session.Conversation[0].Role == ChatRole.System)
+            {
+                return false;
+            }
+
+            session.Conversation.RemoveRange(index, session.Conversation.Count - index);
+        }
+
+        _store?.SaveHistory(agentId.Value, session.ConversationSnapshot());
+        return true;
+    }
+
+    /// <summary>
+    /// Реролл последнего assistant-сообщения (QP: rollback + regenerate):
+    /// срезать его (и всё после) и провести ход по текущему разговору.
+    /// </summary>
+    public async Task<(bool Ok, string Message)> RerollLastAsync(AgentId agentId)
+    {
+        var session = FindSession(agentId);
+        if (session is null)
+        {
+            return (false, "Агент не найден");
+        }
+
+        if (session.Running)
+        {
+            return (false, "Агент занят: реролл возможен в простое");
+        }
+
+        int targetId;
+        int removedCount;
+        lock (session.ConversationGate)
+        {
+            var index = -1;
+            for (var i = session.Conversation.Count - 1; i >= 0; i--)
+            {
+                if (session.Conversation[i].Role == ChatRole.Assistant)
+                {
+                    index = i;
+                    break;
+                }
+            }
+
+            if (index < 0)
+            {
+                return (false, "Нет assistant-сообщения для реролла");
+            }
+
+            targetId = session.Conversation[index].Id;
+            removedCount = session.Conversation.Count - index;
+        }
+
+        if (!TruncateFrom(agentId, targetId))
+        {
+            return (false, "Откат не выполнен: агент занят или сообщение не найдено");
+        }
+
+        var outcome = await ContinueTurnAsync(agentId);
+        if (outcome.Error is not null)
+        {
+            return (false, $"Реролл: ход завершился ошибкой: {outcome.Error}");
+        }
+
+        // Честность: если после ответа человек успел написать сообщение,
+        // оно срезается вместе с ответом — статус должен это говорить.
+        return removedCount > 1
+            ? (true,
+                $"Реролл выполнен: срезано {removedCount} сообщений (ответ и всё после него), сгенерировано заново")
+            : (true, "Реролл выполнен: сообщение сгенерировано заново");
+    }
+
+    /// <summary>
+    /// Одиночный LLM-вызов для сервисных нужд (суммаризация компакции).
+    /// <paramref name="onDelta"/> — стриминг текста наружу (живое превью UI);
+    /// вызывается на каждый контент-чанк, исключения глотать не нужно.
+    /// </summary>
     private async Task<string> SummarizeAsync(
         AgentSession session,
         string prompt,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<string?>? onDelta = null)
     {
         var (client, model) = ResolveLlm(session);
         var request = new LlmRequest
@@ -1496,6 +1812,7 @@ public sealed class AgentSupervisor
             if (chunk.Kind == LlmChunkKind.ContentDelta)
             {
                 text.Append(chunk.Text);
+                onDelta?.Invoke(chunk.Text);
             }
         }
 
@@ -1511,6 +1828,7 @@ public sealed class AgentSupervisor
         CurrentTaskId = session.Agent.CurrentTaskId,
         ServerId = session.Agent.ServerId,
         SlotPriority = session.Agent.SlotPriority,
+        ReasoningEffortOverride = session.ReasoningEffortOverride,
         SpawnedBy = session.Agent.SpawnedBy?.Value,
         State = session.Agent.State,
         SpawnOrder = session.SpawnOrder,

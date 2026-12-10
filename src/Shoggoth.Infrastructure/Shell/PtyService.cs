@@ -38,6 +38,14 @@ public sealed class PtyService : IPtyService, IDisposable
 
     private readonly object _gate = new();
     private readonly Dictionary<int, Session> _sessions = [];
+    private readonly Action<string>? _log;
+
+    public PtyService()
+        : this(log: null)
+    {
+    }
+
+    public PtyService(Action<string>? log) => _log = log;
 
     public Task<(int Pid, string LogPath)> StartAsync(
         string commandLine,
@@ -53,9 +61,12 @@ public sealed class PtyService : IPtyService, IDisposable
         }
         catch (Exception ex)
         {
+            _log?.Invoke($"✗ pty не стартовал: {ex.Message}");
             return Task.FromException<(int, string)>(
                 new InvalidOperationException($"не удалось запустить PTY: {ex.Message}", ex));
         }
+
+        _log?.Invoke($"▶ pty pid={pty.Pid}: {Truncate(commandLine)}");
 
         lock (_gate)
         {
@@ -194,6 +205,9 @@ public sealed class PtyService : IPtyService, IDisposable
             return false; // хендл недоступен — считаем мёртвым
         }
     }
+
+    private static string Truncate(string text, int max = 160) =>
+        text.Length <= max ? text : text[..max] + "…";
 
     private static void DisposeQuietly(PtyProcess pty)
     {

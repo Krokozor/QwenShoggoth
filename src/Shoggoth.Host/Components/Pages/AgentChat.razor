@@ -2,10 +2,13 @@
 @inject AgentSupervisor Supervisor
 @inject LiveHub Hub
 @inject AgentFileService Files
+@inject IAgentStore Store
+@inject DetachedProcessManager Detached
 @inject IJSRuntime JS
 @implements IDisposable
 @using Microsoft.AspNetCore.Components
 @using Microsoft.AspNetCore.Components.Rendering
+@using Shoggoth.Core.Compaction
 @using System.Text
 @using System.IO
 
@@ -37,6 +40,23 @@ else
         <span class="badge" title="Накопленный расход токенов за сессию: prompt / completion">
             @session.PromptTokens.ToString("N0") / @session.CompletionTokens.ToString("N0") ток.
         </span>
+        @if (session.Compacting)
+        {
+            <span class="badge badge-agent"
+                  title="Идёт компакция контекста: сводка разговора сжимается в слои памяти (L1/L2/L3)">
+                сжатие…
+            </span>
+        }
+        @{
+            var detachedCount = Detached.List(session.Agent.Id).Count;
+        }
+        @if (detachedCount > 0)
+        {
+            <a class="badge badge-agent" href="/processes"
+               title="У агента есть фоновые процессы (shell detach / PTY) — открыть страницу «Процессы»">
+                процессы: @detachedCount
+            </a>
+        }
         @if (session.Agent.State == AgentState.Running)
         {
             <button class="btn btn-danger" @onclick="CancelTurn"
@@ -68,6 +88,13 @@ else
                     <button @onclick="SaveChatAsync"
                             title="Скачать весь разговор в .md (обход ограничений буфера обмена)">Сохранить в файл…</button>
                     <hr />
+                    <button @onclick="ToggleMemoryPanel"
+                            title="Показать/скрыть слои памяти агента (L1/L2/L3) — сводки сжатых сегментов разговора">
+                        Память агента
+                    </button>
+                    <button @onclick="CompactNow" disabled="@(!CanCompact)"
+                            title="@CompactTitle">Сжать контекст</button>
+                    <hr />
                     <button @onclick="ToggleFilesPanel"
                             title="Показать/скрыть панель файлов рабочего каталога агента">Файлы агента</button>
                     <button @onclick="ToggleEventsPanel"
@@ -78,9 +105,20 @@ else
     </div>
 
     <div class="chat-log" id="chat-log">
-        @foreach (var message in session.ConversationSnapshot())
+        @if (session.LastCompactedAt is { } compactedAt)
         {
-            @RenderMessage(message)
+            <div class="compaction-banner"
+                 title="Разговор сжат в слои памяти: сводка старых сегментов — в «Памяти агента», хвост сохранён дословно. До сжатия история была забэкапена.">
+                ⧖ История сжата: @compactedAt.LocalDateTime.ToString("HH:mm:ss")
+                (компакций: @session.CompactionCount) — сводка в «Памяти агента»
+            </div>
+        }
+        @{
+            var conversation = session.ConversationSnapshot();
+        }
+        @foreach (var message in conversation)
+        {
+            @RenderMessage(message, conversation)
         }
 
         @* Живой стрим текущего хода: размышления + печатающийся ответ. *@
@@ -122,7 +160,32 @@ else
         }
     </div>
 
+    @if (session.Compacting)
+    {
+        @* Live-превью компакции (паттерн QP CompactionPreview, ChatView.xaml:589-612):
+           стадия + стримящаяся сводка сегмента. Обновляется через CompactionChanged
+           с троттлингом ~100 мс на стороне супервайзера. *@
+        <div class="compaction-preview">
+            <div class="compaction-preview-head">
+                <strong>Сжатие контекста…</strong>
+                <span class="muted">@session.CompactionStage</span>
+            </div>
+            @if (!string.IsNullOrEmpty(session.CompactionPreview))
+            {
+                <pre>@session.CompactionPreview</pre>
+            }
+        </div>
+    }
+
     <div class="chat-input">
+        <select class="effort-select" value="@(session.ReasoningEffortOverride ?? "")"
+                @onchange="OnEffortChanged"
+                title="Усилие размышления для ходов этого агента: оверрайд значения профиля, действует со следующего хода. «профиль» — без оверрайда.">
+            <option value="">профиль@(session.Profile.Limits.ReasoningEffort is { } profileEffort ? $" ({profileEffort})" : "")</option>
+            <option value="low">low</option>
+            <option value="medium">medium</option>
+            <option value="high">high</option>
+        </select>
         <input value="@draft" @oninput="OnDraftInput" @keydown="OnKeyDown"
                placeholder="Сообщение агенту (Enter — отправить)"
                title="Сообщение агенту. Enter — отправить; черновик переживает перезагрузку страницы." />
@@ -174,6 +237,37 @@ else
         </details>
     }
 
+    @if (memoryOpen)
+    {
+        @* Слои памяти L1/L2/L3 (DESIGN §16.5): сводки сжатых сегментов разговора.
+           L3 — свежее, L1 — глубокое (слияния). Пусто — компакций ещё не было. *@
+        <div class="panel agent-memory">
+            <h2>Память агента <small class="muted">L1 / L2 / L3</small></h2>
+            @if (layers is null || layers.IsEmpty)
+            {
+                <p class="muted">
+                    Память пуста: компакций ещё не было. После компакции здесь появятся
+                    сводки сегментов разговора (L3 — свежее, L1 — глубокое).
+                </p>
+            }
+            else
+            {
+                <details open>
+                    <summary>L3 (свежее)</summary>
+                    <div class="markdown">@((MarkupString)AgentMarkdown.Render(layers.L3 ?? "(пусто)"))</div>
+                </details>
+                <details open>
+                    <summary>L2 (середина)</summary>
+                    <div class="markdown">@((MarkupString)AgentMarkdown.Render(layers.L2 ?? "(пусто)"))</div>
+                </details>
+                <details>
+                    <summary>L1 (история)</summary>
+                    <div class="markdown">@((MarkupString)AgentMarkdown.Render(layers.L1 ?? "(пусто)"))</div>
+                </details>
+            }
+        </div>
+    }
+
     <details class="events-block" open="@eventsOpen">
         <summary title="Последние события агента (кольцевой буфер): ходы, tool-вызовы, ошибки">
             Последние события (@recentEvents.Count)
@@ -211,6 +305,15 @@ else
     private bool chatMenuOpen;
     private bool filesOpen;
     private bool eventsOpen;
+
+    // Память агента (слои L1/L2/L3) и компакция контекста.
+    private bool memoryOpen;
+    private AgentLayers? layers;
+
+    // Хирургия истории (QP: правка/откат/реролл): состояние инлайн-редактора.
+    private int? editingId;
+    private string editContent = "";
+    private string editReasoning = "";
 
     // Статусная строка: отчёты о действиях (скопировано/сохранено).
     private string statusText = "";
@@ -304,6 +407,137 @@ else
         eventsOpen = !eventsOpen;
         chatMenuOpen = false;
     }
+
+    private void ToggleMemoryPanel()
+    {
+        memoryOpen = !memoryOpen;
+        chatMenuOpen = false;
+        if (memoryOpen)
+        {
+            ReloadLayers();
+        }
+    }
+
+    private void ReloadLayers()
+    {
+        if (session is not null)
+        {
+            layers = Store.LoadLayers(session.Agent.Id.Value);
+        }
+    }
+
+    /// <summary>
+    /// «Сжать контекст» доступна, когда компакция настроена и агент не идёт
+    /// ходом (в ходе разговор мутирует циклом — компакция по снимку его затрёт).
+    /// </summary>
+    private bool CanCompact => session is { } s
+        && Supervisor.CompactionEnabled
+        && !s.Running
+        && !s.Compacting;
+
+    private string CompactTitle => !Supervisor.CompactionEnabled
+        ? "Компакция не настроена (нет хранилища/опций)"
+        : session is { Running: true }
+            ? "Агент занят: компакция возможна в простое (иначе — автоматически после хода)"
+            : "Сжать историю разговора в слои памяти: сводка старых сегментов + ротация L1/L2/L3. Перед компакцией делается бэкап истории.";
+
+    private async Task CompactNow()
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        chatMenuOpen = false;
+        var (ok, message) = await Supervisor.CompactNowAsync(session.Agent.Id);
+        statusText = message;
+        ReloadLayers();
+        StateHasChanged();
+    }
+
+    // — Усилие размышления (QP: комбо у ввода, write-through в state.json) —
+
+    private void OnEffortChanged(ChangeEventArgs e)
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        var value = e.Value?.ToString();
+        Supervisor.SetReasoningEffort(
+            session.Agent.Id, string.IsNullOrEmpty(value) ? null : value);
+    }
+
+    // — Хирургия истории (QP: правка / откат / реролл) —
+
+    private void StartEdit(ChatMessage message)
+    {
+        editingId = message.Id;
+        editContent = message.Content;
+        editReasoning = message.Reasoning ?? "";
+    }
+
+    private void CancelEdit() => editingId = null;
+
+    private void SaveEdit()
+    {
+        if (session is null || editingId is not { } id)
+        {
+            return;
+        }
+
+        var ok = Supervisor.EditMessage(session.Agent.Id, id, editContent, editReasoning);
+        statusText = ok
+            ? "Сообщение обновлено"
+            : "Не удалось обновить: агент занят или сообщение не найдено";
+        editingId = null;
+    }
+
+    private void Rollback(ChatMessage message)
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        var ok = Supervisor.TruncateFrom(session.Agent.Id, message.Id);
+        statusText = ok
+            ? $"Откат выполнен: сообщения от #{message.Id} удалены"
+            : "Откат не выполнен: агент занят или system-сообщение";
+        editingId = null;
+    }
+
+    private async Task Reroll()
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        var (_, message) = await Supervisor.RerollLastAsync(session.Agent.Id);
+        statusText = message;
+    }
+
+    /// <summary>
+    /// Разбор результата spawn_agent («Агент '...' заспавнен: id=xxxxxxxx»):
+    /// id воркера для ссылки «чат воркера →» в карточке tool-вызова.
+    /// </summary>
+    private static bool TryParseSpawnedAgentId(string toolResult, out AgentId agentId)
+    {
+        var match = spawnIdRegex.Match(toolResult);
+        if (match.Success)
+        {
+            agentId = new AgentId(match.Groups[1].Value);
+            return true;
+        }
+
+        agentId = default;
+        return false;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex spawnIdRegex =
+        new(@"id=([0-9a-f]{8})", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     // Статус-точка кнопки-группы: ошибка хода > идёт ход > inbox не пуст.
     private string? GroupDotClass => session is null
@@ -454,6 +688,13 @@ else
             if (session is not null)
             {
                 recentEvents = Hub.RecentEvents(session.Agent.Id);
+
+                // Панель памяти открыта — перечитываем слои (компакция могла
+                // завершиться фоном: файл layers.json обновился).
+                if (memoryOpen)
+                {
+                    ReloadLayers();
+                }
             }
 
             StateHasChanged();
@@ -616,7 +857,7 @@ else
         }
     }
 
-    private RenderFragment RenderMessage(ChatMessage message) => builder =>
+    private RenderFragment RenderMessage(ChatMessage message, IReadOnlyList<ChatMessage> conversation) => builder =>
     {
         switch (message.Role)
         {
@@ -673,47 +914,122 @@ else
                     builder.CloseElement();
                 }
 
-                // Размышления к сообщению (персистятся в истории).
-                if (!string.IsNullOrWhiteSpace(message.Reasoning))
+                var editing = editingId == message.Id;
+                var canEditHistory = session is { } historySession
+                    && !historySession.Running
+                    && !historySession.Compacting;
+
+                if (editing)
                 {
-                    builder.OpenElement(2, "details");
-                    builder.AddAttribute(3, "class", "reasoning");
-                    builder.OpenElement(4, "summary");
-                    builder.AddContent(5, "Думал(а)");
+                    // Инлайн-редактор (QP EditMessageWindow): мысли + контент.
+                    builder.OpenElement(1200, "div");
+                    builder.AddAttribute(1201, "class", "message-editor");
+
+                    builder.OpenElement(1202, "label");
+                    builder.AddContent(1203, "мысли (reasoning)");
+                    builder.OpenElement(1204, "textarea");
+                    builder.AddAttribute(1205, "rows", 3);
+                    builder.AddAttribute(1206, "value", editReasoning);
+                    builder.AddAttribute(1207, "oninput",
+                        EventCallback.Factory.Create<string>(this, value => editReasoning = value));
                     builder.CloseElement();
-                    builder.OpenElement(6, "pre");
-                    builder.AddContent(7, message.Reasoning);
+                    builder.CloseElement();
+
+                    builder.OpenElement(1210, "label");
+                    builder.AddContent(1211, "контент");
+                    builder.OpenElement(1212, "textarea");
+                    builder.AddAttribute(1213, "rows", 5);
+                    builder.AddAttribute(1214, "value", editContent);
+                    builder.AddAttribute(1215, "oninput",
+                        EventCallback.Factory.Create<string>(this, value => editContent = value));
+                    builder.CloseElement();
+                    builder.CloseElement();
+
+                    builder.OpenElement(1220, "div");
+                    builder.AddAttribute(1221, "class", "toolbar");
+                    builder.OpenElement(1222, "button");
+                    builder.AddAttribute(1223, "class", "btn btn-primary");
+                    builder.AddAttribute(1224, "title",
+                        "Сохранить правку сообщения (история персистится, правки уйдут в следующие ходы)");
+                    builder.AddAttribute(1225, "onclick", EventCallback.Factory.Create(this, SaveEdit));
+                    builder.AddContent(1226, "сохранить");
+                    builder.CloseElement();
+                    builder.OpenElement(1230, "button");
+                    builder.AddAttribute(1231, "class", "btn");
+                    builder.AddAttribute(1232, "title", "Отменить правку без изменений");
+                    builder.AddAttribute(1233, "onclick", EventCallback.Factory.Create(this, CancelEdit));
+                    builder.AddContent(1234, "отмена");
+                    builder.CloseElement();
                     builder.CloseElement();
                     builder.CloseElement();
                 }
-
-                if (!string.IsNullOrWhiteSpace(message.Content))
+                else
                 {
-                    builder.OpenElement(8, "div");
-                    builder.AddAttribute(9, "class", "chat-content markdown");
-                    builder.AddContent(10,
-                        (MarkupString)AgentMarkdown.Render(message.Content));
-                    builder.CloseElement();
+                    // Размышления к сообщению (персистятся в истории).
+                    if (!string.IsNullOrWhiteSpace(message.Reasoning))
+                    {
+                        builder.OpenElement(2, "details");
+                        builder.AddAttribute(3, "class", "reasoning");
+                        builder.OpenElement(4, "summary");
+                        builder.AddContent(5, "Думал(а)");
+                        builder.CloseElement();
+                        builder.OpenElement(6, "pre");
+                        builder.AddContent(7, message.Reasoning);
+                        builder.CloseElement();
+                        builder.CloseElement();
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(message.Content))
+                    {
+                        builder.OpenElement(8, "div");
+                        builder.AddAttribute(9, "class", "chat-content markdown");
+                        builder.AddContent(10,
+                            (MarkupString)AgentMarkdown.Render(message.Content));
+                        builder.CloseElement();
+                    }
                 }
 
                 // Tool-вызовы модели — карточки со свёрнутыми аргументами.
                 // Аргументы — читаемым показом (ToolCallText.UnescapeForDisplay):
                 // «\n»-эскейпы и «\u041F»-кракозябры превращаются в нормальный текст.
-                // Шаг 6 (не 4): на каждый вызов приходится 6 последовательных
-                // номеров; при шаге 4 соседние карточки пересекались между собой,
-                // а с i>=9 — ещё и с кнопкой «копировать» (волна 2, P3-24).
+                // Шаг 12 (не 6): у карточки spawn_agent есть ещё ссылка на воркера
+                // (5 элементов); номера не должны пересекаться у соседних карточек
+                // (волна 2, P3-24).
                 for (var i = 0; i < message.ToolCalls.Count; i++)
                 {
                     var call = message.ToolCalls[i];
-                    builder.OpenElement(20 + i * 6, "details");
-                    builder.AddAttribute(21 + i * 6, "class", "tool-call");
-                    builder.OpenElement(22 + i * 6, "summary");
-                    builder.AddContent(23 + i * 6, $"→ {call.Name}");
+                    builder.OpenElement(20 + i * 12, "details");
+                    builder.AddAttribute(21 + i * 12, "class", "tool-call");
+                    builder.OpenElement(22 + i * 12, "summary");
+                    builder.AddContent(23 + i * 12, $"→ {call.Name}");
                     builder.CloseElement();
-                    builder.OpenElement(24 + i * 6, "pre");
-                    builder.AddContent(25 + i * 6,
+                    builder.OpenElement(24 + i * 12, "pre");
+                    builder.AddContent(25 + i * 12,
                         ToolCallText.UnescapeForDisplay(call.ArgumentsJson));
                     builder.CloseElement();
+
+                    // spawn_agent: ссылка на чат воркера с живым статусом
+                    // (QP: чат субагента в пузыре spawn-вызова — лёгкая версия:
+                    // воркер мёртв/не найден — ссылки нет, тулза сама по себе).
+                    if (call.Name == "spawn_agent")
+                    {
+                        var result = conversation.FirstOrDefault(m =>
+                            m.Role == ChatRole.Tool && m.ToolCallId == call.Id);
+                        if (result is not null
+                            && TryParseSpawnedAgentId(result.Content, out var childId)
+                            && Supervisor.FindSession(childId) is { } child)
+                        {
+                            builder.OpenElement(26 + i * 12, "a");
+                            builder.AddAttribute(27 + i * 12, "href",
+                                $"/agents/{childId.Value}/chat");
+                            builder.AddAttribute(28 + i * 12, "class", "spawn-link");
+                            builder.AddAttribute(29 + i * 12, "title",
+                                $"Открыть чат воркера {child.Agent.Name} (состояние: {child.Agent.State})");
+                            builder.AddContent(30 + i * 12,
+                                $"воркер {child.Agent.Name} ({child.Agent.State}) →");
+                            builder.CloseElement();
+                        }
+                    }
 
                     // Закрытие details карточки: без него при НЕСКОЛЬКИХ
                     // параллельных tool-вызовах следующая карточка вкладывалась
@@ -722,21 +1038,60 @@ else
                     builder.CloseElement();
                 }
 
-                // Копировать: если есть что копировать (контент, мысли или
-                // tool-вызовы) — QP копирует сообщение целиком, с мыслями.
-                if (!string.IsNullOrWhiteSpace(message.Content)
-                    || !string.IsNullOrWhiteSpace(message.Reasoning)
-                    || message.ToolCalls.Count > 0)
+                if (!editing)
                 {
-                    // Дальний диапазон — вне зоны tool-карточек (P3-24).
-                    builder.OpenElement(1000, "button");
-                    builder.AddAttribute(1001, "class", "btn btn-copy");
-                    builder.AddAttribute(1002, "title",
-                        "Копировать сообщение (с мыслями и tool-вызовами) в буфер обмена");
-                    builder.AddAttribute(1003, "onclick",
-                        EventCallback.Factory.Create(this, () => Copy(BuildMessageText(message))));
-                    builder.AddContent(1004, "копировать");
-                    builder.CloseElement();
+                    // Копировать: если есть что копировать (контент, мысли или
+                    // tool-вызовы) — QP копирует сообщение целиком, с мыслями.
+                    if (!string.IsNullOrWhiteSpace(message.Content)
+                        || !string.IsNullOrWhiteSpace(message.Reasoning)
+                        || message.ToolCalls.Count > 0)
+                    {
+                        // Дальний диапазон — вне зоны tool-карточек (P3-24).
+                        builder.OpenElement(1000, "button");
+                        builder.AddAttribute(1001, "class", "btn btn-copy");
+                        builder.AddAttribute(1002, "title",
+                            "Копировать сообщение (с мыслями и tool-вызовами) в буфер обмена");
+                        builder.AddAttribute(1003, "onclick",
+                            EventCallback.Factory.Create(this, () => Copy(BuildMessageText(message))));
+                        builder.AddContent(1004, "копировать");
+                        builder.CloseElement();
+                    }
+
+                    // Хирургия истории (QP: правка/откат/реролл) — только когда
+                    // агент не в ходе: иначе цикл мутирует разговор параллельно.
+                    if (canEditHistory)
+                    {
+                        builder.OpenElement(1010, "button");
+                        builder.AddAttribute(1011, "class", "btn btn-copy");
+                        builder.AddAttribute(1012, "title",
+                            "Править сообщение (мысли и контент): правки человека попадут в историю и следующие ходы");
+                        builder.AddAttribute(1013, "onclick",
+                            EventCallback.Factory.Create(this, () => StartEdit(message)));
+                        builder.AddContent(1014, "правка");
+                        builder.CloseElement();
+
+                        builder.OpenElement(1020, "button");
+                        builder.AddAttribute(1021, "class", "btn btn-copy");
+                        builder.AddAttribute(1022, "title",
+                            "Откатить от этого сообщения: удалить его и всё после. Группа tool-вызовов не рвётся — откат пойдёт к её началу.");
+                        builder.AddAttribute(1023, "onclick",
+                            EventCallback.Factory.Create(this, () => Rollback(message)));
+                        builder.AddContent(1024, "откат");
+                        builder.CloseElement();
+
+                        if (message.Role == ChatRole.Assistant
+                            && !conversation.Any(m => m.Role == ChatRole.Assistant && m.Id > message.Id))
+                        {
+                            builder.OpenElement(1030, "button");
+                            builder.AddAttribute(1031, "class", "btn btn-copy");
+                            builder.AddAttribute(1032, "title",
+                                "Реролл: удалить это сообщение и всё после него (включая следующие сообщения человека) и сгенерировать ответ заново");
+                            builder.AddAttribute(1033, "onclick",
+                                EventCallback.Factory.Create(this, Reroll));
+                            builder.AddContent(1034, "реролл");
+                            builder.CloseElement();
+                        }
+                    }
                 }
 
                 builder.CloseElement();

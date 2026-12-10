@@ -122,7 +122,7 @@ public partial class MainWindow : Window
         try
         {
             Log("=== Пересборка (ручная, без квоты тишины) ===");
-            var service = new RebuildService(_repoRoot, _runDir, new ProcessRunner());
+            var service = new RebuildService(_repoRoot, _runDir, new ProcessRunner(log: Log));
             var result = await service.RebuildAsync();
 
             if (result.Success)
@@ -170,6 +170,25 @@ public partial class MainWindow : Window
         foreach (var entry in entries.TakeLast(10))
         {
             Log($"{entry.Timestamp:yyyy-MM-dd HH:mm:ss}  {entry.Id}  {entry.Status}");
+        }
+    }
+
+    /// <summary>Открыть UI хоста в браузере (когда сервер запущен — не надо копипастить адрес).</summary>
+    private void Browser_Click(object sender, RoutedEventArgs e)
+    {
+        if (!IsProcessRunning(HostProcessName))
+        {
+            Log($"Хост не запущен — адрес будет {HostUrl} после запуска");
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(HostUrl) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            Log($"Не удалось открыть браузер: {ex.Message} (адрес: {HostUrl})");
         }
     }
 

@@ -36,4 +36,59 @@ public static class ServerConfigStore
 
     public static void Save(string path, IReadOnlyList<ServerEndpoint> endpoints) =>
         AtomicFile.WriteAllText(path, JsonSerializer.Serialize(endpoints, DomainJson.Options));
+
+    /// <summary>
+    /// Разбирает массив endpoint'ов из JSON-текста (импорт из экспорта бота
+    /// `/provider shoggoth_config` или любой фрагмент servers.json — регистр
+    /// ключей не важен). Null + описание ошибки при разборе/валидации.
+    /// Id и BaseUrl обязательны; MaxParallel клампится к ≥1; дубликаты Id
+    /// внутри импорта сворачиваются (первый побеждает).
+    /// </summary>
+    public static List<ServerEndpoint>? TryParse(string json, out string? error)
+    {
+        error = null;
+
+        List<ServerEndpoint> endpoints;
+        try
+        {
+            var deserialized = JsonSerializer.Deserialize<List<ServerEndpoint>>(json, DomainJson.Options);
+            if (deserialized is null || deserialized.Count == 0)
+            {
+                error = "JSON пуст — массив endpoint'ов пуст.";
+                return null;
+            }
+            endpoints = deserialized;
+        }
+        catch (JsonException ex)
+        {
+            error = $"Не удалось разобрать JSON: {ex.Message}";
+            return null;
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<ServerEndpoint>();
+        foreach (var e in endpoints)
+        {
+            if (string.IsNullOrWhiteSpace(e.Id) || string.IsNullOrWhiteSpace(e.BaseUrl))
+            {
+                error = "У каждого endpoint'а обязательны Id и BaseUrl.";
+                return null;
+            }
+            if (!seen.Add(e.Id.Trim()))
+                continue; // дубликат Id внутри импорта — оставляем первый
+
+            result.Add(new ServerEndpoint
+            {
+                Id = e.Id.Trim(),
+                BaseUrl = e.BaseUrl.Trim(),
+                Model = e.Model?.Trim() ?? "",
+                MaxParallel = Math.Max(1, e.MaxParallel),
+                Priority = e.Priority,
+                ContextLimit = Math.Max(0, e.ContextLimit),
+                OutputLimit = Math.Max(0, e.OutputLimit),
+            });
+        }
+
+        return result;
+    }
 }

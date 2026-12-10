@@ -30,6 +30,12 @@ public sealed class AgentStateRecord
     /// <summary>Приоритет на серверные слоты (восстанавливается при рестарте, §5.2).</summary>
     public int SlotPriority { get; set; }
 
+    /// <summary>
+    /// Per-сессия оверрайд усилия размышления (QP-паттерн: комбо у ввода).
+    /// Null — значение из профиля. Write-through в state.json.
+    /// </summary>
+    public string? ReasoningEffortOverride { get; set; }
+
     /// <summary>Кто заспавнил агента (id; null — корень иерархии).</summary>
     public string? SpawnedBy { get; set; }
 

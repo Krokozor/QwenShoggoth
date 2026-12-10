@@ -61,6 +61,101 @@ public class ConfigStoresTests : IDisposable
     }
 
     [Fact]
+    public void TryParse_BotExportShape_ParsesEndpoints()
+    {
+        // Ровно то, что отдаёт бот: /provider shoggoth_config (PascalCase-ключи).
+        var json = """
+        [
+          {
+            "Id": "krokozor",
+            "BaseUrl": "https://krokozor.trycloudflare.com/v1",
+            "Model": "qwen3-30b",
+            "MaxParallel": 4,
+            "Priority": 0,
+            "ContextLimit": 32768,
+            "OutputLimit": 4096
+          },
+          {
+            "Id": "friend",
+            "BaseUrl": "https://friend.trycloudflare.com/v1",
+            "Model": "",
+            "MaxParallel": 4,
+            "Priority": 0,
+            "ContextLimit": 0,
+            "OutputLimit": 0
+          }
+        ]
+        """;
+
+        var parsed = ServerConfigStore.TryParse(json, out var error);
+
+        Assert.Null(error);
+        Assert.NotNull(parsed);
+        Assert.Equal(2, parsed!.Count);
+        Assert.Equal("krokozor", parsed[0].Id);
+        Assert.Equal("qwen3-30b", parsed[0].Model);
+        Assert.Equal(32768, parsed[0].ContextLimit);
+        Assert.Equal(4096, parsed[0].OutputLimit);
+        Assert.Equal("", parsed[1].Model);
+    }
+
+    [Fact]
+    public void TryParse_CamelCaseAndMissingOptionals_Defaults()
+    {
+        // Формат из комментария к servers.json (camelCase) + минимум полей.
+        var parsed = ServerConfigStore.TryParse(
+            """[{"id":"mini","baseUrl":"http://localhost:8000/v1"}]""", out var error);
+
+        Assert.Null(error);
+        var e = Assert.Single(parsed!);
+        Assert.Equal("mini", e.Id);
+        Assert.Equal(4, e.MaxParallel);
+        Assert.Equal(0, e.Priority);
+        Assert.Equal(0, e.ContextLimit);
+        Assert.Equal(0, e.OutputLimit);
+    }
+
+    [Theory]
+    [InlineData("{ broken")]
+    [InlineData("[]")]
+    [InlineData("{}")]
+    [InlineData("""[{"Id":"x"}]""")]                       // нет BaseUrl
+    [InlineData("""[{"BaseUrl":"http://x/v1"}]""")]        // нет Id
+    [InlineData("""[{"Id":"x","BaseUrl":""}]""")]          // пустой BaseUrl
+    public void TryParse_InvalidJson_ReturnsError(string json)
+    {
+        var parsed = ServerConfigStore.TryParse(json, out var error);
+
+        Assert.Null(parsed);
+        Assert.False(string.IsNullOrEmpty(error));
+    }
+
+    [Fact]
+    public void TryParse_DuplicateIds_KeepsFirst()
+    {
+        var parsed = ServerConfigStore.TryParse(
+            """
+            [
+              {"Id":"dup","BaseUrl":"http://first/v1"},
+              {"Id":"dup","BaseUrl":"http://second/v1"}
+            ]
+            """, out var error);
+
+        Assert.Null(error);
+        var e = Assert.Single(parsed!);
+        Assert.Equal("http://first/v1", e.BaseUrl);
+    }
+
+    [Fact]
+    public void TryParse_ClampsMaxParallel()
+    {
+        var parsed = ServerConfigStore.TryParse(
+            """[{"Id":"z","BaseUrl":"http://x/v1","MaxParallel":0}]""", out _);
+
+        Assert.Equal(1, Assert.Single(parsed!).MaxParallel);
+    }
+
+    [Fact]
     public void RepoConfig_RoundTrip()
     {
         var path = Path.Combine(_dir, "repos.json");

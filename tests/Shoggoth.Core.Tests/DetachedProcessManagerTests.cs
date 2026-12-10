@@ -260,4 +260,102 @@ public class DetachedProcessManagerTests : IDisposable
         Assert.True(records.Count <= 50, $"records: {records.Count}");
         Assert.Contains(records, r => r.Pid == pid && r.Alive);
     }
+
+    // — Страница «Процессы»: ListRecords (живые + вышедшие) и Kill —
+
+    [Fact]
+    public void ListRecords_IncludesDeadAndAlive_NewestFirst()
+    {
+        var agent = AgentId.New();
+        var manager = NewManager();
+
+        var dead = Start("cmd /c exit 0");
+        dead.WaitForExit();
+        var deadPid = dead.Id; // Forget диспозит объект Process
+        manager.Track(agent, deadPid, "dead-cmd", "log1", dead);
+        manager.Forget(agent, deadPid, 0); // запись помечена мёртвой
+
+        var alive = Start("ping -n 30 127.0.0.1");
+        manager.Track(agent, alive.Id, "alive-cmd", "log2", alive);
+
+        var records = manager.ListRecords(agent);
+        Assert.Equal(2, records.Count);
+
+        // Свежее — выше: alive трекался после dead.
+        Assert.Equal(alive.Id, records[0].Pid);
+        Assert.True(records[0].Alive);
+        Assert.Equal("alive-cmd", records[0].Command);
+
+        Assert.Equal(deadPid, records[1].Pid);
+        Assert.False(records[1].Alive);
+        Assert.Equal(0, records[1].ExitCode);
+        Assert.NotNull(records[1].ExitedAt);
+    }
+
+    [Fact]
+    public async Task Kill_TerminatesProcess_ExitReportedByPoll()
+    {
+        var agent = AgentId.New();
+        var manager = NewManager();
+        var exits = new List<DetachedExit>();
+        manager.OnExit = batch => exits.AddRange(batch);
+
+        var process = Start("ping -n 60 127.0.0.1"); // долго живёт — убиваем
+        var pid = process.Id;
+        manager.Track(agent, pid, "ping long", "log.txt", process);
+
+        Assert.True(manager.Kill(agent, pid));
+
+        // Выход подхватит поллинг — агент будет уведомлён (честность).
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (exits.Count == 0 && DateTime.UtcNow < deadline)
+        {
+            manager.PollExits();
+            await Task.Delay(100);
+        }
+
+        var exit = Assert.Single(exits);
+        Assert.Equal(pid, exit.Pid);
+        Assert.Empty(manager.List(agent));
+    }
+
+    [Fact]
+    public void Kill_UnknownPid_ReturnsFalse()
+    {
+        var manager = NewManager();
+        Assert.False(manager.Kill(AgentId.New(), 999999));
+    }
+
+    [Fact]
+    public void Kill_UntrackedPid_DoesNotKillForeignProcess()
+    {
+        // PID-reuse защита: процесс жив, но не трекится — убивать по pid
+        // нельзя (ОС могла перезанять pid чужому процессу).
+        var manager = NewManager();
+        var process = Start("ping -n 60 127.0.0.1");
+
+        Assert.False(manager.Kill(AgentId.New(), process.Id));
+
+        process.Refresh();
+        Assert.False(process.HasExited); // чужой процесс цел
+    }
+
+    [Fact]
+    public void Kill_TrackedWithoutHandle_KillsByPid()
+    {
+        // PTY/re-track: хендла Process нет — Kill пилотируется по pid
+        // (со сверкой времени старта) и убивает трекящийся процесс.
+        var agent = AgentId.New();
+        var manager = NewManager();
+        var process = Start("ping -n 60 127.0.0.1");
+        manager.Track(agent, process.Id, "pty-like", "log.txt", process: null);
+
+        Assert.True(manager.Kill(agent, process.Id));
+
+        process.WaitForExit();
+
+        // Выход подхватит поллинг (как и в случае с хендлом).
+        manager.PollExits();
+        Assert.Empty(manager.List(agent));
+    }
 }

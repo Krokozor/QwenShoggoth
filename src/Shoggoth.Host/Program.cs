@@ -25,6 +25,7 @@ using Shoggoth.Infrastructure.Profiles;
 using Shoggoth.Infrastructure.SelfBuild;
 using Shoggoth.Infrastructure.Shell;
 using Shoggoth.Infrastructure.Storage;
+using Microsoft.Extensions.Logging;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -156,11 +157,23 @@ builder.Services.AddSingleton(sp => new ReviewService(
     sp.GetRequiredService<IGitService>(),
     sp.GetRequiredService<AgentSupervisor>(),
     sp.GetRequiredService<IEventLog>()));
-builder.Services.AddSingleton<IProcessRunner>(_ => new ProcessRunner());
+builder.Services.AddSingleton<IProcessRunner>(sp =>
+{
+    var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("process");
+    return new ProcessRunner(log: msg => log.LogInformation("{Message}", msg));
+});
 builder.Services.AddSingleton(toolLimits);
 builder.Services.AddSingleton(hostOptions);
-builder.Services.AddSingleton<IShellService, ShellService>();
-builder.Services.AddSingleton<IPtyService, PtyService>();
+builder.Services.AddSingleton<IShellService>(sp =>
+{
+    var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("shell");
+    return new ShellService(msg => log.LogInformation("{Message}", msg));
+});
+builder.Services.AddSingleton<IPtyService>(sp =>
+{
+    var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("shell");
+    return new PtyService(msg => log.LogInformation("{Message}", msg));
+});
 builder.Services.AddSingleton<DetachedProcessManager>();
 builder.Services.AddSingleton<AgentFileService>();
 builder.Services.AddSingleton(sp => new PinnedFilesService(

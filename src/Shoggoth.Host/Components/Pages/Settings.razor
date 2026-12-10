@@ -106,6 +106,24 @@
             }
         </div>
     </div>
+
+    <div class="panel">
+        <h2>Импорт конфигов (Shoggoth)</h2>
+        <p class="muted">
+            Вставь JSON из экспорта бота (<code>/provider shoggoth_config</code>) — массив
+            endpoint'ов. Endpoint'ы с уже существующими Id пропускаются, новые добавляются
+            в конфиг и сохраняются на диск.
+        </p>
+        <textarea rows="6" @bind="ImportJson"
+                  placeholder='[{"Id":"...","BaseUrl":"http://...","Model":"..."}]'></textarea>
+        <div class="toolbar">
+            <button class="btn btn-primary" @onclick="ImportServers">Импортировать</button>
+            @if (ImportJson.Length > 0)
+            {
+                <button class="btn" @onclick="ClearImport">Очистить</button>
+            }
+        </div>
+    </div>
 }
 else if (Tab == TabProfiles)
 {
@@ -465,6 +483,51 @@ else
         ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
         pingResults.Remove(id);
         status = $"Endpoint '{id}' удалён.";
+    }
+
+    // ── Импорт конфигов (экспорт бота /provider shoggoth_config) ───────────
+
+    private string ImportJson = "";
+
+    private void ClearImport() => ImportJson = "";
+
+    private void ImportServers()
+    {
+        if (string.IsNullOrWhiteSpace(ImportJson))
+        {
+            status = "Ошибка: вставь JSON для импорта.";
+            return;
+        }
+
+        var parsed = ServerConfigStore.TryParse(ImportJson, out var error);
+        if (parsed is null)
+        {
+            status = $"Ошибка импорта: {error}";
+            return;
+        }
+
+        var added = 0;
+        var skipped = 0;
+        foreach (var endpoint in parsed)
+        {
+            if (Slots.Endpoints.Any(e => e.Id == endpoint.Id))
+            {
+                skipped++;
+                continue;
+            }
+
+            Slots.AddEndpoint(endpoint);
+            added++;
+        }
+
+        if (added > 0)
+            ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
+
+        ImportJson = "";
+        status = added > 0
+            ? $"Импортировано endpoint'ов: {added}" +
+              (skipped > 0 ? $", пропущено (уже есть): {skipped}." : ".")
+            : $"Ничего не импортировано: endpoint'ов в конфиге уже есть все ({skipped}).";
     }
 
     // ── Профили ───────────────────────────────────────────────────────────

@@ -15,10 +15,12 @@ namespace Shoggoth.Infrastructure.SelfBuild;
 public sealed class ProcessRunner : IProcessRunner
 {
     private readonly TimeSpan _pipeReadGrace;
+    private readonly Action<string>? _log;
 
-    public ProcessRunner(TimeSpan? pipeReadGrace = null)
+    public ProcessRunner(TimeSpan? pipeReadGrace = null, Action<string>? log = null)
     {
         _pipeReadGrace = pipeReadGrace ?? ProcessSupport.DefaultPipeReadGrace;
+        _log = log;
     }
 
     public async Task<ProcessResult> RunAsync(
@@ -45,6 +47,8 @@ public sealed class ProcessRunner : IProcessRunner
             startInfo.ArgumentList.Add(argument);
         }
 
+        _log?.Invoke($"▶ {executable} {string.Join(' ', arguments)} (cwd={workingDirectory ?? "—"})");
+
         using var process = new Process { StartInfo = startInfo };
         try
         {
@@ -52,8 +56,11 @@ public sealed class ProcessRunner : IProcessRunner
         }
         catch (Exception ex)
         {
+            _log?.Invoke($"✗ не удалось запустить {executable}: {ex.Message}");
             return new ProcessResult(false, -1, "", $"Не удалось запустить {executable}: {ex.Message}");
         }
+
+        var stopwatch = Stopwatch.StartNew();
 
         // W5-4: чтение с капом (ReadToEndAsync без капа — OOM хоста на гигантском выводе).
         var stdoutTask = ProcessSupport.ReadCappedAsync(process.StandardOutput);
@@ -68,6 +75,7 @@ public sealed class ProcessRunner : IProcessRunner
         }
         catch (OperationCanceledException)
         {
+            _log?.Invoke($"✗ pid={process.Id} убит (таймаут/отмена) за {stopwatch.ElapsedMilliseconds} мс");
             ProcessSupport.KillTree(process);
 
             var (stdout, _) = await ProcessSupport.SafeAsync(stdoutTask);
@@ -82,6 +90,8 @@ public sealed class ProcessRunner : IProcessRunner
                 stdout,
                 string.IsNullOrWhiteSpace(stderr) ? note : stderr + "\n" + note);
         }
+
+        _log?.Invoke($"← pid={process.Id} exit={process.ExitCode} за {stopwatch.ElapsedMilliseconds} мс");
 
         // D-7: пайпы читаем с grace-дедлайном — потомок с унаследованными хендлами
         // не должен вешать раннер навсегда.

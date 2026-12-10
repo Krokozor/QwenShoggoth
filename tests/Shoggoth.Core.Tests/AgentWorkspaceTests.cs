@@ -94,6 +94,7 @@ public class AgentFileServiceTests : IDisposable
     private readonly string _root =
         Path.Combine(Path.GetTempPath(), $"shoggoth-files-{Guid.NewGuid():N}");
     private readonly string _workDir;
+    private readonly string _dataRoot;
     private readonly AgentSupervisor _supervisor;
     private readonly AgentFileService _files;
     private readonly AgentId _agentId;
@@ -125,7 +126,8 @@ public class AgentFileServiceTests : IDisposable
         });
         _agentId = _supervisor.Spawn("worker", "W");
         _supervisor.GetSession(_agentId).WorkDir = _workDir;
-        _files = new AgentFileService(_supervisor);
+        _files = new AgentFileService(_supervisor, new FileAgentStore(store));
+        _dataRoot = Path.Combine(_root, "data", "agents", _agentId.Value);
     }
 
     [Fact]
@@ -178,6 +180,67 @@ public class AgentFileServiceTests : IDisposable
         var id = _supervisor.Spawn("worker", "БезDir");
         Assert.Null(_files.ResolveRoot(id));
         Assert.Empty(_files.List(id));
+    }
+
+    // — ReadDataFile: логи detach-процессов (страница «Процессы») —
+
+    [Fact]
+    public void ReadDataFile_InsideAgentDir_ReturnsContent()
+    {
+        var detach = Path.Combine(_dataRoot, "detach");
+        Directory.CreateDirectory(detach);
+        var log = Path.Combine(detach, "test.log");
+        File.WriteAllText(log, "строка лога");
+
+        var (ok, content, error) = _files.ReadDataFile(_agentId, log);
+        Assert.True(ok, error);
+        Assert.Equal("строка лога", content);
+    }
+
+    [Fact]
+    public void ReadDataFile_OutsideAgentDir_Rejected()
+    {
+        var outside = Path.Combine(_root, "secret.txt");
+        File.WriteAllText(outside, "x");
+
+        var (ok, _, error) = _files.ReadDataFile(_agentId, outside);
+        Assert.False(ok);
+        Assert.Contains("вне", error);
+    }
+
+    [Fact]
+    public void ReadDataFile_TraversalToParent_Rejected()
+    {
+        var detach = Path.Combine(_dataRoot, "detach");
+        Directory.CreateDirectory(detach);
+        var traversal = Path.Combine(detach, "..", "..", "state.json");
+
+        var (ok, _, error) = _files.ReadDataFile(_agentId, traversal);
+        Assert.False(ok);
+        Assert.Contains("вне", error);
+    }
+
+    [Fact]
+    public void ReadDataFile_LargeFile_ReturnsTailWithNote()
+    {
+        var detach = Path.Combine(_dataRoot, "detach");
+        Directory.CreateDirectory(detach);
+        var log = Path.Combine(detach, "big.log");
+        File.WriteAllText(log, new string('A', 70 * 1024) + "TAIL");
+
+        var (ok, content, error) = _files.ReadDataFile(_agentId, log);
+        Assert.True(ok, error);
+        Assert.Contains("TAIL", content); // хвост — с конца файла
+        Assert.Contains("хвост файла", content); // честная пометка усечения
+        Assert.True(content.Length < 70 * 1024);
+    }
+
+    [Fact]
+    public void ReadDataFile_MissingFile_Error()
+    {
+        var (ok, _, error) = _files.ReadDataFile(_agentId, Path.Combine(_dataRoot, "нет.log"));
+        Assert.False(ok);
+        Assert.Contains("не найден", error);
     }
 
     public void Dispose()

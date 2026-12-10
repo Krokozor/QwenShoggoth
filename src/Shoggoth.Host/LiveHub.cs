@@ -59,8 +59,16 @@ public sealed class LiveHub : IDisposable
         _supervisor.SessionsChanged += OnSessionsChanged;
         _supervisor.OnHumanAttention += OnHumanAttention;
         _supervisor.TurnEnded += OnTurnEnded;
+        _supervisor.CompactionChanged += OnCompactionChanged;
         _kanban.Changed += RaiseChanged;
     }
+
+    /// <summary>
+    /// Компакция контекста: старт/превью/конец — страницы перерисовываются
+    /// (панель «сжатие…», баннер «история сжата»). Троттлинг превью — на
+    /// стороне супервайзера (~100 мс), здесь только ретрансляция.
+    /// </summary>
+    private void OnCompactionChanged(AgentId agentId) => RaiseChanged();
 
     private void OnTurnEnded(AgentId agentId)
     {
@@ -328,6 +336,7 @@ public sealed class LiveHub : IDisposable
         _supervisor.SessionsChanged -= OnSessionsChanged;
         _supervisor.OnHumanAttention -= OnHumanAttention;
         _supervisor.TurnEnded -= OnTurnEnded;
+        _supervisor.CompactionChanged -= OnCompactionChanged;
         _kanban.Changed -= RaiseChanged;
     }
 }

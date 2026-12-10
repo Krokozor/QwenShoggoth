@@ -8,7 +8,8 @@
             <Button x:Name="StartButton" Content="▶ Запустить" Padding="12,6" Margin="0,0,8,0" Click="Start_Click"/>
             <Button x:Name="StopButton" Content="⏹ Остановить" Padding="12,6" Margin="0,0,8,0" Click="Stop_Click"/>
             <Button x:Name="RebuildButton" Content="🔨 Пересобрать" Padding="12,6" Margin="0,0,8,0" Click="Rebuild_Click"/>
-            <Button x:Name="JournalButton" Content="📜 Журнал" Padding="12,6" Click="Journal_Click"/>
+            <Button x:Name="JournalButton" Content="📜 Журнал" Padding="12,6" Margin="0,0,8,0" Click="Journal_Click"/>
+            <Button x:Name="BrowserButton" Content="🌐 Браузер" Padding="12,6" Click="Browser_Click"/>
         </StackPanel>
         <TextBlock x:Name="StatusText" DockPanel.Dock="Top" Margin="0,0,0,8"
                    FontFamily="Consolas" FontSize="13"/>

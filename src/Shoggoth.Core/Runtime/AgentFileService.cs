@@ -1,4 +1,5 @@
 using Shoggoth.Core.Agents;
+using Shoggoth.Core.Storage;
 
 namespace Shoggoth.Core.Runtime;
 
@@ -16,8 +17,13 @@ public sealed class AgentFileService
         new(StringComparer.OrdinalIgnoreCase) { ".git", "bin", "obj", "node_modules", ".vs" };
 
     private readonly AgentSupervisor _supervisor;
+    private readonly IAgentStore _store;
 
-    public AgentFileService(AgentSupervisor supervisor) => _supervisor = supervisor;
+    public AgentFileService(AgentSupervisor supervisor, IAgentStore store)
+    {
+        _supervisor = supervisor;
+        _store = store;
+    }
 
     /// <summary>Корень файлов агента (null — рабочей директории нет).</summary>
     public string? ResolveRoot(AgentId agentId)
@@ -113,4 +119,79 @@ public sealed class AgentFileService
             return (false, "", $"Ошибка чтения: {ex.Message}");
         }
     }
+
+    /// <summary>
+    /// Чтение файла из каталога данных агента (логи detach-процессов, артефакты).
+    /// Песочница: путь обязан лежать внутри agents/&lt;id&gt;/. Отличия от
+    /// <see cref="Read"/>: лог пишется живым процессом (FileShare.ReadWrite),
+    /// а слишком большой файл отдаётся ХВОСТОМ (лог читают с конца, а не
+    /// отклоняют с ошибкой).
+    /// </summary>
+    public (bool Ok, string Content, string? Error) ReadDataFile(AgentId agentId, string fullPath)
+    {
+        string full;
+        try
+        {
+            full = Path.GetFullPath(fullPath);
+        }
+        catch (Exception)
+        {
+            return (false, "", "Некорректный путь");
+        }
+
+        var root = Path.GetFullPath(_store.ResolveAgentPath(agentId.Value, ""));
+        if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            return (false, "", "Путь вне каталога данных агента");
+        }
+
+        if (!File.Exists(full))
+        {
+            return (false, "", "Файл не найден");
+        }
+
+        var info = new FileInfo(full);
+        if (info.Length == 0)
+        {
+            return (true, "", null);
+        }
+
+        try
+        {
+            // Бинарники не показываем: NUL-байт в первых 8 КБ.
+            using (var probe = OpenShared(full))
+            {
+                var buffer = new byte[Math.Min(8192, info.Length)];
+                var read = probe.Read(buffer);
+                if (buffer.AsSpan(0, read).IndexOf((byte)0) >= 0)
+                {
+                    return (false, "", "Бинарный файл");
+                }
+            }
+
+            if (info.Length > MaxReadBytes)
+            {
+                using var tailStream = OpenShared(full);
+                tailStream.Seek(-MaxReadBytes, SeekOrigin.End);
+                using var tailReader = new StreamReader(tailStream);
+                var tail = tailReader.ReadToEnd();
+                return (
+                    true,
+                    $"[…хвост файла: показаны последние {MaxReadBytes / 1024} КБ из {info.Length} байт…]\n{tail}",
+                    null);
+            }
+
+            using var stream = OpenShared(full);
+            using var reader = new StreamReader(stream);
+            return (true, reader.ReadToEnd(), null);
+        }
+        catch (IOException ex)
+        {
+            return (false, "", $"Ошибка чтения: {ex.Message}");
+        }
+    }
+
+    /// <summary>Открыть файл на чтение, не мешая писателю (лог держит процесс).</summary>
+    private static FileStream OpenShared(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
 }

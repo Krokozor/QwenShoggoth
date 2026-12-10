@@ -19,12 +19,29 @@ public sealed class ShellService : IShellService
     /// <summary>Потолок вывода одного процесса (W5-4): защита хоста от OOM.</summary>
     private readonly int _maxOutputChars;
 
+    /// <summary>Диагностика: каждый запуск cmd/powershell виден в логе (pid, команда, исход).</summary>
+    private readonly Action<string>? _log;
+
     public ShellService()
-        : this(ProcessSupport.DefaultMaxOutputChars)
+        : this(ProcessSupport.DefaultMaxOutputChars, log: null)
     {
     }
 
-    public ShellService(int maxOutputChars) => _maxOutputChars = Math.Max(maxOutputChars, 1);
+    public ShellService(int maxOutputChars)
+        : this(maxOutputChars, log: null)
+    {
+    }
+
+    public ShellService(Action<string>? log)
+        : this(ProcessSupport.DefaultMaxOutputChars, log)
+    {
+    }
+
+    public ShellService(int maxOutputChars, Action<string>? log)
+    {
+        _maxOutputChars = Math.Max(maxOutputChars, 1);
+        _log = log;
+    }
 
     public async Task<ShellRunResult> RunAsync(
         string workDir,
@@ -73,8 +90,11 @@ public sealed class ShellService : IShellService
         }
         catch (Exception ex)
         {
+            _log?.Invoke($"✗ shell не стартовал [{interpreter}]: {ex.Message}");
             return new ShellRunResult(-1, "", $"Не удалось запустить процесс: {ex.Message}");
         }
+
+        _log?.Invoke($"▶ shell pid={process.Id} [{interpreter}]: {Truncate(command)}");
 
         // W5-4: чтение с капом — без него одна команда с гигантским выводом
         // материализовала бы гигабайты в строке и роняла хост по OOM.
@@ -90,6 +110,7 @@ public sealed class ShellService : IShellService
         }
         catch (OperationCanceledException)
         {
+            _log?.Invoke($"✗ shell pid={process.Id} — отмена/таймаут {timeoutSeconds}s, дерево убито");
             ProcessSupport.KillTree(process);
 
             if (cancellationToken.IsCancellationRequested)
@@ -108,6 +129,8 @@ public sealed class ShellService : IShellService
                 TimedOut: true,
                 PartialOutput: partialStdout + partialStderr);
         }
+
+        _log?.Invoke($"← shell pid={process.Id} exit={process.ExitCode}");
 
         // Пайпы читаем с grace-дедлайном (D-7): потомок мог унаследовать хендлы.
         var (output, error, pipesStuck, truncated) = await ProcessSupport.ReadOutputAfterExitAsync(
@@ -166,8 +189,13 @@ public sealed class ShellService : IShellService
 
         var process = Process.Start(startInfo)
                       ?? throw new InvalidOperationException("не удалось запустить detach-процесс");
+        _log?.Invoke($"▶ shell(detach) pid={process.Id}: {Truncate(commandLine)}");
         return Task.FromResult((process, logPath));
     }
+
+    /// <summary>Команда в лог — обрезанная (команды агентов бывают длинными).</summary>
+    private static string Truncate(string text, int max = 160) =>
+        text.Length <= max ? text : text[..max] + "…";
 
     /// <summary>
     /// Обёртка PowerShell: гашение progress-потока (при редиректе stdout прогресс

@@ -1,0 +1,250 @@
+using Shoggoth.Core.Agents;
+using Shoggoth.Core.Board;
+using Shoggoth.Core.Chat;
+using Shoggoth.Core.Runtime;
+using Shoggoth.Core.Slots;
+using Shoggoth.Core.Testing;
+using Shoggoth.Core.Tools;
+using Shoggoth.Infrastructure.Storage;
+using Xunit;
+
+namespace Shoggoth.Core.Tests;
+
+/// <summary>
+/// Хирургия истории (QP-паттерны: правка / откат / реролл) и per-сессия
+/// оверрайд усилия размышления (комбо у ввода).
+/// </summary>
+public class HistorySurgeryTests : IDisposable
+{
+    private readonly string _root =
+        Path.Combine(Path.GetTempPath(), "shoggoth_surgery_" + Guid.NewGuid().ToString("N")[..8]);
+
+    private readonly ScriptedLlmClient _llm = new();
+    private readonly FileAgentStore _agentStore;
+    private readonly AgentSupervisor _supervisor;
+
+    public HistorySurgeryTests()
+    {
+        Directory.CreateDirectory(_root);
+        var store = new JsonFileStore(_root);
+        _agentStore = new FileAgentStore(store);
+        var events = new FileEventLog(store);
+        var kanban = new KanbanService(new JsonTaskBoard(store), events);
+        var slots = new SlotManager(
+            [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
+            _ => _llm);
+        _supervisor = new AgentSupervisor(
+            new InMemoryToolRegistry(), events, kanban, slots, _agentStore);
+        _supervisor.RegisterProfile(new AgentProfile
+        {
+            Id = "worker",
+            Name = "Worker",
+            SystemPrompt = "Ты — исполнитель.",
+            Limits = { ReasoningEffort = "medium" },
+        });
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, true); }
+        catch { /* best effort */ }
+    }
+
+    private AgentId SpawnWorker() => _supervisor.Spawn("worker", "W");
+
+    private static ChatMessage Msg(int id, ChatRole role, string content = "") =>
+        new() { Id = id, Role = role, Content = content };
+
+    // — Усилие размышления (комбо у ввода) —
+
+    [Fact]
+    public async Task Effort_OverrideWins_OverProfile_ThenRestored()
+    {
+        var id = SpawnWorker();
+        _llm.EnqueueText("ok");
+        await _supervisor.RunTurnAsync(id);
+        Assert.Equal("medium", _llm.Requests[^1].ReasoningEffort); // профиль
+
+        _supervisor.SetReasoningEffort(id, "low");
+        _llm.EnqueueText("ok");
+        await _supervisor.RunTurnAsync(id);
+        Assert.Equal("low", _llm.Requests[^1].ReasoningEffort); // оверрайд
+
+        _supervisor.SetReasoningEffort(id, null);
+        _llm.EnqueueText("ok");
+        await _supervisor.RunTurnAsync(id);
+        Assert.Equal("medium", _llm.Requests[^1].ReasoningEffort); // снова профиль
+    }
+
+    [Fact]
+    public void Effort_Override_PersistsToState()
+    {
+        var id = SpawnWorker();
+        _supervisor.SetReasoningEffort(id, "high");
+        Assert.Equal("high", _agentStore.LoadState(id.Value)?.ReasoningEffortOverride);
+    }
+
+    // — Правка сообщения —
+
+    [Fact]
+    public void EditMessage_UpdatesContentAndReasoning_PersistsHistory()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.Add(Msg(2, ChatRole.User, "вопрос"));
+        session.Conversation.Add(new ChatMessage
+        {
+            Id = 3,
+            Role = ChatRole.Assistant,
+            Content = "старый ответ",
+            Reasoning = "старые мысли",
+        });
+        _agentStore.SaveHistory(id.Value, session.ConversationSnapshot());
+
+        Assert.True(_supervisor.EditMessage(id, 3, "новый ответ", "новые мысли"));
+
+        var edited = session.ConversationSnapshot().Single(m => m.Id == 3);
+        Assert.Equal("новый ответ", edited.Content);
+        Assert.Equal("новые мысли", edited.Reasoning);
+
+        // Персист: перечитанная история содержит правку.
+        var reloaded = _agentStore.LoadHistory(id.Value).Single(m => m.Id == 3);
+        Assert.Equal("новый ответ", reloaded.Content);
+        Assert.Equal("новые мысли", reloaded.Reasoning);
+    }
+
+    [Fact]
+    public void EditMessage_EmptyReasoning_ClearsIt()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.Add(new ChatMessage
+        {
+            Id = 2,
+            Role = ChatRole.Assistant,
+            Content = "x",
+            Reasoning = "были мысли",
+        });
+
+        Assert.True(_supervisor.EditMessage(id, 2, "x", "   "));
+        Assert.Null(session.ConversationSnapshot().Single(m => m.Id == 2).Reasoning);
+    }
+
+    [Fact]
+    public void EditMessage_UnknownId_False()
+    {
+        var id = SpawnWorker();
+        Assert.False(_supervisor.EditMessage(id, 999, "x", null));
+        Assert.False(_supervisor.EditMessage(AgentId.New(), 1, "x", null));
+    }
+
+    // — Откат (truncate) —
+
+    [Fact]
+    public void TruncateFrom_RemovesTail_PersistsHistory()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.AddRange(
+        [
+            Msg(2, ChatRole.User, "первый"),
+            Msg(3, ChatRole.Assistant, "ответ"),
+            Msg(4, ChatRole.User, "второй"),
+            Msg(5, ChatRole.Assistant, "ответ2"),
+        ]);
+        _agentStore.SaveHistory(id.Value, session.ConversationSnapshot());
+
+        Assert.True(_supervisor.TruncateFrom(id, 4));
+
+        var conversation = session.ConversationSnapshot();
+        Assert.Equal([1, 2, 3], conversation.Select(m => m.Id)); // system(1) + хвост до 4
+        Assert.Equal(3, _agentStore.LoadHistory(id.Value).Count);
+    }
+
+    [Fact]
+    public void TruncateFrom_ToolMessage_RollsBackToOwnerGroup()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.AddRange(
+        [
+            Msg(2, ChatRole.User, "задача"),
+            new ChatMessage
+            {
+                Id = 3,
+                Role = ChatRole.Assistant,
+                Content = "вызываю тулзу",
+                ToolCalls = [new ToolCall { Id = "call_a", Name = "shell" }],
+            },
+            new ChatMessage { Id = 4, Role = ChatRole.Tool, Content = "результат", ToolCallId = "call_a" },
+            Msg(5, ChatRole.Assistant, "итог"),
+        ]);
+
+        // Откат с tool-ответа: хвост не может начинаться с tool-сообщения —
+        // удаляется вся группа (assistant с tool_calls + tool-ответ + итог).
+        Assert.True(_supervisor.TruncateFrom(id, 4));
+        Assert.Equal([1, 2], session.ConversationSnapshot().Select(m => m.Id));
+    }
+
+    [Fact]
+    public void TruncateFrom_System_Rejected()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.Add(Msg(2, ChatRole.User, "вопрос"));
+
+        Assert.False(_supervisor.TruncateFrom(id, 1)); // system — основание разговора
+        Assert.Equal(2, session.ConversationSnapshot().Count);
+    }
+
+    [Fact]
+    public void TruncateFrom_KeepsMessageIdCounter_NoReuse()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.Add(Msg(2, ChatRole.User, "вопрос"));
+        session.Conversation.Add(Msg(3, ChatRole.Assistant, "ответ"));
+        session.MessageIds.Next = 10; // как будто уже было 9 сообщений
+
+        Assert.True(_supervisor.TruncateFrom(id, 3));
+
+        // §16.16: ID не переиспользуются — откат не откатывает счётчик.
+        Assert.Equal(10, session.MessageIds.Next);
+    }
+
+    // — Реролл —
+
+    [Fact]
+    public async Task Reroll_ReplacesLastAssistant()
+    {
+        var id = SpawnWorker();
+        _llm.EnqueueText("первый ответ");
+        await _supervisor.RunTurnAsync(id);
+
+        _llm.EnqueueText("второй ответ");
+        var (ok, message) = await _supervisor.RerollLastAsync(id);
+
+        Assert.True(ok, message);
+        var conversation = _supervisor.GetSession(id).ConversationSnapshot();
+        var last = conversation[^1];
+        Assert.Equal(ChatRole.Assistant, last.Role);
+        Assert.Equal("второй ответ", last.Content);
+        Assert.Equal(2, conversation.Count); // system + новый assistant (старый срезан)
+    }
+
+    [Fact]
+    public async Task Reroll_NoAssistant_Fails()
+    {
+        var id = SpawnWorker();
+        var (ok, message) = await _supervisor.RerollLastAsync(id);
+        Assert.False(ok);
+        Assert.Contains("Нет assistant", message);
+    }
+
+    [Fact]
+    public async Task Reroll_UnknownAgent_Fails()
+    {
+        var (ok, _) = await _supervisor.RerollLastAsync(AgentId.New());
+        Assert.False(ok);
+    }
+}
