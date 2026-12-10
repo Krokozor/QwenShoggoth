@@ -533,6 +533,138 @@ h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); }
 .events-block { margin-top: 20px; }
 .events-block > summary { cursor: pointer; color: var(--muted); }
 
+/* ── Чат: волна 1 (QP-паттерны): кнопка-группа, popup-меню, статусная строка ── */
+
+.toolbar-spacer { flex: 1; }
+
+.popup-group { position: relative; }
+
+.popup-group .caret {
+    margin-left: 6px;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+/* Прозрачная подложка: клик вне меню закрывает его (аналог StaysOpen=False). */
+.popup-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+}
+
+.popup-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 4px);
+    z-index: 21;
+    min-width: 230px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.popup-menu button {
+    background: transparent;
+    border: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    padding: 6px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.popup-menu button:hover { background: var(--panel-2); }
+
+.popup-menu hr {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 4px 0;
+}
+
+/* Статус-точка на кнопке-группе: состояние без открытия панелей (паттерн QP:
+   точка «идёт сжатие», «pigeon подключён»). Приоритет: ошибка > ход > inbox. */
+.status-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    margin-left: 6px;
+    vertical-align: middle;
+}
+
+.dot-err { background: var(--err); }
+.dot-run { background: var(--warn); animation: dot-pulse 1.2s ease-in-out infinite; }
+.dot-inbox { background: var(--accent); }
+
+@keyframes dot-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+}
+
+/* Статусная строка под вводом: честная видимость ошибок хода и отчётов
+   о действиях (паттерн QP ChatView.xaml:676). */
+.chat-status {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+    font-size: 12px;
+}
+
+.chat-status-error { color: var(--err); }
+
+/* ── Чат: волна 2 — мета-строка сообщения, живой статус тулза ─────────── */
+
+/* Время + расход токенов per-сообщение (QP: Timestamp + TokenInfo в шапке). */
+.chat-meta {
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 4px;
+}
+
+/* Пузырёк «→ тулз выполняется…» — живёт в ленте, пока тулз исполняется
+   (паттерн QP TurnViewViewModel.OnToolStarted). */
+.streaming-tool .tool-running {
+    font-family: monospace;
+    font-size: 12px;
+    color: var(--accent);
+}
+
+/* Кнопка «Продолжить» (▶) — компактная, как у QP. */
+.btn-continue {
+    padding: 6px 10px;
+    font-weight: 700;
+}
+
+/* Снапшот промпта (QP-кнопка «промпт»): виден только при включённой
+   настройке SavePrompts в config/settings.json на момент генерации (дефолт — выкл). */
+.prompt-snapshot { margin-bottom: 6px; }
+.prompt-snapshot > summary {
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 12px;
+    user-select: none;
+}
+.prompt-snapshot > summary:hover { color: var(--text); }
+.prompt-snapshot pre {
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 12px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px;
+    margin: 4px 0 0;
+    max-height: 300px;
+    overflow-y: auto;
+}
+
 /* ── Рабочее место агентов: карточки (UI_PLAN фаза B) ─────────────────── */
 
 .agent-grid {

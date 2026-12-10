@@ -1,5 +1,6 @@
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Chat;
+using Shoggoth.Core.Llm;
 using Shoggoth.Core.Storage;
 using Shoggoth.Infrastructure.Storage;
 using Xunit;
@@ -84,6 +85,39 @@ public class FileAgentStoreTests : IDisposable
         Assert.Single(loaded[2].ToolCalls);
         Assert.Equal("read_file", loaded[2].ToolCalls[0].Name);
         Assert.Equal("call_1", loaded[3].ToolCallId);
+    }
+
+    [Fact]
+    public void History_RoundTrip_UsageAndTimestamp()
+    {
+        // Волна 2: мета-строка сообщения (время + токены) переживает персист.
+        // Старая история (полей нет) — null, рендер не ломается.
+        var store = CreateStore();
+        var ts = new DateTimeOffset(2026, 12, 10, 12, 34, 56, TimeSpan.Zero);
+        var messages = new List<ChatMessage>
+        {
+            new()
+            {
+                Id = 1,
+                Role = ChatRole.Assistant,
+                Content = "hi",
+                Usage = new LlmUsage(120, 34),
+                Timestamp = ts,
+                PromptSnapshot = "=== user ===\nПривет!\n",
+            },
+            new() { Id = 2, Role = ChatRole.User, Content = "старое сообщение" },
+        };
+
+        store.SaveHistory("agent1", messages);
+        var loaded = store.LoadHistory("agent1");
+
+        Assert.Equal(2, loaded.Count);
+        Assert.Equal(new LlmUsage(120, 34), loaded[0].Usage);
+        Assert.Equal(ts, loaded[0].Timestamp);
+        Assert.Equal("=== user ===\nПривет!\n", loaded[0].PromptSnapshot);
+        Assert.Null(loaded[1].Usage);
+        Assert.Null(loaded[1].Timestamp);
+        Assert.Null(loaded[1].PromptSnapshot);
     }
 
     [Fact]

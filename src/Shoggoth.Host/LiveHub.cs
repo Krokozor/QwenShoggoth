@@ -42,6 +42,13 @@ public sealed class LiveHub : IDisposable
     {
         public System.Text.StringBuilder Content { get; } = new();
         public System.Text.StringBuilder Reasoning { get; } = new();
+
+        /// <summary>
+        /// Тулз, исполняющийся ПРЯМО СЕЙЧАС (ставится на ToolCallStarted,
+        /// снимается на ToolCallFinished). Живёт в буфере хода: чистится
+        /// вместе с ним на завершении хода (W3-1).
+        /// </summary>
+        public string? CurrentTool { get; set; }
     }
 
     public LiveHub(AgentSupervisor supervisor, KanbanService kanban)
@@ -174,6 +181,14 @@ public sealed class LiveHub : IDisposable
             case ReasoningEvent reasoning:
                 AppendStream(agentId, reasoning.Text, reasoning: true);
                 break;
+            case ToolCallStartedEvent started:
+                // Живой статус тулза (паттерн QP TurnViewViewModel.OnToolStarted:
+                // пузырёк «выполняется...» с момента старта).
+                SetCurrentTool(agentId, started.Name);
+                break;
+            case ToolCallFinishedEvent:
+                ClearCurrentTool(agentId);
+                break;
             case AgentDoneEvent or AgentErrorEvent:
                 // Ход закончился: буфер очищается — финал уже в истории разговора.
                 ClearStream(agentId);
@@ -235,6 +250,49 @@ public sealed class LiveHub : IDisposable
         lock (_gate)
         {
             _streams.Remove(agentId);
+        }
+    }
+
+    /// <summary>
+    /// Пометить тулз исполняющимся. Буфер хода мог не существовать (тулз без
+    /// предшествующего текста) — создаём: живому статусу есть где жить.
+    /// Отдельного StreamChanged не эмитим: OnAgentEvent в любом случае
+    /// поднимает Changed (перерисовка страниц уже есть).
+    /// </summary>
+    private void SetCurrentTool(AgentId agentId, string toolName)
+    {
+        lock (_gate)
+        {
+            if (!_streams.TryGetValue(agentId, out var state) || state is null)
+            {
+                state = new StreamState();
+                _streams[agentId] = state;
+            }
+
+            state.CurrentTool = toolName;
+        }
+    }
+
+    private void ClearCurrentTool(AgentId agentId)
+    {
+        lock (_gate)
+        {
+            if (_streams.TryGetValue(agentId, out var state) && state is not null)
+            {
+                state.CurrentTool = null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Тулз, исполняющийся прямо сейчас в живом ходе агента (null — тулз не
+    /// исполняется). Для живого статуса в чате: пузырёк «→ имя (выполняется…)».
+    /// </summary>
+    public string? GetCurrentTool(AgentId agentId)
+    {
+        lock (_gate)
+        {
+            return _streams.TryGetValue(agentId, out var state) ? state.CurrentTool : null;
         }
     }
 

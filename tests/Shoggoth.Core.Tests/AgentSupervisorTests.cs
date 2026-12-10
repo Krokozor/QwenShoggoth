@@ -1,6 +1,7 @@
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
+using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Testing;
@@ -86,6 +87,98 @@ public class AgentSupervisorTests : IDisposable
         Assert.Null(outcome.Error);
         Assert.Equal("Всё сделано", outcome.FinalText);
         Assert.Equal(AgentState.Idle, _supervisor.GetSession(id).Agent.State);
+    }
+
+    [Fact]
+    public async Task ContinueTurn_RunsOnCurrentConversation_WithoutUserMessage()
+    {
+        // Волна 2 (QP-паттерн ▶ Continue): ход по текущему разговору без
+        // новых user-сообщений — модель продолжает с места остановки.
+        var id = _supervisor.Spawn("worker", "Worker-1");
+        _llm.EnqueueText("Первый ход");
+        await _supervisor.RunTurnAsync(id);
+
+        var before = _supervisor.GetSession(id).ConversationSnapshot();
+        Assert.Equal(ChatRole.Assistant, before[^1].Role);
+
+        _llm.EnqueueText("Продолжение");
+        var outcome = await _supervisor.ContinueTurnAsync(id);
+
+        Assert.False(outcome.Busy);
+        Assert.Null(outcome.Error);
+        Assert.Equal("Продолжение", outcome.FinalText);
+
+        var after = _supervisor.GetSession(id).ConversationSnapshot();
+        Assert.Equal(before.Count + 1, after.Count); // только assistant, user-сообщения нет
+        Assert.Equal(ChatRole.Assistant, after[^1].Role);
+        Assert.Equal("Продолжение", after[^1].Content);
+    }
+
+    [Fact]
+    public async Task ContinueTurn_EmptyInbox_DoesNotStallWakeCycle()
+    {
+        // Continue при пустом inbox не должен зависать: RunTurnAsync
+        // отрабатывает ход и возвращает управление (гвард «один ход»).
+        var id = _supervisor.Spawn("worker", "Worker-1");
+        _llm.EnqueueText("ok");
+
+        var outcome = await _supervisor.ContinueTurnAsync(id);
+
+        Assert.False(outcome.Busy);
+        Assert.Null(outcome.Error);
+        Assert.Equal(AgentState.Idle, _supervisor.GetSession(id).Agent.State);
+    }
+
+    [Fact]
+    public async Task MidTurn_Send_InjectedAtNextIterationBoundary()
+    {
+        // Волна 3 (QP «отправить при следующей возможности»): сообщение,
+        // отправленное ВО ВРЕМЯ хода, вливается на границе итераций (после
+        // тулза, до следующего вызова модели), а не ждёт следующего хода.
+        var id = _supervisor.Spawn("worker", "Worker-1");
+        var probe = new MidTurnProbeTool(
+            () => _supervisor.Send(id, "mid-turn сообщение", "human", wake: false));
+        _tools.Register(probe);
+        _llm.EnqueueToolCall("probe", "{}");
+        _llm.EnqueueText("Продолжил с учётом сообщения.");
+
+        var outcome = await _supervisor.RunTurnAsync(id);
+
+        Assert.Null(outcome.Error);
+
+        var conversation = _supervisor.GetSession(id).ConversationSnapshot();
+        // system, assistant(tool_call), tool(ok), user(mid-turn), assistant(финал)
+        Assert.Equal(5, conversation.Count);
+        Assert.Equal(ChatRole.User, conversation[3].Role);
+        Assert.Contains("mid-turn сообщение", conversation[3].Content);
+        Assert.Equal("Продолжил с учётом сообщения.", conversation[4].Content);
+
+        // Второй запрос модели увидел внедрённое сообщение.
+        Assert.Contains(_llm.Requests[^1].Messages,
+            m => m.Role == ChatRole.User && m.Content.Contains("mid-turn"));
+    }
+
+    /// <summary>Тулз-зонд: выполняет действие во время исполнения тулза (ход идёт).</summary>
+    private sealed class MidTurnProbeTool : ITool
+    {
+        private readonly Action _onExecute;
+
+        public MidTurnProbeTool(Action onExecute) => _onExecute = onExecute;
+
+        public ToolDefinition Definition { get; } = new()
+        {
+            Name = "probe",
+            Description = "Зонд mid-turn сценария",
+        };
+
+        public Task<string> ExecuteAsync(
+            string argumentsJson,
+            ToolContext context,
+            CancellationToken cancellationToken = default)
+        {
+            _onExecute();
+            return Task.FromResult("ok");
+        }
     }
 
     [Fact]
@@ -209,6 +302,21 @@ public class AgentSupervisorTests : IDisposable
         var conversation = _supervisor.GetSession(id).Conversation;
         Assert.Contains(conversation,
             m => m.Role == ChatRole.User && m.Content.Contains("Сделай задачу"));
+    }
+
+    [Fact]
+    public async Task Send_MarksWaiting_UntilTurnRuns()
+    {
+        // Waiting (DESIGN §4.4): сообщение в inbox, ход ещё не стартовал.
+        var id = _supervisor.Spawn("worker", "Worker-1");
+
+        _supervisor.Send(id, "Привет");
+        Assert.Equal(AgentState.Waiting, _supervisor.GetSession(id).Agent.State);
+
+        _llm.EnqueueText("Готово");
+        await _supervisor.RunTurnAsync(id);
+
+        Assert.Equal(AgentState.Idle, _supervisor.GetSession(id).Agent.State);
     }
 
     [Fact]

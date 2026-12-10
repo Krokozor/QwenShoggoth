@@ -157,6 +157,7 @@ public sealed class AgentSupervisor
     private readonly CompactionOptions? _compaction;
     private readonly GitWorkspace? _gitWorkspace;
     private readonly ToolLimitsOptions? _toolLimits;
+    private readonly HostRuntimeOptions? _hostOptions;
     private readonly ContextCompactor _compactor = new();
     private readonly AgentLoop _loop = new();
     private readonly Channel<AgentId> _wakeQueue = Channel.CreateUnbounded<AgentId>();
@@ -179,7 +180,8 @@ public sealed class AgentSupervisor
         IAgentStore? store = null,
         CompactionOptions? compactionOptions = null,
         GitWorkspace? gitWorkspace = null,
-        ToolLimitsOptions? toolLimits = null)
+        ToolLimitsOptions? toolLimits = null,
+        HostRuntimeOptions? hostOptions = null)
     {
         _tools = tools;
         _events = events;
@@ -189,6 +191,7 @@ public sealed class AgentSupervisor
         _compaction = compactionOptions;
         _gitWorkspace = gitWorkspace;
         _toolLimits = toolLimits;
+        _hostOptions = hostOptions;
     }
 
     /// <summary>
@@ -545,6 +548,18 @@ public sealed class AgentSupervisor
             PersistInbox(session);
         }
 
+        // Waiting (DESIGN §4.4): сообщение в inbox, ход ещё не стартовал — UI
+        // показывает «ждёт». Ход под тем же lock(session) ставит Running, конец
+        // хода — Idle; из Running/Dead не трогаем (гонки нет: переход только из
+        // Idle, а TryBeginTurn+Running идут под тем же локом).
+        lock (session)
+        {
+            if (session.Agent.State == AgentState.Idle)
+            {
+                session.Agent.State = AgentState.Waiting;
+            }
+        }
+
         SafeEvents.Invoke(SessionsChanged, OnEventError);
         _events.Append(new DomainEvent
         {
@@ -566,6 +581,46 @@ public sealed class AgentSupervisor
         if (_store is not null)
         {
             _store.SaveInbox(session.Agent.Id.Value, session.Inbox.ToList());
+        }
+    }
+
+    /// <summary>
+    /// Конвертация inbox-сообщения в user-сообщение разговора (вызывается под
+    /// InboxGate; добавление в разговор — под ConversationGate у вызывающего).
+    /// </summary>
+    private static ChatMessage ToUserChatMessage(AgentSession session, InboxMessage message) => new()
+    {
+        Id = session.MessageIds.Next++,
+        Role = ChatRole.User,
+        Content = $"[сообщение от {message.From}] {message.Text}",
+        Timestamp = DateTimeOffset.UtcNow,
+    };
+
+    /// <summary>
+    /// «Отправить при следующей возможности» (QP-паттерн QueuedMessageProvider):
+    /// достать ОДНО сообщение из inbox и конвертировать в user-сообщение
+    /// разговора. Вызывается агентным циклом на границе итераций (после
+    /// инструментов предыдущей, перед следующим вызовом модели). Порядок локов:
+    /// InboxGate → ConversationGate (документированный порядок сессии).
+    /// Null — inbox пуст, инжектировать нечего.
+    /// </summary>
+    private ChatMessage? DequeueInboxMessage(AgentSession session)
+    {
+        lock (session.InboxGate)
+        {
+            if (!session.Inbox.TryDequeue(out var message))
+            {
+                return null;
+            }
+
+            var chatMessage = ToUserChatMessage(session, message);
+            lock (session.ConversationGate)
+            {
+                session.Conversation.Add(chatMessage);
+            }
+
+            PersistInbox(session);
+            return chatMessage;
         }
     }
 
@@ -670,12 +725,7 @@ public sealed class AgentSupervisor
                 {
                     lock (session.ConversationGate)
                     {
-                        session.Conversation.Add(new ChatMessage
-                        {
-                            Id = session.MessageIds.Next++,
-                            Role = ChatRole.User,
-                            Content = $"[сообщение от {message.From}] {message.Text}",
-                        });
+                        session.Conversation.Add(ToUserChatMessage(session, message));
                     }
                 }
 
@@ -724,6 +774,13 @@ public sealed class AgentSupervisor
                 ReasoningEffort = session.Profile.Limits.ReasoningEffort,
                 EnableThinking = session.Profile.Limits.EnableThinking,
                 PreserveThinking = session.Profile.Limits.PreserveThinking,
+
+                // Волна 3 (QP-паттерны): снапшот промпта — только при включённой
+                // настройке (дефолт выкл, промпт жжёт память); очередь — inbox
+                // вливается в разговор на границах итераций («отправить при
+                // следующей возможности»), а не только на входе хода.
+                SavePrompts = _hostOptions?.SavePrompts ?? false,
+                QueuedMessageProvider = () => DequeueInboxMessage(session),
             };
 
             // Overflow-retry строго один (DESIGN §16.1, волна 2, P2-5): 400 с
@@ -852,6 +909,17 @@ public sealed class AgentSupervisor
 
         return outcome;
     }
+
+    /// <summary>
+    /// «Продолжить» (▶, паттерн QP MessageCommandsViewModel.ContinueAsync):
+    /// провести один ход по ТЕКУЩЕМУ разговору без новых user-сообщений.
+    /// Если последнее сообщение — assistant, модель продолжает его текст
+    /// (prefill-семантика OpenAI-совместимых серверов: разговор, обрывающийся
+    /// на assistant, продолжением и является); если user/tool — обычный ответ.
+    /// Занятой агент → Busy (тот же гвард «один ход на агента», §16.1).
+    /// </summary>
+    public Task<TurnOutcome> ContinueTurnAsync(AgentId id, CancellationToken cancellationToken = default) =>
+        RunTurnAsync(id, cancellationToken);
 
     /// <summary>
     /// Отменить текущий ход агента (P1: кнопка «отменить ход» в UI).

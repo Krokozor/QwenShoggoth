@@ -1,3 +1,5 @@
+using Shoggoth.Core.Llm;
+
 namespace Shoggoth.Core.Chat;
 
 public enum ChatRole
@@ -32,6 +34,29 @@ public sealed class ChatMessage
 
     /// <summary>Tool-сообщение: id вызова, на который это ответ.</summary>
     public string? ToolCallId { get; set; }
+
+    /// <summary>
+    /// Расход токенов генерации этого сообщения (assistant; из Final-чанка).
+    /// Null — сервер не прислал usage либо сообщение не генерировалось
+    /// (старая история, tool-ответы). UI скрывает строку токенов, когда null.
+    /// </summary>
+    public LlmUsage? Usage { get; set; }
+
+    /// <summary>
+    /// Момент создания сообщения (видимость времени: QP-паттерн — timestamp
+    /// в мета-строке сообщения). Null — старая история (поля не было).
+    /// </summary>
+    public DateTimeOffset? Timestamp { get; set; }
+
+    /// <summary>
+    /// Снапшот промпта-запроса к модели на момент генерации этого сообщения
+    /// (кнопка «промпт» в UI; QP-паттерн Generation.Prompt). Пишется ТОЛЬКО
+    /// при включённой настройке сохранения промптов (HostRuntimeOptions.SavePrompts,
+    /// дефолт — выкл): полный промпт — копия растущего чата на каждую
+    /// итерацию, запись его в историю раздувает history.jsonl (урок QP:
+    /// «чтобы не раздувать chat.json», AgentLoop.cs:293-295).
+    /// </summary>
+    public string? PromptSnapshot { get; set; }
 }
 
 /// <summary>Tool-вызов, запрошенный моделью.</summary>

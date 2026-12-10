@@ -1,0 +1,46 @@
+using System.Text;
+
+namespace Shoggoth.Core.Chat;
+
+/// <summary>
+/// Читаемый рендер запроса к модели — «снапшот промпта» для диагностики
+/// («что модель реально видела»). Включается настройкой
+/// <c>HostRuntimeOptions.SavePrompts</c> (дефолт — выкл: промпт жжёт память,
+/// QP-паттерн SaveGenerationPrompts).
+///
+/// Рендер честно соответствует тому, что отправляет OpenAiLlmClient.BuildMessage:
+/// role, content, tool_calls, tool_call_id. Reasoning в запрос НЕ пересылается
+/// (BuildMessage его не включает) — в снапшот тоже не попадает.
+/// </summary>
+public static class PromptSnapshot
+{
+    public static string Render(IReadOnlyList<ChatMessage> messages)
+    {
+        var sb = new StringBuilder();
+        foreach (var message in messages)
+        {
+            sb.Append("=== ").Append(message.Role.ToString().ToLowerInvariant());
+            if (message.Role == ChatRole.Tool && message.ToolCallId is { } callId)
+            {
+                sb.Append(" (").Append(callId).Append(')');
+            }
+
+            sb.Append(" ===\n");
+
+            if (!string.IsNullOrEmpty(message.Content))
+            {
+                sb.Append(message.Content).Append('\n');
+            }
+
+            foreach (var call in message.ToolCalls)
+            {
+                sb.Append("[tool_call ").Append(call.Name).Append("] ")
+                    .Append(call.ArgumentsJson).Append('\n');
+            }
+
+            sb.Append('\n');
+        }
+
+        return sb.ToString();
+    }
+}

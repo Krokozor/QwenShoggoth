@@ -24,6 +24,25 @@ public sealed class AgentLoop
 
         for (var iteration = 0; iteration < request.MaxIterations; iteration++)
         {
+            // «Отправить при следующей возможности» (QP-паттерн, AgentLoop.cs:121-134):
+            // сообщение прислали во время хода — вставляем его в разговор ПОСЛЕ
+            // инструментов предыдущей итерации, ПЕРЕД следующим вызовом модели.
+            // Провайдер сам добавляет сообщение в разговор и возвращает его; цикл
+            // не добавляет повторно. Первая итерация — исключение: ход только
+            // начался, inbox уже слит на входе хода.
+            if (iteration > 0 && request.QueuedMessageProvider is { } queuedProvider)
+            {
+                _ = queuedProvider();
+            }
+
+            // Снапшот промпта этой итерации (настройка SavePrompts, дефолт выкл —
+            // промпт жжёт память). Рендерим ДО вызова: разговор — растущий список,
+            // следующие итерации допишут в него. После инъекции очереди — снапшот
+            // честно включает вставленное сообщение.
+            var promptSnapshot = request.SavePrompts
+                ? PromptSnapshot.Render(conversation)
+                : null;
+
             var llmRequest = new LlmRequest
             {
                 Messages = conversation,
@@ -45,6 +64,11 @@ public sealed class AgentLoop
             var content = new StringBuilder();
             var reasoning = new StringBuilder();
             var builders = new SortedDictionary<int, ToolCallBuilder>();
+
+            // Расход токенов этой итерации (Final-чанк): пришиваем к
+            // assistant-сообщению — пер-сообщение видимость токенов (QP-паттерн
+            // TokenInfo, MessageViewModel.ApplyParsed). Null — сервер не слал.
+            LlmUsage? usage = null;
 
             await foreach (var chunk in request.Llm.StreamAsync(llmRequest, cancellationToken))
             {
@@ -93,9 +117,10 @@ public sealed class AgentLoop
                         break;
 
                     case LlmChunkKind.Final:
-                        if (chunk.Usage is { } usage)
+                        if (chunk.Usage is { } chunkUsage)
                         {
-                            yield return new TokenUsageEvent(usage);
+                            usage = chunkUsage;
+                            yield return new TokenUsageEvent(chunkUsage);
                         }
 
                         break;
@@ -112,6 +137,9 @@ public sealed class AgentLoop
                 Role = ChatRole.Assistant,
                 Content = content.ToString(),
                 Reasoning = reasoning.Length > 0 ? reasoning.ToString() : null,
+                Usage = usage,
+                Timestamp = DateTimeOffset.UtcNow,
+                PromptSnapshot = promptSnapshot,
             };
             foreach (var call in toolCalls)
             {
@@ -292,6 +320,7 @@ public sealed class AgentLoop
             Role = ChatRole.Tool,
             ToolCallId = toolCallId,
             Content = content,
+            Timestamp = DateTimeOffset.UtcNow,
         });
 
     /// <summary>

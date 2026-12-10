@@ -86,6 +86,25 @@ public sealed class AgentLoopRequest
     public bool? EnableThinking { get; init; }
 
     public bool? PreserveThinking { get; init; }
+
+    // ── Волна 3: диагностика промпта и mid-turn очередь (паттерны QP) ──
+
+    /// <summary>
+    /// Сохранять снапшот промпта в assistant-сообщение (HostRuntimeOptions.SavePrompts;
+    /// QP-паттерн SaveGenerationPrompts — дефолт ВЫКЛ: промпт жжёт память,
+    /// копия растущего чата на каждую итерацию).
+    /// </summary>
+    public bool SavePrompts { get; init; }
+
+    /// <summary>
+    /// «Отправить при следующей возможности» (QP-паттерн QueuedMessageProvider,
+    /// AgentLoop.cs:121-134): вызывается на границах итераций (iteration &gt; 0) —
+    /// после инструментов предыдущей итерации, ПЕРЕД следующим вызовом модели.
+    /// Провайдер сам добавляет сообщение в разговор (порядок локов
+    /// InboxGate → ConversationGate) и возвращает его; цикл не добавляет повторно.
+    /// Null — очередь не вооружена (нет mid-turn инъекций).
+    /// </summary>
+    public Func<ChatMessage?>? QueuedMessageProvider { get; init; }
 }
 
 /// <summary>Мутабельный счётчик id сообщений (общий между сессией и циклом).</summary>

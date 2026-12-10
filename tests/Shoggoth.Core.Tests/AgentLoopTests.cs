@@ -213,6 +213,162 @@ public class AgentLoopTests
         Assert.Equal("3", result[1].Id);
     }
 
+    [Fact]
+    public async Task SavePrompts_Off_NoSnapshot()
+    {
+        // Дефолт (QP-урок «промпт жжёт память»): снапшот не пишется.
+        var client = new ScriptedLlmClient();
+        client.EnqueueText("ok");
+        var conversation = new List<ChatMessage>();
+
+        await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = conversation,
+            Llm = client,
+            Context = NewContext(),
+        });
+
+        Assert.Null(Assert.Single(conversation).PromptSnapshot);
+    }
+
+    [Fact]
+    public async Task SavePrompts_On_SnapshotPerIteration()
+    {
+        var client = new ScriptedLlmClient();
+        client.EnqueueToolCall("echo", "{\"text\":\"hi\"}");
+        client.EnqueueText("Готово.");
+        var registry = new InMemoryToolRegistry();
+        registry.Register(new EchoTool());
+        var conversation = new List<ChatMessage>
+        {
+            new() { Id = 0, Role = ChatRole.System, Content = "Ты — агент." },
+            new() { Id = 1, Role = ChatRole.User, Content = "Привет!" },
+        };
+
+        await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = conversation,
+            Llm = client,
+            ToolRegistry = registry,
+            Tools = [new ToolDefinition { Name = "echo", Description = "Echo" }],
+            Context = NewContext(),
+            SavePrompts = true,
+        });
+
+        // разговор: system, user, assistant(tool_call), tool, assistant(текст)
+        var firstAssistant = conversation[2];
+        var secondAssistant = conversation[4];
+
+        Assert.NotNull(firstAssistant.PromptSnapshot);
+        Assert.Contains("=== system ===", firstAssistant.PromptSnapshot);
+        Assert.Contains("Привет!", firstAssistant.PromptSnapshot);
+
+        // Снапшот второй итерации включает ответ тулза первой.
+        Assert.NotNull(secondAssistant.PromptSnapshot);
+        Assert.Contains("=== tool (call_1) ===", secondAssistant.PromptSnapshot);
+        Assert.Contains("echo:", secondAssistant.PromptSnapshot);
+    }
+
+    [Fact]
+    public async Task QueuedMessageProvider_InjectedBetweenIterations()
+    {
+        // «Отправить при следующей возможности» (QP-паттерн): провайдер вызывается
+        // на границе итераций (iteration > 0), сам добавляет сообщение в разговор;
+        // следующий запрос модели его видит.
+        var client = new ScriptedLlmClient();
+        client.EnqueueToolCall("echo", "{\"text\":\"hi\"}");
+        client.EnqueueText("Принял и продолжил.");
+        var registry = new InMemoryToolRegistry();
+        registry.Register(new EchoTool());
+        var conversation = new List<ChatMessage>
+        {
+            new() { Id = 0, Role = ChatRole.System, Content = "Ты — агент." },
+        };
+
+        var providerCalls = 0;
+        ChatMessage? QueuedProvider()
+        {
+            providerCalls++;
+            var message = new ChatMessage
+            {
+                Id = 99,
+                Role = ChatRole.User,
+                Content = "[сообщение от human] mid-turn",
+            };
+            conversation.Add(message);
+            return message;
+        }
+
+        await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = conversation,
+            Llm = client,
+            ToolRegistry = registry,
+            Tools = [new ToolDefinition { Name = "echo", Description = "Echo" }],
+            Context = NewContext(),
+            QueuedMessageProvider = QueuedProvider,
+        });
+
+        // Вызов ровно один: итерация 1 (итерация 0 — исключение: ход только начался).
+        Assert.Equal(1, providerCalls);
+
+        // Второй запрос модели увидел внедрённое сообщение.
+        Assert.Contains(client.Requests[1].Messages,
+            m => m.Content == "[сообщение от human] mid-turn");
+
+        // разговор: system, assistant(tool), tool, user(mid-turn), assistant(текст)
+        Assert.Equal(5, conversation.Count);
+        Assert.Equal(ChatRole.User, conversation[3].Role);
+        Assert.Equal("Принял и продолжил.", conversation[4].Content);
+    }
+
+    [Fact]
+    public async Task AssistantMessage_CarriesUsageAndTimestamp()
+    {
+        // Волна 2 (QP-паттерн TokenInfo): расход генерации и время — на самом
+        // assistant-сообщении, персистятся в history.jsonl.
+        var client = new ScriptedLlmClient();
+        client.EnqueueTextWithUsage(new LlmUsage(120, 34), "Привет!");
+        var conversation = new List<ChatMessage>();
+
+        await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = conversation,
+            Llm = client,
+            Context = NewContext(),
+        });
+
+        var assistant = Assert.Single(conversation);
+        Assert.Equal(new LlmUsage(120, 34), assistant.Usage);
+        Assert.NotNull(assistant.Timestamp);
+    }
+
+    [Fact]
+    public async Task ToolResponse_CarriesTimestamp_NoUsage()
+    {
+        var client = new ScriptedLlmClient();
+        client.EnqueueToolCall("echo", "{\"text\":\"hi\"}");
+        client.EnqueueText("Готово.");
+        var registry = new InMemoryToolRegistry();
+        registry.Register(new EchoTool());
+        var conversation = new List<ChatMessage>();
+
+        await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = conversation,
+            Llm = client,
+            ToolRegistry = registry,
+            Tools = [new ToolDefinition { Name = "echo", Description = "Echo" }],
+            Context = NewContext(),
+        });
+
+        // assistant(tool_call) + tool(результат) + assistant(текст)
+        Assert.Equal(3, conversation.Count);
+        Assert.NotNull(conversation[0].Timestamp);
+        Assert.NotNull(conversation[1].Timestamp);
+        Assert.Null(conversation[1].Usage); // tool-ответ не генерировался
+    }
+
     private static ToolContext NewContext() => new() { AgentId = AgentId.New() };
 
     private sealed class EchoTool : ITool

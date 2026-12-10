@@ -66,6 +66,7 @@ var profilesDir = Path.Combine(configDirectory, "profiles");
 var serversFile = Path.Combine(configDirectory, "servers.json");
 var reposFile = Path.Combine(configDirectory, "repos.json");
 var toolsFile = Path.Combine(configDirectory, "tools.json");
+var settingsFile = Path.Combine(configDirectory, "settings.json");
 
 // D-18 (волна 4): предупреждения загрузки конфигов/профилей видны в UI
 // (баннер MainLayout), а не только в консоли — битый director.json раньше
@@ -101,6 +102,11 @@ var workspaceRoot = builder.Configuration["Shoggoth:WorkspaceDirectory"]
 // дефолты. Мутабельный синглтон: правка из UI (Настройки → Инструменты)
 // действует немедленно — тулзы читают значения при каждом вызове.
 var toolLimits = ToolLimitsStore.Load(toolsFile, message => Notice("tools", message));
+
+// Настройки рантайма (config/settings.json, волна 3): сохранение промптов —
+// ВЫКЛ по умолчанию (QP-паттерн SaveGenerationPrompts: промпт жжёт память).
+// Мутабельный синглтон: супервайзер читает значение при каждом ходе.
+var hostOptions = HostSettingsStore.Load(settingsFile, message => Notice("settings", message));
 
 var fileStore = new JsonFileStore(dataDirectory);
 AtomicFile.Warning = message => Notice("atomic", message);
@@ -142,7 +148,8 @@ builder.Services.AddSingleton(sp => new AgentSupervisor(
     sp.GetRequiredService<IAgentStore>(),
     compactionOptions: new CompactionOptions(),
     gitWorkspace: sp.GetRequiredService<GitWorkspace>(),
-    toolLimits: sp.GetRequiredService<ToolLimitsOptions>()));
+    toolLimits: sp.GetRequiredService<ToolLimitsOptions>(),
+    hostOptions: sp.GetRequiredService<HostRuntimeOptions>()));
 builder.Services.AddSingleton(sp => new ReviewService(
     sp.GetRequiredService<KanbanService>(),
     sp.GetRequiredService<GitWorkspace>(),
@@ -151,6 +158,7 @@ builder.Services.AddSingleton(sp => new ReviewService(
     sp.GetRequiredService<IEventLog>()));
 builder.Services.AddSingleton<IProcessRunner>(_ => new ProcessRunner());
 builder.Services.AddSingleton(toolLimits);
+builder.Services.AddSingleton(hostOptions);
 builder.Services.AddSingleton<IShellService, ShellService>();
 builder.Services.AddSingleton<IPtyService, PtyService>();
 builder.Services.AddSingleton<DetachedProcessManager>();

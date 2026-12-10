@@ -5,6 +5,9 @@
 @inject IJSRuntime JS
 @implements IDisposable
 @using Microsoft.AspNetCore.Components
+@using Microsoft.AspNetCore.Components.Rendering
+@using System.Text
+@using System.IO
 
 @if (session is null)
 {
@@ -16,22 +19,62 @@ else
     <h1>@session.Agent.Name <small>@session.Agent.Id.Value</small></h1>
 
     <div class="toolbar">
-        <span class="badge state-@session.Agent.State">@session.Agent.State</span>
+        <span class="badge state-@session.Agent.State"
+              title="Состояние агента: Idle — простой; Running — идёт ход; Waiting — ждёт сообщений inbox; Dead — агент уничтожен">
+            @session.Agent.State
+        </span>
         @if (session.Agent.CurrentTaskId is { } task)
         {
-            <span class="badge">задача @task</span>
+            <span class="badge" title="Текущая задача агента на канбане">задача @task</span>
         }
         @if (session.Inbox.Count > 0)
         {
-            <span class="badge badge-agent">inbox: @session.Inbox.Count</span>
+            <span class="badge badge-agent"
+                  title="Сообщения в inbox — вольются в разговор при ближайшей возможности: во время хода — после инструментов, до следующего вызова модели; в простое — на ближайшем ходе агента">
+                inbox: @session.Inbox.Count
+            </span>
         }
-        <span class="badge" title="токены: prompt / completion">
+        <span class="badge" title="Накопленный расход токенов за сессию: prompt / completion">
             @session.PromptTokens.ToString("N0") / @session.CompletionTokens.ToString("N0") ток.
         </span>
         @if (session.Agent.State == AgentState.Running)
         {
-            <button class="btn btn-danger" @onclick="CancelTurn">отменить ход</button>
+            <button class="btn btn-danger" @onclick="CancelTurn"
+                    title="Остановить текущий ход агента. Частичный вывод будет сохранён в историю разговора.">
+                отменить ход
+            </button>
         }
+
+        <span class="toolbar-spacer"></span>
+
+        @* Кнопка-группа «Чат» (паттерн QP ChatView.xaml:292-315): тулбар не
+           разрастается отдельными кнопками; статус-точка говорит о состоянии
+           (ошибка хода > идёт ход > inbox не пуст) без открытия панелей. *@
+        <div class="popup-group">
+            <button class="btn" @onclick="ToggleChatMenu" title="@ChatGroupTitle">
+                Чат
+                @if (GroupDotClass is not null)
+                {
+                    <span class="status-dot @GroupDotClass" title="@GroupDotTitle"></span>
+                }
+                <span class="caret">▾</span>
+            </button>
+            @if (chatMenuOpen)
+            {
+                <div class="popup-overlay" @onclick="CloseChatMenu"></div>
+                <div class="popup-menu">
+                    <button @onclick="CopyChatAsync"
+                            title="Скопировать весь разговор в буфер обмена">Скопировать чат</button>
+                    <button @onclick="SaveChatAsync"
+                            title="Скачать весь разговор в .md (обход ограничений буфера обмена)">Сохранить в файл…</button>
+                    <hr />
+                    <button @onclick="ToggleFilesPanel"
+                            title="Показать/скрыть панель файлов рабочего каталога агента">Файлы агента</button>
+                    <button @onclick="ToggleEventsPanel"
+                            title="Показать/скрыть ленту последних событий агента">Последние события</button>
+                </div>
+            }
+        </div>
     </div>
 
     <div class="chat-log" id="chat-log">
@@ -43,6 +86,7 @@ else
         @* Живой стрим текущего хода: размышления + печатающийся ответ. *@
         @{
             var live = Hub.GetStream(session.Agent.Id);
+            var liveTool = Hub.GetCurrentTool(session.Agent.Id);
         }
         @if (live is { } stream && (stream.Content.Length > 0 || stream.Reasoning.Length > 0))
         {
@@ -55,22 +99,68 @@ else
                     </details>
                 }
                 <div class="chat-content markdown">
-                    @((MarkupString)AgentMarkdown.Render(stream.Content))<span class="cursor">▍</span>
+                    @((MarkupString)AgentMarkdown.Render(stream.Content))
+                    @* Курсор — только пока текст реально печатается: если
+                       исполняется тулз, модель уже не генерирует (QP: фазы
+                       хода — пузыри разделены). *@
+                    @if (liveTool is null)
+                    {
+                        <span class="cursor">▍</span>
+                    }
                 </div>
+            </div>
+        }
+        @if (liveTool is { } tool)
+        {
+            @* Живой статус тулза (паттерн QP TurnViewViewModel.OnToolStarted):
+               пузырёк с момента старта; на завершении результат приходит в
+               историю разговора, статус снимается (ToolCallFinished). *@
+            <div class="chat-message role-tool streaming-tool"
+                 title="Тулз исполняется прямо сейчас — по завершении результат появится в разговоре">
+                <span class="tool-running">→ @tool</span> <span class="muted">выполняется…</span>
             </div>
         }
     </div>
 
     <div class="chat-input">
-        <input @bind="draft" @bind:event="oninput" @keydown="OnKeyDown"
-               placeholder="Сообщение агенту (Enter — отправить)" />
-        <button class="btn btn-primary" @onclick="Send">Отправить</button>
+        <input value="@draft" @oninput="OnDraftInput" @keydown="OnKeyDown"
+               placeholder="Сообщение агенту (Enter — отправить)"
+               title="Сообщение агенту. Enter — отправить; черновик переживает перезагрузку страницы." />
+        <button class="btn btn-continue" @onclick="ContinueAsync" disabled="@(!CanContinue)"
+                title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход.">
+            ▶
+        </button>
+        <button class="btn btn-primary" @onclick="Send"
+                title="Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе.">
+            Отправить
+        </button>
     </div>
+
+    @* Статусная строка (паттерн QP ChatView.xaml:676): честная видимость
+       ошибок хода и отчётов о действиях (скопировано/сохранено). *@
+    @if (session.LastError is not null || !string.IsNullOrEmpty(statusText))
+    {
+        <div class="chat-status">
+            @if (session.LastError is { } lastError)
+            {
+                <span class="chat-status-error"
+                      title="Ошибка последнего хода агента; сотрётся после успешного хода">
+                    ⚠ ошибка хода @ErrorTimeSuffix: @lastError
+                </span>
+            }
+            @if (!string.IsNullOrEmpty(statusText))
+            {
+                <span class="muted">@statusText</span>
+            }
+        </div>
+    }
 
     @if (filesRoot is not null)
     {
-        <details class="agent-files">
-            <summary>Файлы агента (@fileList.Count) — @filesRoot</summary>
+        <details class="agent-files" open="@filesOpen">
+            <summary title="Файлы рабочего каталога агента (песочница): список и просмотр">
+                Файлы агента (@fileList.Count) — @filesRoot
+            </summary>
             <div class="agent-files-list">
                 @foreach (var path in fileList)
                 {
@@ -84,8 +174,10 @@ else
         </details>
     }
 
-    <details class="events-block">
-        <summary>Последние события (@recentEvents.Count)</summary>
+    <details class="events-block" open="@eventsOpen">
+        <summary title="Последние события агента (кольцевой буфер): ходы, tool-вызовы, ошибки">
+            Последние события (@recentEvents.Count)
+        </summary>
         @if (recentEvents.Count == 0)
         {
             <p class="muted">Событий пока нет.</p>
@@ -114,6 +206,26 @@ else
     private IReadOnlyList<string> fileList = [];
     private string? openFileContent;
 
+    // Кнопка-группа «Чат» и панели (открытость управляется меню; ручное
+    // переключение <details> допустимо — поле синхронизируется само).
+    private bool chatMenuOpen;
+    private bool filesOpen;
+    private bool eventsOpen;
+
+    // Статусная строка: отчёты о действиях (скопировано/сохранено).
+    private string statusText = "";
+
+    // Драфт ввода: переживает перезагрузку страницы (паттерн QP DraftKeeper,
+    // ChatViewModel.cs:347-351). Троттлинг сейва — не чаще раза в интервал.
+    private static readonly TimeSpan DraftSaveInterval = TimeSpan.FromSeconds(2);
+    private DateTime _lastDraftSave = DateTime.MinValue;
+
+    private string DraftKey => "shoggoth.chat.draft." + AgentId;
+
+    // Метка времени ошибки хода для статусной строки (« (12:33)»).
+    private string ErrorTimeSuffix =>
+        session?.LastErrorAt is { } at ? $" ({at:HH:mm})" : "";
+
     protected override void OnInitialized()
     {
         session = FindSession();
@@ -126,6 +238,178 @@ else
 
         Hub.Changed += OnChanged;
         Hub.StreamChanged += OnStreamChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        // Драфт: восстанови набранное раньше (перезагрузка/переход на другую
+        // страницу и обратно).
+        try
+        {
+            var saved = await JS.InvokeAsync<string?>("getItem", DraftKey);
+            if (!string.IsNullOrEmpty(saved))
+            {
+                draft = saved;
+                StateHasChanged();
+            }
+        }
+        catch
+        {
+            // localStorage недоступен — драфт не критичен.
+        }
+
+        // Открыть историю с конца (QP: полная пересборка → force, независимо
+        // от позиции пользователя).
+        await JS.InvokeVoidAsync("scrollToBottom", "chat-log", true);
+    }
+
+    private async Task OnDraftInput(ChangeEventArgs e)
+    {
+        draft = e.Value?.ToString() ?? "";
+
+        var now = DateTime.UtcNow;
+        if (now - _lastDraftSave < DraftSaveInterval)
+        {
+            return;
+        }
+
+        _lastDraftSave = now;
+        try
+        {
+            await JS.InvokeVoidAsync("setItem", DraftKey, draft);
+        }
+        catch
+        {
+            // сейв драфта — best-effort
+        }
+    }
+
+    private void ToggleChatMenu() => chatMenuOpen = !chatMenuOpen;
+
+    private void CloseChatMenu() => chatMenuOpen = false;
+
+    private void ToggleFilesPanel()
+    {
+        filesOpen = !filesOpen;
+        chatMenuOpen = false;
+    }
+
+    private void ToggleEventsPanel()
+    {
+        eventsOpen = !eventsOpen;
+        chatMenuOpen = false;
+    }
+
+    // Статус-точка кнопки-группы: ошибка хода > идёт ход > inbox не пуст.
+    private string? GroupDotClass => session is null
+        ? null
+        : session.LastError is not null ? "dot-err"
+        : session.Agent.State == AgentState.Running ? "dot-run"
+        : session.Inbox.Count > 0 ? "dot-inbox"
+        : null;
+
+    private string GroupDotTitle => session is null
+        ? ""
+        : session.LastError is not null ? "Ошибка последнего хода"
+        : session.Agent.State == AgentState.Running ? "Идёт ход агента"
+        : session.Inbox.Count > 0 ? "inbox не пуст: сообщения ждут хода"
+        : "";
+
+    private string ChatGroupTitle =>
+        "Операции над чатом: копирование в буфер обмена, сохранение в файл, переключение панелей файлов и событий."
+        + (GroupDotTitle.Length > 0 ? $" Сейчас: {GroupDotTitle.ToLowerInvariant()}." : "");
+
+    private async Task CopyChatAsync()
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        chatMenuOpen = false;
+        await Copy(BuildChatText(session.ConversationSnapshot()));
+        statusText = "Чат скопирован в буфер обмена";
+    }
+
+    private async Task SaveChatAsync()
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        chatMenuOpen = false;
+        var rawName = $"chat_{session.Agent.Name}_{DateTime.Now:yyyy-MM-dd_HH-mm}.md";
+        var name = string.Join("_", rawName.Split(Path.GetInvalidFileNameChars(), StringSplitOptions.RemoveEmptyEntries));
+        try
+        {
+            await JS.InvokeVoidAsync("downloadFile", name, BuildChatText(session.ConversationSnapshot()));
+            statusText = $"Чат сохранён: {name}";
+        }
+        catch (Exception ex)
+        {
+            statusText = $"Не удалось сохранить чат: {ex.Message}";
+        }
+    }
+
+    /// <summary>
+    /// Весь чат в markdown-подобный текст (формат QP BuildChatText,
+    /// MessageCommandsViewModel.cs:181-197): role-заголовки, reasoning,
+    /// контент, tool-вызовы. Общий для копирования и сохранения.
+    /// </summary>
+    private static string BuildChatText(IReadOnlyList<ChatMessage> messages)
+    {
+        var sb = new StringBuilder();
+        foreach (var message in messages)
+        {
+            sb.Append("### ").Append(message.Role.ToString().ToLowerInvariant()).Append('\n');
+            if (!string.IsNullOrWhiteSpace(message.Reasoning))
+            {
+                sb.Append("[reasoning]\n").Append(message.Reasoning).Append('\n');
+            }
+
+            if (!string.IsNullOrWhiteSpace(message.Content))
+            {
+                sb.Append(message.Content).Append('\n');
+            }
+
+            foreach (var call in message.ToolCalls)
+            {
+                sb.Append("[tool call] ").Append(call.Name).Append('\n')
+                    .Append(ToolCallText.UnescapeForDisplay(call.ArgumentsJson)).Append('\n');
+            }
+
+            sb.Append('\n');
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Копирование одного сообщения (QP CopyMessage: мысли + tool-вызовы +
+    /// контент — MessageCommandsViewModel.cs:157-169).
+    /// </summary>
+    private static string BuildMessageText(ChatMessage message)
+    {
+        var sb = new StringBuilder();
+        if (!string.IsNullOrWhiteSpace(message.Reasoning))
+        {
+            sb.Append("[мысли]\n").Append(message.Reasoning).Append('\n');
+        }
+
+        foreach (var call in message.ToolCalls)
+        {
+            sb.Append("[tool call] ").Append(call.Name).Append('\n')
+                .Append(ToolCallText.UnescapeForDisplay(call.ArgumentsJson)).Append('\n');
+        }
+
+        sb.Append(message.Content);
+        return sb.ToString();
     }
 
     private void OpenFile(string path)
@@ -194,6 +478,10 @@ else
         }
     }
 
+    /// <summary>
+    /// Без force: тянем к концу только если пользователь прилип (умное
+    /// залипание в scroll.js) — читаешь историю во время стрима, тебя не торопят.
+    /// </summary>
     private async Task ScrollToBottom()
     {
         try
@@ -206,7 +494,7 @@ else
         }
     }
 
-    private void Send()
+    private async Task Send()
     {
         if (session is null || string.IsNullOrWhiteSpace(draft))
         {
@@ -221,6 +509,19 @@ else
 
         Supervisor.Send(session.Agent.Id, draft, "human");
         draft = "";
+        _lastDraftSave = DateTime.UtcNow;
+
+        // Отправленное — не драфт: чистим хранилище и открываем конец чата
+        // принудительно (QP: отправка → force-скролл).
+        try
+        {
+            await JS.InvokeVoidAsync("removeItem", DraftKey);
+            await JS.InvokeVoidAsync("scrollToBottom", "chat-log", true);
+        }
+        catch
+        {
+            // best-effort
+        }
     }
 
     private void CancelTurn()
@@ -231,6 +532,79 @@ else
         }
     }
 
+    /// <summary>
+    /// «Продолжить» (▶) доступна, когда разговор непуст, последнее сообщение —
+    /// не system и ход не идёт (QP CanContinue, MessageCommandsViewModel.cs:259-260).
+    /// </summary>
+    private bool CanContinue => session is { } s
+        && s.Agent.State != AgentState.Running
+        && s.ConversationSnapshot() is { Count: > 0 } conv
+        && conv[^1].Role != ChatRole.System;
+
+    private async Task ContinueAsync()
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        var id = session.Agent.Id;
+
+        // Агент мог быть убит между рендером и кликом (волна 2, P3-23).
+        if (Supervisor.FindSession(id) is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await Supervisor.ContinueTurnAsync(id);
+        }
+        catch (InvalidOperationException)
+        {
+            // Убит между проверкой и вызовом — тихо (состояние покажет страница).
+        }
+    }
+
+    /// <summary>
+    /// Мета-строка сообщения: время + расход токенов (QP-паттерн: Timestamp +
+    /// TokenInfo в шапке, MessageViewModel.cs:183-190, 339-344). Null-поля
+    /// скрываются: старая история (без метки/usage) рендерится как раньше.
+    /// Номера последовательности — дальний диапазон (1500+), вне зон
+    /// tool-карточек (20+i*6) и кнопки «копировать» (1000+).
+    /// </summary>
+    private static void AppendMeta(RenderTreeBuilder builder, ChatMessage message, int seq)
+    {
+        var ts = message.Timestamp;
+        var usage = message.Usage;
+        if (ts is null && usage is null)
+        {
+            return;
+        }
+
+        builder.OpenElement(seq, "div");
+        builder.AddAttribute(seq + 1, "class", "chat-meta");
+
+        var text = new StringBuilder();
+        if (ts is { } stamp)
+        {
+            text.Append(stamp.ToString("HH:mm:ss"));
+        }
+
+        if (usage is not null)
+        {
+            if (text.Length > 0)
+            {
+                text.Append(" · ");
+            }
+
+            text.Append($"токены: {usage.PromptTokens} + {usage.CompletionTokens}");
+        }
+
+        builder.AddContent(seq + 2, text.ToString());
+        builder.CloseElement();
+    }
+
     private Task Copy(string text) =>
         JS.InvokeVoidAsync("copyToClipboard", text).AsTask();
 
@@ -238,7 +612,7 @@ else
     {
         if (e.Key == "Enter")
         {
-            Send();
+            _ = Send();
         }
     }
 
@@ -261,6 +635,7 @@ else
             case ChatRole.Tool:
                 builder.OpenElement(0, "div");
                 builder.AddAttribute(1, "class", "chat-message role-tool");
+                AppendMeta(builder, message, 1510);
                 builder.OpenElement(2, "details");
                 builder.AddAttribute(3, "class", "tool-call");
                 builder.OpenElement(4, "summary");
@@ -276,6 +651,27 @@ else
             default:
                 builder.OpenElement(0, "div");
                 builder.AddAttribute(1, "class", $"chat-message role-{message.Role}");
+
+                // Мета: время + токены сообщения (QP-паттерн шапки сообщения).
+                AppendMeta(builder, message, 1500);
+
+                // Снапшот промпта (QP-кнопка «промпт»): виден только если
+                // настройка SavePrompts (config/settings.json) была включена
+                // на момент генерации (дефолт — выкл: промпт жжёт память).
+                if (!string.IsNullOrWhiteSpace(message.PromptSnapshot))
+                {
+                    builder.OpenElement(1600, "details");
+                    builder.AddAttribute(1601, "class", "prompt-snapshot");
+                    builder.AddAttribute(1602, "title",
+                        "Что модель реально видела на момент генерации: снапшот запроса (роль, контент, tool-вызовы)");
+                    builder.OpenElement(1603, "summary");
+                    builder.AddContent(1604, "промпт");
+                    builder.CloseElement();
+                    builder.OpenElement(1605, "pre");
+                    builder.AddContent(1606, message.PromptSnapshot);
+                    builder.CloseElement();
+                    builder.CloseElement();
+                }
 
                 // Размышления к сообщению (персистятся в истории).
                 if (!string.IsNullOrWhiteSpace(message.Reasoning))
@@ -301,6 +697,8 @@ else
                 }
 
                 // Tool-вызовы модели — карточки со свёрнутыми аргументами.
+                // Аргументы — читаемым показом (ToolCallText.UnescapeForDisplay):
+                // «\n»-эскейпы и «\u041F»-кракозябры превращаются в нормальный текст.
                 // Шаг 6 (не 4): на каждый вызов приходится 6 последовательных
                 // номеров; при шаге 4 соседние карточки пересекались между собой,
                 // а с i>=9 — ещё и с кнопкой «копировать» (волна 2, P3-24).
@@ -313,19 +711,31 @@ else
                     builder.AddContent(23 + i * 6, $"→ {call.Name}");
                     builder.CloseElement();
                     builder.OpenElement(24 + i * 6, "pre");
-                    builder.AddContent(25 + i * 6, call.ArgumentsJson);
+                    builder.AddContent(25 + i * 6,
+                        ToolCallText.UnescapeForDisplay(call.ArgumentsJson));
                     builder.CloseElement();
+
+                    // Закрытие details карточки: без него при НЕСКОЛЬКИХ
+                    // параллельных tool-вызовах следующая карточка вкладывалась
+                    // бы в предыдущую (стек рендера не поднимался наверх), а
+                    // кнопка «копировать» оседала внутри последней карточки.
                     builder.CloseElement();
                 }
 
-                if (!string.IsNullOrWhiteSpace(message.Content))
+                // Копировать: если есть что копировать (контент, мысли или
+                // tool-вызовы) — QP копирует сообщение целиком, с мыслями.
+                if (!string.IsNullOrWhiteSpace(message.Content)
+                    || !string.IsNullOrWhiteSpace(message.Reasoning)
+                    || message.ToolCalls.Count > 0)
                 {
                     // Дальний диапазон — вне зоны tool-карточек (P3-24).
                     builder.OpenElement(1000, "button");
                     builder.AddAttribute(1001, "class", "btn btn-copy");
-                    builder.AddAttribute(1002, "onclick",
-                        EventCallback.Factory.Create(this, () => Copy(message.Content)));
-                    builder.AddContent(1003, "копировать");
+                    builder.AddAttribute(1002, "title",
+                        "Копировать сообщение (с мыслями и tool-вызовами) в буфер обмена");
+                    builder.AddAttribute(1003, "onclick",
+                        EventCallback.Factory.Create(this, () => Copy(BuildMessageText(message))));
+                    builder.AddContent(1004, "копировать");
                     builder.CloseElement();
                 }
 
@@ -337,7 +747,7 @@ else
     private static string DescribeEvent(AgentEvent agentEvent) => agentEvent switch
     {
         AssistantMessageEvent m => $"assistant: {Truncate(m.Message.Content, 100)}",
-        ToolCallStartedEvent t => $"→ {t.Name}({Truncate(t.ArgumentsJson, 60)})",
+        ToolCallStartedEvent t => $"→ {t.Name}({Truncate(ToolCallText.UnescapeForDisplay(t.ArgumentsJson), 60)})",
         ToolCallFinishedEvent t => $"← {t.Name}: {Truncate(t.Result, 60)}",
         TerminalToolCalledEvent t => $"терминал: {t.Name}",
         AgentDoneEvent d => d.FinalText is null
@@ -354,5 +764,18 @@ else
     {
         Hub.Changed -= OnChanged;
         Hub.StreamChanged -= OnStreamChanged;
+
+        // Драфт: сохрани при уходе со страницы (fire-and-forget — Dispose
+        // синхронный; IJSRuntime живёт дольше компонента).
+        try
+        {
+            _ = string.IsNullOrWhiteSpace(draft)
+                ? JS.InvokeVoidAsync("removeItem", DraftKey)
+                : JS.InvokeVoidAsync("setItem", DraftKey, draft);
+        }
+        catch
+        {
+            // best-effort
+        }
     }
 }
