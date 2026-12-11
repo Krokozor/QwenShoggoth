@@ -134,6 +134,9 @@ else
                             title="Показать/скрыть панель файлов рабочего каталога агента">Файлы агента</button>
                     <button @onclick="ToggleEventsPanel"
                             title="Показать/скрыть ленту последних событий агента">Последние события</button>
+                    <hr />
+                    <button class="danger" @onclick="KillAgent"
+                            title="Убить агента: остановить ход, удалить сессию. Worktree удаляется, ветки и работа в git сохраняются.">Убить агента</button>
                 </div>
             }
         </div>
@@ -293,9 +296,9 @@ else
             <option value="spawner">Спавнер</option>
             <option value="user">Юзер</option>
         </select>
-        <input value="@draft" @oninput="OnDraftInput" @keydown="OnKeyDown"
-               placeholder="Сообщение агенту (Enter — отправить)"
-               title="Сообщение агенту. Enter — отправить; черновик переживает перезагрузку страницы." />
+        <textarea data-autogrow rows="1" value="@draft" @oninput="OnDraftInput" @onkeydown="OnKeyDown"
+                  placeholder="Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)"
+                  title="Сообщение агенту. Enter — отправить; Shift+Enter — перенос строки; черновик переживает перезагрузку страницы." />
         <button class="btn btn-continue" @onclick="ContinueAsync" disabled="@(!CanContinue)"
                 title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход.">
             ▶
@@ -345,6 +348,9 @@ else
     private AgentSession? session;
     private string draft = "";
     private IReadOnlyList<AgentEvent> recentEvents = [];
+
+    /// <summary>Драфт восстановлен и ждёт отрисовки — после рендера подгоняем высоту textarea.</summary>
+    private bool _autoGrowPending;
 
     // MULTIMODAL (волна 2): прикреплённые (ещё не отправленные) картинки.
     private readonly List<ChatAttachment> pendingAttachments = [];
@@ -440,6 +446,20 @@ else
     {
         if (!firstRender)
         {
+            // Драфт отрисован — высота поля подогнана под контент.
+            if (_autoGrowPending)
+            {
+                _autoGrowPending = false;
+                try
+                {
+                    await JS.InvokeVoidAsync("autoGrowAll", "[data-autogrow]");
+                }
+                catch
+                {
+                    // автовысота — best-effort
+                }
+            }
+
             return;
         }
 
@@ -451,6 +471,7 @@ else
             if (!string.IsNullOrEmpty(saved))
             {
                 draft = saved;
+                _autoGrowPending = true;
             }
         }
         catch
@@ -512,6 +533,21 @@ else
     {
         eventsOpen = !eventsOpen;
         chatMenuOpen = false;
+    }
+
+    /// <summary>
+    /// «Убить агента» из меню «Чат» (паритет с /agents и /workspace): сессия
+    /// удаляется — страница покажет «Агент не найден» со ссылкой на список.
+    /// </summary>
+    private async Task KillAgent()
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        chatMenuOpen = false;
+        await Supervisor.Kill(session.Agent.Id);
     }
 
     private void ToggleMemoryPanel()
@@ -686,10 +722,17 @@ else
             return;
         }
 
-        var ok = Supervisor.TruncateFrom(session.Agent.Id, message.Id);
-        statusText = ok
-            ? $"Откат выполнен: сообщения от #{message.Id} удалены"
-            : "Откат не выполнен: агент занят или system-сообщение";
+        var failure = Supervisor.TruncateFrom(session.Agent.Id, message.Id);
+        statusText = failure switch
+        {
+            TruncateFailure.None => $"Откат выполнен: сообщения от #{message.Id} удалены",
+            TruncateFailure.AgentBusy => "Откат не выполнен: агент занят (идёт ход)",
+            TruncateFailure.AgentNotFound => "Откат не выполнен: агент не найден",
+            TruncateFailure.MessageNotFound =>
+                "Откат не выполнен: сообщение не найдено (возможно, уже удалено)",
+            TruncateFailure.SystemMessage => "Откат не выполнен: system-сообщение",
+            _ => "Откат не выполнен",
+        };
         editingId = null;
     }
 
@@ -1021,7 +1064,8 @@ else
 
     private void OnKeyDown(KeyboardEventArgs e)
     {
-        if (e.Key == "Enter")
+        // Enter — отправить; Shift+Enter — перенос строки (textarea многострочный).
+        if (e.Key == "Enter" && !e.ShiftKey)
         {
             _ = Send();
         }

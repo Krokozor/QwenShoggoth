@@ -139,6 +139,16 @@ public sealed class AgentSession
     public string? LastServerId { get; set; }
 
     /// <summary>
+    /// Аренда слота, удерживаемая МЕЖДУ ходами (SLOT_LIFETIME). ставится ходом,
+    /// завершившимся ответом ЧЕЛОВЕКУ (воркер/менеджер с живым спавнером): человек
+    /// может продолжить, слот должен остаться тёплым (иначе — пересчёт KV-кеша с
+    /// нуля на следующем ходе). Следующий ход переиспользует эту аренду вместо
+    /// новой. Освобождается: ходом, отчитавшимся наверх / директору после ответа
+    /// человеку / Kill. Не персистится (слот — in-memory ресурс gate'а).
+    /// </summary>
+    public SlotManager.TurnSlotLease? HeldSlotLease { get; set; }
+
+    /// <summary>
     /// Накопленный расход токенов (статистика сессии; сбрасывается при рестарте).
     /// Аудит: счётчик пишет поток хода, читает UI — Interlocked/Volatile, чтобы
     /// инкремент не терял обновление, а чтение long не было torn (на 32-бит).
@@ -272,6 +282,13 @@ public sealed class AgentSupervisor
     private readonly ToolLimitsOptions? _toolLimits;
     private readonly HostRuntimeOptions? _hostOptions;
     private readonly MultimodalOptions? _multimodal;
+
+    /// <summary>
+    /// Дефолтная рабочая директория агентов (корень репозитория харнесса).
+    /// Если у сессии нет WorkDir (нет repo/worktree и директор не пинил),
+    /// shell/git-тулзы работают отсюда, а не падают с «нет рабочей директории».
+    /// </summary>
+    private readonly string? _defaultWorkDir;
     private readonly AgentLoop _loop = new();
 
     // Коллабораторы (аудит: разрез бог-класса). Каждая область вынесена в
@@ -309,7 +326,8 @@ public sealed class AgentSupervisor
         GitWorkspace? gitWorkspace = null,
         ToolLimitsOptions? toolLimits = null,
         HostRuntimeOptions? hostOptions = null,
-        MultimodalOptions? multimodal = null)
+        MultimodalOptions? multimodal = null,
+        string? defaultWorkDir = null)
     {
         _tools = tools;
         _events = events;
@@ -321,6 +339,7 @@ public sealed class AgentSupervisor
         _toolLimits = toolLimits;
         _hostOptions = hostOptions;
         _multimodal = multimodal;
+        _defaultWorkDir = defaultWorkDir;
 
         // Хирургия истории: сессию ищет через FindSession, ход проводит
         // колбэком супервайзера (ContinueTurnAsync → RunTurnAsync).
@@ -582,6 +601,14 @@ public sealed class AgentSupervisor
         // Ждём фактической остановки (ограниченно), чтобы не удалять worktree
         // из-под живого хода (волна 2, P3-11).
         await WaitForTurnEndAsync(session, TimeSpan.FromSeconds(5));
+
+        // SLOT_LIFETIME: освободить удерживаемый слот. К этому моменту идущий ход
+        // (если был) уже завершился и свой finally отработал — здесь освобождаем
+        // аренду, удерживаемую МЕЖДУ ходами (ответ человеку в прошлом ходе). Иначе
+        // мёртвый агент вечно занял бы слот endpoint'а. Идемпотентно: если ход только
+        // что освободил её сам — no-op.
+        session.HeldSlotLease?.Release();
+        session.HeldSlotLease = null;
 
         // Персист Dead ДО удаления из памяти (волна 3, W3-6): IO-сбой не должен
         // оставлять state.json со старым состоянием — иначе убитый агент
@@ -911,6 +938,12 @@ public sealed class AgentSupervisor
         var stopwatch = Stopwatch.StartNew();
         var outcome = new TurnOutcome();
 
+        // SLOT_LIFETIME: аренда слота на весь ход. Берётся/переиспользуется внутри
+        // try, освобождается или удерживается в finally по интенту финального ответа
+        // (отчёт наверх / директор → release; ответ человеку воркером → hold).
+        SlotManager.TurnSlotLease? turnLease = null;
+        var holdLease = false;
+
         // Отмена хода (P1): внешний токен + внутренний CTS для CancelTurn.
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _turnCts[id] = linkedCts;
@@ -948,7 +981,17 @@ public sealed class AgentSupervisor
             // ответ» влияет только на юзер-ходы).
             var hasNonHumanSource = _inbox.DrainInbox(session);
 
-            var request = BuildLoopRequest(session);
+            // SLOT_LIFETIME: аренда слота на весь ход (не на стрим). Переиспользуем
+            // удерживаемую с прошлого хода (ответ человеку — слот тёплый), иначе берём
+            // новую. Ход владеет арендой до finally; HeldSlotLease очищен под неё.
+            turnLease = AcquireOrReuseTurnLease(session);
+
+            var request = BuildLoopRequest(
+                session,
+                turnLease.Client,
+                string.IsNullOrWhiteSpace(turnLease.Endpoint.Model) ? null : turnLease.Endpoint.Model,
+                turnLease.ServerId,
+                turnLease.Endpoint.Vision);
 
             // Overflow-retry строго один (DESIGN §16.1, волна 2, P2-5): 400 с
             // сигнатурой переполнения контекста → принудительная компакция →
@@ -1047,11 +1090,18 @@ public sealed class AgentSupervisor
                 && !outcome.Canceled
                 && !string.IsNullOrWhiteSpace(outcome.FinalText))
             {
-                RouteFinalText(
+                var route = RouteFinalText(
                     session,
                     outcome.FinalText!,
                     suppressFinalTextRouting,
                     isUserTurn: !hasNonHumanSource);
+
+                // SLOT_LIFETIME: слот держим ТОЛЬКО когда ответ ушёл человеку, а
+                // отчитываться ещё есть кому (воркер/менеджер с живым спавнером) —
+                // человек может продолжить, следующий ход переиспользует тёплый
+                // слот. Всё остальное (отчёт наверх / директор / сирота / ошибка /
+                // отмена) — слот освобождается в finally.
+                holdLease = route == FinalTextRoute.AnsweredHuman;
             }
         }
         catch (OperationCanceledException) when (!linkedCts.IsCancellationRequested)
@@ -1071,6 +1121,38 @@ public sealed class AgentSupervisor
         }
         finally
         {
+            // SLOT_LIFETIME: освободить или удержать аренду хода. holdLease истинно
+            // только когда ответ ушёл ЧЕЛОВЕКУ и ещё есть кому докладывать
+            // (воркер/менеджер с живым спавнером) — слот остаётся тёплым для
+            // следующего хода. Всё остальное (отчёт наверх / директор / сирота /
+            // ошибка / отмена) — слот освобождается. Освобождение здесь, а не в
+            // теле try, гарантирует отсутствие протечки аренды при любом исходе.
+            if (turnLease is not null)
+            {
+                // Убитый агент слот не держит: Kill освобождает HeldSlotLease до
+                // того, как отработает finally хода (ход мог не уложиться в его
+                // 5-секундный таймаут ожидания) — удержать аренду здесь значило
+                // бы прибить слот мёртвой сессии навсегда. Killed читаем под тем
+                // же локом, что и Kill.
+                lock (session)
+                {
+                    holdLease &= !session.Killed;
+                }
+
+                if (holdLease)
+                {
+                    session.HeldSlotLease = turnLease;
+                }
+                else
+                {
+                    turnLease.Release();
+                    if (ReferenceEquals(session.HeldSlotLease, turnLease))
+                    {
+                        session.HeldSlotLease = null;
+                    }
+                }
+            }
+
             // W3-1: чистим live-буфер UI ДО EndTurn — пока ход ещё помечен
             // идущим, новый не стартует и не успеет дописать стрим, который мы
             // сейчас очистим. Ход, упавший с исключением/отменой, не эмитит
@@ -1188,6 +1270,35 @@ public sealed class AgentSupervisor
     }
 
     /// <summary>
+    /// Куда ушёл финальный текст хода (SLOT_LIFETIME): от этого зависит, освобождать
+    /// ли серверный слот или держать его за сессией до следующего хода.
+    /// </summary>
+    private enum FinalTextRoute
+    {
+        /// <summary>Отчёт ушёл спавнеру в inbox (автономный ход / тогл выкл) → слот свободен.</summary>
+        ToSpawner,
+
+        /// <summary>
+        /// Текст остался в чате как ответ ЧЕЛОВЕКУ, у агента есть живой спавнер
+        /// (воркер/менеджер) → слот ДЕРЖИМ: человек может продолжить, следующий ход
+        /// переиспользует тёплый слот (иначе — пересчёт KV с нуля).
+        /// </summary>
+        AnsweredHuman,
+
+        /// <summary>
+        /// Текст остался в чате, но отчитываться некому (директор без спавнера /
+        /// сирота / сам себе спавнер) → слот свободен: вышестоящего нет, держать нечего.
+        /// </summary>
+        DirectorChat,
+
+        /// <summary>
+        /// Пуш подавлен (синхронный delegate_task): отчёт ушёл результатом тула,
+        /// агент one-shot и будет убит → слот свободен.
+        /// </summary>
+        Suppressed,
+    }
+
+    /// <summary>
     /// Маршрутизирует финальный текст хода начальству (DIRECTOR_PROTOCOL §2-3):
     /// чистовой текст = отчёт спавнеру. Адресат — <c>Agent.SpawnedBy</c>; если
     /// живой агент — EnqueueToAgent + Wake. Спавнера нет / это сам директор —
@@ -1199,8 +1310,10 @@ public sealed class AgentSupervisor
     /// <paramref name="isUserTurn"/> — юзер-ход (весь батч human или пустой):
     /// тогда тогл «Юзер» оставляет текст в чате; автономный ход — всегда
     /// спавнеру (тогл игнорируется, DIRECTOR_PROTOCOL волна 2).
+    /// <returns>Куда ушёл текст — для решения об удержании/освобождении слота
+    /// (SLOT_LIFETIME): только <see cref="FinalTextRoute.AnsweredHuman"/> держит слот.</returns>
     /// </summary>
-    private void RouteFinalText(
+    private FinalTextRoute RouteFinalText(
         AgentSession session,
         string text,
         bool suppressPush,
@@ -1218,7 +1331,9 @@ public sealed class AgentSupervisor
 
         if (suppressPush)
         {
-            return; // delegate_task: отчёт уходит результатом тула, пуша нет.
+            // delegate_task: отчёт уходит результатом тула, пуша нет. Агент one-shot
+            // (убит сразу после хода) — слот не держим.
+            return FinalTextRoute.Suppressed;
         }
 
         // Тогл «кому уходит ответ» (DIRECTOR_PROTOCOL, волна 2): на юзер-ходе
@@ -1228,30 +1343,54 @@ public sealed class AgentSupervisor
         // игнорирует: отчёт обязан дойти до начальства.
         if (isUserTurn && session.FinalAnswerToUser)
         {
-            return;
+            // Ответ ушёл человеку. Держим слот, только если есть живому кому
+            // докладывать (воркер/менеджер); директору (спавнера нет) — нечем
+            // отчитаться, слот освобождаем.
+            return HasLiveSpawner(session)
+                ? FinalTextRoute.AnsweredHuman
+                : FinalTextRoute.DirectorChat;
         }
 
         var spawnerId = session.Agent.SpawnedBy;
         if (spawnerId is null)
         {
-            return; // Спавнера нет (директор на бутстрапе) — текст остаётся в чате.
+            return FinalTextRoute.DirectorChat; // Спавнера нет (директор на бутстрапе).
         }
 
         var spawner = spawnerId.Value;
         if (spawner == session.Agent.Id)
         {
-            return; // Это сам директор — текст остаётся в чате.
+            return FinalTextRoute.DirectorChat; // Это сам директор.
         }
 
         if (FindSession(spawner) is null)
         {
-            return; // Спавнер мёртв (сирота) — реатач делает Kill; текст остаётся в чате.
+            return FinalTextRoute.DirectorChat; // Спавнер мёртв (сирота), реатач делает Kill.
         }
 
         _inbox.EnqueueToAgent(
             spawner,
             new InboxMessage(text, actor, DateTimeOffset.UtcNow));
         Wake(spawner);
+        return FinalTextRoute.ToSpawner; // Отчёт ушёл наверх — слот свободен.
+    }
+
+    /// <summary>
+    /// Есть ли у агента живой вышестоящий (спавнер ≠ сам агент, найден в сессиях)?
+    /// От этого зависит, держим ли слот после ответа человеку (SLOT_LIFETIME):
+    /// воркеру/менеджеру есть кому докладывать позже — слот тёплый; директору
+    /// некому — слот свободен.
+    /// </summary>
+    private bool HasLiveSpawner(AgentSession session)
+    {
+        var spawnerId = session.Agent.SpawnedBy;
+        if (spawnerId is null)
+        {
+            return false;
+        }
+
+        var spawner = spawnerId.Value;
+        return spawner != session.Agent.Id && FindSession(spawner) is not null;
     }
 
     /// <summary>
@@ -1350,10 +1489,16 @@ public sealed class AgentSupervisor
     /// Назначить задачу агенту: CurrentTaskId + канбан + worktree (если настроен
     /// git-воркспейс) + уведомление (со wake).
     /// </summary>
+    /// <param name="notify">
+    /// Отправлять ли уведомление «Назначена задача…». false — когда задание агент
+    /// уже получил отдельным сообщением (например, first_message при спавне):
+    /// иначе он получает две копии одного и того же.
+    /// </param>
     public async Task AssignTask(
         AgentId id,
         string taskId,
         string actor = Actors.Human,
+        bool notify = true,
         CancellationToken cancellationToken = default)
     {
         var session = GetSession(id);
@@ -1388,7 +1533,34 @@ public sealed class AgentSupervisor
             }
         }
 
-        Send(id, $"Назначена задача {taskId}: {card.Title}. Статус: {card.Status}.", from: actor);
+        if (notify)
+        {
+            Send(id, BuildAssignmentMessage(taskId, card), from: actor);
+        }
+    }
+
+    /// <summary>
+    /// Сообщение о назначении задачи. Агент получает задание ЦЕЛИКОМ — без
+    /// обрезки: что директор/человек написал в описании и критериях приёмки,
+    /// то исполнитель и видит (принцип DESIGN.md §4.3: харнесс туп, текст
+    /// маршрутизирует как есть). Пустые секции опускаются.
+    /// </summary>
+    private static string BuildAssignmentMessage(string taskId, TaskCard card)
+    {
+        var message =
+            $"Назначена задача {taskId}: {card.Title}. Статус: {card.Status}.";
+
+        if (!string.IsNullOrWhiteSpace(card.Description))
+        {
+            message += $"\n\nОписание:\n{card.Description}";
+        }
+
+        if (!string.IsNullOrWhiteSpace(card.AcceptanceCriteria))
+        {
+            message += $"\n\nКритерии приёмки:\n{card.AcceptanceCriteria}";
+        }
+
+        return message;
     }
 
     /// <summary>
@@ -1502,9 +1674,15 @@ public sealed class AgentSupervisor
                 session.Inbox.Enqueue(message);
             }
 
-            // WorkDir пересчитывается детерминированно (путь — конвенция, §9.1);
-            // если worktree на диске отсутствует — агент работает без него.
-            if (session.Agent.CurrentTaskId is { } restoredTaskId && _gitWorkspace is not null)
+            // WorkDir: персистентное значение (пин директора либо прежний worktree)
+            // приоритетно, если путь ещё жив; иначе детерминированный пересчёт
+            // worktree (путь — конвенция, §9.1); иначе null → на ходу подставится
+            // дефолтная рабочая папка хоста (_defaultWorkDir).
+            if (!string.IsNullOrWhiteSpace(record.WorkDir) && Directory.Exists(record.WorkDir))
+            {
+                session.WorkDir = record.WorkDir;
+            }
+            else if (session.Agent.CurrentTaskId is { } restoredTaskId && _gitWorkspace is not null)
             {
                 var worktreePath = _gitWorkspace.GetWorktreePath(
                     restoredTaskId, session.Agent.Id.Value);
@@ -1555,29 +1733,7 @@ public sealed class AgentSupervisor
         var (endpoint, client) =
             _slots.ResolveWithEndpoint(pinned, session.Agent.SlotPriority, session.Agent.Id.Value);
 
-        // CHAT_SLOTS (волна 1): честный фолбэк. Пиннутый endpoint упал/недоступен —
-        // ход уходит на доступный. Событие slot.fallback пишется ТОЛЬКО при смене
-        // LastServerId (иначе каждый ход при лежащем сервере засорял бы журнал):
-        // первый фолбэк на X — событие; повторный фолбэк на тот же X — тишина;
-        // смена цели фолбэка (X→Y) — снова событие.
-        var previous = session.LastServerId;
-        session.LastServerId = endpoint.Id;
-        if (pinned is not null && endpoint.Id != pinned && previous != endpoint.Id)
-        {
-            _events.Append(new DomainEvent
-            {
-                Type = DomainEventTypes.SlotFallback,
-                PayloadJson = JsonSerializer.Serialize(
-                    new
-                    {
-                        agent = session.Agent.Id.Value,
-                        pinned,
-                        actual = endpoint.Id,
-                    },
-                    DomainJson.Options),
-                Actor = Actors.System,
-            });
-        }
+        RecordServerFallback(session, pinned, endpoint.Id);
 
         // D-10 (волна 4): пустая модель (одномодельный сервер) — не отправляем.
         // CHAT_STYLE_EDGES (волна 2): endpoint.Id третьим элементом — цепляется
@@ -1589,6 +1745,70 @@ public sealed class AgentSupervisor
             string.IsNullOrWhiteSpace(endpoint.Model) ? null : endpoint.Model,
             endpoint.Id,
             endpoint.Vision);
+    }
+
+    /// <summary>
+    /// Аренда слота для хода (SLOT_LIFETIME): переиспользуем удерживаемую с прошлого
+    /// хода (если ход закончился ответом человеку и слот ещё тёплый), иначе берём
+    /// новую через <see cref="AcquireTurnLeaseForSession"/>. В обоих случаях
+    /// <see cref="AgentSession.HeldSlotLease"/> обнуляется — теперь владельцем
+    /// аренды является ход (освободит или удержит её в finally RunTurnAsync по
+    /// интенту финального ответа).
+    /// </summary>
+    private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(AgentSession session)
+    {
+        var held = session.HeldSlotLease;
+        session.HeldSlotLease = null; // ход теперь владеет арендой
+        if (held is { IsHeld: true })
+        {
+            return held;
+        }
+
+        return AcquireTurnLeaseForSession(session);
+    }
+
+    /// <summary>
+    /// Аренда слота на ВЕСЬ ход (SLOT_LIFETIME) + честный фолбэк (CHAT_SLOTS волна 1):
+    /// пиннутый endpoint упал — ход уходит на доступный, событие slot.fallback только
+    /// при смене цели. В отличие от <see cref="ResolveLlm"/> (per-stream, для компакции
+    /// и сервисных вызовов) возвращает <see cref="SlotManager.TurnSlotLease"/>: слот
+    /// держится между итерациями хода и освобождается явно по интенту финального ответа.
+    /// </summary>
+    private SlotManager.TurnSlotLease AcquireTurnLeaseForSession(AgentSession session)
+    {
+        var pinned = session.Agent.ServerId ?? session.Profile.ServerId;
+        var lease = _slots.AcquireTurnLease(
+            pinned, session.Agent.SlotPriority, session.Agent.Id.Value);
+
+        RecordServerFallback(session, pinned, lease.ServerId);
+        return lease;
+    }
+
+    /// <summary>
+    /// Фиксирует endpoint хода в <see cref="AgentSession.LastServerId"/> и пишет событие
+    /// slot.fallback, только если пиннинг был, фактический endpoint != пиннутого и цель
+    /// фолбэка сменилась с прошлого хода (анти-спам при лежащем сервере).
+    /// </summary>
+    private void RecordServerFallback(AgentSession session, string? pinned, string actualServerId)
+    {
+        var previous = session.LastServerId;
+        session.LastServerId = actualServerId;
+        if (pinned is not null && actualServerId != pinned && previous != actualServerId)
+        {
+            _events.Append(new DomainEvent
+            {
+                Type = DomainEventTypes.SlotFallback,
+                PayloadJson = JsonSerializer.Serialize(
+                    new
+                    {
+                        agent = session.Agent.Id.Value,
+                        pinned,
+                        actual = actualServerId,
+                    },
+                    DomainJson.Options),
+                Actor = Actors.System,
+            });
+        }
     }
 
     /// <summary>
@@ -1645,6 +1865,45 @@ public sealed class AgentSupervisor
     }
 
     /// <summary>
+    /// Смена рабочей директории агента (cwd для shell/git-тулз). Пин директора:
+    /// перекрывает worktree задачи и дефолтную папку хоста. Путь должен существовать
+    /// (иначе тулзы всё равно упадут). Write-through в state.json + домен-событие.
+    /// Возвращает false, если агент не найден.
+    /// </summary>
+    public bool SetWorkDir(AgentId id, string workDir)
+    {
+        if (!_sessions.TryGetValue(id, out var session))
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(workDir))
+        {
+            throw new InvalidOperationException("workDir не может быть пустым");
+        }
+
+        var full = Path.GetFullPath(workDir);
+        if (!Directory.Exists(full))
+        {
+            throw new InvalidOperationException(
+                $"Рабочая директория не существует: {full}");
+        }
+
+        session.WorkDir = full;
+        _store?.SaveState(ToRecord(session));
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
+        _events.Append(new DomainEvent
+        {
+            Type = DomainEventTypes.AgentWorkDirSet,
+            PayloadJson = JsonSerializer.Serialize(
+                new { agent = id.Value, workDir = full },
+                DomainJson.Options),
+            Actor = Actors.System,
+        });
+        return true;
+    }
+
+    /// <summary>
     /// Тогл «кому уходит конечный ответ» (DIRECTOR_PROTOCOL, волна 2): true —
     /// на юзер-ходах финальный текст остаётся в чате (юзер принимает роль
     /// принимающего), false (default) — уходит спавнеру. Влияет только на
@@ -1679,9 +1938,19 @@ public sealed class AgentSupervisor
     /// «лимиты профиля → параметры цикла» собран в одном месте (новое ограничение
     /// не забудут в одной из двух копий).
     /// </summary>
-    private AgentLoopRequest BuildLoopRequest(AgentSession session)
+    /// <param name="llm">
+    /// LLM-клиент хода. Для агентных ходов — клиент из turn-аренды слота
+    /// (SLOT_LIFETIME: слот держится между итерациями); для сервисных вызовов —
+    /// per-stream клиент. Разрешается вызывающим (RunTurnAsync), чтобы тот владел
+    /// арендуой и освободил её по интенту финального ответа.
+    /// </param>
+    private AgentLoopRequest BuildLoopRequest(
+        AgentSession session,
+        ILlmClient llm,
+        string? llmModel,
+        string llmServerId,
+        bool llmVision)
     {
-        var (llm, llmModel, llmServerId, llmVision) = ResolveLlm(session);
         var agentId = session.Agent.Id;
         return new AgentLoopRequest
         {
@@ -1704,7 +1973,9 @@ public sealed class AgentSupervisor
             {
                 AgentId = agentId,
                 TaskId = session.Agent.CurrentTaskId,
-                WorkDir = session.WorkDir,
+                // WorkDir сессии (worktree задачи либо пин директора); если нет —
+                // дефолтная рабочая папка хоста, чтобы shell/git не умирали.
+                WorkDir = session.WorkDir ?? _defaultWorkDir,
                 // Артефакты и пути данных агента (автокаппинг вывода, detach-логи).
                 // Null без стора — тесты/прямой запуск цикла.
                 SaveAttachment = _store is null
@@ -1816,7 +2087,7 @@ public sealed class AgentSupervisor
         _history.EditMessage(agentId, messageId, content, reasoning);
 
     /// <summary>Откат от сообщения (QP ChatLog.RemoveFrom) — см. <see cref="AgentHistorySurgery"/>.</summary>
-    public bool TruncateFrom(AgentId agentId, int messageId) =>
+    public TruncateFailure TruncateFrom(AgentId agentId, int messageId) =>
         _history.TruncateFrom(agentId, messageId);
 
     /// <summary>Реролл последнего assistant-сообщения — см. <see cref="AgentHistorySurgery"/>.</summary>

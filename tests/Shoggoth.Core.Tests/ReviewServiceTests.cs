@@ -116,6 +116,24 @@ public class ReviewServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Approve_WithoutRepo_MarksDoneWithoutMerge()
+    {
+        // Воркспейс без репозиториев: ResolveRepo → null. Ревью деградирует
+        // штатно, а не отказом: вердикт фиксируется, задача закрывается,
+        // мердж-цепочка пропускается (мерджить некуда — работа в рабочей папке).
+        var emptyWorkspace = new GitWorkspace(_git, [], Path.Combine(_root, "ws_empty"));
+        var review = new ReviewService(_kanban, emptyWorkspace, _git, _supervisor, _events);
+        var card = _kanban.Create("Задача без репо");
+        _kanban.Move(card.Id, TaskStatus.Review, "test");
+
+        var result = await review.ReviewAsync(card.Id, ReviewVerdict.Approve, null, "director");
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(TaskStatus.Done, _kanban.Find(card.Id)!.Status);
+        Assert.Contains(_events.Read(), e => e.Type == "review.approved");
+    }
+
+    [Fact]
     public async Task Approve_DirectorPolicy_CleansTaskWorktreeAndBranches()
     {
         // D-5 (волна 4): после Done _task-worktree и ветка задачи не остаются

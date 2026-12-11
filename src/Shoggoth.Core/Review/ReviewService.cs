@@ -136,15 +136,29 @@ public sealed class ReviewService
         string actor,
         CancellationToken cancellationToken)
     {
-        if (card.Assignee is not { } assignee)
-        {
-            return new ReviewResult(false, $"У задачи {card.Id} нет исполнителя — мерджить нечего");
-        }
-
         var repo = _workspace.ResolveRepo(card.Repo);
         if (repo is null)
         {
-            return new ReviewResult(false, "Репозиторий для задачи не настроен (config/repos.json)");
+            // Нет git-репозитория: мердж-цепочка невозможна и не нужна — агент
+            // работал напрямую в рабочей папке, мерджить некуда. Вердикт
+            // ревью фиксируем, задачу закрываем (Review → Done допустим).
+            _kanban.Move(card.Id, TaskStatus.Done, actor);
+            _events.Append(new DomainEvent
+            {
+                Type = DomainEventTypes.ReviewApproved,
+                PayloadJson = JsonSerializer.Serialize(
+                    new { task = card.Id, merged = "(без мерджа: репозиторий не настроен)" },
+                    DomainJson.Options),
+                Actor = actor,
+            });
+            return new ReviewResult(true,
+                $"Задача {card.Id} одобрена, статус Done " +
+                "(без мерджа: репозиторий не настроен)");
+        }
+
+        if (card.Assignee is not { } assignee)
+        {
+            return new ReviewResult(false, $"У задачи {card.Id} нет исполнителя — мерджить нечего");
         }
 
         // 1. Ветка агента → ветка задачи.

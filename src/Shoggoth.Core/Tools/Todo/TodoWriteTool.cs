@@ -36,7 +36,7 @@ public sealed class TodoWriteTool : ITool
             "список изменился. Пустой массив очищает список. " +
             "Статусы: pending | in_progress | completed.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string","description":"Текст пункта (одна строка)"},"status":{"type":"string","enum":["pending","in_progress","completed"],"description":"Статус пункта (по умолчанию pending)"}},"required":["content"]},"description":"Весь TODO-список (замещает предыдущий)"},"required":["todos"]}""",
+            """{"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string","description":"Текст пункта (одна строка)"},"status":{"type":"string","enum":["pending","in_progress","completed"],"description":"Статус пункта (по умолчанию pending)"}},"required":["content"]},"description":"Весь TODO-список (замещает предыдущий)"},"required":["todos"]}}""",
     };
 
     public Task<string> ExecuteAsync(

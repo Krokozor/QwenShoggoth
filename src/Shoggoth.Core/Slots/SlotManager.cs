@@ -242,6 +242,38 @@ public sealed class SlotManager
     }
 
     /// <summary>
+    /// Аренда слота на ВЕСЬ ход агента (SLOT_LIFETIME): клиент берёт слот при первом
+    /// стриме и держит его между итерациями цикла (тулзы, ожидание) — слот НЕ отпускается
+    /// после каждого стрима. Освобождение — явное, через <see cref="TurnSlotLease.Release"/>,
+    /// когда ход завершён и интент ясен (отчёт наверх / ответ человеку). Это отличает
+    /// ход-аренду от per-стрим <see cref="ResolveWithEndpoint"/> (компакция, сервисные
+    /// вызовы — те остаются на старом поведении).
+    /// </summary>
+    public TurnSlotLease AcquireTurnLease(
+        string? pinnedServerId, int slotPriority, string? agentId = null)
+    {
+        var endpoint = ResolveEndpoint(pinnedServerId);
+        lock (_gate)
+        {
+            if (!_gates.TryGetValue(endpoint.Id, out var gate))
+            {
+                throw new InvalidOperationException(
+                    $"Endpoint '{endpoint.Id}' удалён между выбором и арендой слота");
+            }
+
+            var client = new SlotLeaseLlmClient(
+                _clientFactory(endpoint),
+                endpoint.Id,
+                gate,
+                slotPriority,
+                agentId,
+                this,
+                holdSlot: true);
+            return new TurnSlotLease(endpoint, client);
+        }
+    }
+
+    /// <summary>
     /// Endpoint + клиент из РАЗРЕШЁННОГО списка (фоновые джобы, BACKGROUND_JOBS.md):
     /// лучший доступный из <paramref name="allowedIds"/> (по priority, затем id).
     /// Пустой/null список — любой доступный endpoint. Null — в списке нет доступного
@@ -380,13 +412,67 @@ public sealed class SlotManager
     }
 
     /// <summary>
+    /// Аренда слота на весь ход (SLOT_LIFETIME): клиент держит слот между итерациями,
+    /// освобождение явное. Супервайзер вызывает <see cref="Release"/>, когда ход
+    /// завершён и интент ясен (отчёт наверх / ответ человеку-директору); иначе аренда
+    /// остаётся за сессией до следующего хода (ответ воркера человеку — человек может
+    /// продолжить, слот должен остаться тёплым). <see cref="Release"/> идемпотентна.
+    /// </summary>
+    public sealed class TurnSlotLease
+    {
+        private readonly SlotLeaseLlmClient _client;
+        private bool _released;
+
+        internal TurnSlotLease(ServerEndpoint endpoint, SlotLeaseLlmClient client)
+        {
+            Endpoint = endpoint;
+            _client = client;
+        }
+
+        /// <summary>Endpoint, на который взята аренда.</summary>
+        public ServerEndpoint Endpoint { get; }
+
+        /// <summary>Клиент для хода: слот уже удерживается, повторной аренды на стрим нет.</summary>
+        public ILlmClient Client => _client;
+
+        /// <summary>Id endpoint'а (для LastServerId / подписей сообщений).</summary>
+        public string ServerId => _client.ServerId;
+
+        /// <summary>Слот сейчас удерживается этим lease'ом?</summary>
+        public bool IsHeld => _client.IsSlotHeld;
+
+        /// <summary>
+        /// Отпустить слот. Идемпотентно: повторный вызов — no-op. Если слот ни разу
+        /// не брался (ход не дошёл до первого стрима) — тоже no-op.
+        /// </summary>
+        public void Release()
+        {
+            if (_released)
+            {
+                return;
+            }
+
+            _released = true;
+            _client.ReleaseHeldSlot();
+        }
+    }
+
+    /// <summary>
     /// Обёртка клиента: аренда слота endpoint'а (приоритетная очередь) на время
     /// стрима + репортинг здоровья. Аренда берётся до первого чанка и отпускается
     /// после последнего; отмена в очереди аренды не потребляет (нейтральна для
     /// здоровья). 4xx (кроме 408/429) — вина клиента, не сервера: нейтрально
     /// для здоровья endpoint'а (волна 2, P2-4).
+    ///
+    /// <para>
+    /// Режим <c>holdSlot</c> (SLOT_LIFETIME): аренда берётся при ПЕРВОМ стриме и
+    /// НЕ отпускается после него — слот держится между итерациями хода (тулзы,
+    /// ожидание). Освобождение — явное через <see cref="ReleaseHeldSlot"/> (вызывает
+    /// <see cref="TurnSlotLease.Release"/>). Режим per-stream (<c>holdSlot=false</c>,
+    /// дефолт) сохраняет старое поведение: аренда на время одного стрима.
+    /// </para>
     /// </summary>
-    private sealed class SlotLeaseLlmClient : ILlmClient
+    internal sealed class SlotLeaseLlmClient : ILlmClient
     {
         private readonly ILlmClient _inner;
         private readonly string _serverId;
@@ -395,13 +481,30 @@ public sealed class SlotManager
         private readonly string? _agentId;
         private readonly SlotManager _manager;
 
+        /// <summary>
+        /// holdSlot=true (SLOT_LIFETIME): слот берётся при первом стриме и держится
+        /// между стримами; освобождение явное (<see cref="ReleaseHeldSlot"/>).
+        /// holdSlot=false (дефолт): аренда на время одного стрима (старое поведение).
+        /// </summary>
+        private readonly bool _holdSlot;
+
+        /// <summary>0 — слот не удерживается, 1 — удерживается (Interlocked).</summary>
+        private int _slotHeld;
+
+        /// <summary>Id endpoint'а, на который взята аренда.</summary>
+        public string ServerId => _serverId;
+
+        /// <summary>Слот сейчас удерживается этим клиентом (для holdSlot-режима)?</summary>
+        public bool IsSlotHeld => Volatile.Read(ref _slotHeld) == 1;
+
         public SlotLeaseLlmClient(
             ILlmClient inner,
             string serverId,
             PriorityGate gate,
             int slotPriority,
             string? agentId,
-            SlotManager manager)
+            SlotManager manager,
+            bool holdSlot = false)
         {
             _inner = inner;
             _serverId = serverId;
@@ -409,6 +512,7 @@ public sealed class SlotManager
             _slotPriority = slotPriority;
             _agentId = agentId;
             _manager = manager;
+            _holdSlot = holdSlot;
         }
 
         public async IAsyncEnumerable<LlmChunk> StreamAsync(
@@ -417,13 +521,42 @@ public sealed class SlotManager
         {
             // Ждём серверный слот (приоритетная очередь, DESIGN.md §5.2).
             // До получения аренды — стрима нет, репортинга здоровья нет.
-            await AcquireSlotAsync(cancellationToken);
-
-            // Аренда получена — фиксируем в учёте занятости (§16.2). Если
-            // agentId не задан (сервисные вызовы, тесты) — учёт не ведём.
-            if (_agentId is not null)
+            //
+            // SLOT_LIFETIME: в holdSlot-режиме слот берётся при ПЕРВОМ стриме хода
+            // и держится между итерациями (тулзы, ожидание) — здесь НЕ отпускается.
+            // В per-stream режиме (holdSlot=false) аренда берётся на каждый стрим,
+            // как раньше. Ход агента последователен (один стрим за раз), Interlocked —
+            // страховка от параллельного старта; при сбое захвата флаг откатывается.
+            if (_holdSlot)
             {
-                _manager.Usage.Acquire(_agentId, _serverId);
+                if (Interlocked.CompareExchange(ref _slotHeld, 1, 0) == 0)
+                {
+                    try
+                    {
+                        await AcquireSlotAsync(cancellationToken);
+                        if (_agentId is not null)
+                        {
+                            _manager.Usage.Acquire(_agentId, _serverId, _gate.Capacity);
+                        }
+                    }
+                    catch
+                    {
+                        // Захват не удался (таймаут/отмена) — откат флага, чтобы
+                        // следующий стрим хода мог повторить попытку.
+                        Interlocked.Exchange(ref _slotHeld, 0);
+                        throw;
+                    }
+                }
+                // Иначе слот уже удерживается с предыдущего стрима этого же хода —
+                // переиспользуем, ничего не берём.
+            }
+            else
+            {
+                await AcquireSlotAsync(cancellationToken);
+                if (_agentId is not null)
+                {
+                    _manager.Usage.Acquire(_agentId, _serverId, _gate.Capacity);
+                }
             }
 
             // yield в try с catch запрещён (CS1626) — ведём enumerator вручную:
@@ -486,16 +619,23 @@ public sealed class SlotManager
                 //   исключение) нейтрален для здоровья endpoint'а (W3-3).
                 try
                 {
-                    // Снятие аренды из учёта — в том же finally, что и у шлюза:
+                    // SLOT_LIFETIME: в holdSlot-режиме слот НЕ отпускается здесь —
+                    // он держится до конца хода (явный TurnSlotLease.Release по интенту).
+                    // В per-stream режиме (holdSlot=false) снимаем аренду как раньше:
                     // исключение из DisposeAsync не должно пропускать Release
                     // (иначе «застывший» держатель в вечной занятости на дашборде).
-                    if (_agentId is not null)
+                    if (!_holdSlot)
                     {
-                        _manager.Usage.Release(_agentId, _serverId);
+                        if (_agentId is not null)
+                        {
+                            _manager.Usage.Release(_agentId, _serverId);
+                        }
+
+                        _gate.Release();
                     }
 
-                    _gate.Release();
-
+                    // Health репортим в обоих режимах — на каждый стрим (успех/отказ
+                    // endpoint'а независимы от того, держим ли слот между стримами).
                     if (completed)
                     {
                         _manager.ReportSuccess(_serverId);
@@ -543,6 +683,28 @@ public sealed class SlotManager
                 throw new SlotWaitTimeoutException(
                     $"Нет свободного слота на endpoint '{_serverId}' " +
                     $"за {_manager.SlotWaitTimeout.TotalSeconds:F0}с");
+            }
+        }
+
+        /// <summary>
+        /// Явное освобождение удерживаемого слота (holdSlot-режим, SLOT_LIFETIME).
+        /// Вызывается из <see cref="TurnSlotLease.Release"/>, когда ход завершён и
+        /// интент ясен. Идемпотентно: повторный вызов и вызов без удержания — no-op.
+        /// Снимает аренду из учёта занятости и отпускает шлюз.
+        /// </summary>
+        public void ReleaseHeldSlot()
+        {
+            // CompareExchange(0, 1): если слот удерживался (1) — ставим 0 и освобожаем.
+            // Если не удерживался (0) — no-op (защита от двойного Release и от
+            // Release без единого стрима).
+            if (Interlocked.CompareExchange(ref _slotHeld, 0, 1) == 1)
+            {
+                if (_agentId is not null)
+                {
+                    _manager.Usage.Release(_agentId, _serverId);
+                }
+
+                _gate.Release();
             }
         }
     }

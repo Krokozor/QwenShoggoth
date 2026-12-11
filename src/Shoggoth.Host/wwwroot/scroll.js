@@ -182,3 +182,31 @@ window.downloadFile = function (filename, content) {
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
 };
+
+// ── Автовысота поля ввода сообщения ──────────────────────────────────────────
+// textarea растит высоту по контенту (перенос строк вместо горизонтального
+// скролла). Поле стоит внизу ноды/чата — когда растёт, «съедает» область
+// сообщений (flex:1), т.е. визуально увеличивается ВВЕРХ. Делегирование события:
+// не нужен @ref на каждую ноду. Потолок высоты — в CSS (max-height + скролл).
+
+function autoGrow(el) {
+    // Сброс в auto — иначе scrollHeight меряется от текущей (большой) высоты.
+    el.style.height = 'auto';
+    el.style.height = el.scrollHeight + 'px';
+}
+
+document.addEventListener('input', (e) => {
+    const el = e.target;
+    if (el instanceof HTMLTextAreaElement && el.hasAttribute('data-autogrow')) {
+        autoGrow(el);
+    }
+});
+
+// Первичная подгонка после отрисовки (драфт, загруженный из localStorage).
+window.autoGrowAll = function (selector) {
+    document.querySelectorAll(selector).forEach((el) => {
+        if (el instanceof HTMLTextAreaElement) {
+            autoGrow(el);
+        }
+    });
+};

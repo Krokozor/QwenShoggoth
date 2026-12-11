@@ -5,6 +5,29 @@ using Shoggoth.Core.Storage;
 namespace Shoggoth.Core.Runtime;
 
 /// <summary>
+/// Исход отката от сообщения (хирургия истории). UI показывает точную причину
+/// вместо единого «агент занят или system-сообщение» — иначе отказ «сообщение
+/// уже удалено» читается как «агент занят» и сбивает с толку.
+/// </summary>
+public enum TruncateFailure
+{
+    /// <summary>Откат выполнен.</summary>
+    None,
+
+    /// <summary>Агент в ходе (мутация разговора параллельна циклу).</summary>
+    AgentBusy,
+
+    /// <summary>Сессия не найдена (агент убит).</summary>
+    AgentNotFound,
+
+    /// <summary>Сообщение не найдено (уже удалено откатом/правкой).</summary>
+    MessageNotFound,
+
+    /// <summary>System — основание разговора, не удаляется (инвариант QP).</summary>
+    SystemMessage,
+}
+
+/// <summary>
 /// Хирургия истории (QP-паттерны: правка / откат / реролл) — вынесено из
 /// AgentSupervisor (аудит, разрез бог-класса). Работает по <see cref="AgentSession"/>:
 /// мутации разговора — под <c>ConversationGate</c> сессии (порядок локов:
@@ -83,12 +106,18 @@ public sealed class AgentHistorySurgery
     /// висячие tool_calls — сервер отклонит). System не удаляется. ID счётчик
     /// не откатывается (§16.16: ID не переиспользуются).
     /// </summary>
-    public bool TruncateFrom(AgentId agentId, int messageId)
+    /// <returns><see cref="TruncateFailure.None"/> при успехе; иначе точная причина отказа.</returns>
+    public TruncateFailure TruncateFrom(AgentId agentId, int messageId)
     {
         var session = _findSession(agentId);
-        if (session is null || session.Running)
+        if (session is null)
         {
-            return false;
+            return TruncateFailure.AgentNotFound;
+        }
+
+        if (session.Running)
+        {
+            return TruncateFailure.AgentBusy;
         }
 
         lock (session.ConversationGate)
@@ -96,7 +125,7 @@ public sealed class AgentHistorySurgery
             var index = session.Conversation.FindIndex(m => m.Id == messageId);
             if (index < 0)
             {
-                return false;
+                return TruncateFailure.MessageNotFound;
             }
 
             // Хвост не может начинаться с tool-ответа — поднимаемся к владельцу
@@ -109,7 +138,7 @@ public sealed class AgentHistorySurgery
             // System — основание разговора, не удаляется (инвариант QP ChatLog).
             if (index == 0 && session.Conversation[0].Role == ChatRole.System)
             {
-                return false;
+                return TruncateFailure.SystemMessage;
             }
 
             session.Conversation.RemoveRange(index, session.Conversation.Count - index);
@@ -120,7 +149,7 @@ public sealed class AgentHistorySurgery
         // Полный SaveHistory выровнял файл с памятью (длина уменьшилась) —
         // счётчик персиста синхронизирован.
         session.HistoryPersistedCount = session.Conversation.Count;
-        return true;
+        return TruncateFailure.None;
     }
 
     /// <summary>
@@ -163,7 +192,7 @@ public sealed class AgentHistorySurgery
             removedCount = session.Conversation.Count - index;
         }
 
-        if (!TruncateFrom(agentId, targetId))
+        if (TruncateFrom(agentId, targetId) != TruncateFailure.None)
         {
             return (false, "Откат не выполнен: агент занят или сообщение не найдено");
         }

@@ -30,6 +30,7 @@ public static class ManagementTools
         registry.Register(new SendToAgentTool(supervisor));
         registry.Register(new ListAgentsTool(supervisor));
         registry.Register(new SetSlotPriorityTool(supervisor));
+        registry.Register(new SetWorkDirTool(supervisor));
         registry.Register(new AgentStatusTool(supervisor));
         registry.Register(new ReadAgentTool(supervisor));
         registry.Register(new DelegateTaskTool(supervisor));
@@ -202,9 +203,16 @@ public sealed class SpawnAgentTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.SpawnAgent,
-        Description = "Заспавнить агента по профилю. Возвращает id агента.",
+        Description =
+            "Заспавнить агента по профилю. Возвращает id агента. " +
+            "Параметр first_message — первое сообщение агенту, его задание: агент " +
+            "начинает работать по нему сразу же. Как писать хорошее задание: " +
+            "(1) конкретно, что нужно сделать; (2) где — пути к файлам и папкам; " +
+            "(3) критерии приёмки (как проверить, что готово); (4) ограничения и " +
+            "контекст. Не отправляй агента в пустоту — всегда давай задание через " +
+            "first_message.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"profile_id":{"type":"string"},"name":{"type":"string"},"persistent":{"type":"boolean","description":"Персистентный (живёт между задачами)"},"task_id":{"type":"string","description":"Задача, с которой начинает агент"},"slot_priority":{"type":"integer","description":"Приоритет на серверные слоты: при нехватке слотов агенты с большим приоритетом обслуживаются раньше (0 — обычный)"}},"required":["profile_id"]}""",
+            """{"type":"object","properties":{"profile_id":{"type":"string"},"name":{"type":"string"},"persistent":{"type":"boolean","description":"Персистентный (живёт между задачами)"},"first_message":{"type":"string","description":"Задание агенту (первое сообщение). Опиши: что сделать, где (пути), критерии приёмки, ограничения."},"task_id":{"type":"string","description":"Опционально: карточка канбана, с которой связать агента"},"slot_priority":{"type":"integer","description":"Приоритет на серверные слоты: при нехватке слотов агенты с большим приоритетом обслуживаются раньше (0 — обычный)"}},"required":["profile_id"]}""",
     };
 
     public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -219,6 +227,7 @@ public sealed class SpawnAgentTool : ITool
         var name = ToolArguments.GetString(document, "name") ?? profileId;
         var persistent = ToolArguments.GetBool(document, "persistent");
         var taskId = ToolArguments.GetString(document, "task_id");
+        var firstMessage = ToolArguments.GetString(document, "first_message");
         var slotPriority = ToolArguments.GetInt(document, "slot_priority");
 
         // Spawn валидирует task_id по доске (D-19) — на несуществующую задачу
@@ -236,10 +245,19 @@ public sealed class SpawnAgentTool : ITool
 
         if (!string.IsNullOrWhiteSpace(taskId))
         {
-            // D-19 (волна 4): назначаем задачу полностью — assignee на карточке,
-            // worktree агента, уведомление в inbox (иначе агент «работает над
-            // задачей», которой в канбане нет).
-            await _supervisor.AssignTask(id, taskId, context.Actor);
+            // D-19 (волна 4): связываем карточку полностью — assignee на доске,
+            // worktree агента. Уведомление «Назначена задача…» не дублируем, если
+            // задание агент уже получил через first_message ниже.
+            await _supervisor.AssignTask(
+                id, taskId, context.Actor,
+                notify: string.IsNullOrWhiteSpace(firstMessage));
+        }
+
+        if (!string.IsNullOrWhiteSpace(firstMessage))
+        {
+            // Первое сообщение = задание. Агент просыпается на нём и начинает
+            // работать сразу, не угадывая, что от него хотят.
+            _supervisor.Send(id, firstMessage, from: context.Actor);
         }
 
         return $"Агент '{name}' заспавнен: id={id.Value}" +
@@ -491,6 +509,58 @@ public sealed class SetSlotPriorityTool : ITool
         _supervisor.SetSlotPriority(session.Agent.Id, priority);
         return Task.FromResult(
             $"Приоритет слотов агента {session.Agent.Name} → {priority}");
+    }
+}
+
+/// <summary>
+/// Смена рабочей директории агента (cwd для shell/git-тулз). Директор может
+/// перенаправить агента в нужную папку (проект, репозиторий), чтобы shell
+/// работал там, а не в дефолтной папке хоста.
+/// </summary>
+public sealed class SetWorkDirTool : ITool
+{
+    private readonly AgentSupervisor _supervisor;
+
+    public SetWorkDirTool(AgentSupervisor supervisor) => _supervisor = supervisor;
+
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = ToolNames.SetWorkDir,
+        Description =
+            "Задать рабочую директорию агента (cwd для shell/git-тулз). " +
+            "Используй, когда агент должен работать в конкретной папке проекта, " +
+            "а не в дефолтной. Путь должен существовать.",
+        ParametersJsonSchema =
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"},"work_dir":{"type":"string","description":"Абсолютный путь к существующей директории"}},"required":["agent","work_dir"]}""",
+    };
+
+    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var agentRef = ToolArguments.GetString(document, "agent");
+        if (string.IsNullOrWhiteSpace(agentRef))
+        {
+            return Task.FromResult("Error: обязателен agent");
+        }
+
+        var session = _supervisor.FindAgent(agentRef);
+        if (session is null)
+        {
+            return Task.FromResult($"Error: агент '{agentRef}' не найден");
+        }
+
+        var workDir = ToolArguments.GetString(document, "work_dir");
+        try
+        {
+            _supervisor.SetWorkDir(session.Agent.Id, workDir ?? "");
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Task.FromResult($"Error: {ex.Message}");
+        }
+
+        return Task.FromResult(
+            $"Рабочая директория агента {session.Agent.Name} → {session.WorkDir}");
     }
 }
 

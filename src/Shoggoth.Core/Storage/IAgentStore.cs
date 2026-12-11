@@ -28,6 +28,14 @@ public sealed class AgentStateRecord
 
     public string? ServerId { get; set; }
 
+    /// <summary>
+    /// Рабочая директория агента (cwd для shell/git-тулз). Пин директора
+    /// (set_workdir) либо worktree задачи. Null — рантайм откатывается к
+    /// дефолтной рабочей папке хоста (корень репозитория), чтобы shell не
+    /// умирал с «у агента нет рабочей директории». Write-through в state.json.
+    /// </summary>
+    public string? WorkDir { get; set; }
+
     /// <summary>Приоритет на серверные слоты (восстанавливается при рестарте, §5.2).</summary>
     public int SlotPriority { get; set; }
 

@@ -22,12 +22,14 @@ public class SlotUsageTrackerTests
     public void Acquire_List_Release()
     {
         var tracker = new SlotUsageTracker();
-        tracker.Acquire("a1", "srv");
+        tracker.Acquire("a1", "srv", 2);
 
         var list = tracker.List();
         Assert.Single(list);
         Assert.Equal("a1", list[0].AgentId);
         Assert.Equal("srv", list[0].ServerId);
+        Assert.Equal(0, list[0].SlotIndex); // наименьший свободный
+        Assert.Equal(2, list[0].Capacity);
 
         tracker.Release("a1", "srv");
         Assert.Empty(tracker.List());
@@ -45,8 +47,8 @@ public class SlotUsageTrackerTests
     public void MultipleLeases_SameAgent_ReleaseOneAtATime()
     {
         var tracker = new SlotUsageTracker();
-        tracker.Acquire("a1", "srv");
-        tracker.Acquire("a1", "srv"); // ход + компакция на одном endpoint
+        tracker.Acquire("a1", "srv", 2);
+        tracker.Acquire("a1", "srv", 2); // ход + компакция на одном endpoint
         Assert.Equal(2, tracker.List().Count);
 
         tracker.Release("a1", "srv");
@@ -57,13 +59,40 @@ public class SlotUsageTrackerTests
     public void List_DifferentEndpoints()
     {
         var tracker = new SlotUsageTracker();
-        tracker.Acquire("a1", "srv1");
-        tracker.Acquire("a2", "srv2");
+        tracker.Acquire("a1", "srv1", 1);
+        tracker.Acquire("a2", "srv2", 1);
 
         var list = tracker.List();
         Assert.Equal(2, list.Count);
         Assert.Contains(list, l => l.AgentId == "a1" && l.ServerId == "srv1");
         Assert.Contains(list, l => l.AgentId == "a2" && l.ServerId == "srv2");
+    }
+
+    [Fact]
+    public void Acquire_AssignsDistinctIndexes_ReleasesReuseThem()
+    {
+        var tracker = new SlotUsageTracker();
+        tracker.Acquire("a1", "srv", 2);
+        tracker.Acquire("a2", "srv", 2);
+
+        var indexes = tracker.List().Select(l => l.SlotIndex).OrderBy(i => i).ToArray();
+        Assert.Equal([0, 1], indexes); // занят слот 0 и слот 1 — разные агенты
+
+        // Освободили слот 0 — следующий арендатор получает его же.
+        tracker.Release("a1", "srv");
+        tracker.Acquire("a3", "srv", 2);
+        Assert.Contains(tracker.List(), l => l.AgentId == "a3" && l.SlotIndex == 0);
+    }
+
+    [Fact]
+    public void Acquire_NoFreeIndex_MinusOne()
+    {
+        var tracker = new SlotUsageTracker();
+        tracker.Acquire("a1", "srv", 2);
+        tracker.Acquire("a2", "srv", 2);
+        tracker.Acquire("a3", "srv", 2); // ёмкость кончилась (через шлюз так не бывает)
+
+        Assert.Contains(tracker.List(), l => l.AgentId == "a3" && l.SlotIndex == -1);
     }
 
     // — Интеграция: SlotManager —
@@ -87,6 +116,7 @@ public class SlotUsageTrackerTests
         Assert.Single(active);
         Assert.Equal("agent-1", active[0].AgentId);
         Assert.Equal("test", active[0].ServerId);
+        Assert.Equal(0, active[0].SlotIndex); // первый слот endpoint'а (ёмкость 4)
 
         blocking.Complete();
         Assert.True(await move); // финальный чанк

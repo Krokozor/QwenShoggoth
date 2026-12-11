@@ -25,6 +25,7 @@ public static class DomainEventTypes
     public const string AgentKilled = "agent.killed";
     public const string AgentRestoreSkipped = "agent.restore_skipped";
     public const string AgentServerPinned = "agent.server_pinned";
+    public const string AgentWorkDirSet = "agent.workdir_set";
     public const string AgentFinalAnswerTarget = "agent.final_answer_target";
     // agent.report_done / agent.asked_director / agent.needs_human удалены
     // вместе с тулзами report_done/ask_director и баннером внимания человеку

@@ -18,6 +18,7 @@ internal static class SessionRecordMapper
         Persistent = session.Agent.Persistent,
         CurrentTaskId = session.Agent.CurrentTaskId,
         ServerId = session.Agent.ServerId,
+        WorkDir = session.WorkDir,
         SlotPriority = session.Agent.SlotPriority,
         ReasoningEffortOverride = session.ReasoningEffortOverride,
         FinalAnswerToUser = session.FinalAnswerToUser,

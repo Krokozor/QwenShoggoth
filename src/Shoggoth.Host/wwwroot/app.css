@@ -279,11 +279,30 @@ textarea { resize: vertical; min-height: 60px; }
 
 .chat-input {
     display: flex;
+    align-items: flex-end;
     gap: 8px;
     margin-top: 12px;
 }
 
-.chat-input input { flex: 1; }
+.chat-input input,
+.chat-input textarea { flex: 1; }
+
+/* Многострочный ввод: перенос строк + рост высоты по контенту (до потолка —
+   дальше внутренний скролл). */
+.chat-input textarea {
+    resize: none;
+    overflow-y: auto;
+    max-height: 200px;
+    line-height: 1.45;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    padding: 6px 10px;
+    font: inherit;
+}
+
+.chat-input textarea:focus { outline: none; border-color: var(--accent); }
 
 /* ── Задача ────────────────────────────────────── */
 
@@ -350,6 +369,22 @@ textarea { resize: vertical; min-height: 60px; }
     max-width: 110px;
     font-size: 12px;
 }
+
+/* CHAT_SLOTS: чип серверного слота в заголовке ноды /workspace — «где агент
+   трудится сейчас». Точка: run — агент держит слот (пульс, как .dot-run),
+   ok — запиненный сервер Up, err — Down (фолбэк на другой). */
+.ws-slot-chip { display: inline-flex; align-items: center; gap: 5px; }
+
+.ws-slot-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.ws-slot-dot.ok { background: var(--ok); }
+.ws-slot-dot.err { background: var(--err); }
+.ws-slot-dot.run { background: var(--warn); animation: dot-pulse 1.2s ease-in-out infinite; }
 
 /* CHAT_SLOTS: держатели аренды слота на дашборде (§16.2). */
 .slot-holder {
@@ -659,6 +694,9 @@ h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); }
 }
 
 .popup-menu button:hover { background: var(--panel-2); }
+
+/* Опасное действие в меню (убить агента): цвет ошибки — как у .btn-danger. */
+.popup-menu button.danger { color: var(--err); }
 
 .popup-menu hr {
     border: none;
@@ -1230,12 +1268,14 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 
 .ws-node-footer {
     display: flex;
+    align-items: flex-end;
     gap: 6px;
     padding: 6px 8px;
     border-top: 1px solid var(--border);
 }
 
-.ws-node-footer input {
+.ws-node-footer input,
+.ws-node-footer textarea {
     flex: 1;
     min-width: 0;
     background: var(--bg);
@@ -1248,7 +1288,20 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     user-select: text;
 }
 
-.ws-node-footer input:focus { outline: none; border-color: var(--accent); }
+/* Многострочный ввод: текст переносится, высота растёт по контенту (до
+   потолка — дальше внутренний скролл). Растягивание вверх «съедает» область
+   сообщений (flex:1), т.е. поле визуально увеличивается вверх. */
+.ws-node-footer textarea {
+    resize: none;
+    overflow-y: auto;
+    max-height: 160px;
+    line-height: 1.45;
+    /* Поле у нижнего края ноды — якорим рост вверх. */
+    align-self: flex-end;
+}
+
+.ws-node-footer input:focus,
+.ws-node-footer textarea:focus { outline: none; border-color: var(--accent); }
 
 /* Общий оверлей-ридер (ReaderOverlay.razor): закреплённые файлы workspace
    и результаты тулз в чате — одна реализация (TOOL_VISIBILITY волна 1). */

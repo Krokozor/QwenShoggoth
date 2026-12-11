@@ -154,7 +154,7 @@ public class HistorySurgeryTests : IDisposable
         ]);
         _agentStore.SaveHistory(id.Value, session.ConversationSnapshot());
 
-        Assert.True(_supervisor.TruncateFrom(id, 4));
+        Assert.Equal(TruncateFailure.None, _supervisor.TruncateFrom(id, 4));
 
         var conversation = session.ConversationSnapshot();
         Assert.Equal([1, 2, 3], conversation.Select(m => m.Id)); // system(1) + хвост до 4
@@ -182,7 +182,7 @@ public class HistorySurgeryTests : IDisposable
 
         // Откат с tool-ответа: хвост не может начинаться с tool-сообщения —
         // удаляется вся группа (assistant с tool_calls + tool-ответ + итог).
-        Assert.True(_supervisor.TruncateFrom(id, 4));
+        Assert.Equal(TruncateFailure.None, _supervisor.TruncateFrom(id, 4));
         Assert.Equal([1, 2], session.ConversationSnapshot().Select(m => m.Id));
     }
 
@@ -193,7 +193,19 @@ public class HistorySurgeryTests : IDisposable
         var session = _supervisor.GetSession(id);
         session.Conversation.Add(Msg(2, ChatRole.User, "вопрос"));
 
-        Assert.False(_supervisor.TruncateFrom(id, 1)); // system — основание разговора
+        Assert.Equal(TruncateFailure.SystemMessage, _supervisor.TruncateFrom(id, 1)); // system — основание разговора
+        Assert.Equal(2, session.ConversationSnapshot().Count);
+    }
+
+    [Fact]
+    public void TruncateFrom_MissingMessage_NotFound()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.Add(Msg(2, ChatRole.User, "вопрос"));
+
+        // Сообщение уже удалено (например, повторным откатом) — честная причина.
+        Assert.Equal(TruncateFailure.MessageNotFound, _supervisor.TruncateFrom(id, 99));
         Assert.Equal(2, session.ConversationSnapshot().Count);
     }
 
@@ -206,7 +218,7 @@ public class HistorySurgeryTests : IDisposable
         session.Conversation.Add(Msg(3, ChatRole.Assistant, "ответ"));
         session.MessageIds.Next = 10; // как будто уже было 9 сообщений
 
-        Assert.True(_supervisor.TruncateFrom(id, 3));
+        Assert.Equal(TruncateFailure.None, _supervisor.TruncateFrom(id, 3));
 
         // §16.16: ID не переиспользуются — откат не откатывает счётчик.
         Assert.Equal(10, session.MessageIds.Next);

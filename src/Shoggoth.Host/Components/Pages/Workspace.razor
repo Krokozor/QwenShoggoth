@@ -135,6 +135,16 @@
                             <small class="muted">@node.Id</small>
                         </span>
                         <span class="badge state-@node.State">@node.State</span>
+                        @* CHAT_SLOTS: чип серверного слота — «где этот агент
+                           трудится сейчас». Живая аренда (агент держит слот) —
+                           пульс; пин — точка Up/Down. Нет пина и аренды — чипа
+                           нет (селект в хедере показывает «— (авто)»). *@
+                        @if (SlotChip(node) is { } chip)
+                        {
+                            <span class="badge ws-slot-chip" title="@chip.Title">
+                                <span class="ws-slot-dot @chip.DotClass"></span>🖥 @chip.ServerId @chip.Slot
+                            </span>
+                        }
                         <div class="ws-header-actions">
                             @* CHAT_SLOTS: пиннинг сервера на чат. workspace.js игнорирует
                                select в pointerdown — drag хедера не конфликтует с выбором. *@
@@ -156,7 +166,7 @@
                                         @onclick="() => CancelTurn(node.Id)">стоп</button>
                             }
                             <div class="popup-group">
-                                <button class="btn btn-icon" title="Операции над чатом: копирование, сохранение, панели, компакция"
+                                <button class="btn btn-icon" title="Операции над чатом: копирование, сохранение, панели, компакция, убить агента"
                                         @onclick="() => ToggleMenu(node.Id)">⋮</button>
                                 @if (ui.MenuOpen)
                                 {
@@ -181,6 +191,9 @@
                                                 title="Показать/скрыть фоновые процессы агента (shell detach, PTY): статус, аптайм, лог">Процессы</button>
                                         <button @onclick="() => ToggleEvents(node.Id)"
                                                 title="Показать/скрыть ленту последних событий агента">Последние события</button>
+                                        <hr />
+                                        <button class="danger" @onclick="() => KillAgentAsync(node)"
+                                                title="Убить агента: остановить ход, убрать ноду с канвы. Worktree удаляется, ветки и работа в git сохраняются.">Убить агента</button>
                                     </div>
                                 }
                             </div>
@@ -475,10 +488,12 @@
                                     <option value="high">high</option>
                                 </select>
                             }
-                            <input value="@GetDraft(node.Id)"
-                                   @oninput="e => OnDraftInput(node.Id, e)"
-                                   @onkeydown="e => OnDraftKeyDown(node.Id, e)"
-                                   placeholder="Сообщение агенту (Enter — отправить)" />
+                            <textarea data-autogrow
+                                      value="@GetDraft(node.Id)"
+                                      @oninput="e => OnDraftInput(node.Id, e)"
+                                      @onkeydown="e => OnDraftKeyDown(node.Id, e)"
+                                      rows="1"
+                                      placeholder="Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)" />
                             <button class="btn btn-continue" title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход."
                                     disabled="@(!CanContinue(node))"
                                     @onclick="() => ContinueAsync(node)">▶</button>
@@ -575,6 +590,13 @@
     private readonly Dictionary<string, string> _drafts = [];
     private readonly Dictionary<string, NodeUi> _uis = [];
     private DateTime _lastDraftSave = DateTime.MinValue;
+
+    /// <summary>
+    /// Драфт загружен из localStorage и ждёт отрисовки — после следующего рендера
+    /// подгоняем высоту textarea (иначе загруженный многострочный драфт висит
+    /// в одну строку до первого нажатия клавиши).
+    /// </summary>
+    private bool _autoGrowPending;
     private ReaderOverlay.ReaderView? reader;
     private List<NodeModel> Nodes = [];
     private DateTime lastStreamRender = DateTime.MinValue;
@@ -640,9 +662,29 @@
                 // best-effort
             }
 
+            if (loadedDraft)
+            {
+                // Загруженный многострочный драфт отрисован будет на следующем
+                // рендере — после него подгоняем высоту textarea.
+                _autoGrowPending = true;
+            }
+
             if (loadedDraft || loadedPrefs)
             {
                 StateHasChanged();
+            }
+        }
+        else if (_autoGrowPending)
+        {
+            // Драфт отрисован — высота полей подогнана под контент.
+            _autoGrowPending = false;
+            try
+            {
+                await JS.InvokeVoidAsync("autoGrowAll", "[data-autogrow]");
+            }
+            catch
+            {
+                // автовысота — best-effort
             }
         }
 
@@ -868,6 +910,17 @@
         ui.MenuOpen = false;
     }
 
+    /// <summary>
+    /// «Убить агента» из меню ноды (паритет с кнопкой «убить» на /agents):
+    /// ход останавливается, сессия удаляется — нода исчезает с канвы по
+    /// SessionsChanged. Ветки и работа в git сохраняются.
+    /// </summary>
+    private async Task KillAgentAsync(NodeModel node)
+    {
+        Ui(node.Id).MenuOpen = false;
+        await Supervisor.Kill(new AgentId(node.Id));
+    }
+
     // — Фоновые процессы ноды (TOOL_VISIBILITY волна 4) —
 
     /// <summary>Лог процесса — в общем ридере (хвост файла через ReadDataFile).</summary>
@@ -1028,10 +1081,17 @@
     private void Rollback(NodeModel node, ChatMessage message)
     {
         var ui = Ui(node.Id);
-        var ok = Supervisor.TruncateFrom(new AgentId(node.Id), message.Id);
-        ui.StatusText = ok
-            ? $"Откат выполнен: сообщения от #{message.Id} удалены"
-            : "Откат не выполнен: агент занят или system-сообщение";
+        var failure = Supervisor.TruncateFrom(new AgentId(node.Id), message.Id);
+        ui.StatusText = failure switch
+        {
+            TruncateFailure.None => $"Откат выполнен: сообщения от #{message.Id} удалены",
+            TruncateFailure.AgentBusy => "Откат не выполнен: агент занят (идёт ход)",
+            TruncateFailure.AgentNotFound => "Откат не выполнен: агент не найден",
+            TruncateFailure.MessageNotFound =>
+                "Откат не выполнен: сообщение не найдено (возможно, уже удалено)",
+            TruncateFailure.SystemMessage => "Откат не выполнен: system-сообщение",
+            _ => "Откат не выполнен",
+        };
         ui.EditMessageId = null;
     }
 
@@ -1163,6 +1223,55 @@
         && session.LastServerId is { } last
         && last != pin;
 
+    /// <summary>Чип серверного слота ноды: id сервера, индекс слота, класс точки, тултип.</summary>
+    private sealed record SlotChipView(string ServerId, string Slot, string DotClass, string Title);
+
+    /// <summary>
+    /// Чип серверного слота в заголовке ноды (CHAT_SLOTS): «где этот агент
+    /// трудится сейчас». Приоритет: живая аренда (агент держит слот endpoint'а
+    /// прямо сейчас — пульс) > пин (точка Up/Down). Нет пина и аренды — чипа
+    /// нет: селект в хедере показывает «— (авто)».
+    /// Индекс слота ([0]/[1] — какой кеш-слот ушёл агенту) показывается только
+    /// у много слотовых серверов: у одно слотового он всегда [0] и только шумит.
+    /// </summary>
+    private SlotChipView? SlotChip(NodeModel node)
+    {
+        if (node.Session is not { } session)
+        {
+            return null;
+        }
+
+        // Живая аренда: агент держит слот сервера (стрим идёт). Учёт аренд
+        // ведётся SlotManager.Usage (§16.2); меняется во время хода — чип
+        // оживает на перерисовках StreamChanged/SessionsChanged.
+        var lease = Slots.Usage.List().FirstOrDefault(l => l.AgentId == node.Id);
+        if (lease is not null)
+        {
+            var slot = lease.Capacity >= 2 && lease.SlotIndex >= 0
+                ? $"[{lease.SlotIndex}]"
+                : "";
+            var slotPhrase = slot.Length > 0 ? $" слот {slot} сервера" : " слот сервера";
+            return new SlotChipView(
+                lease.ServerId,
+                slot,
+                "run",
+                $"Трудится сейчас: держит{slotPhrase} {lease.ServerId} " +
+                $"(аренда с {lease.AcquiredAt.LocalDateTime:HH:mm:ss}).");
+        }
+
+        // Пин: пер-чат ServerId либо профильный (EffectivePin).
+        if (EffectivePin(session) is { } pin)
+        {
+            return Slots.GetState(pin) == EndpointState.Up
+                ? new SlotChipView(pin, "", "ok",
+                    $"За этим чатом запинен сервер {pin} (Up). Ходы пойдут на него, когда освободится слот.")
+                : new SlotChipView(pin, "", "err",
+                    $"За этим чатом запинен сервер {pin}, но он лежит — ходы уходят на доступный сервер (фолбэк).");
+        }
+
+        return null;
+    }
+
     private void OnServerPinChange(ChangeEventArgs e, NodeModel node)
     {
         if (node.Session is not { } session)
@@ -1218,7 +1327,8 @@
 
     private async Task OnDraftKeyDown(string agentId, KeyboardEventArgs e)
     {
-        if (e.Key == "Enter")
+        // Enter — отправить; Shift+Enter — перенос строки (textarea многострочный).
+        if (e.Key == "Enter" && !e.ShiftKey)
         {
             await SendAsync(agentId);
         }

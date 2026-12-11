@@ -224,7 +224,8 @@ builder.Services.AddSingleton(sp => new AgentSupervisor(
     gitWorkspace: sp.GetRequiredService<GitWorkspace>(),
     toolLimits: sp.GetRequiredService<ToolLimitsOptions>(),
     hostOptions: sp.GetRequiredService<HostRuntimeOptions>(),
-    multimodal: sp.GetRequiredService<MultimodalOptions>()));
+    multimodal: sp.GetRequiredService<MultimodalOptions>(),
+    defaultWorkDir: repoRoot));
 builder.Services.AddSingleton(sp => new ReviewService(
     sp.GetRequiredService<KanbanService>(),
     sp.GetRequiredService<GitWorkspace>(),

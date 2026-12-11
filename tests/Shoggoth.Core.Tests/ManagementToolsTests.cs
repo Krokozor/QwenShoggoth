@@ -218,6 +218,61 @@ public class ManagementToolsTests : IDisposable
     }
 
     [Fact]
+    public async Task AssignTask_Notification_CarriesFullDescriptionAndCriteria()
+    {
+        // Задание уходит агенту ЦЕЛИКОМ: описание и критерии приёмки — без
+        // обрезки (иначе исполнитель стартует без контекста и импровизирует).
+        const string description =
+            "Реализовать игру по дизайн-доку.\nМногострочное описание с деталями, " +
+            "которые нельзя терять при передаче.";
+        const string criteria =
+            "Игра запускается одной командой; есть README с инструкцией.";
+        var card = _kanban.Create(
+            "Реализация игры", description: description, acceptanceCriteria: criteria);
+        var id = _supervisor.Spawn("worker", "Worker-1");
+
+        await _supervisor.AssignTask(id, card.Id);
+
+        var message = Assert.Single(_supervisor.GetSession(id).Inbox).Text;
+        Assert.Contains(card.Id, message);
+        Assert.Contains(description, message);
+        Assert.Contains(criteria, message);
+    }
+
+    [Fact]
+    public async Task SpawnAgent_Tool_FirstMessage_DeliveredAsAssignment()
+    {
+        // первое сообщение = задание: агент получает его в inbox и стартует с ним
+        var tool = new SpawnAgentTool(_supervisor);
+        var result = await tool.ExecuteAsync(
+            """{"profile_id":"worker","name":"Worker-1","first_message":"Реализуй игру Neon Courier в V:\\QwenGames"}""",
+            NewContext());
+
+        Assert.Contains("заспавнен", result);
+        var session = Assert.Single(
+            _supervisor.Sessions, s => s.Agent.Name == "Worker-1");
+        var message = Assert.Single(session.Inbox).Text;
+        Assert.Contains("Neon Courier", message);
+    }
+
+    [Fact]
+    public async Task SpawnAgent_Tool_FirstMessage_SuppressesDuplicateAssignmentNotice()
+    {
+        // если задан first_message, уведомление «Назначена задача…» дублировать нельзя
+        var card = _kanban.Create("Реализация игры");
+        var tool = new SpawnAgentTool(_supervisor);
+        await tool.ExecuteAsync(
+            $$"""{"profile_id":"worker","name":"Worker-1","task_id":"{{card.Id}}","first_message":"Делай по first_message"}""",
+            NewContext());
+
+        var session = Assert.Single(
+            _supervisor.Sessions, s => s.Agent.Name == "Worker-1");
+        var message = Assert.Single(session.Inbox).Text; // ровно одно сообщение
+        Assert.Equal("Делай по first_message", message);
+        Assert.Equal(card.Id, session.Agent.CurrentTaskId); // карточка всё же связана
+    }
+
+    [Fact]
     public async Task ListAgents_Tool_ShowsSessions()
     {
         _supervisor.Spawn("worker", "Worker-1");
