@@ -488,9 +488,13 @@ textarea { resize: vertical; min-height: 60px; }
     padding: 2px 6px;
 }
 
-/* CHAT_SLOTS: тот же селектор в хедере ноды /workspace — компактнее. */
-.ws-server-pin {
-    max-width: 110px;
+/* CHAT_SLOTS + SERVER_TOGGLE: кнопка-дропдаун пиннинга сервера в хедере ноды
+   /workspace (в <select> кнопки on/off не помещаются) — компактная. */
+.ws-server-pin-btn {
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: 12px;
 }
 
@@ -509,6 +513,7 @@ textarea { resize: vertical; min-height: 60px; }
 .ws-slot-dot.ok { background: var(--ok); }
 .ws-slot-dot.err { background: var(--err); }
 .ws-slot-dot.run { background: var(--warn); animation: dot-pulse 1.2s ease-in-out infinite; }
+.ws-slot-dot.off { background: var(--muted); }
 
 /* CHAT_SLOTS: держатели аренды слота на дашборде (§16.2). */
 .slot-holder {
@@ -827,6 +832,37 @@ h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); }
     border-top: 1px solid var(--border);
     margin: 4px 0;
 }
+
+/* SERVER_TOGGLE: дропдаун пиннинга сервера в хедере ноды /workspace —
+   строка = сервер (клик — запинить) + кнопка ⏻ (вкл/выкл маршрутизацию). */
+.server-menu { min-width: 280px; }
+
+.server-menu-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.server-menu-pick {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.server-menu-pick:disabled { cursor: default; }
+.server-menu-pick:disabled:hover { background: transparent; }
+
+.server-menu-row.off .server-menu-pick { color: var(--muted); }
+
+.server-menu-toggle {
+    flex-shrink: 0;
+    padding: 6px 8px;
+    color: var(--muted);
+}
+
+.server-menu-toggle:hover { color: var(--text); }
 
 /* Статус-точка на кнопке-группе: состояние без открытия панелей (паттерн QP:
    точка «идёт сжатие», «pigeon подключён»). Приоритет: ошибка > ход > inbox. */
@@ -2132,6 +2168,7 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 
 .sysdock-dot.busy { background: var(--warn); }
 .sysdock-dot.down { background: var(--err); }
+.sysdock-dot.off { background: var(--muted); }
 
 /* Развёрнутая панель. */
 .sysdock-open {

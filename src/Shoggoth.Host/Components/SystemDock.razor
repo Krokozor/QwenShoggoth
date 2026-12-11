@@ -82,9 +82,20 @@
                 {
                     <div class="slot-row">
                         <div class="slot-row-head">
-                            <span class="sysdock-dot @(view.State == EndpointState.Up ? "ok" : "down")"
-                                  title="@(view.State == EndpointState.Up ? "Endpoint доступен" : "Endpoint лежит (пассивное здоровье, DESIGN.md §5.2)")"></span>
+                            <span class="sysdock-dot @(view.Endpoint.Enabled ? (view.State == EndpointState.Up ? "ok" : "down") : "off")"
+                                  title="@(view.Endpoint.Enabled
+                                      ? (view.State == EndpointState.Up
+                                          ? "Endpoint доступен"
+                                          : "Endpoint лежит (пассивное здоровье, DESIGN.md §5.2)")
+                                      : "Сервер выключен вручную (SERVER_TOGGLE): не выбирается ни в авто-режиме, ни для пиннинга")"></span>
                             <code class="slot-row-id">@view.Endpoint.Id</code>
+                            @if (!view.Endpoint.Enabled)
+                            {
+                                <span class="badge badge-down"
+                                      title="Сервер выключен вручную: не участвует в маршрутизации. Включить — в настройках (вкладка «Серверы») или кнопкой ⏻ в дропдауне сервера ноды workspace.">
+                                    выключен
+                                </span>
+                            }
                             <span class="muted slot-row-model" title="@view.Endpoint.Model">
                                 @view.Endpoint.Model
                             </span>

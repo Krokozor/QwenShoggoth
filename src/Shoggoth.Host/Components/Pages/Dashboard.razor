@@ -97,6 +97,13 @@
                 </td>
                 <td>@(gate?.WaitCount ?? 0)</td>
                 <td>
+                    @if (!endpoint.Enabled)
+                    {
+                        <span class="badge badge-down"
+                              title="Сервер выключен вручную (SERVER_TOGGLE): не выбирается ни в авто-режиме, ни для пиннинга.">
+                            выключен
+                        </span>
+                    }
                     <span class="badge @(Slots.GetState(endpoint.Id) == EndpointState.Up ? "badge-ok" : "badge-down")">
                         @(Slots.GetState(endpoint.Id) == EndpointState.Up ? "Up" : "Down")
                     </span>

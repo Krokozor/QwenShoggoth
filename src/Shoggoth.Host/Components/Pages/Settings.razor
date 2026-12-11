@@ -87,6 +87,13 @@
                     }
                 </td>
                 <td>
+                    @if (!endpoint.Enabled)
+                    {
+                        <span class="badge badge-down"
+                              title="Сервер выключен вручную (SERVER_TOGGLE): не выбирается ни в авто-режиме, ни для пиннинга; агенты с пином на него ушли на доступные серверы.">
+                            выключен
+                        </span>
+                    }
                     <span class="badge @(Slots.GetState(endpoint.Id) == EndpointState.Up ? "badge-ok" : "badge-down")">
                         @(Slots.GetState(endpoint.Id) == EndpointState.Up ? "Up" : "Down")
                     </span>
@@ -99,6 +106,12 @@
                 </td>
                 <td>
                     <button class="btn" @onclick="() => PingAsync(endpoint)">ping</button>
+                    <button class="btn" @onclick="() => ToggleServerEnabled(endpoint.Id)"
+                            title="@(endpoint.Enabled
+                                ? "Выключить сервер: перестанет выбираться автоматически и для пиннинга (конфиг сохраняется — включите обратно одной кнопкой)"
+                                : "Включить сервер: вернётся в маршрутизацию, пины на него снова заработают")">
+                        @(endpoint.Enabled ? "выключить" : "включить")
+                    </button>
                     <button class="btn" @onclick="() => StartEditServer(endpoint)">править</button>
                     <button class="btn btn-danger" @onclick="() => DeleteServer(endpoint.Id)">удалить</button>
                 </td>
@@ -886,6 +899,27 @@ else if (Tab == TabUi)
         ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
         pingResults.Remove(id);
         status = $"Endpoint '{id}' удалён.";
+    }
+
+    /// <summary>
+    /// Вкл/выкл маршрутизации endpoint'а (SERVER_TOGGLE): выключенный сервер
+    /// не выбирается ни в авто-режиме, ни для пиннинга; пины на него мягко
+    /// фолбэкаются. Конфиг сохраняется — «быстро выключить» вместо удаления.
+    /// </summary>
+    private void ToggleServerEnabled(string id)
+    {
+        var endpoint = Slots.Endpoints.FirstOrDefault(e => e.Id == id);
+        if (endpoint is null)
+        {
+            return;
+        }
+
+        var turningOn = !endpoint.Enabled;
+        Slots.SetEnabled(id, turningOn);
+        ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
+        status = turningOn
+            ? $"Endpoint '{id}' включён — снова участвует в маршрутизации."
+            : $"Endpoint '{id}' выключен — перестанет выбираться авто-режимом и пином; агенты с пином на него уйдут на доступные серверы.";
     }
 
     // ── MCP (волна 3: config/mcp.json + менеджер серверов) ─────────────────

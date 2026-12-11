@@ -40,6 +40,16 @@ public sealed class ServerEndpoint
     /// (локальные llama.cpp/vLLM без ключа). Хранится в config/servers.json.
     /// </summary>
     public string? ApiKey { get; set; }
+
+    /// <summary>
+    /// Включён ли endpoint в маршрутизацию (SERVER_TOGGLE). Выключенный сервер
+    /// НЕ выбирается ни в авто-режиме, ни для пиннинга: агенты с пином на него
+    /// мягко фолбэкаются на доступный (как при Down), а при повторном включении
+    /// пины возвращаются на место. Сценарий: коммунальный сервер внезапно стал
+    /// чужим (хост забрал его себе) — быстро гасим, не удаляя конфиг.
+    /// Дефолт true — старые servers.json без поля продолжают работать.
+    /// </summary>
+    public bool Enabled { get; set; } = true;
 }
 
 public enum EndpointState

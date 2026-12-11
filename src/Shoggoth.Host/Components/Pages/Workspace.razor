@@ -4,6 +4,7 @@
 @inject LiveHub Hub
 @inject DetachedProcessManager Detached
 @inject SlotManager Slots
+@inject ConfigPaths Paths
 @inject DiskFileBrowser Disk
 @inject MultimodalOptions Multimodal
 @inject IJSRuntime JS
@@ -135,20 +136,48 @@
                             </span>
                         }
                         <div class="ws-header-actions">
-                            @* CHAT_SLOTS: пиннинг сервера на чат. workspace.js игнорирует
-                               select в pointerdown — drag хедера не конфликтует с выбором. *@
-                            <select class="server-pin-select ws-server-pin"
-                                    title="Сервер для ходов этого чата: — = сервер выбирает сам (по приоритету и свободным слотам); пиннутый сервер лёг — ходы уходят на доступный с предупреждением. Переключение во время хода действует со следующего шага генерации — останавливать ход не нужно"
-                                    @onchange="e => OnServerPinChange(e, node)">
-                                <option value="" selected="@(node.Session?.Agent.ServerId is null)">— (авто)</option>
-                                @foreach (var endpoint in Slots.Endpoints)
+                            @* CHAT_SLOTS + SERVER_TOGGLE: пиннинг сервера на чат —
+                               кастомный дропдаун (в <select> кнопки не помещаются):
+                               строка = сервер + ⏻ вкл/выкл маршрутизацию. workspace.js
+                               игнорирует button в pointerdown — drag хедера не конфликтует. *@
+                            <div class="popup-group">
+                                <button class="btn btn-xs ws-server-pin-btn"
+                                        title="Сервер для ходов этого чата: — = сервер выбирает сам (по приоритету и свободным слотам); пиннутый сервер лёг или выключен — ходы уходят на доступный с предупреждением. ⏻ в списке — включить/выключить сервер. Переключение во время хода действует со следующего шага генерации — останавливать ход не нужно"
+                                        @onclick="() => ToggleServerMenu(node.Id)">
+                                    🖥 @(node.Session?.Agent.ServerId ?? "авто")
+                                    <span class="caret">▾</span>
+                                </button>
+                                @if (ui.ServerMenuOpen)
                                 {
-                                    <option value="@endpoint.Id"
-                                            selected="@(node.Session?.Agent.ServerId == endpoint.Id)">
-                                        @endpoint.Id@(Slots.GetState(endpoint.Id) == EndpointState.Up ? "" : " (лежит)")
-                                    </option>
+                                    <div class="popup-menu server-menu">
+                                        <button @onclick="() => PinServer(node, null)">
+                                            — (авто)@(node.Session?.Agent.ServerId is null ? " ✓" : "")
+                                        </button>
+                                        @foreach (var endpoint in Slots.Endpoints)
+                                        {
+                                            var isCurrent = node.Session?.Agent.ServerId == endpoint.Id;
+                                            var isUp = Slots.GetState(endpoint.Id) == EndpointState.Up;
+                                            <div class="server-menu-row @(endpoint.Enabled ? "" : "off")">
+                                                <button class="server-menu-pick"
+                                                        disabled="@(!endpoint.Enabled)"
+                                                        title="@(endpoint.Enabled
+                                                            ? $"Запинить этот чат на сервер {endpoint.Id}"
+                                                            : $"Сервер {endpoint.Id} выключен — включите его, чтобы пиннить")">
+                                                    <span class="ws-slot-dot @(endpoint.Enabled ? (isUp ? "ok" : "err") : "off")"></span>
+                                                    @endpoint.Id@(endpoint.Enabled ? "" : " (выключен)")@(isUp ? "" : " (лежит)")@(isCurrent ? " ✓" : "")
+                                                </button>
+                                                <button class="server-menu-toggle"
+                                                        title="@(endpoint.Enabled
+                                                            ? $"Выключить сервер {endpoint.Id}: перестанет выбираться автоматически и для пиннинга; агенты, запиненные на него, уйдут на доступные серверы"
+                                                            : $"Включить сервер {endpoint.Id}: вернётся в маршрутизацию")"
+                                                        @onclick="() => ToggleServerEnabled(endpoint.Id)">
+                                                    ⏻
+                                                </button>
+                                            </div>
+                                        }
+                                    </div>
                                 }
-                            </select>
+                            </div>
                             @if (node.Session is { Running: true })
                             {
                                 <button class="btn btn-danger btn-xs" title="Остановить текущий ход агента. Частичный вывод будет сохранён в историю разговора."
@@ -623,6 +652,7 @@
     private sealed class NodeUi
     {
         public bool MenuOpen;
+        public bool ServerMenuOpen;
         public bool MemoryOpen;
         public bool TodoOpen;
         public bool FilesOpen;
@@ -930,6 +960,7 @@
     {
         var ui = Ui(agentId);
         ui.MenuOpen = !ui.MenuOpen;
+        ui.ServerMenuOpen = false;
     }
 
     private void ToggleMemory(string agentId)
@@ -1359,6 +1390,14 @@
         // Пин: пер-чат ServerId либо профильный (EffectivePin).
         if (EffectivePin(session) is { } pin)
         {
+            // SERVER_TOGGLE: выключенный пин — отдельный случай (не «лежит»,
+            // а выключен вручную): ходы уходят на доступный сервер.
+            if (Slots.IsEndpointDisabled(pin))
+            {
+                return new SlotChipView(pin, "", "err",
+                    $"За этим чатом запинен сервер {pin}, но он выключен вручную — ходы уходят на доступный сервер (фолбэк). Включите сервер в настройках или выберите другой.");
+            }
+
             return Slots.GetState(pin) == EndpointState.Up
                 ? new SlotChipView(pin, "", "ok",
                     $"За этим чатом запинен сервер {pin} (Up). Ходы пойдут на него, когда освободится слот.")
@@ -1369,24 +1408,52 @@
         return null;
     }
 
-    private void OnServerPinChange(ChangeEventArgs e, NodeModel node)
+    // — Пиннинг сервера на чат (CHAT_SLOTS) + вкл/выкл серверов (SERVER_TOGGLE) —
+
+    private void ToggleServerMenu(string agentId)
+    {
+        var ui = Ui(agentId);
+        ui.ServerMenuOpen = !ui.ServerMenuOpen;
+        ui.MenuOpen = false;
+    }
+
+    /// <summary>
+    /// Запинить чат на сервер из дропдауна (null — авто). Выключенный сервер
+    /// (SERVER_TOGGLE) не предлагается: SetServerPin его отверг бы — молча пропускаем.
+    /// </summary>
+    private void PinServer(NodeModel node, string? serverId)
     {
         if (node.Session is not { } session)
         {
             return;
         }
 
-        var value = e.Value?.ToString();
-        var serverId = string.IsNullOrWhiteSpace(value) ? null : value;
-
-        // Endpoint мог быть удалён из конфига между рендером и сменой —
-        // SetServerPin бросил бы; перерисовка уберёт протухший option.
-        if (serverId is not null && !Slots.Endpoints.Any(x => x.Id == serverId))
+        // Endpoint мог быть удалён/выключен между рендером и кликом —
+        // не применяем; перерисовка покажет актуальный список.
+        if (serverId is not null && !Slots.Endpoints.Any(x => x.Id == serverId && x.Enabled))
         {
             return;
         }
 
         Supervisor.SetServerPin(session.Agent.Id, serverId);
+        Ui(node.Id).ServerMenuOpen = false;
+    }
+
+    /// <summary>
+    /// Вкл/выкл маршрутизацию сервера (SERVER_TOGGLE): выключенный не выбирается
+    /// ни в авто-режиме, ни для пиннинга; пины на него мягко фолбэкаются.
+    /// Персист в servers.json — как в настройках.
+    /// </summary>
+    private void ToggleServerEnabled(string serverId)
+    {
+        var endpoint = Slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
+        if (endpoint is null)
+        {
+            return;
+        }
+
+        Slots.SetEnabled(serverId, !endpoint.Enabled);
+        ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
     }
 
     // — Ввод сообщения в ноде (драфт — тот же ключ, что у страницы чата) —

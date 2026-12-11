@@ -518,11 +518,22 @@ public sealed class AgentSupervisor
         // CHAT_SLOTS (волна 1): пиннинг сервера валидируется по конфигу —
         // иначе агент получает ServerId на удалённый endpoint и молча
         // фолбэчится на весь ход (образ D-19: отказ до мутации памяти).
-        if (!string.IsNullOrWhiteSpace(serverId) &&
-            !_slots.Endpoints.Any(e => e.Id == serverId))
+        // SERVER_TOGGLE: выключенный endpoint тоже отвергаем — пин на него
+        // превратился бы в постоянный тихий фолбэк.
+        if (!string.IsNullOrWhiteSpace(serverId))
         {
-            throw new InvalidOperationException(
-                $"Endpoint '{serverId}' не найден в конфигурации серверов");
+            var endpoint = _slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
+            if (endpoint is null)
+            {
+                throw new InvalidOperationException(
+                    $"Endpoint '{serverId}' не найден в конфигурации серверов");
+            }
+
+            if (!endpoint.Enabled)
+            {
+                throw new InvalidOperationException(
+                    $"Endpoint '{serverId}' выключен — включите его в настройках серверов");
+            }
         }
 
         // AgentId — 32 бита: коллизия маловероятна, но молча перезаписать
@@ -2115,7 +2126,8 @@ public sealed class AgentSupervisor
     /// Пиннинг чата на endpoint сервера (горячо, CHAT_SLOTS волна 1):
     /// null — авто (профильный ServerId либо любой доступный по приоритету).
     /// Валидация: endpoint должен быть в конфигурации (SlotManager.Endpoints) —
-    /// иначе пиннинг вёл бы к постоянному тихому фолбэку. Write-through в
+    /// иначе пиннинг вёл бы к постоянному тихому фолбэку; выключенный вручную
+    /// (SERVER_TOGGLE) тоже отвергается. Write-through в
     /// state.json (поле ServerId в рекорде уже есть) + домен-событие.
     /// Возвращает false, если агент не найден.
     /// </summary>
@@ -2126,11 +2138,22 @@ public sealed class AgentSupervisor
             return false;
         }
 
-        if (!string.IsNullOrWhiteSpace(serverId) &&
-            !_slots.Endpoints.Any(e => e.Id == serverId))
+        if (!string.IsNullOrWhiteSpace(serverId))
         {
-            throw new InvalidOperationException(
-                $"Endpoint '{serverId}' не найден в конфигурации серверов");
+            var endpoint = _slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
+            if (endpoint is null)
+            {
+                throw new InvalidOperationException(
+                    $"Endpoint '{serverId}' не найден в конфигурации серверов");
+            }
+
+            // SERVER_TOGGLE: пин на выключенный сервер запрещён — включите его
+            // в настройках, если он снова нужен для этого чата.
+            if (!endpoint.Enabled)
+            {
+                throw new InvalidOperationException(
+                    $"Endpoint '{serverId}' выключен — включите его в настройках серверов");
+            }
         }
 
         session.Agent.ServerId = string.IsNullOrWhiteSpace(serverId) ? null : serverId;

@@ -103,8 +103,9 @@ else
             @foreach (var endpoint in Slots.Endpoints)
             {
                 <option value="@endpoint.Id"
-                        selected="@(session.Agent.ServerId == endpoint.Id)">
-                    @endpoint.Id@(Slots.GetState(endpoint.Id) == EndpointState.Up ? "" : " (лежит)")
+                        selected="@(session.Agent.ServerId == endpoint.Id)"
+                        disabled="@(!endpoint.Enabled)">
+                    @endpoint.Id@(endpoint.Enabled ? "" : " (выключен)")@(Slots.GetState(endpoint.Id) == EndpointState.Up ? "" : " (лежит)")
                 </option>
             }
         </select>
@@ -1026,9 +1027,10 @@ else
         var value = e.Value?.ToString();
         var serverId = string.IsNullOrWhiteSpace(value) ? null : value;
 
-        // Endpoint мог быть удалён из конфига между рендером и сменой —
-        // SetServerPin бросил бы; перерисовка уберёт протухший option.
-        if (serverId is not null && !Slots.Endpoints.Any(x => x.Id == serverId))
+        // Endpoint мог быть удалён или выключен (SERVER_TOGGLE) из конфига
+        // между рендером и сменой — SetServerPin бросил бы; перерисовка
+        // уберёт протухший option.
+        if (serverId is not null && !Slots.Endpoints.Any(x => x.Id == serverId && x.Enabled))
         {
             return;
         }

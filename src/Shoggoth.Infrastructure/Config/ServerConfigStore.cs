@@ -91,6 +91,9 @@ public static class ServerConfigStore
                 // пересобирается поле-в-поле — без явного переноса Vision
                 // импорт из экспорта бота сбрасывал его в false.
                 Vision = e.Vision,
+                // SERVER_TOGGLE: то же правило — выключение сервера не должно
+                // теряться при импорте из экспорта бота.
+                Enabled = e.Enabled,
             });
         }
 

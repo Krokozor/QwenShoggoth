@@ -79,6 +79,41 @@ public sealed class SlotManager
     /// <summary>Все endpoint'ы (для UI/дашборда).</summary>
     public IReadOnlyList<ServerEndpoint> Endpoints => _endpoints;
 
+    /// <summary>
+    /// Включить/выключить endpoint в маршрутизации (SERVER_TOGGLE): выключенный
+    /// не выбирается ни в авто-режиме, ни для пиннинга (существующие пины на него
+    /// мягко фолбэкаются). Возвращает false, если endpoint не найден. Персист
+    /// конфига — забота вызывающего (UI пишет servers.json).
+    /// </summary>
+    public bool SetEnabled(string id, bool enabled)
+    {
+        lock (_gate)
+        {
+            var endpoint = _endpoints.Find(e => e.Id == id);
+            if (endpoint is null)
+            {
+                return false;
+            }
+
+            endpoint.Enabled = enabled;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Endpoint существует И выключен вручную (SERVER_TOGGLE)? Для
+    /// <see cref="MigratingTurnClient"/>: отличить «пин уехал/сервер выключен —
+    /// мигрируем» от «endpoint удалён из конфига» (там старое поведение: ход
+    /// достраивается на текущем).
+    /// </summary>
+    public bool IsEndpointDisabled(string id)
+    {
+        lock (_gate)
+        {
+            return _endpoints.Find(e => e.Id == id) is { Enabled: false };
+        }
+    }
+
     /// <summary>Добавить endpoint (горячее обновление конфига, DESIGN.md §5.3).</summary>
     public void AddEndpoint(ServerEndpoint endpoint)
     {
@@ -161,6 +196,9 @@ public sealed class SlotManager
                 // сохраняет текущее значение (правка модели/URL не сбрасывает
                 // зрение), bool — явная установка из UI-формы (MULTIMODAL волна 1).
                 Vision = vision ?? old.Vision,
+                // SERVER_TOGGLE: правка формы не должна молча включать выключенный
+                // сервер — состояние вкл/выкл живёт вне формы (кнопка в таблице).
+                Enabled = old.Enabled,
             };
 
             if (_gates.TryGetValue(id, out var gate))
@@ -200,6 +238,8 @@ public sealed class SlotManager
     /// <summary>
     /// Выбрать endpoint: пиннутый (если доступен) либо лучший по приоритету.
     /// Пиннутый упал — fallback на доступный (аренда слотов, §5.2).
+    /// Выключенный вручную (SERVER_TOGGLE) недоступен всегда: и как пиннутый
+    /// (→ fallback), и как авто-кандидат.
     ///
     /// AUTO (и fallback) дополнительно учитывают ЗАНЯТОСТЬ слотов: среди
     /// доступных endpoint'ов предпочтительны те, у которых есть свободная
@@ -234,7 +274,7 @@ public sealed class SlotManager
                 .ThenBy(endpoint => endpoint.Id, StringComparer.Ordinal)
                 .FirstOrDefault()
                 ?? throw new InvalidOperationException(
-                    "Нет доступных LLM endpoint'ов (все Down или список пуст)");
+                    "Нет доступных LLM endpoint'ов (все Down/выключены или список пуст)");
         }
     }
 
@@ -389,6 +429,13 @@ public sealed class SlotManager
 
     private bool IsAvailable(ServerEndpoint endpoint)
     {
+        // SERVER_TOGGLE: выключенный вручную endpoint недоступен всегда —
+        // ни авто-выбор, ни пиннинг (пины на него фолбэкаются мягко).
+        if (!endpoint.Enabled)
+        {
+            return false;
+        }
+
         var health = _health[endpoint.Id];
         if (health.State == EndpointState.Up)
         {

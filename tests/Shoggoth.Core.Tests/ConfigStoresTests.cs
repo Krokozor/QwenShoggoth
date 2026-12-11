@@ -42,6 +42,24 @@ public class ConfigStoresTests : IDisposable
     }
 
     [Fact]
+    public void ServerStore_RoundTrip_PreservesEnabled()
+    {
+        // SERVER_TOGGLE: состояние вкл/выкл переживает сохранение в servers.json.
+        var path = Path.Combine(_dir, "servers.json");
+        var endpoints = new List<ServerEndpoint>
+        {
+            new() { Id = "off", BaseUrl = "http://off/v1", Enabled = false },
+            new() { Id = "on", BaseUrl = "http://on/v1" },
+        };
+
+        ServerConfigStore.Save(path, endpoints);
+        var loaded = ServerConfigStore.Load(path);
+
+        Assert.False(loaded[0].Enabled);
+        Assert.True(loaded[1].Enabled);
+    }
+
+    [Fact]
     public void ServerStore_CorruptFile_EmptyWithWarning()
     {
         var path = Path.Combine(_dir, "servers.json");
@@ -114,6 +132,20 @@ public class ConfigStoresTests : IDisposable
         Assert.Equal(0, e.ContextLimit);
         Assert.Equal(0, e.OutputLimit);
         Assert.Null(e.ApiKey);
+        // SERVER_TOGGLE: старый конфиг без поля Enabled — сервер включён.
+        Assert.True(e.Enabled);
+    }
+
+    [Fact]
+    public void TryParse_Enabled_Preserved()
+    {
+        // Регрессия: импорт пересобирает объект поле-в-поле — выключение
+        // сервера (SERVER_TOGGLE) не должно теряться при импорте из экспорта.
+        var parsed = ServerConfigStore.TryParse(
+            """[{"Id":"off","BaseUrl":"http://off/v1","Enabled":false}]""", out var error);
+
+        Assert.Null(error);
+        Assert.False(Assert.Single(parsed!).Enabled);
     }
 
     [Fact]
