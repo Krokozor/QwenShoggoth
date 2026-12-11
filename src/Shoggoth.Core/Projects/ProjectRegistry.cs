@@ -1,0 +1,289 @@
+using Shoggoth.Core.Agents;
+
+namespace Shoggoth.Core.Projects;
+
+/// <summary>
+/// Реестр проектов (PROJECTS.md): жизненный цикл контейнеров (создание /
+/// переключение / переименование / удаление), резолв «агент → проект»,
+/// активный проект. Сборка контейнеров — фабрика, инжектится композиционным
+/// корнем (Host); реестр знает только типы Core.
+///
+/// Пауза/возобновление — решение владельца 2026-12-11: переключение ставит
+/// предыдущий проект на паузу (ходы отменяются, wake-цикл останавливается),
+/// возврат — возобновление. Архивации нет: проект либо существует, либо
+/// удаляется вместе с чатами.
+/// </summary>
+public sealed class ProjectRegistry
+{
+    private readonly IProjectStore _store;
+    private readonly Func<Project, ProjectContainer> _factory;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, ProjectContainer> _containers = new(StringComparer.Ordinal);
+
+    private ProjectContainer? _active;
+    private CancellationToken _hostToken;
+
+    /// <summary>Активный проект сменился (пауза/возобновление/создание/удаление).</summary>
+    public event Action? ActiveChanged;
+
+    /// <summary>Состав проектов изменился (создание/удаление/переименование).</summary>
+    public event Action? ContainersChanged;
+
+    public ProjectRegistry(
+        IProjectStore store,
+        Func<Project, ProjectContainer> factory)
+    {
+        _store = store;
+        _factory = factory;
+    }
+
+    public ProjectContainer? Active
+    {
+        get { lock (_gate) return _active; }
+    }
+
+    public IReadOnlyList<ProjectContainer> Containers
+    {
+        get { lock (_gate) return _containers.Values.ToList(); }
+    }
+
+    /// <summary>Токен хоста для wake-циклов (shutdown отменяет ходы штатно, D-9).</summary>
+    public void SetHostToken(CancellationToken token)
+    {
+        lock (_gate) _hostToken = token;
+    }
+
+    /// <summary>
+    /// Стартовая загрузка: собрать контейнеры из индекса, выбрать активный
+    /// (последний активированный по LastActiveAt; при равенстве — первый по id),
+    /// зафиксировать статусы в индексе. Wake-цикл НЕ запускается — хост вызывает
+    /// <see cref="StartActiveWakeLoop"/> после RestoreSessions и бустрапа
+    /// директоров (иначе wake для ещё не восстановленных сессий пуст).
+    /// </summary>
+    /// <returns>Число загруженных проектов.</returns>
+    public int LoadAll()
+    {
+        lock (_gate)
+        {
+            _containers.Clear();
+            foreach (var project in _store.LoadAll())
+            {
+                _containers[project.Id] = _factory(project);
+            }
+
+            if (_containers.Count == 0)
+            {
+                _active = null;
+                return 0;
+            }
+
+            var active = _containers.Values
+                .OrderByDescending(c => c.Project.LastActiveAt ?? DateTimeOffset.MinValue)
+                .ThenBy(c => c.Project.Id, StringComparer.Ordinal)
+                .First();
+
+            _active = active;
+            PersistStatuses(active.Project.Id);
+            return _containers.Count;
+        }
+    }
+
+    /// <summary>Запустить wake-цикл активного проекта (после бутстрапа хоста).</summary>
+    public void StartActiveWakeLoop()
+    {
+        lock (_gate)
+        {
+            _active?.StartWakeLoop(_hostToken);
+        }
+    }
+
+    /// <summary>
+    /// Создать проект: контейнер через фабрику → индекс → бустрап директора → сделать
+    /// активным (предыдущий — на паузу). Имя пустое → временное имя
+    /// (nameSource: pending; авто-именование — волна 4).
+    /// </summary>
+    public ProjectContainer Create(string name, ProjectNameSource nameSource = ProjectNameSource.Pending)
+    {
+        lock (_gate)
+        {
+            var project = new Project
+            {
+                Id = Project.NewId(),
+                Name = name,
+                NameSource = nameSource,
+                Status = ProjectStatus.Paused,
+            };
+
+            var container = _factory(project);
+            _containers[project.Id] = container;
+            _store.Save(project);
+
+            EnsureDirector(container);
+            SetActive(project.Id);
+            ContainersChanged?.Invoke();
+            return container;
+        }
+    }
+
+    /// <summary>
+    /// Переименовать проект. Имя пользователя всегда выигрывает у авто-
+    /// именования (nameSource → user; PROJECTS.md «Именование»).
+    /// </summary>
+    public bool Rename(string projectId, string name)
+    {
+        lock (_gate)
+        {
+            if (!_containers.TryGetValue(projectId, out var container))
+            {
+                return false;
+            }
+
+            container.Project.Name = name;
+            container.Project.NameSource = ProjectNameSource.User;
+            _store.Save(container.Project);
+            ContainersChanged?.Invoke();
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Переключить активный проект: предыдущий — на паузу (ходы отменяются,
+    /// wake-цикл останавливается), новый — возобновить (wake-цикл + агенты
+    /// с непустым inbox). Статусы персистятся в индексе.
+    /// </summary>
+    public bool SetActive(string projectId)
+    {
+        lock (_gate)
+        {
+            if (!_containers.TryGetValue(projectId, out var target))
+            {
+                return false;
+            }
+
+            if (ReferenceEquals(_active, target))
+            {
+                return true;
+            }
+
+            _active?.Pause();
+
+            _active = target;
+            target.Project.LastActiveAt = DateTimeOffset.UtcNow;
+            PersistStatuses(projectId);
+            target.Resume(_hostToken);
+            ActiveChanged?.Invoke();
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Удалить проект вместе с данными (решение владельца 2026-12-11: чаты,
+    /// борд, закреплённые файлы, ворктри). Пауза → каталоги → индекс.
+    /// Git-ветки (task/*, agents/*) остаются в репозитории: несолитая работа
+    /// видна оператору (философия D-5). Если удалён активный — переключение
+    /// на следующий (по LastActiveAt); проектов не осталось — Active = null.
+    /// Сбой удаления каталога бросается наружу: индекс не тронут, повтор
+    /// безопасен.
+    /// </summary>
+    public bool Delete(string projectId)
+    {
+        lock (_gate)
+        {
+            if (!_containers.TryGetValue(projectId, out var container))
+            {
+                return false;
+            }
+
+            container.Pause();
+
+            DeleteDirectoryIfExists(container.ProjectDir);
+            DeleteDirectoryIfExists(container.WorkspaceDir);
+
+            _store.Delete(projectId);
+            _containers.Remove(projectId);
+
+            if (ReferenceEquals(_active, container))
+            {
+                _active = null;
+                var next = _containers.Values
+                    .OrderByDescending(c => c.Project.LastActiveAt ?? DateTimeOffset.MinValue)
+                    .ThenBy(c => c.Project.Id, StringComparer.Ordinal)
+                    .FirstOrDefault();
+                if (next is not null)
+                {
+                    SetActive(next.Project.Id);
+                }
+            }
+
+            ContainersChanged?.Invoke();
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Резолв «агент → проект» (тулзы, detach-уведомления, резолв вложений):
+    /// сессия ищется по живым сессиям контейнеров. Null — агент не найден.
+    /// </summary>
+    public ProjectContainer? FindByAgent(AgentId agentId)
+    {
+        lock (_gate)
+        {
+            foreach (var container in _containers.Values)
+            {
+                if (container.Supervisor.FindSession(agentId) is not null)
+                {
+                    return container;
+                }
+            }
+
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Бустрап директора по всем проектам: если у супервайзера нет директора,
+    /// а профиль есть — заспавнить (перенос логики Program.cs; вызывается
+    /// хостом после RestoreSessions и при создании проекта).
+    /// </summary>
+    public void EnsureDirectors()
+    {
+        lock (_gate)
+        {
+            foreach (var container in _containers.Values)
+            {
+                EnsureDirector(container);
+            }
+        }
+    }
+
+    private void EnsureDirector(ProjectContainer container)
+    {
+        var supervisor = container.Supervisor;
+        if (supervisor.DirectorId is null
+            && supervisor.ProfileIds.Contains(DefaultProfiles.Director, StringComparer.Ordinal))
+        {
+            supervisor.Spawn(DefaultProfiles.Director, "Директор", persistent: true);
+        }
+    }
+
+    private void PersistStatuses(string activeId)
+    {
+        foreach (var (id, container) in _containers)
+        {
+            var status = id == activeId ? ProjectStatus.Active : ProjectStatus.Paused;
+            if (container.Project.Status != status)
+            {
+                container.Project.Status = status;
+                _store.Save(container.Project);
+            }
+        }
+    }
+
+    private static void DeleteDirectoryIfExists(string path)
+    {
+        if (Directory.Exists(path))
+        {
+            Directory.Delete(path, true);
+        }
+    }
+}

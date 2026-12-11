@@ -165,6 +165,91 @@ public sealed class AgentHistorySurgery
     }
 
     /// <summary>
+    /// Откат ДО сообщения (кнопка «откат»): удалить всё, что строго после
+    /// сообщения, — само сообщение остаётся последним. Группа tool_calls не
+    /// рвётся: assistant-сообщение с вызовами живёт только вместе со своими
+    /// tool-результатами (иначе в разговоре останутся висячие tool_calls —
+    /// сервер отклонит), удаляется всё после группы. System не удаляется.
+    /// ID счётчик не откатывается (§16.16: ID не переиспользуются).
+    /// Отличие от <see cref="TruncateFrom"/>: тот удаляет сообщение ВКЛЮЧИТЕЛЬНО
+    /// (нужен рероллу), этот — сохраняет цель и режет только хвост.
+    /// </summary>
+    /// <returns><see cref="TruncateFailure.None"/> при успехе; иначе точная причина отказа.</returns>
+    public TruncateFailure TruncateAfter(AgentId agentId, int messageId)
+    {
+        var session = _findSession(agentId);
+        if (session is null)
+        {
+            return TruncateFailure.AgentNotFound;
+        }
+
+        if (session.Running)
+        {
+            return TruncateFailure.AgentBusy;
+        }
+
+        lock (session.ConversationGate)
+        {
+            var index = session.Conversation.FindIndex(m => m.Id == messageId);
+            if (index < 0)
+            {
+                return TruncateFailure.MessageNotFound;
+            }
+
+            // System — основание разговора, не удаляется (инвариант QP ChatLog).
+            if (session.Conversation[index].Role == ChatRole.System)
+            {
+                return TruncateFailure.SystemMessage;
+            }
+
+            // Точка отреза: всё строго после неё удаляется. Tool-группа не рвётся.
+            var cut = index + 1;
+            var target = session.Conversation[index];
+            if (target.Role == ChatRole.Tool)
+            {
+                // Цель — tool-ответ: сохраняем весь смежный блок tool-ответов
+                // (владельца вызовов и соседние результаты группы резать нельзя).
+                var end = index;
+                while (end + 1 < session.Conversation.Count
+                       && session.Conversation[end + 1].Role == ChatRole.Tool)
+                {
+                    end++;
+                }
+
+                cut = end + 1;
+            }
+            else if (target.Role == ChatRole.Assistant && target.ToolCalls.Count > 0)
+            {
+                // Assistant с вызовами живёт только со своими результатами.
+                while (cut < session.Conversation.Count
+                       && session.Conversation[cut].Role == ChatRole.Tool)
+                {
+                    cut++;
+                }
+            }
+
+            if (cut >= session.Conversation.Count)
+            {
+                // Удалять нечего — сообщение (вместе с группой) уже последнее.
+                return TruncateFailure.None;
+            }
+
+            session.Conversation.RemoveRange(cut, session.Conversation.Count - cut);
+        }
+
+        _store?.SaveHistory(agentId.Value, session.ConversationSnapshot());
+
+        // Полный SaveHistory выровнял файл с памятью (длина уменьшилась) —
+        // счётчик персиста синхронизирован.
+        session.HistoryPersistedCount = session.Conversation.Count;
+
+        // Откат изменил историю — оповестить UI (иначе кэш сообщений на
+        // страницах остаётся старым до перезагрузки; см. EditMessage).
+        _historyChanged?.Invoke(agentId);
+        return TruncateFailure.None;
+    }
+
+    /// <summary>
     /// Реролл последнего assistant-сообщения (QP: rollback + regenerate):
     /// срезать его (и всё после) и провести ход по текущему разговору.
     /// </summary>

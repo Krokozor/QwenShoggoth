@@ -1463,6 +1463,59 @@ public sealed class AgentSupervisor
     }
 
     /// <summary>
+    /// Отменить ВСЕ идущие ходы (пауза проекта, PROJECTS.md): семантика
+    /// <see cref="CancelTurn"/> для каждого зарегистрированного CTS. Ходы,
+    /// ещё не начавшиеся (лежат в wake-очереди), останавливает отмена
+    /// wake-цикла; состояние персистится штатно — «продолжить ход» работает.
+    /// </summary>
+    /// <returns>Число запросов отмены (идущих ходов).</returns>
+    public int CancelAllTurns()
+    {
+        var cancelled = 0;
+        foreach (var cts in _turnCts.Values)
+        {
+            try
+            {
+                cts.Cancel();
+                cancelled++;
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ход уже завершился — отмена не нужна.
+            }
+        }
+
+        return cancelled;
+    }
+
+    /// <summary>
+    /// Разбудить всех агентов с непустым inbox (возврат из паузы, PROJECTS.md):
+    /// wake-записи, накопленные на паузе, устарели, а inbox — правда;
+    /// повторный wake безопасен (гейт хода сериализует).
+    /// </summary>
+    /// <returns>Число разбуженных агентов.</returns>
+    public int WakePendingAgents()
+    {
+        var count = 0;
+        foreach (var session in _sessions.Values)
+        {
+            int pending;
+            lock (session.InboxGate)
+            {
+                pending = session.Inbox.Count;
+            }
+
+            if (pending > 0)
+            {
+                Wake(session.Agent.Id);
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    /// <summary>
     /// Крутить ходы, пока inbox непуст (семантика директора, DESIGN.md §4.5:
     /// очередь обрабатывается, пока не пуста). Сериализация на агента через
     /// семафор: конкурентные пробуждения не конфликтуют. Если inbox пуст на
@@ -2190,6 +2243,10 @@ public sealed class AgentSupervisor
     /// <summary>Откат от сообщения (QP ChatLog.RemoveFrom) — см. <see cref="AgentHistorySurgery"/>.</summary>
     public TruncateFailure TruncateFrom(AgentId agentId, int messageId) =>
         _history.TruncateFrom(agentId, messageId);
+
+    /// <summary>Откат ДО сообщения (цель остаётся, хвост после неё удаляется) — см. <see cref="AgentHistorySurgery"/>.</summary>
+    public TruncateFailure TruncateAfter(AgentId agentId, int messageId) =>
+        _history.TruncateAfter(agentId, messageId);
 
     /// <summary>Реролл последнего assistant-сообщения — см. <see cref="AgentHistorySurgery"/>.</summary>
     public Task<(bool Ok, string Message)> RerollLastAsync(AgentId agentId) =>

@@ -9,6 +9,7 @@ using Shoggoth.Core.Events;
 using Shoggoth.Core.Git;
 using Shoggoth.Core.IO;
 using Shoggoth.Core.Llm;
+using Shoggoth.Core.Projects;
 using Shoggoth.Core.Review;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.SelfBuild;
@@ -27,6 +28,7 @@ using Shoggoth.Host.Components;
 using Shoggoth.Infrastructure.Config;
 using Shoggoth.Infrastructure.Git;
 using Shoggoth.Infrastructure.Llm;
+using Shoggoth.Infrastructure.Migration;
 using Shoggoth.Infrastructure.Profiles;
 using Shoggoth.Infrastructure.SelfBuild;
 using Shoggoth.Infrastructure.Shell;
@@ -106,6 +108,12 @@ var repos = RepoConfigLoader.Load(reposFile, message => Notice("repos", message)
 var workspaceRoot = builder.Configuration["Shoggoth:WorkspaceDirectory"]
     ?? Path.Combine(dataDirectory, "workspaces");
 
+// PROJECTS (волна 1, PROJECTS.md): миграция на проектный layout —
+// data/{board,agents,…} → data/projects/default/, worktree'ы →
+// data/workspaces/default/. Идемпотентна; сбой — старт не запускается
+// (возобновление на следующем старте).
+ProjectStateMigration.Migrate(dataDirectory, reposFile, message => Notice("migration", message));
+
 // Лимиты тулз (config/tools.json, DESIGN.md §18): битый/отсутствующий файл →
 // дефолты. Мутабельный синглтон: правка из UI (Настройки → Инструменты)
 // действует немедленно — тулзы читают значения при каждом вызове.
@@ -124,30 +132,40 @@ var backgroundOptions = BackgroundConfigStore.Load(backgroundFile, message => No
 var fileStore = new JsonFileStore(dataDirectory);
 AtomicFile.Warning = message => Notice("atomic", message);
 
-builder.Services.AddSingleton(startupNotices);
-builder.Services.AddSingleton(fileStore);
-builder.Services.AddSingleton<ITaskBoard>(_ => new JsonTaskBoard(fileStore));
-builder.Services.AddSingleton<IEventLog>(_ => new FileEventLog(fileStore));
-builder.Services.AddSingleton<IAgentStore>(_ => new FileAgentStore(fileStore));
-// TODO-планы агентов (AGENT_TODO.md): единственная точка мутаций todo.json
-// (тулза todo_write + UI/API); live-обновление UI — через LiveHub (Changed).
-builder.Services.AddSingleton<TodoService>();
-builder.Services.AddSingleton<InMemoryToolRegistry>();
-builder.Services.AddSingleton<IToolRegistry>(sp => sp.GetRequiredService<InMemoryToolRegistry>());
+// PROJECTS (волна 2, PROJECTS.md): индекс проектов (data/projects.json +
+// projects/<id>/project.json). Сервисы проекта (борд, агенты, канбан,
+// супервайзер, тулзы, фоновые джобы) больше НЕ синглтоны хоста — они
+// собираются per-project фабрикой ProjectRegistry ниже.
+var projectStore = new JsonProjectStore(fileStore);
 
-// MULTIMODAL (волна 1): resolver байтов вложений (data-root-относительный путь
-// → bytes). Песочница: путь обязан лежать строго внутри dataDirectory (traversal
-// отсечён). Файла нет / вне песочницы / битый путь → null (клиент деградирует
-// вложения в текстовую заглушку, запрос не падает).
+builder.Services.AddSingleton(startupNotices);
+
+// MULTIMODAL (волна 1) + PROJECTS (волна 2): resolver байтов вложений. Путь
+// agents/<id>/… резолвится в каталог ПРОЕКТА агента (реестр: FindByAgent);
+// прочие пути — в корень data. Песочница: путь обязан лежать строго внутри
+// корня (traversal отсечён). Файла нет / вне песочницы / битый путь → null
+// (клиент деградирует вложения в текстовую заглушку, запрос не падает).
 // Аудит: кап на инлайн — гигантский файл не тянем в память и base64; сам файл
 // по-прежнему читается тулзами, а клиент получит заглушку с размером.
 var multimodal = new MultimodalOptions();
+ProjectRegistry? projectsRef = null; // присваивается на бутстрапе (после Build)
 Func<string, byte[]?> ResolveAttachment = relative =>
 {
     try
     {
+        var normalized = relative.Replace('\\', '/');
+        var parts = normalized.Split('/');
+
         var root = Path.GetFullPath(dataDirectory);
-        var full = Path.GetFullPath(Path.Combine(root, relative));
+        if (parts.Length >= 2
+            && parts[0].Equals("agents", StringComparison.OrdinalIgnoreCase)
+            && projectsRef is { } projects
+            && projects.FindByAgent(new AgentId(parts[1])) is { } container)
+        {
+            root = Path.GetFullPath(container.ProjectDir);
+        }
+
+        var full = Path.GetFullPath(Path.Combine(root, normalized));
         if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
         {
             return null;
@@ -208,30 +226,7 @@ builder.Services.AddSingleton<SlotManager>(services => new SlotManager(
 builder.Services.AddSingleton(new ConfigPaths(
     configDirectory, profilesDir, serversFile, reposFile, toolsFile, dataDirectory, backgroundFile,
     settingsFile));
-builder.Services.AddSingleton<KanbanService>(sp => new KanbanService(
-    sp.GetRequiredService<ITaskBoard>(),
-    sp.GetRequiredService<IEventLog>()));
 builder.Services.AddSingleton<IGitService>(_ => new GitService());
-builder.Services.AddSingleton(sp => new GitWorkspace(
-    sp.GetRequiredService<IGitService>(), repos, workspaceRoot));
-builder.Services.AddSingleton(sp => new AgentSupervisor(
-    sp.GetRequiredService<IToolRegistry>(),
-    sp.GetRequiredService<IEventLog>(),
-    sp.GetRequiredService<KanbanService>(),
-    sp.GetRequiredService<SlotManager>(),
-    sp.GetRequiredService<IAgentStore>(),
-    compactionOptions: new CompactionOptions(),
-    gitWorkspace: sp.GetRequiredService<GitWorkspace>(),
-    toolLimits: sp.GetRequiredService<ToolLimitsOptions>(),
-    hostOptions: sp.GetRequiredService<HostRuntimeOptions>(),
-    multimodal: sp.GetRequiredService<MultimodalOptions>(),
-    defaultWorkDir: repoRoot));
-builder.Services.AddSingleton(sp => new ReviewService(
-    sp.GetRequiredService<KanbanService>(),
-    sp.GetRequiredService<GitWorkspace>(),
-    sp.GetRequiredService<IGitService>(),
-    sp.GetRequiredService<AgentSupervisor>(),
-    sp.GetRequiredService<IEventLog>()));
 builder.Services.AddSingleton<IProcessRunner>(sp =>
 {
     var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("process");
@@ -254,47 +249,141 @@ builder.Services.AddSingleton<IPtyService>(sp =>
     return new PtyService(msg => log.LogInformation("{Message}", msg));
 });
 builder.Services.AddSingleton<DetachedProcessManager>();
-builder.Services.AddSingleton<AgentFileService>();
-builder.Services.AddSingleton(sp => new PinnedFilesService(
-    Path.Combine(dataDirectory, "pinned-files.json"),
-    // D-15 (волна 4): сбой чтения — предупреждение, а не падение старта хоста.
-    message => Console.Error.WriteLine($"[pinned] {message}")));
+
+// Самосборка — уровень хоста (PROJECTS.md: глобальная). Квота тишины —
+// по ВСЕМ проектам (QuotaSource проставляется на бутстрапе): ребилд
+// рестартит весь хост, а не один проект.
 builder.Services.AddSingleton(sp => new RebuildService(
     repoRoot, runDir,
-    sp.GetRequiredService<IProcessRunner>(),
-    sp.GetRequiredService<AgentSupervisor>(),
-    sp.GetRequiredService<KanbanService>()));
+    sp.GetRequiredService<IProcessRunner>()));
 
-// Фоновые джобы (BACKGROUND_JOBS.md): «хвостовая» очередь низкоприоритетных
-// операций на слотах. Очередь + реестр типов + раннер (наименьший приоритет слотов).
+// Настройки фоновых джоб — глобальные (конфиг); очереди/типы/раннеры —
+// per-project (фабрика ниже, BACKGROUND_JOBS.md).
 builder.Services.AddSingleton(backgroundOptions);
-builder.Services.AddSingleton<IBackgroundJobStore>(_ => new JsonBackgroundJobStore(fileStore));
-builder.Services.AddSingleton(sp => new BackgroundJobQueue(
-    sp.GetRequiredService<IBackgroundJobStore>()));
 
-// Версионирование описаний карточек (волна 2): отдельный стор + сервис.
-builder.Services.AddSingleton<ITaskDescriptionStore>(_ => new JsonTaskDescriptionStore(fileStore));
-builder.Services.AddSingleton(sp => new TaskDescriptionService(
-    sp.GetRequiredService<ITaskDescriptionStore>(),
-    sp.GetRequiredService<KanbanService>(),
-    sp.GetRequiredService<IEventLog>()));
+// ── PROJECTS (волна 2, PROJECTS.md) ────────────────────────────────────────
+// Реестр проектов: контейнеры per-project (борд, агенты, канбан, супервайзер,
+// git-воркспейс, тулзы, фоновые джобы), глобальные — SlotManager, тулзы-инфра,
+// конфиги, самосборка. Профили загружаются ДО первой резолв-реестра и
+// регистрируются фабрикой в каждый контейнер.
 
-builder.Services.AddSingleton(sp =>
+// Загруженные профили (mutable: фабрика регистрирует их в новых контейнерах).
+List<AgentProfile> loadedProfiles = [];
+
+ProjectContainer Factory(
+    Project project,
+    IGitService gitService,
+    SlotManager slots,
+    IShellService shellService,
+    IPtyService ptyService,
+    DetachedProcessManager detachedManager,
+    RebuildService rebuildService)
 {
-    var registry = new BackgroundJobTypeRegistry();
-    registry.Register(new KanbanBeautifyJobType(
-        sp.GetRequiredService<KanbanService>(),
-        sp.GetRequiredService<TaskDescriptionService>()));
-    return registry;
+    var projectDir = Path.Combine(dataDirectory, "projects", project.Id);
+    var workspaceDir = Path.Combine(workspaceRoot, project.Id);
+
+    var store = new JsonFileStore(projectDir);
+    var events = new FileEventLog(store);
+    var board = new JsonTaskBoard(store);
+    var kanban = new KanbanService(board, events);
+    var agents = new FileAgentStore(store);
+    var gitWorkspace = new GitWorkspace(gitService, repos, workspaceDir);
+
+    // Реестр тулз проекта: менеджмент/git/ревью/todo-тулзы захватывают сервисы
+    // контейнера; глобальные тулзы (файлы/shell/PTY/ребилд) делят экземпляры —
+    // они от проекта не зависят (WorkDir приходит из ToolContext).
+    var toolRegistry = new InMemoryToolRegistry();
+
+    var supervisor = new AgentSupervisor(
+        toolRegistry,
+        events,
+        kanban,
+        slots,
+        agents,
+        compactionOptions: new CompactionOptions(),
+        gitWorkspace: gitWorkspace,
+        toolLimits: toolLimits,
+        hostOptions: hostOptions,
+        multimodal: multimodal,
+        defaultWorkDir: repoRoot);
+
+    var review = new ReviewService(kanban, gitWorkspace, gitService, supervisor, events);
+    var pinned = new PinnedFilesService(
+        Path.Combine(projectDir, "pinned-files.json"),
+        // D-15 (волна 4): сбой чтения — предупреждение, а не падение старта хоста.
+        message => Console.Error.WriteLine($"[pinned] {message}"));
+    var todos = new TodoService(agents, events);
+    var descriptions = new TaskDescriptionService(new JsonTaskDescriptionStore(store), kanban, events);
+    var files = new AgentFileService(supervisor, agents);
+
+    ManagementTools.RegisterAll(toolRegistry, kanban, supervisor, pinned);
+    GitTools.RegisterAll(toolRegistry, gitService, gitWorkspace, kanban, supervisor);
+    ReviewTools.RegisterAll(toolRegistry, review);
+    FileTools.RegisterAll(toolRegistry, toolLimits);
+    ShellTools.RegisterAll(toolRegistry, toolLimits, shellService, detachedManager);
+    if (OperatingSystem.IsWindows())
+    {
+        PtyTools.RegisterAll(toolRegistry, ptyService, detachedManager);
+    }
+
+    toolRegistry.Register(new RebuildTool(rebuildService));
+    toolRegistry.Register(new TodoWriteTool(todos));
+
+    foreach (var profile in loadedProfiles)
+    {
+        supervisor.RegisterProfile(profile);
+    }
+
+    // Фоновые джобы проекта (BACKGROUND_JOBS.md): очередь + типы + раннер.
+    var backgroundQueue = new BackgroundJobQueue(new JsonBackgroundJobStore(store));
+    var backgroundTypes = new BackgroundJobTypeRegistry();
+    backgroundTypes.Register(new KanbanBeautifyJobType(kanban, descriptions));
+    var backgroundRunner = new BackgroundJobRunner(
+        backgroundQueue, backgroundTypes, backgroundOptions, slots, events);
+
+    return new ProjectContainer
+    {
+        Project = project,
+        ProjectDir = projectDir,
+        WorkspaceDir = workspaceDir,
+        Board = board,
+        Events = events,
+        Agents = agents,
+        Kanban = kanban,
+        Supervisor = supervisor,
+        Git = gitWorkspace,
+        Review = review,
+        Pinned = pinned,
+        Todos = todos,
+        Descriptions = descriptions,
+        Background = backgroundQueue,
+        BackgroundTypes = backgroundTypes,
+        BackgroundRunner = backgroundRunner,
+        ToolRegistry = toolRegistry,
+        Files = files,
+    };
+}
+
+builder.Services.AddSingleton<ProjectRegistry>(sp =>
+{
+    var gitService = sp.GetRequiredService<IGitService>();
+    var slots = sp.GetRequiredService<SlotManager>();
+    var shellService = sp.GetRequiredService<IShellService>();
+    var ptyService = sp.GetRequiredService<IPtyService>();
+    var detachedManager = sp.GetRequiredService<DetachedProcessManager>();
+    var rebuildService = sp.GetRequiredService<RebuildService>();
+
+    return new ProjectRegistry(
+        projectStore,
+        project => Factory(
+            project, gitService, slots, shellService, ptyService, detachedManager, rebuildService));
 });
-builder.Services.AddSingleton(sp => new BackgroundJobRunner(
-    sp.GetRequiredService<BackgroundJobQueue>(),
-    sp.GetRequiredService<BackgroundJobTypeRegistry>(),
-    sp.GetRequiredService<BackgroundJobOptions>(),
-    sp.GetRequiredService<SlotManager>(),
-    sp.GetRequiredService<IEventLog>()));
+
+// LiveHub следует за активным проектом (PROJECTS.md волна 2).
+builder.Services.AddSingleton(sp => new LiveHub(sp.GetRequiredService<ProjectRegistry>()));
+
 builder.Services.AddHostedService<BackgroundJobRunnerService>();
-builder.Services.AddHostedService<SupervisorWakeService>();
+builder.Services.AddHostedService<ProjectWakeService>();
 builder.Services.AddHostedService<DetachedProcessWatcher>();
 
 var app = builder.Build();
@@ -372,7 +461,8 @@ if (!string.IsNullOrWhiteSpace(apiKey))
 }
 
 // Инициализация корня (порядок важен):
-// 1. профили → 2. менеджмент-тулзы → 3. восстановление сессий → 4. бустрап директора.
+// 1. профили → 2. контейнеры проектов (LoadAll) → 3. восстановление сессий
+// → 4. бустрап директоров (PROJECTS.md волна 2: всё per-project).
 ProfileLoader.EnsureDefaults(profilesDir);
 var profiles = ProfileLoader.Load(
     profilesDir, message =>
@@ -380,70 +470,44 @@ var profiles = ProfileLoader.Load(
         app.Logger.LogWarning("Профиль: {Message}", message);
         Notice("profile", message);
     });
+loadedProfiles.AddRange(profiles);
 
-var supervisor = app.Services.GetRequiredService<AgentSupervisor>();
-foreach (var profile in profiles)
+// Реестр проектов: загрузка контейнеров (фабрика регистрирует загруженные
+// профили), восстановление сессий, бустрап директоров. Резолвер вложений
+// (ResolveAttachment) получает ссылку на реестр — agents/<id>/… резолвится
+// в каталог проекта агента.
+var projects = app.Services.GetRequiredService<ProjectRegistry>();
+projectsRef = projects;
+projects.LoadAll();
+app.Logger.LogInformation("Загружено проектов: {Count}", projects.Containers.Count);
+
+var restoredSessions = 0;
+foreach (var container in projects.Containers)
 {
-    supervisor.RegisterProfile(profile);
+    restoredSessions += container.Supervisor.RestoreSessions();
 }
 
-ManagementTools.RegisterAll(
-    app.Services.GetRequiredService<InMemoryToolRegistry>(),
-    app.Services.GetRequiredService<KanbanService>(),
-    supervisor,
-    app.Services.GetRequiredService<PinnedFilesService>());
+app.Logger.LogInformation("Восстановлено сессий агентов: {Restored}", restoredSessions);
 
-GitTools.RegisterAll(
-    app.Services.GetRequiredService<InMemoryToolRegistry>(),
-    app.Services.GetRequiredService<IGitService>(),
-    app.Services.GetRequiredService<GitWorkspace>(),
-    app.Services.GetRequiredService<KanbanService>(),
-    supervisor);
+projects.EnsureDirectors();
 
-ReviewTools.RegisterAll(
-    app.Services.GetRequiredService<InMemoryToolRegistry>(),
-    app.Services.GetRequiredService<ReviewService>());
-
-// Базовый набор тулз (DESIGN.md §18, docs/internal/research/qwenplayground/tools-inventory.md):
-// руки агента (файлы) и shell. PTY — только Windows (ConPTY).
-FileTools.RegisterAll(
-    app.Services.GetRequiredService<InMemoryToolRegistry>(),
-    app.Services.GetRequiredService<ToolLimitsOptions>());
-
-ShellTools.RegisterAll(
-    app.Services.GetRequiredService<InMemoryToolRegistry>(),
-    app.Services.GetRequiredService<ToolLimitsOptions>(),
-    app.Services.GetRequiredService<IShellService>(),
-    app.Services.GetRequiredService<DetachedProcessManager>());
-
-if (OperatingSystem.IsWindows())
-{
-    PtyTools.RegisterAll(
-        app.Services.GetRequiredService<InMemoryToolRegistry>(),
-        app.Services.GetRequiredService<IPtyService>(),
-        app.Services.GetRequiredService<DetachedProcessManager>());
-}
-
-app.Services.GetRequiredService<InMemoryToolRegistry>().Register(
-    new RebuildTool(app.Services.GetRequiredService<RebuildService>()));
-
-// TODO-план агента (AGENT_TODO.md): одна тулза todo_write (весь список).
-// Профили не трогаем: allowedTools=[] у director/worker — всё разрешено.
-app.Services.GetRequiredService<InMemoryToolRegistry>().Register(
-    new TodoWriteTool(app.Services.GetRequiredService<TodoService>()));
+// Квота тишины ребилда — по ВСЕМ проектам (ребилд рестартит весь хост).
+app.Services.GetRequiredService<RebuildService>().QuotaSource = () =>
+    projects.Containers.Select(c => (c.Supervisor, c.Kanban)).ToList();
 
 // Выход detach/PTY-процесса → уведомление агенту (inbox + wake). Батч: все
 // выходы одного цикла поллинга — одно сообщение на агента. Мёртвому агенту
 // уведомление не нужно; ошибка Send не роняет поллинг и не съедает батч:
 // каждая группа изолирована (агент мог быть убит между IsAgentAlive и Send),
-// сбой рапортует OnError (культура W5-6 волны 5).
+// сбой рапортует OnError (культура W5-6 волны 5). Резолв «агент → проект» —
+// через реестр (PROJECTS.md).
 var detachedManager = app.Services.GetRequiredService<DetachedProcessManager>();
-var agentStore = app.Services.GetRequiredService<IAgentStore>();
 
 // Реестр detach-процессов переживает рестарт хоста (processes.json в каталоге
 // агента): выжившие перерегистрируются, смерти простоя репортятся агенту.
 detachedManager.ResolveRecordsPath = agentId =>
-    agentStore.ResolveAgentPath(agentId.Value, Path.Combine("detach", "processes.json"));
+    projects.FindByAgent(agentId)?.Agents.ResolveAgentPath(
+        agentId.Value, Path.Combine("detach", "processes.json"));
 
 detachedManager.OnExit = exits =>
 {
@@ -451,7 +515,8 @@ detachedManager.OnExit = exits =>
     {
         try
         {
-            if (!supervisor.IsAgentAlive(group.Key))
+            var container = projects.FindByAgent(group.Key);
+            if (container is null || !container.Supervisor.IsAgentAlive(group.Key))
             {
                 continue;
             }
@@ -460,7 +525,7 @@ detachedManager.OnExit = exits =>
                 ? FormatDetachedExit(group.Single())
                 : "Фоновые процессы завершились:\n"
                     + string.Join("\n", group.Select(exit => "- " + FormatDetachedExit(exit)));
-            supervisor.Send(group.Key, text, from: Actors.Runtime);
+            container.Supervisor.Send(group.Key, text, from: Actors.Runtime);
         }
         catch (Exception ex)
         {
@@ -472,20 +537,14 @@ detachedManager.OnExit = exits =>
 detachedManager.OnError = message =>
     Console.Error.WriteLine($"[detached] {message}");
 
-var restoredSessions = supervisor.RestoreSessions();
-app.Logger.LogInformation("Восстановлено сессий агентов: {Restored}", restoredSessions);
-
 // Перерегистрировать detach-процессы, пережившие рестарт (уведомления о их
 // выходах продолжают работать; смерти во время простоя уйдут в inbox агентов).
-foreach (var session in supervisor.Sessions)
+foreach (var container in projects.Containers)
 {
-    detachedManager.LoadAgent(session.Agent.Id);
-}
-
-if (supervisor.DirectorId is null && profiles.Any(profile => profile.Id == DefaultProfiles.Director))
-{
-    supervisor.Spawn(DefaultProfiles.Director, "Директор", persistent: true);
-    app.Logger.LogInformation("Директор не найден — создан новый");
+    foreach (var session in container.Supervisor.Sessions)
+    {
+        detachedManager.LoadAgent(session.Agent.Id);
+    }
 }
 
 app.MapGet("/health", () => Results.Ok(new
@@ -493,7 +552,9 @@ app.MapGet("/health", () => Results.Ok(new
     status = "ok",
     dataDirectory,
     restoredSessions,
-    agents = supervisor.Sessions.Count,
+    agents = projects.Containers.Sum(c => c.Supervisor.Sessions.Count),
+    projects = projects.Containers.Count,
+    activeProject = projects.Active?.Project.Id,
 }));
 app.MapShoggothApi();
 app.MapRazorComponents<App>()

@@ -1,5 +1,13 @@
 @page "/events"
-@inject IEventLog Events
+@inject ProjectRegistry Projects
+
+@code {
+    // PROJECTS (волна 2, PROJECTS.md): журнал событий — per-project.
+    private ProjectContainer Proj => Projects.Active
+        ?? throw new InvalidOperationException("Проект не выбран");
+
+    private IEventLog Events => Proj.Events;
+}
 
 <h1>События</h1>
 

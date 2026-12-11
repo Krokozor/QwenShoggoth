@@ -1,5 +1,6 @@
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
+using Shoggoth.Core.Projects;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Todo;
 
@@ -24,9 +25,10 @@ public sealed class LiveHub : IDisposable
     private readonly Dictionary<AgentId, List<AgentEvent>> _recent = new();
     private readonly Dictionary<AgentId, StreamState> _streams = new();
     private readonly Dictionary<AgentId, DateTime> _lastStreamRaise = new();
-    private readonly AgentSupervisor _supervisor;
-    private readonly KanbanService _kanban;
-    private readonly TodoService _todos;
+    private readonly ProjectRegistry? _projects;
+    private AgentSupervisor? _supervisor;
+    private KanbanService? _kanban;
+    private TodoService? _todos;
 
     public event Action? Changed;
 
@@ -55,23 +57,93 @@ public sealed class LiveHub : IDisposable
         public DateTimeOffset? ToolStartedAt { get; set; }
     }
 
+    /// <summary>
+    /// Прямой конструктор (тесты): фиксированный набор сервисов без реестра.
+    /// </summary>
     public LiveHub(AgentSupervisor supervisor, KanbanService kanban, TodoService todos)
+        => Attach(supervisor, kanban, todos);
+
+    /// <summary>
+    /// Продакшен-конструктор (PROJECTS.md, волна 2): подписки следуют за
+    /// АКТИВНЫМ проектом — переключение переподписывает хаб и сбрасывает
+    /// буферы (события/стримы старого проекта больше не нужны).
+    /// </summary>
+    public LiveHub(ProjectRegistry projects)
     {
+        _projects = projects;
+        projects.ActiveChanged += OnActiveChanged;
+        Attach(projects.Active);
+    }
+
+    private void OnActiveChanged()
+    {
+        lock (_gate)
+        {
+            Attach(_projects?.Active);
+        }
+
+        RaiseChanged();
+    }
+
+    private void Attach(ProjectContainer? container)
+    {
+        lock (_gate)
+        {
+            Attach(container?.Supervisor, container?.Kanban, container?.Todos);
+
+            // Смена проекта: буферы старого проекта чистим (id агентов
+            // глобально уникальны, но копить их вечно — память).
+            _recent.Clear();
+            _streams.Clear();
+            _lastStreamRaise.Clear();
+        }
+    }
+
+    private void Attach(AgentSupervisor? supervisor, KanbanService? kanban, TodoService? todos)
+    {
+        Detach();
         _supervisor = supervisor;
         _kanban = kanban;
         _todos = todos;
-        _supervisor.OnAgentEvent += OnAgentEvent;
-        _supervisor.SessionsChanged += OnSessionsChanged;
-        _supervisor.TurnEnded += OnTurnEnded;
-        _supervisor.CompactionChanged += OnCompactionChanged;
+        if (supervisor is null || kanban is null || todos is null)
+        {
+            return;
+        }
+
+        supervisor.OnAgentEvent += OnAgentEvent;
+        supervisor.SessionsChanged += OnSessionsChanged;
+        supervisor.TurnEnded += OnTurnEnded;
+        supervisor.CompactionChanged += OnCompactionChanged;
         // Хирургия истории (правка/откат/реролл): страницы перерисовываются —
         // /workspace держит кэш списка сообщений, без события старый разговор
         // висел бы до перезагрузки страницы.
-        _supervisor.HistoryChanged += OnHistoryChanged;
-        _kanban.Changed += RaiseChanged;
+        supervisor.HistoryChanged += OnHistoryChanged;
+        kanban.Changed += RaiseChanged;
         // TODO-план агента изменился (тулза или правка человека) — страницы
         // перерисовываются и перечитывают план (AGENT_TODO.md).
-        _todos.Changed += OnTodoChanged;
+        todos.Changed += OnTodoChanged;
+    }
+
+    private void Detach()
+    {
+        if (_supervisor is not null)
+        {
+            _supervisor.OnAgentEvent -= OnAgentEvent;
+            _supervisor.SessionsChanged -= OnSessionsChanged;
+            _supervisor.TurnEnded -= OnTurnEnded;
+            _supervisor.CompactionChanged -= OnCompactionChanged;
+            _supervisor.HistoryChanged -= OnHistoryChanged;
+        }
+
+        if (_kanban is not null)
+        {
+            _kanban.Changed -= RaiseChanged;
+        }
+
+        if (_todos is not null)
+        {
+            _todos.Changed -= OnTodoChanged;
+        }
     }
 
     private void OnTodoChanged(AgentId agentId) => RaiseChanged();
@@ -112,7 +184,8 @@ public sealed class LiveHub : IDisposable
     {
         lock (_gate)
         {
-            var alive = new HashSet<AgentId>(_supervisor.Sessions.Select(s => s.Agent.Id));
+            var alive = new HashSet<AgentId>(
+                (_supervisor?.Sessions ?? []).Select(s => s.Agent.Id));
 
             foreach (var key in _recent.Keys.ToList())
             {
@@ -384,12 +457,14 @@ public sealed class LiveHub : IDisposable
 
     public void Dispose()
     {
-        _supervisor.OnAgentEvent -= OnAgentEvent;
-        _supervisor.SessionsChanged -= OnSessionsChanged;
-        _supervisor.TurnEnded -= OnTurnEnded;
-        _supervisor.CompactionChanged -= OnCompactionChanged;
-        _supervisor.HistoryChanged -= OnHistoryChanged;
-        _kanban.Changed -= RaiseChanged;
-        _todos.Changed -= OnTodoChanged;
+        if (_projects is not null)
+        {
+            _projects.ActiveChanged -= OnActiveChanged;
+        }
+
+        lock (_gate)
+        {
+            Detach();
+        }
     }
 }

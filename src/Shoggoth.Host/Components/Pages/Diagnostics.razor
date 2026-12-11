@@ -1,10 +1,20 @@
 @page "/diagnostics"
 @inject ConfigPaths Paths
 @inject SlotManager Slots
-@inject AgentSupervisor Supervisor
-@inject KanbanService Kanban
-@inject IEventLog Events
+@inject ProjectRegistry Projects
 @inject IGitService Git
+
+@code {
+    // PROJECTS (волна 2, PROJECTS.md): диагностика — из контейнера активного проекта.
+    private ProjectContainer Proj => Projects.Active
+        ?? throw new InvalidOperationException("Проект не выбран");
+
+    private AgentSupervisor Supervisor => Proj.Supervisor;
+
+    private KanbanService Kanban => Proj.Kanban;
+
+    private IEventLog Events => Proj.Events;
+}
 
 <h1>Диагностика</h1>
 

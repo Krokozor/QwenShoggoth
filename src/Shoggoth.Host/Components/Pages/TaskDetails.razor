@@ -1,15 +1,29 @@
 @page "/tasks/{TaskId}"
-@inject KanbanService Board
-@inject AgentSupervisor Supervisor
-@inject ReviewService Review
-@inject GitWorkspace Workspace
+@inject ProjectRegistry Projects
 @inject IGitService Git
-@inject IEventLog Events
 @inject LiveHub Hub
 @inject NavigationManager Nav
-@inject TaskDescriptionService Descriptions
-@inject BackgroundJobRunner Background
 @implements IDisposable
+
+@code {
+    // PROJECTS (волна 2, PROJECTS.md): сервисы задачи — из контейнера активного проекта.
+    private ProjectContainer Proj => Projects.Active
+        ?? throw new InvalidOperationException("Проект не выбран");
+
+    private KanbanService Board => Proj.Kanban;
+
+    private AgentSupervisor Supervisor => Proj.Supervisor;
+
+    private ReviewService Review => Proj.Review;
+
+    private GitWorkspace Workspace => Proj.Git;
+
+    private IEventLog Events => Proj.Events;
+
+    private TaskDescriptionService Descriptions => Proj.Descriptions;
+
+    private BackgroundJobRunner Background => Proj.BackgroundRunner;
+}
 
 @if (card is null)
 {

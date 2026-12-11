@@ -255,6 +255,104 @@ public class HistorySurgeryTests : IDisposable
         Assert.Equal(0, raised);
     }
 
+    // — Откат ДО сообщения (TruncateAfter: цель остаётся, хвост после неё удаляется) —
+
+    [Fact]
+    public void TruncateAfter_KeepsTarget_RemovesTail()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.AddRange(
+        [
+            Msg(2, ChatRole.User, "первый"),
+            Msg(3, ChatRole.Assistant, "ответ"),
+            Msg(4, ChatRole.User, "второй"),
+            Msg(5, ChatRole.Assistant, "ответ2"),
+        ]);
+        _agentStore.SaveHistory(id.Value, session.ConversationSnapshot());
+
+        Assert.Equal(TruncateFailure.None, _supervisor.TruncateAfter(id, 3));
+
+        var conversation = session.ConversationSnapshot();
+        // system(1) + цель(3) остаётся последней; всё после неё срезано.
+        Assert.Equal([1, 2, 3], conversation.Select(m => m.Id));
+        Assert.Equal(3, _agentStore.LoadHistory(id.Value).Count);
+    }
+
+    [Fact]
+    public void TruncateAfter_AssistantWithToolCalls_KeepsWholeGroup()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.AddRange(
+        [
+            Msg(2, ChatRole.User, "задача"),
+            new ChatMessage
+            {
+                Id = 3,
+                Role = ChatRole.Assistant,
+                Content = "вызываю тулзу",
+                ToolCalls = [new ToolCall { Id = "call_a", Name = "shell" }],
+            },
+            new ChatMessage { Id = 4, Role = ChatRole.Tool, Content = "результат", ToolCallId = "call_a" },
+            Msg(5, ChatRole.Assistant, "итог"),
+        ]);
+
+        // Откат на assistant с tool_calls: группа (вызов + результат) цела —
+        // висячих tool_calls не остаётся; срезан только «итог» после группы.
+        Assert.Equal(TruncateFailure.None, _supervisor.TruncateAfter(id, 3));
+        Assert.Equal([1, 2, 3, 4], session.ConversationSnapshot().Select(m => m.Id));
+    }
+
+    [Fact]
+    public void TruncateAfter_System_Rejected()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.Add(Msg(2, ChatRole.User, "вопрос"));
+
+        Assert.Equal(TruncateFailure.SystemMessage, _supervisor.TruncateAfter(id, 1));
+        Assert.Equal(2, session.ConversationSnapshot().Count);
+    }
+
+    [Fact]
+    public void TruncateAfter_MissingMessage_NotFound()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.Add(Msg(2, ChatRole.User, "вопрос"));
+
+        Assert.Equal(TruncateFailure.MessageNotFound, _supervisor.TruncateAfter(id, 99));
+        Assert.Equal(2, session.ConversationSnapshot().Count);
+    }
+
+    [Fact]
+    public void TruncateAfter_LastMessage_Noop()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.Add(Msg(2, ChatRole.User, "вопрос"));
+
+        // Цель — последнее сообщение: удалять нечего, но это не ошибка.
+        Assert.Equal(TruncateFailure.None, _supervisor.TruncateAfter(id, 2));
+        Assert.Equal(2, session.ConversationSnapshot().Count);
+    }
+
+    [Fact]
+    public void TruncateAfter_RaisesHistoryChanged()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.Add(Msg(2, ChatRole.User, "вопрос"));
+        session.Conversation.Add(Msg(3, ChatRole.Assistant, "ответ"));
+
+        AgentId? raised = null;
+        _supervisor.HistoryChanged += aid => raised = aid;
+
+        Assert.Equal(TruncateFailure.None, _supervisor.TruncateAfter(id, 2));
+        Assert.Equal(id, raised);
+    }
+
     [Fact]
     public void EditMessage_RaisesHistoryChanged()
     {

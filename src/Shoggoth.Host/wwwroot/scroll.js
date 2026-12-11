@@ -202,6 +202,20 @@ document.addEventListener('input', (e) => {
     }
 });
 
+// Enter в композере = отправка (@onkeydown на стороне Blazor), а не перенос
+// строки. Иначе дефолт-действие вставляет «\n», генерирует oninput, и он перезаписывает
+// уже очищенный драфт текстом «отправленное\n» — поле остаётся «неочищенным».
+// В Blazor Server preventDefault из C#-обработчика приходит слишком поздно (дефолт
+// выполняется до ответа сервера), поэтому гасим его здесь, на клиенте, синхронно.
+// Shift+Enter — обычный перенос строки; IME-композицию (isComposing) не трогаем.
+document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+    const el = e.target;
+    if (el instanceof HTMLTextAreaElement && el.hasAttribute('data-autogrow')) {
+        e.preventDefault();
+    }
+});
+
 // Первичная подгонка после отрисовки (драфт, загруженный из localStorage).
 window.autoGrowAll = function (selector) {
     document.querySelectorAll(selector).forEach((el) => {

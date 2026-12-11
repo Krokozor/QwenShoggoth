@@ -1,14 +1,25 @@
 @page "/agents/{AgentId}/chat"
-@inject AgentSupervisor Supervisor
+@inject ProjectRegistry Projects
 @inject LiveHub Hub
-@inject AgentFileService Files
-@inject IAgentStore Store
 @inject DetachedProcessManager Detached
 @inject SlotManager Slots
-@inject TodoService Todos
 @inject IJSRuntime JS
 @inject MultimodalOptions Multimodal
 @implements IDisposable
+
+@code {
+    // PROJECTS (волна 2, PROJECTS.md): чат-сервисы — из контейнера активного проекта.
+    private ProjectContainer Proj => Projects.Active
+        ?? throw new InvalidOperationException("Проект не выбран");
+
+    private AgentSupervisor Supervisor => Proj.Supervisor;
+
+    private AgentFileService Files => Proj.Files;
+
+    private IAgentStore Store => Proj.Agents;
+
+    private TodoService Todos => Proj.Todos;
+}
 @using Microsoft.AspNetCore.Components
 @using Microsoft.AspNetCore.Components.Forms
 @using Shoggoth.Core.Chat
@@ -146,7 +157,7 @@ else
        бог-страницы). Открытость — здесь (тулбар), мутации — в компоненте. *@
     @if (todoOpen)
     {
-        <AgentTodoPanel AgentId="AgentId" OnClose="CloseTodoPanel" />
+        <AgentTodoPanel AgentId="@AgentId" OnClose="CloseTodoPanel" />
     }
 
     <div class="chat-log" id="chat-log">
@@ -170,8 +181,8 @@ else
                          Conversation="conversation"
                          Session="session"
                          Editing="@(editingId == message.Id)"
-                         EditContent="editContent"
-                         EditReasoning="editReasoning"
+                         EditContent="@editContent"
+                         EditReasoning="@editReasoning"
                          CanEditHistory="@(session is { } es && !es.Running && !es.Compacting)"
                          ShowSignatures="ShowSignatures"
                          OnEditReasoningInput="OnEditReasoningInput"
@@ -329,7 +340,7 @@ else
     }
 
     @* Панель файлов: логика в AgentFilesPanel (аудит: разрез бог-страницы). *@
-    <AgentFilesPanel Root="filesRoot" Files="fileList" Content="openFileContent"
+    <AgentFilesPanel Root="@filesRoot" Files="fileList" Content="@openFileContent"
                      Open="filesOpen" OnOpenFile="OpenFile" />
 
     @if (memoryOpen)
@@ -722,10 +733,10 @@ else
             return;
         }
 
-        var failure = Supervisor.TruncateFrom(session.Agent.Id, message.Id);
+        var failure = Supervisor.TruncateAfter(session.Agent.Id, message.Id);
         statusText = failure switch
         {
-            TruncateFailure.None => $"Откат выполнен: сообщения от #{message.Id} удалены",
+            TruncateFailure.None => $"Откат выполнен: всё после сообщения #{message.Id} удалено",
             TruncateFailure.AgentBusy => "Откат не выполнен: агент занят (идёт ход)",
             TruncateFailure.AgentNotFound => "Откат не выполнен: агент не найден",
             TruncateFailure.MessageNotFound =>

@@ -1,6 +1,14 @@
 @page "/repos"
-@inject GitWorkspace Workspace
+@inject ProjectRegistry Projects
 @inject IGitService Git
+
+@code {
+    // PROJECTS (волна 2, PROJECTS.md): git-воркспейс — per-project.
+    private ProjectContainer Proj => Projects.Active
+        ?? throw new InvalidOperationException("Проект не выбран");
+
+    private GitWorkspace Workspace => Proj.Git;
+}
 
 <h1>Репозитории</h1>
 

@@ -5,6 +5,7 @@ using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Git;
+using Shoggoth.Core.Projects;
 using Shoggoth.Core.Review;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Storage;
@@ -17,24 +18,30 @@ namespace Shoggoth.Host;
 /// Минимальный HTTP API (DESIGN.md §10): канбан и агенты. Человек —
 /// first-class участник: его действия порождают те же события, что и
 /// tool-вызовы агентов.
+///
+/// PROJECTS (волна 2): все эндпоинты скоупятся АКТИВНЫМ проектом
+/// (ProjectRegistry.Active). Волна 3: /api/projects CRUD + выбор проекта
+/// (query-параметр / заголовок X-Project) для внешних скриптов.
 /// </summary>
 public static class Api
 {
     public static void MapShoggothApi(this WebApplication app)
     {
-        var board = app.Services.GetRequiredService<KanbanService>();
-        var supervisor = app.Services.GetRequiredService<AgentSupervisor>();
-        var review = app.Services.GetRequiredService<ReviewService>();
-        var descriptions = app.Services.GetRequiredService<TaskDescriptionService>();
-        var background = app.Services.GetRequiredService<BackgroundJobRunner>();
+        var projects = app.Services.GetRequiredService<ProjectRegistry>();
 
         // ── Канбан ────────────────────────────────────────────────────────
 
         app.MapGet("/api/board", (string? status) =>
         {
+            var p = projects.Active;
+            if (p is null)
+            {
+                return NoProject();
+            }
+
             if (status is null)
             {
-                return Results.Ok(board.List());
+                return Results.Ok(p.Kanban.List());
             }
 
             if (!TaskStatusParser.TryParse(status, out var parsed))
@@ -42,17 +49,23 @@ public static class Api
                 return Results.BadRequest($"Неизвестный статус: {status}");
             }
 
-            return Results.Ok(board.List(parsed));
+            return Results.Ok(p.Kanban.List(parsed));
         });
 
         app.MapPost("/api/board", (CreateTaskRequest request) =>
         {
+            var p = projects.Active;
+            if (p is null)
+            {
+                return NoProject();
+            }
+
             if (string.IsNullOrWhiteSpace(request.Title))
             {
                 return Results.BadRequest("title обязателен");
             }
 
-            var card = board.Create(
+            var card = p.Kanban.Create(
                 request.Title,
                 Actors.Human,
                 request.Description ?? "",
@@ -63,6 +76,12 @@ public static class Api
 
         app.MapPost("/api/board/{id}/move", (string id, MoveTaskRequest request) =>
         {
+            var p = projects.Active;
+            if (p is null)
+            {
+                return NoProject();
+            }
+
             if (!TaskStatusParser.TryParse(request.Status, out TaskStatus status))
             {
                 return Results.BadRequest($"Неизвестный статус: {request.Status}");
@@ -70,7 +89,7 @@ public static class Api
 
             try
             {
-                var card = board.Move(id, status, Actors.Human);
+                var card = p.Kanban.Move(id, status, Actors.Human);
                 return card is null ? Results.NotFound() : Results.Ok(card);
             }
             catch (InvalidOperationException ex)
@@ -82,18 +101,24 @@ public static class Api
 
         app.MapPost("/api/board/{id}/assign", async (string id, AssignTaskRequest request) =>
         {
-            if (board.Find(id) is null)
+            var p = projects.Active;
+            if (p is null)
+            {
+                return NoProject();
+            }
+
+            if (p.Kanban.Find(id) is null)
             {
                 return Results.NotFound();
             }
 
             if (string.IsNullOrWhiteSpace(request.Agent))
             {
-                board.Assign(id, null, Actors.Human);
-                return Results.Ok(board.Find(id));
+                p.Kanban.Assign(id, null, Actors.Human);
+                return Results.Ok(p.Kanban.Find(id));
             }
 
-            var session = supervisor.FindAgent(request.Agent);
+            var session = p.Supervisor.FindAgent(request.Agent);
             if (session is null)
             {
                 return Results.NotFound($"Агент '{request.Agent}' не найден");
@@ -101,7 +126,7 @@ public static class Api
 
             try
             {
-                await supervisor.AssignTask(session.Agent.Id, id);
+                await p.Supervisor.AssignTask(session.Agent.Id, id);
             }
             catch (InvalidOperationException ex)
             {
@@ -110,11 +135,17 @@ public static class Api
                 return Results.BadRequest(new { message = ex.Message });
             }
 
-            return Results.Ok(board.Find(id));
+            return Results.Ok(p.Kanban.Find(id));
         });
 
         app.MapPost("/api/board/{id}/review", async (string id, ReviewRequest request) =>
         {
+            var p = projects.Active;
+            if (p is null)
+            {
+                return NoProject();
+            }
+
             if (!Enum.TryParse(request.Verdict, ignoreCase: true, out ReviewVerdict verdict))
             {
                 return Results.BadRequest($"Неизвестный verdict: {request.Verdict} (approve/reject)");
@@ -122,7 +153,7 @@ public static class Api
 
             try
             {
-                var result = await review.ReviewAsync(id, verdict, request.Comments, Actors.Human);
+                var result = await p.Review.ReviewAsync(id, verdict, request.Comments, Actors.Human);
                 return result.Success
                     ? Results.Ok(new { message = result.Message })
                     : Results.BadRequest(new { message = result.Message });
@@ -137,7 +168,13 @@ public static class Api
 
         app.MapPost("/api/board/{id}/merge", async (string id) =>
         {
-            var result = await review.MergeManuallyAsync(id, Actors.Human);
+            var p = projects.Active;
+            if (p is null)
+            {
+                return NoProject();
+            }
+
+            var result = await p.Review.MergeManuallyAsync(id, Actors.Human);
             return result.Success
                 ? Results.Ok(new { message = result.Message })
                 : Results.BadRequest(new { message = result.Message });
@@ -149,7 +186,13 @@ public static class Api
         // enqueue (иначе генерация затрёт пред-генерационный текст как «текущий»).
         app.MapPost("/api/board/{id}/beautify", (string id, BeautifyRequest request) =>
         {
-            var card = board.Find(id);
+            var p = projects.Active;
+            if (p is null)
+            {
+                return NoProject();
+            }
+
+            var card = p.Kanban.Find(id);
             if (card is null)
             {
                 return Results.NotFound();
@@ -160,7 +203,7 @@ public static class Api
                 return Results.BadRequest("instruction обязателен");
             }
 
-            descriptions.EnsureOriginal(card);
+            p.Descriptions.EnsureOriginal(card);
             var payload = JsonSerializer.Serialize(new
             {
                 taskId = id,
@@ -168,7 +211,7 @@ public static class Api
                 selection = request.Selection,
                 reroll = request.Reroll,
             });
-            var job = background.Enqueue(
+            var job = p.BackgroundRunner.Enqueue(
                 KanbanBeautifyJobType.TypeId,
                 payload,
                 [new BackgroundJobStep { Instruction = request.Instruction }]);
@@ -176,57 +219,96 @@ public static class Api
         });
 
         app.MapGet("/api/board/{id}/versions", (string id) =>
-            Results.Ok(descriptions.List(id)));
+        {
+            var p = projects.Active;
+            return p is null ? NoProject() : Results.Ok(p.Descriptions.List(id));
+        });
 
         app.MapPost("/api/board/{id}/versions/{vid}/select", (string id, string vid) =>
-            descriptions.Select(id, vid, Actors.Human)
-                ? Results.Ok(new { ok = true })
-                : Results.NotFound());
+        {
+            var p = projects.Active;
+            return p is null
+                ? NoProject()
+                : p.Descriptions.Select(id, vid, Actors.Human)
+                    ? Results.Ok(new { ok = true })
+                    : Results.NotFound();
+        });
 
         app.MapPost("/api/board/{id}/versions/{vid}/hide", (string id, string vid) =>
-            descriptions.Hide(id, vid, Actors.Human)
-                ? Results.Ok(new { ok = true })
-                : Results.BadRequest(new { message = "версия не найдена или это оригинал" }));
+        {
+            var p = projects.Active;
+            return p is null
+                ? NoProject()
+                : p.Descriptions.Hide(id, vid, Actors.Human)
+                    ? Results.Ok(new { ok = true })
+                    : Results.BadRequest(new { message = "версия не найдена или это оригинал" });
+        });
 
         // Ручная правка описания (инлайн-редактор) → новая версия source=Manual.
         app.MapPut("/api/board/{id}/description", (string id, EditDescriptionRequest request) =>
         {
-            var card = board.Find(id);
+            var p = projects.Active;
+            if (p is null)
+            {
+                return NoProject();
+            }
+
+            var card = p.Kanban.Find(id);
             if (card is null)
             {
                 return Results.NotFound();
             }
 
-            descriptions.EnsureOriginal(card);
-            var version = descriptions.Add(id, request.Text ?? "", DescriptionVersionSource.Manual, null, Actors.Human);
+            p.Descriptions.EnsureOriginal(card);
+            var version = p.Descriptions.Add(id, request.Text ?? "", DescriptionVersionSource.Manual, null, Actors.Human);
             return Results.Ok(new { versionId = version.Id });
         });
 
         // Очередь фоновых джоб (дашборд/диагностика). Одиночный GET — цель
         // Location-заголовка POST beautify.
-        app.MapGet("/api/background/jobs", (BackgroundJobQueue queue) =>
-            Results.Ok(queue.List()));
+        app.MapGet("/api/background/jobs", () =>
+        {
+            var p = projects.Active;
+            return p is null ? NoProject() : Results.Ok(p.Background.List());
+        });
 
-        app.MapGet("/api/background/jobs/{id}", (BackgroundJobQueue queue, string id) =>
-            queue.Get(id) is { } job
-                ? Results.Ok(job)
-                : Results.NotFound());
+        app.MapGet("/api/background/jobs/{id}", (string id) =>
+        {
+            var p = projects.Active;
+            return p is null
+                ? NoProject()
+                : p.Background.Get(id) is { } job
+                    ? Results.Ok(job)
+                    : Results.NotFound();
+        });
 
         // ── Файлы агента (UI_PLAN §B4) ────────────────────────────────────
 
-        app.MapGet("/api/agents/{id}/files", (string id, AgentFileService files) =>
+        app.MapGet("/api/agents/{id}/files", (string id) =>
         {
+            var p = projects.Active;
+            if (p is null)
+            {
+                return NoProject();
+            }
+
             var agentId = new AgentId(id);
             return Results.Ok(new
             {
-                root = files.ResolveRoot(agentId),
-                paths = files.List(agentId),
+                root = p.Files.ResolveRoot(agentId),
+                paths = p.Files.List(agentId),
             });
         });
 
-        app.MapGet("/api/agents/{id}/file", (string id, string path, AgentFileService files) =>
+        app.MapGet("/api/agents/{id}/file", (string id, string path) =>
         {
-            var (ok, content, error) = files.Read(new AgentId(id), path);
+            var p = projects.Active;
+            if (p is null)
+            {
+                return NoProject();
+            }
+
+            var (ok, content, error) = p.Files.Read(new AgentId(id), path);
             return ok
                 ? Results.Ok(new { path, content })
                 : Results.BadRequest(new { error });
@@ -235,10 +317,21 @@ public static class Api
         // ── Агенты ────────────────────────────────────────────────────────
 
         app.MapGet("/api/agents", () =>
-            Results.Ok(supervisor.Sessions.Select(AgentView.From).ToList()));
+        {
+            var p = projects.Active;
+            return p is null
+                ? NoProject()
+                : Results.Ok(p.Supervisor.Sessions.Select(AgentView.From).ToList());
+        });
 
         app.MapPost("/api/agents", (SpawnAgentRequest request) =>
         {
+            var p = projects.Active;
+            if (p is null)
+            {
+                return NoProject();
+            }
+
             if (string.IsNullOrWhiteSpace(request.ProfileId))
             {
                 return Results.BadRequest("profileId обязателен");
@@ -246,7 +339,7 @@ public static class Api
 
             try
             {
-                var id = supervisor.Spawn(
+                var id = p.Supervisor.Spawn(
                     request.ProfileId,
                     string.IsNullOrWhiteSpace(request.Name) ? request.ProfileId : request.Name,
                     request.Persistent,
@@ -261,7 +354,13 @@ public static class Api
 
         app.MapPost("/api/agents/{id}/messages", (string id, SendMessageRequest request) =>
         {
-            var session = supervisor.FindAgent(id);
+            var p = projects.Active;
+            if (p is null)
+            {
+                return NoProject();
+            }
+
+            var session = p.Supervisor.FindAgent(id);
             if (session is null)
             {
                 return Results.NotFound();
@@ -301,7 +400,7 @@ public static class Api
             // контекст: «директор» может сказать воркеру что угодно). Разрешены
             // human и ЖИВЫЕ агенты; прочее — 400. UI шлёт human/пусто.
             var from = string.IsNullOrWhiteSpace(request.From) ? Actors.Human : request.From.Trim();
-            if (!IsValidSender(from, supervisor))
+            if (!IsValidSender(from, p.Supervisor))
             {
                 return Results.BadRequest(
                     new { error = $"недопустимый отправитель: {from} (human или живой агент)" });
@@ -309,7 +408,7 @@ public static class Api
 
             try
             {
-                supervisor.Send(
+                p.Supervisor.Send(
                     session.Agent.Id,
                     request.Text,
                     from,
@@ -325,15 +424,21 @@ public static class Api
         });
 
         // MULTIMODAL (волна 2): загрузка вложения (картинки). Отдельный шаг от
-        // отправки сообщения: валидация MIME/размера, сохранение в uploads/,
-        // ответ {path, mime, size, name} — path уходит в SendMessageRequest.
+        // отправки сообщения: валидация MIME/размера, сохранение в uploads/
+        // (каталог проекта агента), ответ {path, mime, size, name} — path
+        // уходит в SendMessageRequest.
         app.MapPost("/api/agents/{id}/attachments", async (
             string id,
             HttpRequest request,
-            IAgentStore store,
             MultimodalOptions options) =>
         {
-            var session = supervisor.FindAgent(id);
+            var p = projects.Active;
+            if (p is null)
+            {
+                return NoProject();
+            }
+
+            var session = p.Supervisor.FindAgent(id);
             if (session is null)
             {
                 return Results.NotFound();
@@ -362,7 +467,7 @@ public static class Api
             await file.CopyToAsync(ms);
             var bytes = ms.ToArray();
 
-            var path = store.SaveUpload(id, file.FileName, bytes);
+            var path = p.Agents.SaveUpload(id, file.FileName, bytes);
             return Results.Created(
                 $"/api/agents/{id}/attachments",
                 new { path, mime, size = bytes.Length, name = file.FileName });
@@ -371,14 +476,20 @@ public static class Api
         // MULTIMODAL (волна 2): отдача байтов загруженной картинки для <img src>
         // в UI. Путь data-root-относительный (agents/<id>/uploads/<file>);
         // песочница — строго uploads/ этого агента (cross-agent read отсечён).
-        app.MapGet("/api/agents/{id}/data", (string id, string path, IAgentStore store) =>
+        app.MapGet("/api/agents/{id}/data", (string id, string path) =>
         {
+            var p = projects.Active;
+            if (p is null)
+            {
+                return NoProject();
+            }
+
             if (!IsWithinUploads(path, id))
             {
                 return Results.NotFound();
             }
 
-            var bytes = store.ReadDataFile(path);
+            var bytes = p.Agents.ReadDataFile(path);
             return bytes is null
                 ? Results.NotFound()
                 : Results.Bytes(bytes, ContentTypeForImage(path));
@@ -386,13 +497,19 @@ public static class Api
 
         app.MapPost("/api/agents/{id}/kill", async (string id) =>
         {
-            var session = supervisor.FindAgent(id);
+            var p = projects.Active;
+            if (p is null)
+            {
+                return NoProject();
+            }
+
+            var session = p.Supervisor.FindAgent(id);
             if (session is null)
             {
                 return Results.NotFound();
             }
 
-            await supervisor.Kill(session.Agent.Id);
+            await p.Supervisor.Kill(session.Agent.Id);
             return Results.Ok(new { ok = true });
         });
 
@@ -400,14 +517,25 @@ public static class Api
         // GET — план (404 — файла нет: «нет файла — нет списка»);
         // POST — полное замещение списка (семантика todo_write), source=user.
 
-        app.MapGet("/api/agents/{id}/todo", (string id, TodoService todos) =>
-            todos.Get(new AgentId(id)) is { } list
-                ? Results.Ok(list)
-                : Results.NotFound(new { message = "TODO-план отсутствует (todo.json нет)" }));
-
-        app.MapPost("/api/agents/{id}/todo", (string id, TodoWriteRequest request, TodoService todos) =>
+        app.MapGet("/api/agents/{id}/todo", (string id) =>
         {
-            if (supervisor.FindAgent(id) is null)
+            var p = projects.Active;
+            return p is null
+                ? NoProject()
+                : p.Todos.Get(new AgentId(id)) is { } list
+                    ? Results.Ok(list)
+                    : Results.NotFound(new { message = "TODO-план отсутствует (todo.json нет)" });
+        });
+
+        app.MapPost("/api/agents/{id}/todo", (string id, TodoWriteRequest request) =>
+        {
+            var p = projects.Active;
+            if (p is null)
+            {
+                return NoProject();
+            }
+
+            if (p.Supervisor.FindAgent(id) is null)
             {
                 return Results.NotFound();
             }
@@ -438,10 +566,14 @@ public static class Api
                 items.Add(new TodoItem { Content = content, Status = status });
             }
 
-            todos.Write(new AgentId(id), items, TodoList.SourceUser);
+            p.Todos.Write(new AgentId(id), items, TodoList.SourceUser);
             return Results.Ok(new { ok = true });
         });
     }
+
+    /// <summary>Проектов нет (все удалены) — 409 вместо тихого 404.</summary>
+    private static IResult NoProject() =>
+        Results.Conflict(new { error = "Проект не выбран (проектов нет)" });
 
     /// <summary>
     /// MULTIMODAL (волна 2): путь вложения обязан лежать внутри

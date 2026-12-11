@@ -1,7 +1,15 @@
 @page "/kanban"
-@inject KanbanService Board
+@inject ProjectRegistry Projects
 @inject LiveHub Hub
 @implements IDisposable
+
+@code {
+    // PROJECTS (волна 2, PROJECTS.md): канбан — из контейнера активного проекта.
+    private ProjectContainer Proj => Projects.Active
+        ?? throw new InvalidOperationException("Проект не выбран");
+
+    private KanbanService Board => Proj.Kanban;
+}
 
 <h1>Канбан</h1>
 

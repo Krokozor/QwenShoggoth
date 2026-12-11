@@ -1,6 +1,16 @@
 @page "/tools"
-@inject IToolRegistry Registry
-@inject AgentSupervisor Supervisor
+@inject ProjectRegistry Projects
+
+@code {
+    // PROJECTS (волна 2, PROJECTS.md): реестр тулз per-project (тулзы захватывают
+    // сервисы контейнера).
+    private ProjectContainer Proj => Projects.Active
+        ?? throw new InvalidOperationException("Проект не выбран");
+
+    private IToolRegistry Registry => Proj.ToolRegistry;
+
+    private AgentSupervisor Supervisor => Proj.Supervisor;
+}
 
 <h1>Инструменты</h1>
 <p class="muted">

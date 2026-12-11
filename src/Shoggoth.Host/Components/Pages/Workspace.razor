@@ -1,14 +1,26 @@
 @page "/"
 @page "/workspace"
-@inject AgentSupervisor Supervisor
+@inject ProjectRegistry Projects
 @inject LiveHub Hub
-@inject PinnedFilesService Pinned
-@inject AgentFileService Files
-@inject IAgentStore Store
 @inject DetachedProcessManager Detached
 @inject SlotManager Slots
 @inject IJSRuntime JS
 @implements IDisposable
+
+@code {
+    // PROJECTS (волна 2, PROJECTS.md): граф рабочего пространства — per-project
+    // (чаты, файлы, пины).
+    private ProjectContainer Proj => Projects.Active
+        ?? throw new InvalidOperationException("Проект не выбран");
+
+    private AgentSupervisor Supervisor => Proj.Supervisor;
+
+    private PinnedFilesService Pinned => Proj.Pinned;
+
+    private AgentFileService Files => Proj.Files;
+
+    private IAgentStore Store => Proj.Agents;
+}
 @using Shoggoth.Core.Compaction
 @using System.IO
 
@@ -276,8 +288,8 @@
                                              Conversation="node.Messages"
                                              Session="node.Session"
                                              Editing="@(ui.EditMessageId == msg.Id)"
-                                             EditContent="ui.EditContent"
-                                             EditReasoning="ui.EditReasoning"
+                                             EditContent="@ui.EditContent"
+                                             EditReasoning="@ui.EditReasoning"
                                              CanEditHistory="CanEditHistory(node)"
                                              ShowSignatures="ShowSignatures"
                                              OnEditReasoningInput="e => OnEditReasoningInput(node.Id, e)"
@@ -1081,10 +1093,10 @@
     private void Rollback(NodeModel node, ChatMessage message)
     {
         var ui = Ui(node.Id);
-        var failure = Supervisor.TruncateFrom(new AgentId(node.Id), message.Id);
+        var failure = Supervisor.TruncateAfter(new AgentId(node.Id), message.Id);
         ui.StatusText = failure switch
         {
-            TruncateFailure.None => $"Откат выполнен: сообщения от #{message.Id} удалены",
+            TruncateFailure.None => $"Откат выполнен: всё после сообщения #{message.Id} удалено",
             TruncateFailure.AgentBusy => "Откат не выполнен: агент занят (идёт ход)",
             TruncateFailure.AgentNotFound => "Откат не выполнен: агент не найден",
             TruncateFailure.MessageNotFound =>

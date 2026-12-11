@@ -71,22 +71,49 @@ public sealed class RebuildService
     }
 
     /// <summary>
+    /// Источник проверки квоты тишины (PROJECTS.md, мультипроектность): если
+    /// задан — квота проверяется по ВСЕМ проектам (ребилд рестартит весь хост,
+    /// а не один проект); иначе откат на supervisor/kanban (один проект);
+    /// оба пусты — ручной ребилд (квота не применяется).
+    /// </summary>
+    public Func<IReadOnlyList<(AgentSupervisor Supervisor, KanbanService Kanban)>>? QuotaSource { get; set; }
+
+    /// <summary>
     /// Перепроверка квоты тишины перед рестартом (волна 2, P2-7): квота
     /// проверяется в начале ребилда, а до рестарта проходят минуты
     /// (publish+test) — за это время могло прийти сообщение и стартовать ход.
-    /// Для ручного ребилда (супервайзер не задан) квота не применяется.
+    /// Для ручного ребилда (источник не задан) квота не применяется.
     /// </summary>
-    public GateResult CheckQuietQuota() =>
-        _supervisor is not null && _kanban is not null
+    public GateResult CheckQuietQuota() => CheckQuota();
+
+    private GateResult CheckQuota()
+    {
+        if (QuotaSource is { } source)
+        {
+            foreach (var (supervisor, kanban) in source())
+            {
+                var gate = RebuildGate.Check(supervisor, kanban);
+                if (!gate.Ok)
+                {
+                    return gate;
+                }
+            }
+
+            return new GateResult(true, "все проекты тихие");
+        }
+
+        return _supervisor is not null && _kanban is not null
             ? RebuildGate.Check(_supervisor, _kanban)
             : new GateResult(true, "ручной ребилд — квота не применяется");
+    }
 
     private async Task<RebuildResult> RebuildCoreAsync(CancellationToken cancellationToken)
     {
-        // 1. Квота тишины (§17.1) — только для агентского ребилда.
-        if (_supervisor is not null && _kanban is not null)
+        // 1. Квота тишины (§17.1) — только для агентского ребилда
+        // (QuotaSource задан — по всем проектам; иначе supervisor/kanban).
+        if (QuotaSource is not null || (_supervisor is not null && _kanban is not null))
         {
-            var gate = RebuildGate.Check(_supervisor, _kanban);
+            var gate = CheckQuota();
             if (!gate.Ok)
             {
                 Journal("-", BuildStatus.FailedGate);

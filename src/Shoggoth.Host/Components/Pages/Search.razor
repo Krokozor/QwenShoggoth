@@ -1,7 +1,17 @@
 @page "/search"
-@inject KanbanService Board
-@inject AgentSupervisor Supervisor
-@inject IEventLog Events
+@inject ProjectRegistry Projects
+
+@code {
+    // PROJECTS (волна 2, PROJECTS.md): поиск — внутри активного проекта.
+    private ProjectContainer Proj => Projects.Active
+        ?? throw new InvalidOperationException("Проект не выбран");
+
+    private KanbanService Board => Proj.Kanban;
+
+    private AgentSupervisor Supervisor => Proj.Supervisor;
+
+    private IEventLog Events => Proj.Events;
+}
 
 <h1>Поиск</h1>
 

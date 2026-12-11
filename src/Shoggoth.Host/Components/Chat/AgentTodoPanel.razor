@@ -6,7 +6,15 @@
    владеет своим вводом и мутирует план через TodoService; перерисовка приходит
    от родителя: TodoService.Changed → LiveHub → StateHasChanged страницы). *@
 @using Shoggoth.Core.Todo
-@inject TodoService Todos
+@inject ProjectRegistry Projects
+
+@code {
+    // PROJECTS (волна 2, PROJECTS.md): план — из контейнера активного проекта.
+    private ProjectContainer Proj => Projects.Active
+        ?? throw new InvalidOperationException("Проект не выбран");
+
+    private TodoService Todos => Proj.Todos;
+}
 
 @if (todo is not null)
 {
