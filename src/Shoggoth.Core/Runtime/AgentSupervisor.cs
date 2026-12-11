@@ -327,7 +327,8 @@ public sealed class AgentSupervisor
         ToolLimitsOptions? toolLimits = null,
         HostRuntimeOptions? hostOptions = null,
         MultimodalOptions? multimodal = null,
-        string? defaultWorkDir = null)
+        string? defaultWorkDir = null,
+        PinnedFilesService? pinnedFiles = null)
     {
         _tools = tools;
         _events = events;
@@ -355,9 +356,12 @@ public sealed class AgentSupervisor
 
         // Inbox: общая коллекция сессий (FindAgent/Enqueue перебирают её),
         // wake-канал и raise SessionsChanged — собственность супервайзера.
+        // pinnedFiles — список закреплённых файлов в ПЕРВОМ сообщении агенту
+        // (документация проекта; null — фича выключена, тесты/прямой запуск).
         _inbox = new AgentInbox(
             _sessions, store, events, Links, Wake,
-            () => SafeEvents.Invoke(SessionsChanged, OnEventError));
+            () => SafeEvents.Invoke(SessionsChanged, OnEventError),
+            pinnedFiles);
 
         // Маршрутизация терминалов: inbox — через AgentInbox. report_done/
         // ask_director удалены (DIRECTOR_PROTOCOL, волна 1) — TerminalRouter

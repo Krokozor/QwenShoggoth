@@ -99,18 +99,20 @@ public sealed class ProjectRegistry
 
     /// <summary>
     /// Создать проект: контейнер через фабрику → индекс → бустрап директора → сделать
-    /// активным (предыдущий — на паузу). Имя пустое → временное имя
-    /// (nameSource: pending; авто-именование — волна 4).
+    /// активным (предыдущий — на паузу). Имя задано → user (авто-именование не
+    /// тронет); пустое → временное «Проект N» (nameSource: pending — переименует
+    /// авто-именование, PROJECTS.md «Именование», волна 4).
     /// </summary>
-    public ProjectContainer Create(string name, ProjectNameSource nameSource = ProjectNameSource.Pending)
+    public ProjectContainer Create(string? name = null)
     {
         lock (_gate)
         {
+            var hasName = !string.IsNullOrWhiteSpace(name);
             var project = new Project
             {
                 Id = Project.NewId(),
-                Name = name,
-                NameSource = nameSource,
+                Name = hasName ? name!.Trim() : NextProvisionalName(),
+                NameSource = hasName ? ProjectNameSource.User : ProjectNameSource.Pending,
                 Status = ProjectStatus.Paused,
             };
 
@@ -122,6 +124,30 @@ public sealed class ProjectRegistry
             SetActive(project.Id);
             ContainersChanged?.Invoke();
             return container;
+        }
+    }
+
+    /// <summary>
+    /// Применить авто-сгенерированное имя (джоба project_name, PROJECTS.md
+    /// «Именование»): только если проект ещё ждёт именования (nameSource:
+    /// pending) — переименование пользователя выигрывает (джоба завершится
+    /// тихо, false).
+    /// </summary>
+    public bool ApplyAutoName(string projectId, string name)
+    {
+        lock (_gate)
+        {
+            if (!_containers.TryGetValue(projectId, out var container)
+                || container.Project.NameSource != ProjectNameSource.Pending)
+            {
+                return false;
+            }
+
+            container.Project.Name = name;
+            container.Project.NameSource = ProjectNameSource.Auto;
+            _store.Save(container.Project);
+            ContainersChanged?.Invoke();
+            return true;
         }
     }
 
@@ -264,6 +290,25 @@ public sealed class ProjectRegistry
         {
             supervisor.Spawn(DefaultProfiles.Director, "Директор", persistent: true);
         }
+    }
+
+    /// <summary>
+    /// Временное имя «Проект N» (N ≈ число проектов + 1), но первый N, НЕ
+    /// занятый существующими проектами: счётчик по <c>_containers.Count</c>
+    /// после удаления давал дубликаты («Проект 1», «Проект 2» → удалить
+    /// первый → новый снова «Проект 2» — в сайдбаре два одноимённых).
+    /// </summary>
+    private string NextProvisionalName()
+    {
+        var taken = new HashSet<string>(
+            _containers.Values.Select(c => c.Project.Name), StringComparer.Ordinal);
+        var n = _containers.Count + 1;
+        while (taken.Contains($"Проект {n}"))
+        {
+            n++;
+        }
+
+        return $"Проект {n}";
     }
 
     private void PersistStatuses(string activeId)

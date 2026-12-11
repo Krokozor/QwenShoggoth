@@ -29,6 +29,43 @@ public static class Api
     {
         var projects = app.Services.GetRequiredService<ProjectRegistry>();
 
+        // ── Проекты (PROJECTS.md волна 3) ─────────────────────────────────
+        // UI работает через DI (MainLayout → ProjectRegistry напрямую); HTTP —
+        // для внешних скриптов/харнесса.
+
+        app.MapGet("/api/projects", () =>
+            Results.Ok(projects.Containers.Select(c => ProjectView.From(projects, c)).ToList()));
+
+        app.MapPost("/api/projects", (CreateProjectRequest request) =>
+        {
+            var container = projects.Create(request.Name);
+            return Results.Created(
+                $"/api/projects/{container.Project.Id}",
+                ProjectView.From(projects, container));
+        });
+
+        app.MapPost("/api/projects/{id}/switch", (string id) =>
+            projects.SetActive(id)
+                ? Results.Ok(new { ok = true })
+                : Results.NotFound());
+
+        app.MapPut("/api/projects/{id}", (string id, RenameProjectRequest request) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Name))
+            {
+                return Results.BadRequest("name обязателен");
+            }
+
+            return projects.Rename(id, request.Name.Trim())
+                ? Results.Ok(new { ok = true })
+                : Results.NotFound();
+        });
+
+        app.MapDelete("/api/projects/{id}", (string id) =>
+            projects.Delete(id)
+                ? Results.Ok(new { ok = true })
+                : Results.NotFound());
+
         // ── Канбан ────────────────────────────────────────────────────────
 
         app.MapGet("/api/board", (string? status) =>
@@ -626,6 +663,30 @@ public static class Api
 }
 
 // ── DTO ──────────────────────────────────────────────────────────────────
+
+public sealed record CreateProjectRequest(string? Name);
+
+public sealed record RenameProjectRequest(string Name);
+
+/// <summary>Плоское представление проекта для API (PROJECTS.md волна 3).</summary>
+public sealed record ProjectView(
+    string Id,
+    string Name,
+    string NameSource,
+    string Status,
+    bool Active,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? LastActiveAt)
+{
+    public static ProjectView From(ProjectRegistry registry, ProjectContainer container) => new(
+        container.Project.Id,
+        container.Project.Name,
+        container.Project.NameSource.ToString(),
+        container.Project.Status.ToString(),
+        ReferenceEquals(registry.Active, container),
+        container.Project.CreatedAt,
+        container.Project.LastActiveAt);
+}
 
 public sealed record CreateTaskRequest(string Title, string? Description, int Priority, string? AcceptanceCriteria);
 

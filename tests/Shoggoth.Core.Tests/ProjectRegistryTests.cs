@@ -158,13 +158,45 @@ public class ProjectRegistryTests : IDisposable
 
         Assert.NotNull(created.Supervisor.DirectorId);
         Assert.Equal(created.Project.Id, _registry.Active!.Project.Id);
-        Assert.Equal(ProjectNameSource.Pending, created.Project.NameSource);
+        Assert.Equal(ProjectNameSource.User, created.Project.NameSource);
 
         // Предыдущий активный — на паузе.
         var previous = _registry.Containers.Single(c => c.Project.Id == "aaaa1111");
         Assert.Equal(ProjectStatus.Paused, previous.Project.Status);
         Assert.False(previous.WakeLoopRunning);
         Assert.True(created.WakeLoopRunning);
+    }
+
+    [Fact]
+    public void Create_EmptyName_ProvisionalPending()
+    {
+        Seed("aaaa1111", "Первый", DateTimeOffset.UtcNow);
+        _registry.LoadAll();
+
+        var created = _registry.Create(null);
+
+        Assert.Equal("Проект 2", created.Project.Name);
+        Assert.Equal(ProjectNameSource.Pending, created.Project.NameSource);
+    }
+
+    [Fact]
+    public void Create_ProvisionalName_AfterDelete_NoDuplicate()
+    {
+        // Регресс: «Проект 1», «Проект 2» → удалить первый → счётчик по
+        // количеству дал бы снова «Проект 2» (дубль в сайдбаре). Берём
+        // первый свободный N.
+        Seed("aaaa1111", "Проект 1", DateTimeOffset.UtcNow.AddHours(-2));
+        Seed("bbbb2222", "Проект 2", DateTimeOffset.UtcNow.AddHours(-1));
+        _registry.LoadAll();
+
+        _registry.Delete("aaaa1111");
+        var created = _registry.Create(null);
+
+        Assert.Equal("Проект 3", created.Project.Name);
+        Assert.DoesNotContain(
+            created.Project.Name,
+            _registry.Containers.Where(c => c.Project.Id != created.Project.Id)
+                .Select(c => c.Project.Name));
     }
 
     [Fact]

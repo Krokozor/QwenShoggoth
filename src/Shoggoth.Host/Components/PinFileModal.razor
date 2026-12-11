@@ -1,0 +1,244 @@
+@* Модальный пикер закреплённых файлов (WORKSPACE_V2): обзор ДИСКА —
+   каталоги + текстовые файлы, превью текста выбранного файла, кнопка
+   «Закрепить». Документация проекта пинится с диска (абсолютный путь,
+   пин без агента-владельца), а не из workdir агента. Потребитель —
+   Workspace.razor (нода «Закреплённые файлы»). *@
+
+@inject DiskFileBrowser Browser
+
+@if (Visible)
+{
+    <div class="reader-overlay" @onclick="Close">
+        <div class="pin-modal" @onclick:stopPropagation="true">
+            <div class="reader-head">
+                <strong>📌 Закрепить файл</strong>
+                <span class="muted">текстовые файлы диска — документация проекта</span>
+                <button class="btn" title="Закрыть" @onclick="Close">✕</button>
+            </div>
+
+            <div class="pin-modal-nav">
+                <input class="pin-modal-path" value="@_pathInput"
+                       @onchange="OnPathInputChange"
+                       @onkeydown="OnPathKeyDown"
+                       placeholder="Путь к каталогу или файлу…"
+                       title="Путь к каталогу (войти) или к файлу (войти и выбрать)" />
+                <button class="btn btn-xs" @onclick="GoToPathInput">Перейти</button>
+                <button class="btn btn-xs" title="Наверх" disabled="@(!CanGoUp)"
+                        @onclick="GoUp">⬆</button>
+                @foreach (var drive in _drives)
+                {
+                    <button class="btn btn-xs" title="@drive"
+                            @onclick="() => Navigate(drive)">🖥 @drive</button>
+                }
+            </div>
+
+            <div class="pin-modal-body">
+                <div class="pin-modal-list">
+                    @if (_error is not null)
+                    {
+                        <p class="muted ws-empty">@_error</p>
+                    }
+                    @foreach (var entry in _entries)
+                    {
+                        @if (entry.IsDirectory)
+                        {
+                            <button class="pin-modal-entry" title="@entry.FullPath"
+                                    @onclick="() => Navigate(entry.FullPath)">
+                                📁 @entry.Name
+                            </button>
+                        }
+                        else
+                        {
+                            <button class="pin-modal-entry @(entry.FullPath == _selectedPath ? "selected" : "")"
+                                    title="@entry.FullPath"
+                                    @onclick="() => SelectFile(entry.FullPath)">
+                                📄 @entry.Name
+                            </button>
+                        }
+                    }
+                    @if (_error is null && _entries.Count == 0)
+                    {
+                        <p class="muted ws-empty">
+                            Каталог пуст (или в нём нет текстовых файлов).
+                        </p>
+                    }
+                </div>
+                <div class="pin-modal-preview">
+                    @if (_selectedPath is null)
+                    {
+                        <p class="muted">Выбери файл — здесь покажется содержимое.</p>
+                    }
+                    else if (_previewError is not null)
+                    {
+                        <p class="muted">@_previewError</p>
+                    }
+                    else
+                    {
+                        <pre>@_preview</pre>
+                    }
+                </div>
+            </div>
+
+            <div class="pin-modal-footer">
+                <code class="pin-modal-selected">@(_selectedPath ?? "файл не выбран")</code>
+                <span class="toolbar-spacer"></span>
+                <button class="btn" disabled="@(_selectedPath is null)"
+                        title="Закрепить выбранный файл (документация проекта уйдёт первым сообщением всем агентам)"
+                        @onclick="Pin">
+                    📌 Закрепить
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>Модальное окно открыто (владелец — Workspace.razor).</summary>
+    [Parameter] public bool Visible { get; set; }
+
+    /// <summary>
+    /// Стартовый каталог (worktree проекта). Нет/не существует — первый
+    /// готовый диск. Сбрасывается при каждом открытии.
+    /// </summary>
+    [Parameter] public string? StartDirectory { get; set; }
+
+    /// <summary>Пользователь закрепил файл (абсолютный путь) — окно закрывается.</summary>
+    [Parameter] public EventCallback<string> OnPin { get; set; }
+
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private IReadOnlyList<string> _drives = [];
+    private string _currentDir = "";
+    private string _pathInput = "";
+    private IReadOnlyList<DiskFileBrowser.DiskEntry> _entries = [];
+    private string? _selectedPath;
+    private string _preview = "";
+    private string? _previewError;
+    private string? _error;
+    private bool _initialized;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Visible)
+        {
+            // Закрытие — сброс: следующее открытие стартует заново.
+            _initialized = false;
+            return;
+        }
+
+        if (_initialized)
+        {
+            return;
+        }
+
+        _initialized = true;
+        _drives = Browser.GetDrives();
+
+        var start = StartDirectory is { } dir && Directory.Exists(dir)
+            ? dir
+            : _drives.FirstOrDefault();
+        if (start is not null)
+        {
+            await Navigate(start);
+        }
+        else
+        {
+            _error = "Нет доступных дисков";
+        }
+    }
+
+    private async Task Navigate(string path)
+    {
+        _error = null;
+        _selectedPath = null;
+        _preview = "";
+        _previewError = null;
+
+        var (ok, entries, error) = Browser.ListDirectory(path);
+        if (!ok)
+        {
+            _error = error;
+            return;
+        }
+
+        _currentDir = path;
+        _pathInput = path;
+        _entries = entries;
+    }
+
+    private async Task SelectFile(string path)
+    {
+        _selectedPath = path;
+        _previewError = null;
+
+        var (ok, content, error) = Browser.ReadTextFile(path);
+        _preview = ok ? content : "";
+        _previewError = ok ? null : error;
+    }
+
+    private bool CanGoUp =>
+        _currentDir.Length > 0 && Directory.GetParent(_currentDir) is not null;
+
+    private async Task GoUp()
+    {
+        var parent = Directory.GetParent(_currentDir);
+        if (parent is not null)
+        {
+            await Navigate(parent.FullName);
+        }
+    }
+
+    private void OnPathInputChange(ChangeEventArgs e) =>
+        _pathInput = e.Value?.ToString() ?? "";
+
+    private async Task OnPathKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            await GoToPathInput();
+        }
+    }
+
+    private async Task GoToPathInput()
+    {
+        var path = _pathInput?.Trim();
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        // Путь к файлу — войти в его каталог и выбрать файл; иначе — каталог.
+        if (File.Exists(path))
+        {
+            if (!DiskFileBrowser.IsTextFile(path))
+            {
+                _error = $"Не текстовый файл: {path}";
+                return;
+            }
+
+            var dir = Path.GetDirectoryName(path);
+            if (dir is not null)
+            {
+                await Navigate(dir);
+            }
+
+            await SelectFile(path);
+            return;
+        }
+
+        await Navigate(path);
+    }
+
+    private async Task Pin()
+    {
+        if (_selectedPath is null)
+        {
+            return;
+        }
+
+        await OnPin.InvokeAsync(_selectedPath);
+        await OnClose.InvokeAsync();
+    }
+
+    private async Task Close() => await OnClose.InvokeAsync();
+}

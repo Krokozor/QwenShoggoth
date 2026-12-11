@@ -5,9 +5,16 @@ using System.Text.Json;
 namespace Shoggoth.Core.Runtime;
 
 /// <summary>
-/// Закреплённые файлы отчётов (WORKSPACE_V2): директор (или человек) пинит
-/// файлы, которые важно держать на виду; панель закреплённых файлов рендерит
-/// их и открывает ридером. Персистится в JSON (data/pinned-files.json).
+/// Закреплённые файлы (WORKSPACE_V2): директор (или человек) пинит файлы,
+/// которые важно держать на виду; панель закреплённых файлов рендерит их и
+/// открывает ридером. Персистится в JSON (data/pinned-files.json).
+///
+/// Пин бывает двух видов:
+/// — проектный (AgentId = null): файл с ДИСКА (пикер в UI), документация
+///   проекта; Path — абсолютный. Первое сообщение каждому агенту получает
+///   список закреплённых файлов (AgentInbox.Send).
+/// — агентный (AgentId задан): файл отчёта из рабочей директории агента
+///   (тулза pin_file директора); Path — относительный от WorkDir агента.
 /// </summary>
 public sealed class PinnedFilesService
 {
@@ -31,32 +38,38 @@ public sealed class PinnedFilesService
         }
     }
 
-    /// <summary>Закрепить файл. Дубликат (тот же агент+путь) игнорируется.</summary>
-    public bool Pin(string agentId, string path, string actor)
+    /// <summary>
+    /// Закрепить файл. Дубликат (тот же агент+путь) игнорируется.
+    /// agentId = null/пусто — проектный пин (документация с диска).
+    /// </summary>
+    public bool Pin(string? agentId, string path, string actor)
     {
-        if (string.IsNullOrWhiteSpace(agentId) || string.IsNullOrWhiteSpace(path))
+        if (string.IsNullOrWhiteSpace(path))
         {
             return false;
         }
 
+        var normalizedAgentId = Normalize(agentId);
         lock (_gate)
         {
-            if (_pins.Any(p => p.AgentId == agentId && p.Path == path))
+            if (_pins.Any(p => p.AgentId == normalizedAgentId && p.Path == path))
             {
                 return false;
             }
 
-            _pins.Add(new PinnedFile(agentId, path, actor, DateTimeOffset.UtcNow));
+            _pins.Add(new PinnedFile(normalizedAgentId, path, actor, DateTimeOffset.UtcNow));
             Save();
             return true;
         }
     }
 
-    public bool Unpin(string agentId, string path)
+    public bool Unpin(string? agentId, string path)
     {
+        var normalizedAgentId = Normalize(agentId);
         lock (_gate)
         {
-            var removed = _pins.RemoveAll(p => p.AgentId == agentId && p.Path == path) > 0;
+            var removed = _pins.RemoveAll(
+                p => p.AgentId == normalizedAgentId && p.Path == path) > 0;
             if (removed)
             {
                 Save();
@@ -65,6 +78,10 @@ public sealed class PinnedFilesService
             return removed;
         }
     }
+
+    /// <summary>Пустой/пробельный agentId → null (проектный пин).</summary>
+    private static string? Normalize(string? agentId) =>
+        string.IsNullOrWhiteSpace(agentId) ? null : agentId;
 
     private void Load()
     {
@@ -102,9 +119,13 @@ public sealed class PinnedFilesService
     }
 }
 
-/// <summary>Закреплённый файл отчёта.</summary>
+/// <summary>
+/// Закреплённый файл. AgentId = null — проектный пин (документация с диска,
+/// Path абсолютный); иначе — файл отчёта из рабочей директории агента
+/// (Path относительный от WorkDir).
+/// </summary>
 public sealed record PinnedFile(
-    string AgentId,
+    string? AgentId,
     string Path,
     string Actor,
     DateTimeOffset PinnedAt);

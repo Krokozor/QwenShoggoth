@@ -364,27 +364,40 @@ UI — web (Blazor), многопользовательский доступ и�
 
 ### 8.2 Структура
 
+Состояние сегрегировано **проектами** (docs/internal/plans/PROJECTS.md): у
+каждого проекта свой борд, агенты, чаты, закреплённые файлы и git-ворктри.
+Индекс — `data/projects.json` (кэш; источник истины — `project.json` каждого
+проекта). Активен один проект; переключение ставит предыдущий на паузу
+(агенты спят, история цела), удаление сносит проект вместе с чатами.
+
 ```
 data/
-├── config/
-│   ├── harness.json            # общие настройки, repos, workspace
-│   ├── servers.json            # LLM endpoints
-│   └── profiles/*.json         # профили агентов
-├── board/
-│   ├── events.jsonl            # журнал событий (source of truth)
-│   └── tasks.json              # материализованный канбан (кэш)
-├── agents/
-│   └── <agent-id>/
-│       ├── state.json          # статус, текущая задача, счётчики
-│       ├── history.jsonl       # разговор (выкидываем)
-│       ├── inbox.jsonl         # входящие (обрабатываются → уходят в history)
-│       ├── todo.json           # TODO-план агента (§19; нет файла — нет плана)
-│       └── layers.json         # слои памяти L1/L2/L3 (после компакций)
-├── chats/
-│   └── <chat-id>.jsonl         # чаты человек↔агент (сегрегируемы)
-└── traces/
-    └── <agent-id>/<ts>.json    # трейсы ходов (промпт/ответ/тулзы), выкидываемые
+├── projects.json               # индекс проектов (кэш)
+└── projects/<project-id>/
+    ├── project.json            # метаданные: имя, статус, источник имени
+    ├── board/
+    │   ├── events.jsonl        # журнал событий (source of truth)
+    │   ├── tasks.json          # материализованный канбан (кэш)
+    │   └── task-descriptions.json  # версии описаний карточек
+    ├── agents/<agent-id>/
+    │   ├── state.json          # статус, текущая задача, счётчики
+    │   ├── history.jsonl       # разговор (выкидываем)
+    │   ├── inbox.jsonl         # входящие (обрабатываются → уходят в history)
+    │   ├── todo.json           # TODO-план агента (§19; нет файла — нет плана)
+    │   ├── layers.json         # слои памяти L1/L2/L3 (после компакций)
+    │   └── uploads/            # вложения (MULTIMODAL)
+    ├── pinned-files.json       # закреплённые файлы (граф workspace)
+    └── background/jobs.json    # фоновые джобы (BACKGROUND_JOBS.md)
+data/workspaces/<project-id>/<task-id>/<agent-id>/  # git-ворктри (§9.1)
 ```
+
+Конфигурация — глобальная (не per-project): `config/profiles/*.json`,
+`config/servers.json`, `config/repos.json`, `config/tools.json`,
+`config/settings.json`, `config/background.json`.
+
+Миграция со старого layout (data/{board,agents} в корне) — одноразовая:
+`ProjectStateMigration` переносит состояние в `data/projects/default/`,
+ворктри — в `data/workspaces/default/` (+ `git worktree repair`).
 
 Поля сообщения (history.jsonl, CHAT_STYLE_EDGES 2026-12-10): помимо базовых —
 `From` («human» | «agent:{id}» | «runtime»: отправитель user-сообщения, UI-
@@ -489,8 +502,14 @@ realtime: `LiveHub` агрегирует события канбана/супе�
   DeniedTools); полки активируют группы ВНУТРИ него. Активация немедленная,
   деактивация staged (§16.14). Индекс полок в системном промпте — статический.
 - **Профили**: JSON в `config/profiles/`, версионируются (можно держать в git).
+- **Проекты (реализовано 2026-12-11)**: изолированные рабочие пространства
+  (борд+агенты+чаты+ворктри) с переключением и паузой —
+  docs/internal/plans/PROJECTS.md. Одна активная модель: переключение ставит
+  предыдущий проект на паузу.
 - **Комнаты (v2)**: поле `room` у задач/агентов; директор комнаты — агент с тулзами
-  управления своим поддеревом. В v1 одна неявная комната; модели это не запрещают.
+  управления своим поддеревом. Отличаются от проектов: комнаты — про иерархию
+  директоров внутри пространства, проекты — про изоляцию данных. Модели это
+  не запрещают.
 - **Repos**: настраиваемые; задачи ссылаются на repo; workspaces создаются под них.
 
 ---

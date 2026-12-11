@@ -1,9 +1,44 @@
 @inherits LayoutComponentBase
 @inject StartupNotices Notices
+@inject ProjectRegistry Projects
+@inject NavigationManager Nav
+@implements IDisposable
 
 <div class="shell">
     <aside class="sidebar">
         <div class="logo">Shoggoth</div>
+
+        @* PROJECTS (волна 3, PROJECTS.md): переключатель проектов. Активный
+           проект — глобален для хоста (один active; переключение ставит
+           предыдущий на паузу). Смена — с полной перезагрузкой страницы:
+           страницы кэшируют данные контейнера в OnInitialized. *@
+        <div class="popup-group project-switcher">
+            <button class="btn" @onclick="ToggleMenu" title="Проекты: переключение, создание, переименование, удаление">
+                <span class="project-name">@(Projects.Active?.Project.Name ?? "— нет проекта —")</span>
+                <span class="caret">▾</span>
+            </button>
+            @if (menuOpen)
+            {
+                <div class="popup-overlay" @onclick="CloseMenu"></div>
+                <div class="popup-menu project-menu">
+                    @foreach (var c in Projects.Containers)
+                    {
+                        var isActive = ReferenceEquals(c, Projects.Active);
+                        <button class="@(isActive ? "active" : "")"
+                                @onclick="() => SwitchProject(c.Project.Id)"
+                                title="@(isActive ? "Активный проект" : "Переключиться (агенты проекта встанут на паузу)")">
+                            @(isActive ? "✓ " : "")@c.Project.Name
+                        </button>
+                    }
+                    <hr />
+                    <button @onclick="OpenCreate" title="Создать новый проект (предыдущий встанет на паузу)">＋ Новый проект…</button>
+                    <button @onclick="OpenRename" disabled="@(Projects.Active is null)"
+                            title="Переименовать активный проект">✎ Переименовать…</button>
+                    <button class="danger" @onclick="OpenDelete" disabled="@(Projects.Active is null)"
+                            title="Удалить активный проект вместе со всеми чатами">🗑 Удалить…</button>
+                </div>
+            }
+        </div>
 
         <div class="nav-group">
             <div class="nav-group-title">
@@ -39,25 +74,92 @@
         </div>
     </aside>
     <main class="content">
-        @if (visibleNotices.Count > 0)
+        @if (Projects.Active is null)
         {
-            @* D-18 (волна 4): битые профили/конфиги видны сразу, а не только в консоли. *@
-            <div class="attention-banner">
-                @foreach (var notice in visibleNotices)
-                {
-                    <div class="attention-item">
-                        <span>
-                            <svg class="icon" aria-hidden="true"><use href="#i-bell" /></svg>
-                            @notice
-                        </span>
-                        <button class="btn" @onclick="() => DismissNotice(notice)">✕</button>
-                    </div>
-                }
+            @* Empty-state: проектов нет (все удалены). Страницы не рендерятся —
+               их shim-свойства требуют активного проекта. *@
+            <div class="empty-state">
+                <p>Проектов нет. Создайте проект — в нём будут свои агенты, чаты и канбан.</p>
+                <button class="btn btn-primary" @onclick="OpenCreate">＋ Новый проект</button>
             </div>
         }
-        @Body
+        else
+        {
+            @if (visibleNotices.Count > 0)
+            {
+                @* D-18 (волна 4): битые профили/конфиги видны сразу, а не только в консоли. *@
+                <div class="attention-banner">
+                    @foreach (var notice in visibleNotices)
+                    {
+                        <div class="attention-item">
+                            <span>
+                                <svg class="icon" aria-hidden="true"><use href="#i-bell" /></svg>
+                                @notice
+                            </span>
+                            <button class="btn" @onclick="() => DismissNotice(notice)">✕</button>
+                        </div>
+                    }
+                </div>
+            }
+            @Body
+        }
     </main>
 </div>
+
+@* ── Диалоги проектов (PROJECTS.md волна 3) ───────────────────────────── *@
+
+@if (creating)
+{
+    <div class="modal-overlay" @onclick="CloseDialogs">
+        <div class="modal" @onclick:stopPropagation>
+            <h3>Новый проект</h3>
+            <input class="field" @bind="newName" @bind:event="oninput"
+                   @onkeydown="OnCreateKeydown" placeholder="Название (опционально)" autofocus />
+            <p class="muted">
+                Пустое имя — временное «Проект N». Предыдущий проект встанет на паузу
+                (агенты не потребляют слоты, история цела — вернуться можно в любой момент).
+            </p>
+            <div class="modal-actions">
+                <button class="btn" @onclick="CloseDialogs">Отмена</button>
+                <button class="btn btn-primary" @onclick="CreateProject">Создать</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (renaming)
+{
+    <div class="modal-overlay" @onclick="CloseDialogs">
+        <div class="modal" @onclick:stopPropagation>
+            <h3>Переименовать проект</h3>
+            <input class="field" @bind="renameValue" @bind:event="oninput"
+                   @onkeydown="OnRenameKeydown" placeholder="Новое имя" autofocus />
+            <p class="muted">Имя пользователя всегда выигрывает у авто-именования.</p>
+            <div class="modal-actions">
+                <button class="btn" @onclick="CloseDialogs">Отмена</button>
+                <button class="btn btn-primary" @onclick="RenameProject">Сохранить</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (deleting)
+{
+    <div class="modal-overlay" @onclick="CloseDialogs">
+        <div class="modal" @onclick:stopPropagation>
+            <h3>Удалить проект?</h3>
+            <p>
+                Проект <strong>@(Projects.Active?.Project.Name)</strong> будет удалён вместе
+                со всеми чатами, канбаном и закреплёнными файлами. Git-ветки останутся в
+                репозитории. Действие необратимо.
+            </p>
+            <div class="modal-actions">
+                <button class="btn" @onclick="CloseDialogs">Отмена</button>
+                <button class="btn btn-danger" @onclick="DeleteProject">Удалить</button>
+            </div>
+        </div>
+    </div>
+}
 
 @* Иконки (inline SVG-спрайт, UI_PLAN §D2). *@
 <svg style="display: none" aria-hidden="true">
@@ -67,7 +169,7 @@
     </symbol>
     <symbol id="i-watch" viewBox="0 0 16 16">
         <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5" />
-        <path d="M8 5v3l2 2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+        <path d="M8 5v3l2 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
     </symbol>
     <symbol id="i-system" viewBox="0 0 16 16">
         <circle cx="8" cy="8" r="2.5" fill="none" stroke="currentColor" stroke-width="1.5" />
@@ -83,12 +185,136 @@
 @code {
     private readonly HashSet<string> _dismissedNotices = new(StringComparer.Ordinal);
 
+    private bool menuOpen;
+    private bool creating;
+    private bool renaming;
+    private bool deleting;
+    private string newName = "";
+    private string renameValue = "";
+
     private IReadOnlyList<string> visibleNotices =>
         Notices.Notices.Where(n => !_dismissedNotices.Contains(n)).ToList();
+
+    protected override void OnInitialized()
+    {
+        Projects.ActiveChanged += OnProjectsChanged;
+        Projects.ContainersChanged += OnProjectsChanged;
+    }
+
+    private void OnProjectsChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Projects.ActiveChanged -= OnProjectsChanged;
+        Projects.ContainersChanged -= OnProjectsChanged;
+    }
 
     private void DismissNotice(string notice)
     {
         _dismissedNotices.Add(notice);
         StateHasChanged();
+    }
+
+    // ── Меню проектов ──────────────────────────────────────────────────────
+
+    private void ToggleMenu() => menuOpen = !menuOpen;
+
+    private void CloseMenu()
+    {
+        menuOpen = false;
+        StateHasChanged();
+    }
+
+    private void SwitchProject(string projectId)
+    {
+        if (ReferenceEquals(Projects.Active?.Project.Id, projectId))
+        {
+            CloseMenu();
+            return;
+        }
+
+        Projects.SetActive(projectId);
+        CloseDialogs();
+
+        // Полная перезагрузка страницы: страницы кэшируют данные контейнера
+        // (борд, сессии, чаты) в OnInitialized/OnAfterRender — мягкий рендер
+        // показал бы данные старого проекта.
+        Nav.NavigateTo(Nav.Uri, forceLoad: true);
+    }
+
+    // ── Диалоги ────────────────────────────────────────────────────────────
+
+    private void OpenCreate()
+    {
+        menuOpen = false;
+        creating = true;
+        newName = "";
+    }
+
+    private void OpenRename()
+    {
+        menuOpen = false;
+        renaming = true;
+        renameValue = Projects.Active?.Project.Name ?? "";
+    }
+
+    private void OpenDelete()
+    {
+        menuOpen = false;
+        deleting = true;
+    }
+
+    private void CloseDialogs()
+    {
+        creating = false;
+        renaming = false;
+        deleting = false;
+        newName = "";
+        renameValue = "";
+    }
+
+    private void OnCreateKeydown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            CreateProject();
+        }
+    }
+
+    private void OnRenameKeydown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            RenameProject();
+        }
+    }
+
+    private void CreateProject()
+    {
+        Projects.Create(newName);
+        CloseDialogs();
+        Nav.NavigateTo(Nav.Uri, forceLoad: true);
+    }
+
+    private void RenameProject()
+    {
+        if (Projects.Active is { } active && !string.IsNullOrWhiteSpace(renameValue))
+        {
+            Projects.Rename(active.Project.Id, renameValue.Trim());
+        }
+
+        CloseDialogs();
+        StateHasChanged();
+    }
+
+    private void DeleteProject()
+    {
+        if (Projects.Active is { } active)
+        {
+            Projects.Delete(active.Project.Id);
+        }
+
+        CloseDialogs();
+        Nav.NavigateTo(Nav.Uri, forceLoad: true);
     }
 }

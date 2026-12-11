@@ -28,13 +28,21 @@ public sealed class AgentInbox
     private readonly Action<AgentId> _wake;
     private readonly Action _raiseSessionsChanged;
 
+    /// <summary>
+    /// Закреплённые файлы проекта (WORKSPACE_V2): список уходит ПЕРВОМУ
+    /// сообщению каждого агента (директор и субагенты знают документацию,
+    /// не пересказывая её в каждом задании). Null — фича выключена.
+    /// </summary>
+    private readonly PinnedFilesService? _pinned;
+
     public AgentInbox(
         ConcurrentDictionary<AgentId, AgentSession> sessions,
         IAgentStore? store,
         IEventLog events,
         AgentLinkTracker links,
         Action<AgentId> wake,
-        Action raiseSessionsChanged)
+        Action raiseSessionsChanged,
+        PinnedFilesService? pinned = null)
     {
         _sessions = sessions;
         _store = store;
@@ -42,6 +50,7 @@ public sealed class AgentInbox
         _links = links;
         _wake = wake;
         _raiseSessionsChanged = raiseSessionsChanged;
+        _pinned = pinned;
     }
 
     /// <summary>Сессия по id или исключение (гонка «убили между проверкой и Send»).</summary>
@@ -69,10 +78,6 @@ public sealed class AgentInbox
         IReadOnlyList<ChatAttachment>? attachments = null)
     {
         var session = GetSession(id);
-        var message = new InboxMessage(text, from, DateTimeOffset.UtcNow)
-        {
-            Attachments = attachments is { Count: > 0 } ? [.. attachments] : null,
-        };
 
         // CHAT_STYLE_EDGES (волна 4): ребро-поток в графе, если отправитель —
         // агент. Формат «agent:{id}» задаёт ToolContext.Actor; «human»/
@@ -80,13 +85,26 @@ public sealed class AgentInbox
         var senderAgentId = Actors.ParseAgentId(from);
         if (senderAgentId is not null)
         {
-            _links.Record(senderAgentId, id.Value, message.ReceivedAt);
+            _links.Record(senderAgentId, id.Value, DateTimeOffset.UtcNow);
         }
 
         // Очередь и её персистентность меняются атомарно (иначе гонка с dequeue
-        // хода: сообщение могло бы потеряться или продублироваться).
+        // хода: сообщение могло бы потеряться или продублироваться). Проверка
+        // «первое ли сообщение» — под тем же локом (иначе два конкурентных
+        // Send оба увидели бы пустой inbox и оба приклеили бы блок).
+        InboxMessage message;
         lock (session.InboxGate)
         {
+            if (_pinned is not null && IsFirstMessage(session))
+            {
+                text = AppendPinnedFiles(text);
+            }
+
+            message = new InboxMessage(text, from, DateTimeOffset.UtcNow)
+            {
+                Attachments = attachments is { Count: > 0 } ? [.. attachments] : null,
+            };
+
             session.Inbox.Enqueue(message);
             PersistInbox(session);
         }
@@ -130,9 +148,78 @@ public sealed class AgentInbox
     }
 
     /// <summary>
+    /// Первое ли это сообщение агенту (WORKSPACE_V2, закреплённые файлы):
+    /// inbox пуст И в разговоре ещё нет user-сообщений (system-промпт при
+    /// спавне — не сообщение). Вызывается под InboxGate; чтение разговора —
+    /// под ConversationGate (порядок локов: InboxGate → ConversationGate).
+    /// </summary>
+    private bool IsFirstMessage(AgentSession session)
+    {
+        if (session.Inbox.Count > 0)
+        {
+            return false;
+        }
+
+        lock (session.ConversationGate)
+        {
+            return !session.Conversation.Any(m => m.Role == ChatRole.User);
+        }
+    }
+
+    /// <summary>
+    /// Приклеить к ПЕРВОМУ сообщению список закреплённых файлов проекта:
+    /// директор и субагенты получают документацию сразу, не пересказывая её
+    /// в каждом задании. Пустой список — текст без изменений.
+    /// </summary>
+    private string AppendPinnedFiles(string text)
+    {
+        var pins = _pinned!.List();
+        if (pins.Count == 0)
+        {
+            return text;
+        }
+
+        var lines = pins.Select(pin => $"- {ResolvePinPath(pin)}");
+        return string.Concat(
+            text,
+            "\n\n[Закреплённые файлы проекта — документация. ",
+            "Прочитай перед работой (read_file):]\n",
+            string.Join("\n", lines));
+    }
+
+    /// <summary>
+    /// Путь пина для списка: абсолютный — как есть; относительный (пин_file
+    /// директора) — через WorkDir владельца пина, если сессия жива.
+    /// </summary>
+    private string ResolvePinPath(PinnedFile pin)
+    {
+        if (Path.IsPathRooted(pin.Path))
+        {
+            return pin.Path;
+        }
+
+        if (pin.AgentId is { } ownerId
+            && _sessions.TryGetValue(new AgentId(ownerId), out var owner)
+            && owner.WorkDir is { } workDir)
+        {
+            try
+            {
+                return Path.GetFullPath(Path.Combine(workDir, pin.Path));
+            }
+            catch (Exception)
+            {
+                // Некорректный путь — отдаём как есть.
+            }
+        }
+
+        return pin.Path;
+    }
+
+    /// <summary>
     /// Положить сообщение в inbox цели: под InboxGate (гонка с Send/dequeue),
     /// с персистентностью (иначе сообщение теряется при рестарте — в отличие
-    /// от Send) и с пробуждением цели.
+    /// от Send) и с пробуждением цели. ПЕРВОЕ сообщение цели — со списком
+    /// закреплённых файлов (та же семантика, что у <see cref="Send"/>).
     /// </summary>
     public void EnqueueToAgent(AgentId target, InboxMessage message)
     {
@@ -143,6 +230,11 @@ public sealed class AgentInbox
 
         lock (session.InboxGate)
         {
+            if (_pinned is not null && IsFirstMessage(session))
+            {
+                message = message with { Text = AppendPinnedFiles(message.Text) };
+            }
+
             session.Inbox.Enqueue(message);
             PersistInbox(session);
         }

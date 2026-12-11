@@ -18,6 +18,13 @@ public sealed class BackgroundJobOptions
     /// <summary>Кулдаун перед повторной постановкой в очередь после отказа (секунды).</summary>
     public int RetryCooldownSeconds { get; set; } = 5;
 
+    /// <summary>
+    /// Сколько сообщений в чате с директором запускают авто-именование проекта
+    /// (PROJECTS.md «Именование», джоба project-name). Дефолт 4 ≈ две реплики
+    /// «человек — директор».
+    /// </summary>
+    public int AutoNameThreshold { get; set; } = 4;
+
     /// <summary>Пер-тип настройки по id типа джобы.</summary>
     public Dictionary<string, BackgroundJobTypeOptions> Types { get; set; } = new(StringComparer.Ordinal);
 

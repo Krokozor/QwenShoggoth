@@ -4,6 +4,7 @@
 @inject LiveHub Hub
 @inject DetachedProcessManager Detached
 @inject SlotManager Slots
+@inject DiskFileBrowser Disk
 @inject IJSRuntime JS
 @implements IDisposable
 
@@ -67,63 +68,31 @@
                         }
                         @foreach (var pin in Pinned.List())
                         {
-                            var agentName = Supervisor.Sessions
-                                .FirstOrDefault(s => s.Agent.Id.Value == pin.AgentId)?.Agent.Name
-                                ?? pin.AgentId;
+                            @* Проектный пин (AgentId = null) — документация с
+                               диска; агентный — файл отчёта из workdir агента. *@
+                            var ownerName = pin.AgentId is not null
+                                ? Supervisor.Sessions
+                                    .FirstOrDefault(s => s.Agent.Id.Value == pin.AgentId)?.Agent.Name
+                                    ?? pin.AgentId
+                                : "проект";
                             <div class="ws-file-row">
                                 <button class="ws-file" title="Открыть файл"
-                                        @onclick="() => OpenReader(pin, agentName)">
-                                    <span class="ws-file-agent">@agentName</span>
+                                        @onclick="() => OpenReader(pin, ownerName)">
+                                    <span class="ws-file-agent">@ownerName</span>
                                     <span class="ws-file-path">@pin.Path</span>
                                 </button>
                                 <button class="ws-file-unpin" title="Открепить файл"
                                         @onclick="() => UnpinFile(pin)">✕</button>
                             </div>
                         }
-                        @* Редактирование списка человеком (WORKSPACE_V2, вопрос 2):
-                           пикер «агент → файл из его рабочей директории». *@
+                        @* Закрепление человеком (WORKSPACE_V2): модальное окно с
+                           обзором диска — текстовые файлы + превью (PinFileModal). *@
                         <div class="ws-pin-picker">
-                            <button class="btn btn-xs" @onclick="TogglePinPicker">
-                                @(_pinPickerOpen ? "Скрыть выбор" : "＋ Закрепить файл")
+                            <button class="btn btn-xs"
+                                    title="Выбрать текстовый файл с диска — документация проекта уйдёт первым сообщением всем агентам"
+                                    @onclick="() => _pinModalOpen = true">
+                                ＋ Закрепить файл
                             </button>
-                            @if (_pinPickerOpen)
-                            {
-                                <select class="ws-pin-agent" value="@_pinPickerAgentId"
-                                        @onchange="OnPinAgentChange">
-                                    @foreach (var session in Supervisor.Sessions)
-                                    {
-                                        <option value="@session.Agent.Id.Value"
-                                                selected="@(session.Agent.Id.Value == _pinPickerAgentId)">
-                                            @session.Agent.Name
-                                        </option>
-                                    }
-                                </select>
-                                <div class="ws-pin-files">
-                                    @if (_pinPickerAgentId is null)
-                                    {
-                                        <p class="muted ws-empty">Нет агентов — нечего закреплять.</p>
-                                    }
-                                    else if (_pinPickerFiles.Count == 0)
-                                    {
-                                        <p class="muted ws-empty">
-                                            В рабочей директории агента нет файлов.
-                                        </p>
-                                    }
-                                    else
-                                    {
-                                        @foreach (var path in _pinPickerFiles)
-                                        {
-                                            var alreadyPinned = Pinned.List().Any(p =>
-                                                p.AgentId == _pinPickerAgentId && p.Path == path);
-                                            <button disabled="@alreadyPinned"
-                                                    title="@(alreadyPinned ? "Уже закреплён" : "Закрепить файл")"
-                                                    @onclick="() => PinFromPicker(path)">
-                                                @path@(alreadyPinned ? " ✓" : "")
-                                            </button>
-                                        }
-                                    }
-                                </div>
-                            }
                         </div>
                     </div>
                     <div class="ws-resize" title="потянуть — изменить размер"></div>
@@ -546,6 +515,12 @@
 @* TOOL_VISIBILITY волна 1: ридер — общий компонент ReaderOverlay
    (тот же, что в чате для результатов тулз). *@
 <ReaderOverlay View="@reader" OnClose="CloseReader" />
+
+@* WORKSPACE_V2: пикер закреплённых файлов — обзор диска + превью текста. *@
+<PinFileModal Visible="_pinModalOpen"
+              StartDirectory="@Proj.WorkspaceDir"
+              OnPin="PinFromModal"
+              OnClose="() => _pinModalOpen = false" />
 
 @code {
     private enum NodeKind { Agent, Files }
@@ -1375,57 +1350,50 @@
         }
     }
 
-    private void OpenReader(PinnedFile pin, string agentName)
+    private void OpenReader(PinnedFile pin, string ownerName)
     {
-        var (ok, content, error) = Files.Read(new AgentId(pin.AgentId), pin.Path);
+        string content;
+        string? error;
+
+        if (Path.IsPathRooted(pin.Path))
+        {
+            // Проектный пин с диска: читаем напрямую (лимиты/бинарники —
+            // в DiskFileBrowser, тот же контракт, что у пикера).
+            var (ok, text, err) = Disk.ReadTextFile(pin.Path);
+            content = text;
+            error = ok ? null : err;
+        }
+        else if (pin.AgentId is not { } agentId)
+        {
+            content = "";
+            error = "У пина нет агента-владельца";
+        }
+        else
+        {
+            // Агентный пин: песочница — рабочая директория агента.
+            var (ok, text, err) = Files.Read(new AgentId(agentId), pin.Path);
+            content = text;
+            error = ok ? null : err;
+        }
+
         reader = new ReaderOverlay.ReaderView(
-            agentName,
+            ownerName,
             pin.Path,
-            ok ? content : $"Ошибка: {error}");
+            error is null ? content : $"Ошибка: {error}");
     }
 
     private void CloseReader() => reader = null;
 
     // — Редактирование закреплённых файлов человеком (WORKSPACE_V2, вопрос 2):
     //   пин/анпин из UI наравне с тулзами директора; actor — "human" —
+    //   пикер с диска (PinFileModal): абсолютный путь, пин без агента —
+    //   проектная документация (уходит первым сообщением всем агентам).
 
-    private bool _pinPickerOpen;
-    private string? _pinPickerAgentId;
-    private IReadOnlyList<string> _pinPickerFiles = [];
+    private bool _pinModalOpen;
 
-    private void TogglePinPicker()
+    private void PinFromModal(string path)
     {
-        _pinPickerOpen = !_pinPickerOpen;
-        if (_pinPickerOpen)
-        {
-            // Дефолтный агент: директор, иначе первый из списка.
-            _pinPickerAgentId ??= Supervisor.DirectorId?.Value
-                ?? Supervisor.Sessions.FirstOrDefault()?.Agent.Id.Value;
-            RefreshPinPickerFiles();
-        }
-    }
-
-    private void OnPinAgentChange(ChangeEventArgs e)
-    {
-        _pinPickerAgentId = e.Value?.ToString();
-        RefreshPinPickerFiles();
-    }
-
-    private void RefreshPinPickerFiles()
-    {
-        _pinPickerFiles = _pinPickerAgentId is { } id
-            ? Files.List(new AgentId(id))
-            : [];
-    }
-
-    private void PinFromPicker(string path)
-    {
-        if (_pinPickerAgentId is not { } agentId)
-        {
-            return;
-        }
-
-        Pinned.Pin(agentId, path, "human");
+        Pinned.Pin(null, path, "human");
         StateHasChanged();
     }
 

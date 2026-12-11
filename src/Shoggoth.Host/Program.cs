@@ -250,6 +250,10 @@ builder.Services.AddSingleton<IPtyService>(sp =>
 });
 builder.Services.AddSingleton<DetachedProcessManager>();
 
+// Обзор диска для пикера закреплённых файлов (WORKSPACE_V2): stateless —
+// один экземпляр на хост (PinFileModal/Workspace читают через DI).
+builder.Services.AddSingleton<DiskFileBrowser>();
+
 // Самосборка — уровень хоста (PROJECTS.md: глобальная). Квота тишины —
 // по ВСЕМ проектам (QuotaSource проставляется на бутстрапе): ребилд
 // рестартит весь хост, а не один проект.
@@ -269,6 +273,10 @@ builder.Services.AddSingleton(backgroundOptions);
 
 // Загруженные профили (mutable: фабрика регистрирует их в новых контейнерах).
 List<AgentProfile> loadedProfiles = [];
+
+// Реестр для late-bound резолва в джобе project-name (фабрика контейнеров
+// создаётся до построения реестра; присваивается на бутстрапе).
+ProjectRegistry? projectsHolder = null;
 
 ProjectContainer Factory(
     Project project,
@@ -294,6 +302,13 @@ ProjectContainer Factory(
     // они от проекта не зависят (WorkDir приходит из ToolContext).
     var toolRegistry = new InMemoryToolRegistry();
 
+    // Закреплённые файлы — ДО супервайзера: список уходит первому сообщению
+    // каждого агента (AgentInbox), тулзы pin_file/unpin_file — после.
+    var pinned = new PinnedFilesService(
+        Path.Combine(projectDir, "pinned-files.json"),
+        // D-15 (волна 4): сбой чтения — предупреждение, а не падение старта хоста.
+        message => Console.Error.WriteLine($"[pinned] {message}"));
+
     var supervisor = new AgentSupervisor(
         toolRegistry,
         events,
@@ -305,13 +320,10 @@ ProjectContainer Factory(
         toolLimits: toolLimits,
         hostOptions: hostOptions,
         multimodal: multimodal,
-        defaultWorkDir: repoRoot);
+        defaultWorkDir: repoRoot,
+        pinnedFiles: pinned);
 
     var review = new ReviewService(kanban, gitWorkspace, gitService, supervisor, events);
-    var pinned = new PinnedFilesService(
-        Path.Combine(projectDir, "pinned-files.json"),
-        // D-15 (волна 4): сбой чтения — предупреждение, а не падение старта хоста.
-        message => Console.Error.WriteLine($"[pinned] {message}"));
     var todos = new TodoService(agents, events);
     var descriptions = new TaskDescriptionService(new JsonTaskDescriptionStore(store), kanban, events);
     var files = new AgentFileService(supervisor, agents);
@@ -338,10 +350,11 @@ ProjectContainer Factory(
     var backgroundQueue = new BackgroundJobQueue(new JsonBackgroundJobStore(store));
     var backgroundTypes = new BackgroundJobTypeRegistry();
     backgroundTypes.Register(new KanbanBeautifyJobType(kanban, descriptions));
+    backgroundTypes.Register(new ProjectNameJobType(() => projectsHolder, agents));
     var backgroundRunner = new BackgroundJobRunner(
         backgroundQueue, backgroundTypes, backgroundOptions, slots, events);
 
-    return new ProjectContainer
+    var container = new ProjectContainer
     {
         Project = project,
         ProjectDir = projectDir,
@@ -362,6 +375,11 @@ ProjectContainer Factory(
         ToolRegistry = toolRegistry,
         Files = files,
     };
+
+    // Авто-именование (PROJECTS.md «Именование», волна 4): триггер подписан
+    // на ходы директора; экземпляр жив через подписку на событие супервайзера.
+    _ = new ProjectNameTrigger(container, backgroundRunner, backgroundOptions);
+    return container;
 }
 
 builder.Services.AddSingleton<ProjectRegistry>(sp =>
@@ -478,6 +496,7 @@ loadedProfiles.AddRange(profiles);
 // в каталог проекта агента.
 var projects = app.Services.GetRequiredService<ProjectRegistry>();
 projectsRef = projects;
+projectsHolder = projects;
 projects.LoadAll();
 app.Logger.LogInformation("Загружено проектов: {Count}", projects.Containers.Count);
 

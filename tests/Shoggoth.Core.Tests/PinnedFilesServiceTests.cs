@@ -46,11 +46,50 @@ public class PinnedFilesServiceTests : IDisposable
     }
 
     [Fact]
-    public void Pin_EmptyInputs_Rejected()
+    public void Pin_EmptyPath_Rejected()
+    {
+        // Пустой agentId больше не отказ: это проектный пин (null).
+        var service = new PinnedFilesService();
+        Assert.False(service.Pin("a", "", "x"));
+        Assert.False(service.Pin(null, "  ", "x"));
+        Assert.Empty(service.List());
+    }
+
+    [Fact]
+    public void Pin_ProjectLevel_NullAgent_Allowed()
+    {
+        // WORKSPACE_V2: пин с диска (документация проекта) — без агента-владельца.
+        var service = new PinnedFilesService();
+        Assert.True(service.Pin(null, @"V:\docs\arch.md", "human"));
+        var pins = service.List();
+        Assert.Single(pins);
+        Assert.Null(pins[0].AgentId);
+        Assert.Equal(@"V:\docs\arch.md", pins[0].Path);
+    }
+
+    [Fact]
+    public void Pin_ProjectLevel_EmptyAgent_NormalizedToNull()
     {
         var service = new PinnedFilesService();
-        Assert.False(service.Pin("", "f.md", "x"));
-        Assert.False(service.Pin("a", "", "x"));
+        Assert.True(service.Pin("  ", "f.md", "human"));
+        Assert.Null(service.List()[0].AgentId);
+    }
+
+    [Fact]
+    public void Pin_ProjectLevel_Duplicate_Ignored()
+    {
+        var service = new PinnedFilesService();
+        Assert.True(service.Pin(null, @"V:\docs\a.md", "human"));
+        Assert.False(service.Pin(null, @"V:\docs\a.md", "human"));
+        Assert.Single(service.List());
+    }
+
+    [Fact]
+    public void Unpin_ProjectLevel_Removes()
+    {
+        var service = new PinnedFilesService();
+        service.Pin(null, @"V:\docs\a.md", "human");
+        Assert.True(service.Unpin(null, @"V:\docs\a.md"));
         Assert.Empty(service.List());
     }
 
