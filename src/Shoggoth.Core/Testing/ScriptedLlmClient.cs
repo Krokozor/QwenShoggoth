@@ -45,6 +45,24 @@ public sealed class ScriptedLlmClient : ILlmClient
         return this;
     }
 
+    /// <summary>
+    /// Ответ с текстом И tool-вызовом в одной итерации (текст — перед вызовом,
+    /// как у реальных моделей): «публичный ответ» между тулзами.
+    /// </summary>
+    public ScriptedLlmClient EnqueueTextWithToolCall(
+        string text,
+        string name,
+        string argumentsJson,
+        string? id = null)
+    {
+        _responses.Enqueue(new ScriptedResponse
+        {
+            ContentChunks = [text],
+            ToolCall = (id ?? $"call_{_responses.Count + 1}", name, argumentsJson),
+        });
+        return this;
+    }
+
     /// <summary>Добавить текстовый ответ с конкретным расходом токенов (тесты учёта).</summary>
     public ScriptedLlmClient EnqueueTextWithUsage(LlmUsage usage, params string[] chunks)
     {

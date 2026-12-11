@@ -170,6 +170,15 @@ public sealed class LiveHub : IDisposable
             case ToolCallFinishedEvent:
                 ClearCurrentTool(agentId);
                 break;
+            case AssistantMessageEvent:
+                // Сообщение закоммичено в разговор (AgentLoop добавляет его в
+                // историю ДО эмита события) — UI отрисует его из ConversationSnapshot.
+                // Текстовый буфер очищаем: иначе текст следующей итерации дописался
+                // бы к уже показанному, и все «публичные ответы» хода склеились бы
+                // в один живой пузырёк. Состояние живого тулза не трогаем (тулз
+                // ещё не стартовал — ToolCallStarted придёт после этого события).
+                ClearStreamText(agentId);
+                break;
             case AgentDoneEvent or AgentErrorEvent:
                 // Ход закончился: буфер очищается — финал уже в истории разговора.
                 ClearStream(agentId);
@@ -269,6 +278,25 @@ public sealed class LiveHub : IDisposable
         lock (_gate)
         {
             _streams.Remove(agentId);
+        }
+    }
+
+    /// <summary>
+    /// Очистка текстовых буферов (контент + размышления) БЕЗ снятия состояния
+    /// живого тулза. Вызывается на AssistantMessageEvent: текст сообщения переехал
+    /// из живого пузырка в историю разговора, следующая итерация начинает буфер
+    /// заново. Состояние тулза намеренно не трогаем — этот случай для него ещё
+    /// не наступил (тулз стартует после коммита сообщения).
+    /// </summary>
+    private void ClearStreamText(AgentId agentId)
+    {
+        lock (_gate)
+        {
+            if (_streams.TryGetValue(agentId, out var state) && state is not null)
+            {
+                state.Content.Clear();
+                state.Reasoning.Clear();
+            }
         }
     }
 

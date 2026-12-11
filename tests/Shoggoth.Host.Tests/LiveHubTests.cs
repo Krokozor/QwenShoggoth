@@ -115,6 +115,38 @@ public class LiveHubTests : IDisposable
     }
 
     [Fact]
+    public async Task StreamBuffer_CommittedMessageClearsBuffer_NotAccumulatedAcrossIterations()
+    {
+        // Регрессия «публичные ответы склеиваются»: за ход агент делает несколько
+        // итераций (текст+тулз, текст+тулз, …), и каждая коммитит assistant-
+        // сообщение в разговор. Живой буфер обязан очищаться на коммите — иначе
+        // весь текст хода копился бы в одном live-пузыре поверх истории.
+        var id = _supervisor.Spawn("worker", "Worker-6");
+        var probe = new StreamProbeTool(() => _hub.GetStream(id));
+        _tools.Register(probe);
+        _llm.EnqueueTextWithToolCall("первый", "stream-probe", "{}");
+        _llm.EnqueueText("второй");
+
+        await _supervisor.RunTurnAsync(id);
+
+        // Зонд обязан был отработать (иначе проверки ниже — пустой прогон).
+        Assert.NotNull(probe.SeenDuringExecution);
+
+        // На момент исполнения тулза текст первой итерации уже в истории —
+        // живой буфер пуст (иначе там висело бы «первый»).
+        Assert.True(string.IsNullOrEmpty(probe.SeenDuringExecution?.Content));
+        Assert.True(string.IsNullOrEmpty(probe.SeenDuringExecution?.Reasoning));
+
+        // Текст не потерян: он в conversation-истории, а не только в буфере.
+        var conversation = _supervisor.GetSession(id).ConversationSnapshot();
+        Assert.Contains(conversation, m => m.Content == "первый");
+        Assert.Contains(conversation, m => m.Content == "второй");
+
+        // Ход завершён — буфер снят полностью.
+        Assert.Null(_hub.GetStream(id));
+    }
+
+    [Fact]
     public void TodoChanged_RaisesHubChanged()
     {
         // AGENT_TODO.md: правка плана (тулза/человек) → Changed хаба →
@@ -157,6 +189,35 @@ public class LiveHubTests : IDisposable
             CancellationToken cancellationToken = default)
         {
             SeenDuringExecution = _readCurrentTool();
+            return Task.FromResult("ok");
+        }
+    }
+
+    /// <summary>
+    /// Тулза-зонд живого текстового буфера: читает GetStream в момент исполнения
+    /// (проверка очистки буфера на коммите assistant-сообщения).
+    /// </summary>
+    private sealed class StreamProbeTool : ITool
+    {
+        private readonly Func<(string Content, string Reasoning)?> _readStream;
+
+        public StreamProbeTool(Func<(string Content, string Reasoning)?> readStream) =>
+            _readStream = readStream;
+
+        public (string Content, string Reasoning)? SeenDuringExecution { get; private set; }
+
+        public ToolDefinition Definition { get; } = new()
+        {
+            Name = "stream-probe",
+            Description = "Зонд живого текстового буфера",
+        };
+
+        public Task<string> ExecuteAsync(
+            string argumentsJson,
+            ToolContext context,
+            CancellationToken cancellationToken = default)
+        {
+            SeenDuringExecution = _readStream();
             return Task.FromResult("ok");
         }
     }
