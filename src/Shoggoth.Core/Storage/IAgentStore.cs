@@ -79,6 +79,13 @@ public sealed class AgentStateRecord
 /// </summary>
 public interface IAgentStore
 {
+    /// <summary>
+    /// Хранилище закрыто (проект удаляется — <c>ProjectRegistry.DeleteAsync</c>
+    /// глушит персист до удаления каталогов): записи — no-op или ошибка,
+    /// чтобы запоздалый персист восставил удалённый каталог проекта.
+    /// </summary>
+    bool IsClosed { get; }
+
     AgentStateRecord? LoadState(string agentId);
 
     IReadOnlyList<AgentStateRecord> LoadAllStates();

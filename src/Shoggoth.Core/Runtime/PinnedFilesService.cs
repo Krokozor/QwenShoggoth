@@ -22,6 +22,7 @@ public sealed class PinnedFilesService
     private readonly List<PinnedFile> _pins = [];
     private readonly string? _filePath;
     private readonly Action<string>? _warning;
+    private volatile bool _closed;
 
     public PinnedFilesService(string? filePath = null, Action<string>? warning = null)
     {
@@ -29,6 +30,14 @@ public sealed class PinnedFilesService
         _warning = warning;
         Load();
     }
+
+    /// <summary>
+    /// Закрыть персистентность (проект удаляется — ClosePersistence контейнера):
+    /// Save становится no-op. AtomicFile.WriteAllText СОЗДАЁТ каталог при
+    /// записи, и запоздалый пин идущего хода (тулза pin_file) восставил бы
+    /// удалённый каталог проекта — «зомби-каталог».
+    /// </summary>
+    public void Close() => _closed = true;
 
     public IReadOnlyList<PinnedFile> List()
     {
@@ -109,9 +118,9 @@ public sealed class PinnedFilesService
 
     private void Save()
     {
-        if (_filePath is null)
+        if (_filePath is null || _closed)
         {
-            return;
+            return; // закрыто (проект удаляется) — персист no-op
         }
 
         AtomicFile.WriteAllText(

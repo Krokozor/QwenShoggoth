@@ -279,6 +279,21 @@ public class WatchdogLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task PointerDriveRelative_RefusesToLaunch()
+    {
+        // Drive-relative имя («C:evil») — Path.Combine считает его корнем и
+        // возвращает ЦЕЛИКОМ его: exe ушёл бы за пределы run/ без отсечки «:».
+        var launches = 0;
+        VersionPointer.Write(_runDir, "C:evil");
+        var loop = new WatchdogLoop(
+            launch: (_, _) => { launches++; return Task.FromResult(0); },
+            runDir: _runDir);
+
+        Assert.Equal(1, await loop.RunAsync());
+        Assert.Equal(0, launches);
+    }
+
+    [Fact]
     public async Task CrashLoop_RollsBackToLastGood()
     {
         // QP SwapService-паттерн: v1 стабильна (прогон > healthyRun), v2 крашится.

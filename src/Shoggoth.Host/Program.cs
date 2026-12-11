@@ -386,8 +386,13 @@ ProjectContainer Factory(
         Files = files,
         // Удаление проекта: закрыть персистентность ДО удаления каталогов —
         // запоздалый персист идущего хода не восставит удалённый каталог
-        // (AtomicFile/AppendText создают каталог при записи).
-        ClosePersistence = () => store.Close(),
+        // (AtomicFile/AppendText создают каталог при записи). Пины — вне
+        // JsonFileStore (свой путь), глушатся тем же хуком.
+        ClosePersistence = () =>
+        {
+            store.Close();
+            pinned.Close();
+        },
     };
 
     // Авто-именование (PROJECTS.md «Именование», волна 4): триггер подписан
@@ -549,9 +554,18 @@ var detachedManager = app.Services.GetRequiredService<DetachedProcessManager>();
 
 // Реестр detach-процессов переживает рестарт хоста (processes.json в каталоге
 // агента): выжившие перерегистрируются, смерти простоя репортятся агенту.
+// Проект удаляется (стор закрыт) — путь null: PersistLocked — best-effort
+// AtomicFile-запись, СОЗДАЮЩАЯ каталог; запоздалая запись восставила бы
+// удалённый каталог проекта («зомби-каталог», тот же класс, что глушит
+// ClosePersistence).
 detachedManager.ResolveRecordsPath = agentId =>
-    projects.FindByAgent(agentId)?.Agents.ResolveAgentPath(
-        agentId.Value, Path.Combine("detach", "processes.json"));
+{
+    var container = projects.FindByAgent(agentId);
+    return container is null || container.Agents.IsClosed
+        ? null
+        : container.Agents.ResolveAgentPath(
+            agentId.Value, Path.Combine("detach", "processes.json"));
+};
 
 detachedManager.OnExit = exits =>
 {

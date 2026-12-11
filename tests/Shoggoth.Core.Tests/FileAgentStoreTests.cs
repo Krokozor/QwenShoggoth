@@ -315,6 +315,30 @@ public class FileAgentStoreTests : IDisposable
         Assert.Single(warnings);
     }
 
+    [Fact]
+    public void ClosedStore_SaveUploadAndAttachment_ThrowWithoutResurrecting()
+    {
+        // Удаление проекта глушит персист (ClosePersistence). SaveUpload и
+        // SaveAttachment пишут МИМО JsonFileStore (CreateDirectory+WriteAllBytes /
+        // WriteText) — после закрытия они обязаны бросать, а не восставивать
+        // удалённый каталог проекта («зомби-каталог», тот же класс, что глушит
+        // ClosePersistence для history/inbox/state).
+        var jsonStore = new JsonFileStore(_root);
+        var store = new FileAgentStore(jsonStore);
+        store.SaveUpload("agent1", "pic.png", [1, 2, 3]); // uploads/ создан
+
+        jsonStore.Close();
+        Assert.True(store.IsClosed); // делегирование закрытия стора
+
+        // «Каталог проекта удалён» — между Close и удалением каталогов.
+        Directory.Delete(Path.Combine(_root, "agents", "agent1"), true);
+
+        Assert.Throws<IOException>(() => store.SaveUpload("agent1", "pic.png", [1, 2, 3]));
+        Assert.Throws<IOException>(() => store.SaveAttachment("agent1", "содержимое"));
+
+        Assert.False(Directory.Exists(Path.Combine(_root, "agents", "agent1")));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, true); }

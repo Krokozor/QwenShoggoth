@@ -188,13 +188,17 @@ public sealed class WatchdogLoop
 
     /// <summary>
     /// Имя версии безопасно как путь внутри run/: не пустое, не «.»/«..»,
-    /// без разделителей пути (иначе Path.Combine уводил бы за пределы run/).
+    /// без разделителей пути и без «:» (иначе Path.Combine уводил бы за
+    /// пределы run/: «C:evil» — drive-relative имя, Combine считает его
+    /// корнем и возвращает ЦЕЛИКОМ его; легитимные версии — «&lt;дата&gt;-&lt;hex&gt;»,
+    /// «:» в них не встречается и в именах файлов Windows недопустим).
     /// </summary>
     private static bool IsSafePathComponent(string value) =>
         value.Length > 0
         && value is not "." and not ".."
         && !value.Contains('/')
-        && !value.Contains('\\');
+        && !value.Contains('\\')
+        && !value.Contains(':');
 
     /// <summary>
     /// Последняя стабильная версия (null — нет/нечитаема). Чтение best-effort:

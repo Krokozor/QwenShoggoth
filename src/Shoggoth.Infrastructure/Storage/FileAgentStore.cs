@@ -43,6 +43,9 @@ public sealed class FileAgentStore : IAgentStore
 
     public FileAgentStore(JsonFileStore store) => _store = store;
 
+    /// <summary>Хранилище закрыто (проект удаляется): записи глушатся.</summary>
+    public bool IsClosed => _store.IsClosed;
+
     private static string AgentDir(string agentId) => Path.Combine(AgentsDir, agentId);
 
     public AgentStateRecord? LoadState(string agentId)
@@ -187,6 +190,15 @@ public sealed class FileAgentStore : IAgentStore
     {
         lock (_gate)
         {
+            // Хранилище закрыто (проект удаляется): WriteText стал бы no-op,
+            // а возврат — путём к несуществующему файлу (тег <attachment> вёл
+            // бы в пустоту). Честная ошибка: вызывающие (автокаппинг AgentLoop,
+            // grep-тулза) её обрабатывают — вывод остаётся полным.
+            if (_store.IsClosed)
+            {
+                throw new IOException("хранилище проекта закрыто (проект удаляется)");
+            }
+
             var name = $"att_{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}_{Guid.NewGuid().ToString("N")[..8]}.txt";
             var relative = Path.Combine(AgentDir(agentId), AttachmentsDir, name);
             // Цензура секретов (волна S): артефакт вывода тулзы — персистентный
@@ -200,6 +212,15 @@ public sealed class FileAgentStore : IAgentStore
     {
         lock (_gate)
         {
+            // Хранилище закрыто (проект удаляется): этот путь пишет МИМО
+            // JsonFileStore (CreateDirectory + WriteAllBytes) и восставил бы
+            // удалённый каталог проекта — «зомби-каталог» (тот же класс, что
+            // глушит ClosePersistence). TryStageImage ловит IOException → null.
+            if (_store.IsClosed)
+            {
+                throw new IOException("хранилище проекта закрыто (проект удаляется)");
+            }
+
             var safeName = SanitizeUploadName(fileName);
             var name =
                 $"up_{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}_{Guid.NewGuid().ToString("N")[..8]}_{safeName}";

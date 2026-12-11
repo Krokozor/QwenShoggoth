@@ -143,6 +143,23 @@ public class PinnedFilesServiceTests : IDisposable
         Assert.NotEmpty(warnings);
     }
 
+    [Fact]
+    public void Close_AfterDelete_PinDoesNotRecreateFile()
+    {
+        // Удаление проекта (ClosePersistence): Close глушит персист.
+        // AtomicFile.WriteAllText СОЗДАЁТ каталог при записи — запоздалый пин
+        // идущего хода (тулза pin_file) восставил бы удалённый каталог проекта.
+        var service = new PinnedFilesService(FilePath);
+        service.Pin("a", "report.md", "director");
+        service.Close();
+        File.Delete(FilePath); // «каталог проекта удалён»
+
+        service.Pin("b", "notes.txt", "human"); // запоздалый пин
+
+        Assert.False(File.Exists(FilePath)); // файл не восставил
+        Assert.Equal(2, service.List().Count); // in-memory состояние живо (контейнер ещё работает)
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, true); }
