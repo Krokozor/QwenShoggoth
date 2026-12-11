@@ -1280,6 +1280,33 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 .ws-node-footer input:focus,
 .ws-node-footer textarea:focus { outline: none; border-color: var(--accent); }
 
+/* MULTIMODAL (паритет с чатом агента): чипы прикреплённых (ещё не
+   отправленных) картинок в ноде workspace — над футером ввода. */
+.ws-attach-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 4px 8px 0;
+}
+
+.ws-attach-chips .attach-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 12px;
+}
+
+.ws-attach-chips .attach-chip button {
+    border: none;
+    background: none;
+    cursor: pointer;
+    color: inherit;
+    padding: 0;
+}
+
 /* Общий оверлей-ридер (ReaderOverlay.razor): закреплённые файлы workspace
    и результаты тулз в чате — одна реализация (TOOL_VISIBILITY волна 1). */
 
@@ -1515,6 +1542,11 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 }
 
 .ws-node-meta .badge { font-size: 11px; }
+
+/* Кликабельный бейдж (☑ TODO-план — открывает/закрывает панель ноды):
+   button-сброс шрифта/курсора поверх вида .badge. */
+.ws-node-meta button.badge { font-family: inherit; font-size: 11px; cursor: pointer; }
+.ws-node-meta button.badge:hover { border-color: var(--accent); }
 
 /* Компактная кнопка в шапке ноды («стоп» — отмена хода). */
 .btn-xs {

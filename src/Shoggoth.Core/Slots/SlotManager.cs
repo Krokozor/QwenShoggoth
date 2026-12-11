@@ -498,7 +498,7 @@ public sealed class SlotManager
     /// дефолт) сохраняет старое поведение: аренда на время одного стрима.
     /// </para>
     /// </summary>
-    internal sealed class SlotLeaseLlmClient : ILlmClient
+    internal sealed class SlotLeaseLlmClient : ILlmClient, ITokenCounter
     {
         private readonly ILlmClient _inner;
         private readonly string _serverId;
@@ -540,6 +540,12 @@ public sealed class SlotManager
             _manager = manager;
             _holdSlot = holdSlot;
         }
+
+        /// <summary>Счёт токенов — прозрачно внутреннему клиенту (если умеет).</summary>
+        public Task<int?> CountTokensAsync(string text, CancellationToken cancellationToken = default) =>
+            _inner is ITokenCounter counter
+                ? counter.CountTokensAsync(text, cancellationToken)
+                : Task.FromResult<int?>(null);
 
         public async IAsyncEnumerable<LlmChunk> StreamAsync(
             LlmRequest request,

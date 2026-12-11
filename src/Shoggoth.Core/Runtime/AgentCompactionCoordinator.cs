@@ -6,6 +6,7 @@ using Shoggoth.Core.Compaction;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Serialization;
+using Shoggoth.Core.Slots;
 using Shoggoth.Core.Storage;
 
 namespace Shoggoth.Core.Runtime;
@@ -14,6 +15,12 @@ namespace Shoggoth.Core.Runtime;
 /// Координатор компакции контекста (DESIGN §16.5) — вынесен из AgentSupervisor
 /// (аудит, разрез бог-класса): порог/принудительная/ручная компакция, слоистый
 /// конвейер L1/L2/L3, живое превью стрима и сервисная суммаризация.
+///
+/// Порог авто-компакции — бюджет-гвард QP (ContextMaintenance.EnsureBudgetAsync):
+/// сжимаем, когда свободного контекста не хватает на генерацию (MaxTokens профиля)
+/// плюс резерв на служебные вызовы; окно — ContextLimit endpoint'а, точный размер
+/// следующего промпта — серверный счётчик (/tokenize), фолбэк chars/4. Окно
+/// неизвестно (ContextLimit=0) — прежний фиксированный порог MaxEstimatedTokens.
 ///
 /// Границы с супервайзером: сессию ищет через <c>findSession</c>, LLM для
 /// суммаризации резолвит через <c>resolveLlm</c> (тот же резолв, что и у хода —
@@ -29,7 +36,7 @@ public sealed class AgentCompactionCoordinator
     private readonly MultimodalOptions? _multimodal;
     private readonly IEventLog _events;
     private readonly Func<AgentId, AgentSession?> _findSession;
-    private readonly Func<AgentSession, (ILlmClient Client, string? Model, string ServerId, bool Vision)> _resolveLlm;
+    private readonly Func<AgentSession, (ServerEndpoint Endpoint, ILlmClient Client)> _resolveLlm;
     private readonly Action<AgentId> _onCompactionChanged;
     private readonly ContextCompactor _compactor = new();
 
@@ -39,7 +46,7 @@ public sealed class AgentCompactionCoordinator
         MultimodalOptions? multimodal,
         IEventLog events,
         Func<AgentId, AgentSession?> findSession,
-        Func<AgentSession, (ILlmClient Client, string? Model, string ServerId, bool Vision)> resolveLlm,
+        Func<AgentSession, (ServerEndpoint Endpoint, ILlmClient Client)> resolveLlm,
         Action<AgentId> onCompactionChanged)
     {
         _store = store;
@@ -55,7 +62,19 @@ public sealed class AgentCompactionCoordinator
     /// Минимальная компакция L1/L2/L3 (§16.5): бэкап → слоистый конвейер →
     /// перезапись разговора. Ошибки наружу не бросаются — компакция не ломает ход.
     /// </summary>
-    public async Task MaybeCompactAsync(AgentSession session, CancellationToken cancellationToken)
+    /// <param name="turnClient">
+    /// Клиент хода с уже занятым слотом (SLOT_LIFETIME). Компакция после хода
+    /// вызывается ДО освобождения аренды хода — на сервере с MaxParallel=1
+    /// отдельный клиент компакции встал бы в очередь за слотом, который
+    /// освободится только после её завершения (дедлок до SlotWaitTimeout).
+    /// QP-паттерн: сервисные вызовы своего слота НЕ имеют — идут на слоте
+    /// суммаризируемой сессии. Null — компакция вне хода (ручная), слот
+    /// арендуется отдельно.
+    /// </param>
+    public async Task MaybeCompactAsync(
+        AgentSession session,
+        CancellationToken cancellationToken,
+        ILlmClient? turnClient = null)
     {
         if (_store is null || _compaction is null)
         {
@@ -63,25 +82,99 @@ public sealed class AgentCompactionCoordinator
         }
 
         var snapshot = session.ConversationSnapshot();
-        // MULTIMODAL (волна 4): картинки учитываются в оценке токенов (иначе
-        // «текст маленький, картинок много» никогда не триггерит компакцию).
-        var imageTokens = _multimodal?.ImageTokenEstimate ?? 1024;
-        if (ContextCompactor.EstimateTokens(snapshot, imageTokens) < _compaction.MaxEstimatedTokens)
+
+        // Бюджет-гварду нужны endpoint (окно) и клиент (/tokenize). Резолв может
+        // упасть, если все endpoint'ы упали — компакция не ломает ход (инвариант
+        // §16.5): при неудаче деградируем к фиксированному порогу chars/4.
+        ServerEndpoint? endpoint = null;
+        ILlmClient? client = null;
+        try
+        {
+            (endpoint, client) = _resolveLlm(session);
+        }
+        catch (InvalidOperationException)
+        {
+            // нет доступных endpoint'ов
+        }
+
+        if (!await NeedsCompactionAsync(session, snapshot, endpoint, client, cancellationToken))
         {
             return;
         }
 
-        await CompactCoreAsync(session, cancellationToken);
+        await CompactCoreAsync(session, cancellationToken, turnClient: turnClient);
+    }
+
+    /// <summary>
+    /// Бюджет-гвард QP (ContextMaintenance.EnsureBudgetAsync): компакция нужна,
+    /// когда свободного контекста не хватает на генерацию (MaxTokens профиля)
+    /// плюс резерв на служебные вызовы (суммаризация/слияние слоёв).
+    ///
+    /// Окно — ContextLimit endpoint'а (servers.json; реальный n_ctx сервера —
+    /// его нет в OpenAI-совместимом API, конфиг владельца честнее фиксированной
+    /// константы). Точный размер следующего промпта — серверный /tokenize
+    /// (ITokenCounter); без счётчика — chars/4 (для кириллицы занижает —
+    /// страховку несёт overflow-retry: 400 → принудительная компакция).
+    /// Окно неизвестно (ContextLimit=0 / endpoint не разрешён) — прежний
+    /// фиксированный порог MaxEstimatedTokens.
+    /// </summary>
+    private async Task<bool> NeedsCompactionAsync(
+        AgentSession session,
+        IReadOnlyList<ChatMessage> snapshot,
+        ServerEndpoint? endpoint,
+        ILlmClient? client,
+        CancellationToken cancellationToken)
+    {
+        var imageTokens = _multimodal?.ImageTokenEstimate ?? 1024;
+        if (endpoint is null || endpoint.ContextLimit <= 0)
+        {
+            return ContextCompactor.EstimateTokens(snapshot, imageTokens)
+                >= _compaction!.MaxEstimatedTokens;
+        }
+
+        var used = await EstimatePromptTokensAsync(snapshot, client, imageTokens, cancellationToken);
+        var free = endpoint.ContextLimit - used;
+        return free < session.Profile.Limits.MaxTokens + _compaction!.ReserveTokens;
+    }
+
+    /// <summary>
+    /// Размер следующего промпта: точный счёт сервера (/tokenize) по тексту,
+    /// который реально уходит в запрос (content + tool_calls; reasoning — нет),
+    /// плюс оценка на вложения-картинки (сервер заменит маркеры image-токенами).
+    /// Фолбэк — chars/4 (EstimateTokens): нет счётчика или клиента.
+    /// </summary>
+    private async Task<int> EstimatePromptTokensAsync(
+        IReadOnlyList<ChatMessage> snapshot,
+        ILlmClient? client,
+        int imageTokenEstimate,
+        CancellationToken cancellationToken)
+    {
+        var images = snapshot.Sum(message => message.Attachments?.Count ?? 0);
+        if (client is ITokenCounter counter)
+        {
+            var exact = await counter.CountTokensAsync(
+                ContextCompactor.BuildCountText(snapshot), cancellationToken);
+            if (exact is { } tokens)
+            {
+                return tokens + images * imageTokenEstimate;
+            }
+        }
+
+        return ContextCompactor.EstimateTokens(snapshot, imageTokenEstimate);
     }
 
     /// <summary>
     /// Принудительная компакция для overflow-retry (DESIGN §16.1, волна 2, P2-5):
     /// сервер отказал с «context exceeded» — сжимаем разговор и повторяем ход.
     /// </summary>
-    public Task<CompactionOutcome> ForceCompactAsync(AgentSession session, CancellationToken cancellationToken) =>
+    /// <param name="turnClient">Клиент хода с занятым слотом (см. <see cref="MaybeCompactAsync"/>).</param>
+    public Task<CompactionOutcome> ForceCompactAsync(
+        AgentSession session,
+        CancellationToken cancellationToken,
+        ILlmClient? turnClient = null) =>
         _store is null || _compaction is null
             ? Task.FromResult(CompactionOutcome.NotConfigured)
-            : CompactCoreAsync(session, cancellationToken);
+            : CompactCoreAsync(session, cancellationToken, turnClient: turnClient);
 
     /// <summary>
     /// Ручная компакция из UI («Сжать контекст»). Занимает слот хода
@@ -122,7 +215,13 @@ public sealed class AgentCompactionCoordinator
 
         try
         {
-            var outcome = await CompactCoreAsync(session, CancellationToken.None, full);
+            // Тёплая аренда прошлого хода держит слот сервера — компакция
+            // переиспользует его клиент (QP-паттерн: сервисные вызовы идут
+            // на слоте суммаризируемой сессии). Иначе на MaxParallel=1 она
+            // встала бы в очередь за слотом, освободимым только после хода.
+            var warmClient = session.HeldSlotLease?.Client;
+            var outcome = await CompactCoreAsync(
+                session, CancellationToken.None, turnClient: warmClient, full: full);
             return outcome switch
             {
                 CompactionOutcome.Compacted => (true, full
@@ -144,6 +243,7 @@ public sealed class AgentCompactionCoordinator
     private async Task<CompactionOutcome> CompactCoreAsync(
         AgentSession session,
         CancellationToken cancellationToken,
+        ILlmClient? turnClient = null,
         bool full = false)
     {
         if (_store is null || _compaction is null)
@@ -189,13 +289,13 @@ public sealed class AgentCompactionCoordinator
                     summarizeCall++;
                     if (summarizeCall == 1)
                     {
-                        return SummarizeAsync(session, prompt, ct, OnSummaryDelta);
+                        return SummarizeAsync(session, prompt, ct, OnSummaryDelta, turnClient);
                     }
 
                     session.CompactionStage = "Объединение слоёв";
                     session.CompactionPreview = null;
                     _onCompactionChanged(session.Agent.Id);
-                    return SummarizeAsync(session, prompt, ct);
+                    return SummarizeAsync(session, prompt, ct, turnClient: turnClient);
                 },
                 _compaction,
                 full,
@@ -257,17 +357,26 @@ public sealed class AgentCompactionCoordinator
     /// Одиночный LLM-вызов для сервисных нужд (суммаризация компакции).
     /// <paramref name="onDelta"/> — стриминг текста наружу (живое превью UI);
     /// вызывается на каждый контент-чанк, исключения глотать не нужно.
+    /// <paramref name="turnClient"/> — клиент хода с уже занятым слотом:
+    /// компакция после хода идёт НА СЛОТЕ ХОДА (QP-паттерн: сервисные вызовы
+    /// своего слота не имеют). Null — слот арендуется отдельно (ручная
+    /// компакция в простое). Модель берётся из резолва пиннинга сессии.
     /// </summary>
     private async Task<string> SummarizeAsync(
         AgentSession session,
         string prompt,
         CancellationToken cancellationToken,
-        Action<string?>? onDelta = null)
+        Action<string?>? onDelta = null,
+        ILlmClient? turnClient = null)
     {
         // Служебный вызов (суммаризация компакции): id слота не нужен —
         // сообщение не пришивается к истории агента. Vision не нужен — промпт
-        // суммаризации текстовый (вложений нет).
-        var (client, model, _, _) = _resolveLlm(session);
+        // суммаризации текстовый (вложений нет). Резолв делаем всегда (нужны
+        // модель и endpoint); клиент при turnClient не используется — аренды
+        // слота Wrap не потребляет до первого StreamAsync.
+        var (endpoint, resolved) = _resolveLlm(session);
+        var client = turnClient ?? resolved;
+        var model = string.IsNullOrWhiteSpace(endpoint.Model) ? null : endpoint.Model;
         var request = new LlmRequest
         {
             Messages = [new ChatMessage { Role = ChatRole.User, Content = prompt }],

@@ -8,7 +8,7 @@ namespace Shoggoth.Core.Llm;
 /// без дублей контента) и ТОЛЬКО на connection-level: HTTP-статусы (включая 5xx)
 /// не ретраятся — overflow-retry живёт уровнем выше (супервайзер, DESIGN §16.1).
 /// </summary>
-public sealed class RetryingLlmClient : ILlmClient
+public sealed class RetryingLlmClient : ILlmClient, ITokenCounter
 {
     private readonly ILlmClient _inner;
     private readonly int _maxAttempts;
@@ -20,6 +20,12 @@ public sealed class RetryingLlmClient : ILlmClient
         _maxAttempts = Math.Max(1, maxAttempts);
         _baseDelay = baseDelay ?? TimeSpan.FromMilliseconds(500);
     }
+
+    /// <summary>Счёт токенов — прозрачно внутреннему клиенту (если умеет).</summary>
+    public Task<int?> CountTokensAsync(string text, CancellationToken cancellationToken = default) =>
+        _inner is ITokenCounter counter
+            ? counter.CountTokensAsync(text, cancellationToken)
+            : Task.FromResult<int?>(null);
 
     public async IAsyncEnumerable<LlmChunk> StreamAsync(
         LlmRequest request,

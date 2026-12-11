@@ -9,10 +9,11 @@ namespace Shoggoth.Infrastructure.Llm;
 
 /// <summary>
 /// Клиент v1/chat/completions (OpenAI-compatible), SSE-стриминг (DESIGN.md §5.1).
-/// Единственный эндпоинт — chat/completions; никаких /tokenize, /props.
+/// Основной эндпоинт — chat/completions; дополнительно /tokenize (ITokenCounter —
+/// точный бюджет компакции, QP-паттерн; отсутствие эндпоинта деградирует в null).
 /// Шов для тестов: инъекция HttpMessageHandler (паттерн ICompletionSource, §16.2).
 /// </summary>
-public sealed class OpenAiLlmClient : ILlmClient, IDisposable
+public sealed class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
 {
     /// <summary>Дефолтный idle-таймаут стрима: нет данных 120с — обрыв (волна 2, P2-6).</summary>
     public static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromSeconds(120);
@@ -143,6 +144,73 @@ public sealed class OpenAiLlmClient : ILlmClient, IDisposable
             throw new LlmStreamTruncatedException(
                 "LLM-стрим оборвался без finish_reason (EOF без [DONE])");
         }
+    }
+
+    /// <summary>
+    /// Точный счёт токенов (llama.cpp POST /tokenize → {"tokens": [...]},
+    /// vLLM POST /tokenize → {"tokens": [...], "count": ...}). Null при
+    /// отсутствии поддержки (404/405/501), сетевом сбое или unexpected-формате —
+    /// гвард компакции деградирует до chars/4. Отмена наружу НЕ глотается.
+    /// </summary>
+    public async Task<int?> CountTokensAsync(
+        string text,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, TokenizeUri())
+            {
+                Content = new StringContent(
+                    JsonSerializer.Serialize(new { content = text }),
+                    Encoding.UTF8,
+                    "application/json"),
+            };
+            using var response = await _http.SendAsync(httpRequest, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                return null; // сервер без счётчика — фолбэк chars/4
+            }
+
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            using var document = JsonDocument.Parse(body);
+            if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                !document.RootElement.TryGetProperty("tokens", out var tokens) ||
+                tokens.ValueKind != JsonValueKind.Array)
+            {
+                return null;
+            }
+
+            return tokens.GetArrayLength();
+        }
+        catch (HttpRequestException)
+        {
+            return null; // сеть легла — фолбэк chars/4
+        }
+        catch (JsonException)
+        {
+            return null; // unexpected-формат — фолбэк chars/4
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null; // таймаут HttpClient — фолбэк chars/4
+        }
+    }
+
+    /// <summary>
+    /// URL для /tokenize: эндпоинт живёт в КОРНЕ сервера (llama.cpp, vLLM),
+    /// а не под OpenAI-алиасом /v1 — срезаем /v1-суффикс из BaseAddress
+    /// (иначе llama.cpp отвечает 404 и счётчик молча деградирует в chars/4).
+    /// Суффикса нет — берём базу как есть.
+    /// </summary>
+    private Uri TokenizeUri()
+    {
+        var root = _http.BaseAddress!.AbsoluteUri.TrimEnd('/');
+        if (root.EndsWith("/v1", StringComparison.OrdinalIgnoreCase))
+        {
+            root = root[..^3];
+        }
+
+        return new Uri(root + "/tokenize");
     }
 
     private JsonObject BuildPayload(LlmRequest request)

@@ -419,4 +419,71 @@ public class LlmClientTests
             };
         }
     }
+
+    // ── /tokenize (ITokenCounter) — точный бюджет компакции ────────────────
+
+    [Fact]
+    public async Task CountTokens_ReturnsServerArrayLength()
+    {
+        var handler = new JsonHandler("""{"tokens":[1,2,3,4,5]}""");
+        var client = new OpenAiLlmClient("http://x/v1", handler);
+
+        var count = await client.CountTokensAsync("привет мир");
+
+        Assert.Equal(5, count);
+        // /tokenize живёт в КОРНЕ сервера (llama.cpp/vLLM), не под /v1-алиасом:
+        // путь «/v1/tokenize» давал бы 404 и молчаливый фолбэк на chars/4.
+        Assert.Equal("/tokenize", handler.LastPath);
+        // Тело — JSON с полем content (не-ASCII сериализатор экранирует в \uXXXX).
+        Assert.Contains("\"content\"", handler.LastBody ?? "");
+    }
+
+    [Fact]
+    public async Task CountTokens_NotFound_ReturnsNull()
+    {
+        // Сервер без /tokenize (404) — гвард деградирует до chars/4.
+        var handler = new JsonHandler("{}", HttpStatusCode.NotFound);
+        var client = new OpenAiLlmClient("http://x/v1", handler);
+
+        Assert.Null(await client.CountTokensAsync("привет"));
+    }
+
+    [Fact]
+    public async Task CountTokens_UnexpectedFormat_ReturnsNull()
+    {
+        var handler = new JsonHandler("""{"error":"nope"}""");
+        var client = new OpenAiLlmClient("http://x/v1", handler);
+
+        Assert.Null(await client.CountTokensAsync("привет"));
+    }
+
+    private sealed class JsonHandler : HttpMessageHandler
+    {
+        private readonly string _body;
+        private readonly HttpStatusCode _status;
+
+        public string? LastBody { get; private set; }
+
+        public string? LastPath { get; private set; }
+
+        public JsonHandler(string body, HttpStatusCode status = HttpStatusCode.OK)
+        {
+            _body = body;
+            _status = status;
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            LastBody = request.Content is null
+                ? null
+                : await request.Content.ReadAsStringAsync(cancellationToken);
+            LastPath = request.RequestUri?.AbsolutePath;
+            return new HttpResponseMessage(_status)
+            {
+                Content = new StringContent(_body, Encoding.UTF8, "application/json"),
+            };
+        }
+    }
 }

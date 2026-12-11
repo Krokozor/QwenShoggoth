@@ -5,6 +5,7 @@
 @inject DetachedProcessManager Detached
 @inject SlotManager Slots
 @inject DiskFileBrowser Disk
+@inject MultimodalOptions Multimodal
 @inject IJSRuntime JS
 @implements IDisposable
 
@@ -21,8 +22,11 @@
     private AgentFileService Files => Proj.Files;
 
     private IAgentStore Store => Proj.Agents;
+
+    private TodoService Todos => Proj.Todos;
 }
 @using Shoggoth.Core.Compaction
+@using Shoggoth.Core.Todo
 @using System.IO
 
 <div class="ws-toolbar">
@@ -161,6 +165,10 @@
                                                 title="Показать/скрыть слои памяти агента (L1/L2/L3) — сводки сжатых сегментов разговора">
                                             Память агента
                                         </button>
+                                        <button @onclick="() => ToggleTodo(node.Id)"
+                                                title="Показать/скрыть TODO-план агента (todo.json): рабочие цели, которые агент ведёт тулзой todo_write. Правки видит агент на ближайшем ходе.">
+                                            TODO-план агента@(TodoBadge(node))
+                                        </button>
                                         <button @onclick="() => CompactNowAsync(node)" disabled="@(!CanCompact(node))"
                                                 title="@CompactTitle(node)">Сжать контекст</button>
                                         <button @onclick="() => CompactAllNowAsync(node)" disabled="@(!CanCompact(node))"
@@ -187,48 +195,63 @@
                         </div>
                     </div>
 
-                    @if (node.Session is { } session && HasBadges(session))
+                    @if (node.Session is { } session)
                     {
-                        <div class="ws-node-meta" @onclick:stopPropagation="true">
-                            @if (IsFallback(session))
-                            {
-                                <span class="badge badge-down"
-                                      title="Пиннутый сервер @(EffectivePin(session)) недоступен — ходы уходят на @(session.LastServerId). Пока сервер не восстановится, чат работает на нём.">
-                                    фолбэк: @session.LastServerId
+                        // План TODO читаем один раз на рендер ноды (файл
+                        // todo.json): и для решения «показывать ли ряд
+                        // бейджей», и для самого бейджа.
+                        var agentTodo = Todos.Get(session.Agent.Id);
+                        if (HasBadges(session, agentTodo))
+                        {
+                            <div class="ws-node-meta" @onclick:stopPropagation="true">
+                                @if (IsFallback(session))
+                                {
+                                    <span class="badge badge-down"
+                                          title="Пиннутый сервер @(EffectivePin(session)) недоступен — ходы уходят на @(session.LastServerId). Пока сервер не восстановится, чат работает на нём.">
+                                        фолбэк: @session.LastServerId
+                                    </span>
+                                }
+                                <span class="badge" title="Накопленный расход токенов за сессию: prompt / completion">
+                                    @session.PromptTokens.ToString("N0") / @session.CompletionTokens.ToString("N0") ток.
                                 </span>
-                            }
-                            <span class="badge" title="Накопленный расход токенов за сессию: prompt / completion">
-                                @session.PromptTokens.ToString("N0") / @session.CompletionTokens.ToString("N0") ток.
-                            </span>
-                            @if (session.Inbox.Count > 0)
-                            {
-                                <span class="badge badge-agent"
-                                      title="Сообщения в inbox — вольются в разговор при ближайшей возможности: во время хода — после инструментов, до следующего вызова модели; в простое — на ближайшем ходе агента">
-                                    inbox: @session.Inbox.Count
-                                </span>
-                            }
-                            @if (session.Agent.CurrentTaskId is { } task)
-                            {
-                                <span class="badge" title="Текущая задача агента на канбане">задача @task</span>
-                            }
-                            @if (session.Compacting)
-                            {
-                                <span class="badge badge-agent"
-                                      title="Идёт компакция контекста: сводка разговора сжимается в слои памяти (L1/L2/L3)">
-                                    сжатие…
-                                </span>
-                            }
-                            @{
-                                var detachedCount = Detached.List(session.Agent.Id).Count;
-                            }
-                            @if (detachedCount > 0)
-                            {
-                                <a class="badge badge-agent" href="/processes"
-                                   title="У агента есть фоновые процессы (shell detach / PTY) — открыть страницу «Процессы»">
-                                    процессы: @detachedCount
-                                </a>
-                            }
-                        </div>
+                                @if (session.Inbox.Count > 0)
+                                {
+                                    <span class="badge badge-agent"
+                                          title="Сообщения в inbox — вольются в разговор при ближайшей возможности: во время хода — после инструментов, до следующего вызова модели; в простое — на ближайшем ходе агента">
+                                        inbox: @session.Inbox.Count
+                                    </span>
+                                }
+                                @if (session.Agent.CurrentTaskId is { } task)
+                                {
+                                    <span class="badge" title="Текущая задача агента на канбане">задача @task</span>
+                                }
+                                @if (session.Compacting)
+                                {
+                                    <span class="badge badge-agent"
+                                          title="Идёт компакция контекста: сводка разговора сжимается в слои памяти (L1/L2/L3)">
+                                        сжатие…
+                                    </span>
+                                }
+                                @{
+                                    var detachedCount = Detached.List(session.Agent.Id).Count;
+                                }
+                                @if (detachedCount > 0)
+                                {
+                                    <a class="badge badge-agent" href="/processes"
+                                       title="У агента есть фоновые процессы (shell detach / PTY) — открыть страницу «Процессы»">
+                                        процессы: @detachedCount
+                                    </a>
+                                }
+                                @if (agentTodo is { Items.Count: > 0 })
+                                {
+                                    <button class="badge badge-agent"
+                                            title="TODO-план агента (todo.json): выполнено/всего. Нажмите — открыть/закрыть панель."
+                                            @onclick="() => ToggleTodo(node.Id)">
+                                        ☑ TODO @agentTodo.DoneCount/@agentTodo.Items.Count
+                                    </button>
+                                }
+                            </div>
+                        }
                     }
 
                     @if (!Collapsed.Contains(node.Id))
@@ -338,9 +361,15 @@
                             }
                         </div>
 
-                        @if (ui.MemoryOpen || ui.FilesOpen || ui.ProcessesOpen || ui.EventsOpen)
+                        @if (ui.TodoOpen || ui.MemoryOpen || ui.FilesOpen || ui.ProcessesOpen || ui.EventsOpen)
                         {
                             <div class="ws-node-panels" @onclick:stopPropagation="true">
+                                @if (ui.TodoOpen)
+                                {
+                                    @* TODO-план ноды (AGENT_TODO.md; паритет с чатом
+                                       агента): общий компонент AgentTodoPanel. *@
+                                    <AgentTodoPanel AgentId="@node.Id" OnClose="() => ToggleTodo(node.Id)" />
+                                }
                                 @if (ui.MemoryOpen)
                                 {
                                     <div class="ws-panel">
@@ -457,7 +486,35 @@
                             </div>
                         }
 
+                        @* MULTIMODAL (волна 2, паритет с чатом агента): чипы
+                           прикреплённых (ещё не отправленных) картинок ноды. *@
+                        @if (GetPendingAttachments(node.Id).Count > 0)
+                        {
+                            <div class="ws-attach-chips" @onclick:stopPropagation="true">
+                                @foreach (var att in GetPendingAttachments(node.Id))
+                                {
+                                    <span class="attach-chip">
+                                        <span>@(att.Caption ?? att.Path)</span>
+                                        <button type="button" title="Убрать вложение"
+                                                @onclick="() => RemoveAttachment(node.Id, att)">✕</button>
+                                    </span>
+                                }
+                            </div>
+                        }
+
                         <div class="ws-node-footer" @onclick:stopPropagation="true">
+                            @* MULTIMODAL (волна 2, паритет с чатом агента): 📎 —
+                               прикрепить картинку. Валидация (MIME/размер) — та
+                               же, что у upload-эндпоинта; байты кладём в uploads/
+                               через Store.SaveUpload. Файл попадает в модель
+                               только после «Отправить». *@
+                            <label class="btn btn-attach" title="Прикрепить картинку (png/jpeg/gif/webp)"
+                                   style="display:inline-flex;align-items:center;cursor:pointer;">
+                                📎
+                                <InputFile OnChange="e => OnAttachmentSelected(node.Id, e)"
+                                           accept="image/png,image/jpeg,image/gif,image/webp"
+                                           style="display:none;" />
+                            </label>
                             @if (node.Session is { } nodeSession)
                             {
                                 <select class="effort-select" value="@(nodeSession.ReasoningEffortOverride ?? "")"
@@ -467,6 +524,12 @@
                                     <option value="low">low</option>
                                     <option value="medium">medium</option>
                                     <option value="high">high</option>
+                                </select>
+                                <select class="effort-select" value="@(nodeSession.FinalAnswerToUser ? "user" : "spawner")"
+                                        @onchange="e => OnFinalAnswerToUserChanged(node, e)"
+                                        title="Куда уходит конечный ответ агента на юзер-ходы (когда вы пишете агенту). «Юзер» — остаётся в чате (вы принимаете роль принимающего на свой риск); «Спавнер» — уходит директору/спавнеру. Автономные ходы (триггер — задача/директор) всегда уходят спавнеру — тогл на них не влияет.">
+                                    <option value="spawner">Спавнер</option>
+                                    <option value="user">Юзер</option>
                                 </select>
                             }
                             <textarea data-autogrow
@@ -557,6 +620,7 @@
     {
         public bool MenuOpen;
         public bool MemoryOpen;
+        public bool TodoOpen;
         public bool FilesOpen;
         public bool ProcessesOpen;
         public bool EventsOpen;
@@ -576,6 +640,12 @@
     private readonly HashSet<string> Collapsed = [];
     private readonly Dictionary<string, string> _drafts = [];
     private readonly Dictionary<string, NodeUi> _uis = [];
+
+    /// <summary>
+    /// MULTIMODAL (волна 2, паритет с чатом агента): прикреплённые (ещё не
+    /// отправленные) картинки по нодам. Ключ — id агента; чистятся отправкой.
+    /// </summary>
+    private readonly Dictionary<string, List<ChatAttachment>> _pendingAttachments = [];
     private DateTime _lastDraftSave = DateTime.MinValue;
 
     /// <summary>
@@ -869,6 +939,25 @@
         }
     }
 
+    private void ToggleTodo(string agentId)
+    {
+        var ui = Ui(agentId);
+        ui.TodoOpen = !ui.TodoOpen;
+        ui.MenuOpen = false;
+    }
+
+    /// <summary>Бейдж пункта меню «TODO-план»: « 2/5» (пусто — плана нет).</summary>
+    private string TodoBadge(NodeModel node)
+    {
+        if (node.Session is null)
+        {
+            return "";
+        }
+
+        var todo = Todos.Get(node.Session.Agent.Id);
+        return todo is { Items.Count: > 0 } ? $" {todo.DoneCount}/{todo.Items.Count}" : "";
+    }
+
     private void ToggleFiles(string agentId)
     {
         var ui = Ui(agentId);
@@ -1126,6 +1215,22 @@
             new AgentId(node.Id), string.IsNullOrEmpty(value) ? null : value);
     }
 
+    /// <summary>
+    /// Тогл «кому уходит конечный ответ» (DIRECTOR_PROTOCOL волна 2; паритет
+    /// с чатом агента): «Юзер» — на юзер-ходах финальный текст остаётся в
+    /// чате, иначе — спавнеру. SetFinalAnswerToUser поднимает SessionsChanged
+    /// → перерисовка.
+    /// </summary>
+    private void OnFinalAnswerToUserChanged(NodeModel node, ChangeEventArgs e)
+    {
+        if (node.Session is not { } session)
+        {
+            return;
+        }
+
+        Supervisor.SetFinalAnswerToUser(session.Agent.Id, e.Value?.ToString() == "user");
+    }
+
     // — CHAT_STYLE_EDGES: цвет ноды, подпись живого стрима, стиль рёбер —
 
     /// <summary>
@@ -1188,12 +1293,13 @@
         }
     }
 
-    private bool HasBadges(AgentSession session) =>
+    private bool HasBadges(AgentSession session, TodoList? agentTodo) =>
         session.Inbox.Count > 0
         || session.Agent.CurrentTaskId is not null
         || session.Compacting
         || Detached.List(session.Agent.Id).Count > 0
-        || IsFallback(session);
+        || IsFallback(session)
+        || agentTodo is { Items.Count: > 0 };
 
     // — Пиннинг сервера на чат (CHAT_SLOTS, волна 2) —
 
@@ -1321,9 +1427,83 @@
         }
     }
 
+    // — MULTIMODAL (волна 2, паритет с чатом агента): вложения в ноде —
+
+    private List<ChatAttachment> GetPendingAttachments(string agentId) =>
+        _pendingAttachments.TryGetValue(agentId, out var list) ? list : [];
+
+    /// <summary>
+    /// Прикрепить картинку через 📎 (та же валидация, что у upload-эндпоинта:
+    /// MIME-whitelist и размер). Байты кладём в uploads/ через Store.SaveUpload
+    /// (Blazor Server — прямой вызов стора, без HTTP). В модель файл попадает
+    /// только после «Отправить» (в inbox уходит ссылка, не base64).
+    /// </summary>
+    private async Task OnAttachmentSelected(string agentId, InputFileChangeEventArgs e)
+    {
+        var ui = Ui(agentId);
+        var file = e.File;
+
+        if (!Multimodal.AllowedMimeTypes.Contains(file.ContentType, StringComparer.OrdinalIgnoreCase))
+        {
+            ui.StatusText = $"Неподдерживаемый тип: {file.ContentType}";
+            StateHasChanged();
+            return;
+        }
+
+        if (file.Size > Multimodal.MaxUploadBytes)
+        {
+            ui.StatusText = $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ)";
+            StateHasChanged();
+            return;
+        }
+
+        try
+        {
+            await using var ms = new MemoryStream();
+            await file.OpenReadStream(Multimodal.MaxUploadBytes).CopyToAsync(ms);
+            var bytes = ms.ToArray();
+            var path = Store.SaveUpload(agentId, file.Name, bytes);
+
+            if (!_pendingAttachments.TryGetValue(agentId, out var list))
+            {
+                _pendingAttachments[agentId] = list = [];
+            }
+
+            list.Add(new ChatAttachment
+            {
+                Path = path,
+                Mime = file.ContentType,
+                SizeBytes = bytes.Length,
+                Caption = file.Name,
+            });
+            ui.StatusText = "";
+        }
+        catch (Exception ex)
+        {
+            ui.StatusText = $"Не удалось прикрепить: {ex.Message}";
+        }
+
+        StateHasChanged();
+    }
+
+    private void RemoveAttachment(string agentId, ChatAttachment att)
+    {
+        if (_pendingAttachments.TryGetValue(agentId, out var list))
+        {
+            list.Remove(att);
+        }
+
+        StateHasChanged();
+    }
+
     private async Task SendAsync(string agentId)
     {
-        if (!_drafts.TryGetValue(agentId, out var text) || string.IsNullOrWhiteSpace(text))
+        _drafts.TryGetValue(agentId, out var text);
+
+        // MULTIMODAL (волна 2, паритет с чатом агента): отправить можно и без
+        // текста, если есть вложения.
+        var attachments = GetPendingAttachments(agentId);
+        if (string.IsNullOrWhiteSpace(text) && attachments.Count == 0)
         {
             return;
         }
@@ -1336,8 +1516,11 @@
             return;
         }
 
-        Supervisor.Send(id, text, "human");
+        // Вложения уходят в inbox ссылками (path/mime/size), не base64.
+        Supervisor.Send(id, text ?? "", "human",
+            attachments: attachments.Count > 0 ? [.. attachments] : null);
         _drafts.Remove(agentId);
+        _pendingAttachments.Remove(agentId);
 
         try
         {

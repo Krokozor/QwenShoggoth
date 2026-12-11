@@ -44,6 +44,25 @@ public class ContextCompactorTests
     }
 
     [Fact]
+    public void EstimateTokens_IgnoresReasoning_NotSentToServer()
+    {
+        // Reasoning в запрос не уходит (OpenAiLlmClient.BuildMessage его не
+        // включает) — оценка должна считать только то, что попадёт в контекст.
+        // Учёт размышлений завышал оценку и триггерил компакцию раньше срока.
+        var messages = new List<ChatMessage>
+        {
+            new()
+            {
+                Content = "текст",
+                Reasoning = new string('ы', 4000),
+            },
+        };
+
+        // Считаем только content: 5 chars / 4 = 1 (reasoning — 0).
+        Assert.Equal(1, ContextCompactor.EstimateTokens(messages));
+    }
+
+    [Fact]
     public void FindBoundary_TooFewMessages_NoCompaction()
     {
         var conversation = SystemConversation(3); // system + 2

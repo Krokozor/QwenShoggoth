@@ -10,12 +10,27 @@ namespace Shoggoth.Core.Testing;
 /// Флаги gate/abort (детерминированная отмена и обрыв стрима) — Phase 1,
 /// когда появится цикл агента.
 /// </summary>
-public sealed class ScriptedLlmClient : ILlmClient
+public sealed class ScriptedLlmClient : ILlmClient, ITokenCounter
 {
     private readonly Queue<ScriptedResponse> _responses = new();
 
     /// <summary>Все полученные запросы (по порядку).</summary>
     public List<LlmRequest> Requests { get; } = [];
+
+    /// <summary>
+    /// Точный счёт токенов для /tokenize-гварда компакции (ITokenCounter).
+    /// Null (дефолт) — «сервер без счётчика»: гвард падает на chars/4.
+    /// </summary>
+    public int? TokenCount { get; set; }
+
+    /// <summary>Тексты, переданные в CountTokensAsync (для ассертов).</summary>
+    public List<string> CountedTexts { get; } = [];
+
+    public Task<int?> CountTokensAsync(string text, CancellationToken cancellationToken = default)
+    {
+        CountedTexts.Add(text);
+        return Task.FromResult(TokenCount);
+    }
 
     /// <summary>Добавить текстовый ответ (выдаётся чанками).</summary>
     public ScriptedLlmClient EnqueueText(params string[] chunks)

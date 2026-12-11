@@ -8,10 +8,20 @@ namespace Shoggoth.Core.Compaction;
 public sealed class CompactionOptions
 {
     /// <summary>
-    /// Порог оценки токенов для запуска компакции. Оценка — chars/4:
-    /// в v1/chat/completions нет /tokenize, серверных счётчиков не достать (§16.1).
+    /// Порог оценки токенов для запуска компакции, когда окно сервера НЕизвестно
+    /// (ContextLimit=0). Оценка — chars/4: серверных счётчиков может не быть.
+    /// При известном ContextLimit действует бюджет-гвард QP
+    /// (см. <see cref="ReserveTokens"/>), а не этот порог.
     /// </summary>
     public int MaxEstimatedTokens { get; set; } = 24000;
+
+    /// <summary>
+    /// Резерв свободного контекста для бюджет-гварда (QP ContextCompactor.
+    /// CompactionReserveTokens): компакция, когда свободного места не хватает
+    /// на генерацию (MaxTokens профиля) плюс этот запас на служебные LLM-вызовы
+    /// (суммаризация сегмента, слияние слоёв).
+    /// </summary>
+    public int ReserveTokens { get; set; } = 1000;
 
     /// <summary>Доля хвоста разговора, остающегося дословно.</summary>
     public double KeepRatio { get; set; } = 0.3;
@@ -80,6 +90,12 @@ public sealed class ContextCompactor
     /// (дефолт совпадает с MultimodalOptions.ImageTokenEstimate). Без этого
     /// компакция не срабатывала бы на «текст маленький, картинок много».
     /// </summary>
+    /// <remarks>
+    /// Считаем ТОЛЬКО то, что реально уходит в запрос (content + tool_calls +
+    /// вложения). <c>Reasoning</c> НЕ учитываем: OpenAiLlmClient.BuildMessage
+    /// его не включает — в контекст модели размышления не попадают, и их учёт
+    /// завышал оценку (компакция триггерилась раньше срока).
+    /// </remarks>
     public static int EstimateTokens(
         IReadOnlyList<ChatMessage> messages,
         int imageTokenEstimate = 1024)
@@ -89,7 +105,6 @@ public sealed class ContextCompactor
         foreach (var message in messages)
         {
             chars += message.Content?.Length ?? 0;
-            chars += message.Reasoning?.Length ?? 0;
             foreach (var call in message.ToolCalls)
             {
                 chars += call.Name.Length + call.ArgumentsJson.Length;
@@ -145,6 +160,32 @@ public sealed class ContextCompactor
         }
 
         return boundary;
+    }
+
+    /// <summary>
+    /// Текст для серверного счётчика (/tokenize): содержимое сообщений так,
+    /// как оно уходит в запрос — content + tool_calls (reasoning в запрос НЕ
+    /// входит и здесь не считается). Аппроксимация собранного промпта: шаблон
+    /// чата и схемы инструментов сервер применяет сам; расхождение покрыто
+    /// overflow-retry (400 → принудительная компакция).
+    /// </summary>
+    public static string BuildCountText(IReadOnlyList<ChatMessage> messages)
+    {
+        var sb = new StringBuilder();
+        foreach (var message in messages)
+        {
+            if (!string.IsNullOrEmpty(message.Content))
+            {
+                sb.Append(message.Content).Append('\n');
+            }
+
+            foreach (var call in message.ToolCalls)
+            {
+                sb.Append(call.Name).Append(call.ArgumentsJson).Append('\n');
+            }
+        }
+
+        return sb.ToString();
     }
 
     /// <summary>Транскрипт сегмента для суммаризации (роль + контент + tool-вызовы).</summary>

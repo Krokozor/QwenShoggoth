@@ -1079,7 +1079,10 @@ public sealed class AgentSupervisor
                 catch (LlmHttpStatusException ex) when (ex.IsContextOverflow && !overflowRetried)
                 {
                     overflowRetried = true;
-                    await _compactionCoordinator.ForceCompactAsync(session, linkedCts.Token);
+                    // Компакция идёт на слоте хода (клиент хода держит слот —
+                    // отдельный клиент встал бы в очередь за ним до таймаута).
+                    await _compactionCoordinator.ForceCompactAsync(
+                        session, linkedCts.Token, migrator);
                 }
                 catch (Exception ex) when (IsRetryableServerError(ex)
                     && serverRetries < MaxServerRetries
@@ -1112,8 +1115,13 @@ public sealed class AgentSupervisor
             }
 
             // Компакция после хода (ошибки компакции ход не ломают, §16.5).
-            // linkedCts — чтобы CancelTurn/Kill прерывали и её.
-            await _compactionCoordinator.MaybeCompactAsync(session, linkedCts.Token);
+            // linkedCts — чтобы CancelTurn/Kill прерывали и её. Клиент хода
+            // (migrator) — компакция идёт на слоте хода: аренда SLOT_LIFETIME
+            // ещё не освобождена (finally ниже), и на сервере с MaxParallel=1
+            // отдельный клиент компакции встал бы в очередь за этим же слотом
+            // (дедлок до SlotWaitTimeout).
+            await _compactionCoordinator.MaybeCompactAsync(
+                session, linkedCts.Token, migrator);
 
             // Чистовой текст = отчёт начальству (DIRECTOR_PROTOCOL, волна 1):
             // маршрутизируем финальный текст спавнеру. Пустой текст не rout-ится
@@ -1819,7 +1827,7 @@ public sealed class AgentSupervisor
         return restored;
     }
 
-    private (ILlmClient Client, string? Model, string ServerId, bool Vision) ResolveLlm(AgentSession session)
+    private (ServerEndpoint Endpoint, ILlmClient Client) ResolveLlm(AgentSession session)
     {
         var pinned = session.Agent.ServerId ?? session.Profile.ServerId;
         var (endpoint, client) =
@@ -1828,15 +1836,11 @@ public sealed class AgentSupervisor
         RecordServerFallback(session, pinned, endpoint.Id);
 
         // D-10 (волна 4): пустая модель (одномодельный сервер) — не отправляем.
-        // CHAT_STYLE_EDGES (волна 2): endpoint.Id третьим элементом — цепляется
-        // к assistant-сообщениям (пер-сообщенческая подпись «модель@слот»).
-        // MULTIMODAL (волна 1): endpoint.Vision четвёртым — разрешает ли слот
-        // картинки (прокидывается в AgentLoopRequest.AllowImages).
-        return (
-            client,
-            string.IsNullOrWhiteSpace(endpoint.Model) ? null : endpoint.Model,
-            endpoint.Id,
-            endpoint.Vision);
+        // CHAT_STYLE_EDGES (волна 2): endpoint.Id — цепляется к assistant-
+        // сообщениям (пер-сообщенческая подпись «модель@слот»). MULTIMODAL
+        // (волна 1): endpoint.Vision разрешает ли слот картинки. Координатору
+        // компакции нужен весь endpoint: ContextLimit — окно бюджет-гварда.
+        return (endpoint, client);
     }
 
     /// <summary>

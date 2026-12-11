@@ -393,6 +393,139 @@ public class AgentSupervisorPersistenceTests : IDisposable
         Assert.True(history.Count < 4, $"ожидалась компакция, сообщений: {history.Count}");
     }
 
+    [Fact]
+    public async Task Compaction_MaxParallelOne_UsesTurnSlot_NoDeadlock()
+    {
+        // Регресс дедлока: компакция после хода вызывается ДО освобождения
+        // аренды SLOT_LIFETIME. На сервере с MaxParallel=1 отдельный клиент
+        // компакции встал бы в очередь за слотом хода, который освободится
+        // только после завершения компакции — висел бы до SlotWaitTimeout и
+        // тихо падал. Компакция обязана идти на слоте хода (клиент хода).
+        // Без фикса тест падает через ~slotWaitTimeout (слои не записаны).
+        var slots = new SlotManager(
+            [new ServerEndpoint { Id = "one", BaseUrl = "http://one/v1", MaxParallel = 1 }],
+            _ => _llm,
+            slotWaitTimeout: TimeSpan.FromSeconds(2));
+        var supervisor = new AgentSupervisor(
+            _tools, _events, _kanban, slots, _agentStore,
+            new CompactionOptions
+            {
+                MaxEstimatedTokens = 50,
+                MinMessagesToCompact = 2,
+                KeepRatio = 0.3,
+            });
+        supervisor.RegisterProfile(new AgentProfile
+        {
+            Id = "worker",
+            Name = "Worker",
+            SystemPrompt = "Ты — исполнитель.",
+        });
+        var id = supervisor.Spawn("worker", "Worker-1");
+
+        _tools.Register(new LongEchoTool(new string('x', 300)));
+        _llm.EnqueueToolCall("long_echo", "{}");
+        _llm.EnqueueText("Готово");
+        _llm.EnqueueText("## Задача\nТестовая сводка");
+
+        await supervisor.RunTurnAsync(id);
+
+        var layers = _agentStore.LoadLayers(id.Value);
+        Assert.NotNull(layers);
+        Assert.Contains("Тестовая сводка", layers!.L3);
+    }
+
+    // ── Бюджет-гвард (QP ContextMaintenance.EnsureBudgetAsync) ───────────────
+    // Порог компакции — не фиксированная константа, а «свободное окно < генерация
+    // + резерв»: окно из ContextLimit endpoint'а, точный размер следующего промпта
+    // из серверного /tokenize (ITokenCounter), фолбэк chars/4.
+
+    [Fact]
+    public async Task Compaction_BudgetGuard_FitsWindow_NoCompaction()
+    {
+        // Окно 1000, разговор маленький (chars/4 ≈ десятки): свободно >> MaxTokens+Reserve.
+        // TokenCount=null — сервер без счётчика, гвард на chars/4. Компакции нет.
+        var (supervisor, id) = CreateBudgetScenario(contextLimit: 1000, tokenCount: null);
+        SeedConversation(supervisor, id, messages: 3, charsPerMessage: 40);
+
+        _llm.EnqueueText("Готово");
+        await supervisor.RunTurnAsync(id);
+
+        Assert.Null(_agentStore.LoadLayers(id.Value));
+    }
+
+    [Fact]
+    public async Task Compaction_BudgetGuard_ExactCountOverflows_Compacts()
+    {
+        // chars/4 сказал бы «влезает» (разговор маленький), но серверный счётчик
+        // даёт 900 токенов следующего промпта: 1000-900=100 < 100+50 → компакция.
+        // Доказывает, что гвард использует /tokenize, а не chars/4.
+        var (supervisor, id) = CreateBudgetScenario(contextLimit: 1000, tokenCount: 900);
+        SeedConversation(supervisor, id, messages: 3, charsPerMessage: 40);
+
+        _llm.EnqueueText("Готово");
+        _llm.EnqueueText("## Задача\nТестовая сводка");
+        await supervisor.RunTurnAsync(id);
+
+        var layers = _agentStore.LoadLayers(id.Value);
+        Assert.NotNull(layers);
+        Assert.Contains("Тестовая сводка", layers!.L3);
+    }
+
+    [Fact]
+    public async Task Compaction_BudgetGuard_ExactCountFits_DespiteBigChars_NoCompaction()
+    {
+        // chars/4 сказал бы «не влезает» (100k символов → 25000 > окно 20000),
+        // но серверный счётчик даёт 5000: 20000-5000=15000 >= 100+50 → влезает.
+        // Точный счёт перекрывает chars/4 — ложной компакции нет.
+        var (supervisor, id) = CreateBudgetScenario(contextLimit: 20000, tokenCount: 5000);
+        SeedConversation(supervisor, id, messages: 2, charsPerMessage: 50000);
+
+        _llm.EnqueueText("Готово");
+        await supervisor.RunTurnAsync(id);
+
+        Assert.Null(_agentStore.LoadLayers(id.Value));
+    }
+
+    private (AgentSupervisor Supervisor, AgentId Id) CreateBudgetScenario(
+        int contextLimit, int? tokenCount)
+    {
+        var slots = new SlotManager(
+            [new ServerEndpoint { Id = "win", BaseUrl = "http://win/v1", ContextLimit = contextLimit }],
+            _ => _llm);
+        var supervisor = new AgentSupervisor(
+            _tools, _events, _kanban, slots, _agentStore,
+            new CompactionOptions
+            {
+                MinMessagesToCompact = 2,
+                KeepRatio = 0.3,
+                ReserveTokens = 50,
+            });
+        supervisor.RegisterProfile(new AgentProfile
+        {
+            Id = "worker",
+            Name = "Worker",
+            SystemPrompt = "Ты — исполнитель.",
+            Limits = new AgentLimits { MaxTokens = 100 },
+        });
+        var id = supervisor.Spawn("worker", "W");
+        _llm.TokenCount = tokenCount;
+        return (supervisor, id);
+    }
+
+    private static void SeedConversation(
+        AgentSupervisor supervisor, AgentId id, int messages, int charsPerMessage)
+    {
+        var session = supervisor.GetSession(id);
+        for (var i = 0; i < messages; i++)
+        {
+            session.Conversation.Add(new ChatMessage
+            {
+                Role = ChatRole.User,
+                Content = new string((char)('a' + i), charsPerMessage),
+            });
+        }
+    }
+
     private sealed class LongEchoTool : ITool
     {
         private readonly string _result;
