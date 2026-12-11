@@ -72,6 +72,26 @@ public sealed class ProjectContainer
 
     public required AgentFileService Files { get; init; }
 
+    /// <summary>
+    /// Закрыть персистентность контейнера (вызывает <see cref="ProjectRegistry.DeleteAsync"/>
+    /// перед удалением каталогов): записи в стор становятся no-op, чтобы
+    /// запоздалый персист идущего хода не восставил удалённый каталог
+    /// (AtomicFile/AppendText создают каталог при записи). Провязывается
+    /// композиционным корнем (фабрика контейнера) — контейнер знает только
+    /// Core-типы, конкретный стор (Infrastructure) ему не виден.
+    /// </summary>
+    public Action? ClosePersistence { get; init; }
+
+    private volatile bool _deleted;
+
+    /// <summary>
+    /// Проект удаляется (<see cref="ProjectRegistry.DeleteAsync"/>): Resume
+    /// после этого — no-op. Контейнер между Pause и удалением каталогов ещё
+    /// жив в реестре, и конкурентный SetActive мог бы возбудить его wake-цикл
+    /// — удалённому проекту это запрещено.
+    /// </summary>
+    public void MarkDeleted() => _deleted = true;
+
     // ── Wake-цикл ────────────────────────────────────────────────────────────
 
     private readonly object _wakeGate = new();
@@ -152,9 +172,17 @@ public sealed class ProjectContainer
         }
     }
 
-    /// <summary>Возобновить: wake-цикл + перобуждение агентов с непустым inbox.</summary>
+    /// <summary>
+    /// Возобновить: wake-цикл + перобуждение агентов с непустым inbox.
+    /// После <see cref="MarkDeleted"/> (проект удаляется) — no-op.
+    /// </summary>
     public void Resume(CancellationToken hostToken)
     {
+        if (_deleted)
+        {
+            return;
+        }
+
         StartWakeLoop(hostToken);
         Supervisor.WakePendingAgents();
     }

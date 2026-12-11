@@ -66,4 +66,40 @@ public class JsonFileStoreTests : IDisposable
 
         Assert.Equal(Path.GetFullPath(_root), full.TrimEnd(Path.DirectorySeparatorChar));
     }
+
+    [Fact]
+    public void Close_WritesAreNoOps_DirectoryNotRecreated()
+    {
+        // Удаление проекта закрывает хранилище: запоздалые записи (персист
+        // идущего хода) не должны восставать удалённый каталог —
+        // AtomicFile/AppendText создают каталог при записи.
+        var projectDir = Path.Combine(_root, "projects", "test");
+        Directory.CreateDirectory(projectDir);
+        var store = new JsonFileStore(projectDir);
+
+        store.Write("board/tasks.json", new { marker = 1 });
+        Assert.True(File.Exists(Path.Combine(projectDir, "board", "tasks.json")));
+
+        store.Close();
+        Assert.True(store.IsClosed);
+
+        // Все пути записи — no-op; каталог не пересоздаётся.
+        Directory.Delete(projectDir, true);
+        store.Write("board/tasks.json", new { marker = 2 });
+        store.WriteText("board/events.jsonl", "строка\n");
+        store.AppendText("agents/x/history.jsonl", "строка\n");
+
+        Assert.False(Directory.Exists(projectDir));
+    }
+
+    [Fact]
+    public void Close_ReadsStillWork()
+    {
+        // Читатели не блокируются закрытием (чтение с диска возможно всегда).
+        var store = new JsonFileStore(_root);
+        store.WriteText("file.txt", "содержимое");
+        store.Close();
+
+        Assert.Equal("содержимое", store.ReadText("file.txt"));
+    }
 }

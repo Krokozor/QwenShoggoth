@@ -31,7 +31,11 @@
 
 <div class="ws-toolbar">
     <button class="btn" @onclick="FitAsync">Вписать</button>
-    <button class="btn" @onclick="ResetLayoutAsync">Автоматическая раскладка</button>
+    @* WS_TIDY (2026-12-11): тидай по фактическим размерам нод (workspace.js
+       computeTidyPositions) — плавный переезд, авто-вписка, тост «Отменить»
+       с снапшотом прошлой раскладки. *@
+    <button class="btn" @onclick="ResetLayoutAsync"
+            title="Перестроить раскладку по фактическим размерам нод: без перекрытий, плавно; прошлую раскладку можно вернуть кнопкой «Отменить» в уведомлении">Навести порядок</button>
     @* CHAT_STYLE_EDGES (волна 4): реестр пресетов рёбер — выбор на ходу,
        сохраняется в localStorage (workspace.js). *@
     <select class="ws-edge-style-select" value="@EdgeStyle" @onchange="OnEdgeStyleChange"

@@ -300,6 +300,9 @@ ProjectContainer Factory(
     var board = new JsonTaskBoard(store);
     var kanban = new KanbanService(board, events);
     var agents = new FileAgentStore(store);
+    // D-2 культура: битые строки history/inbox видны в логе и UI, а не
+    // исчезают молча (тихий пропуск = тихая потеря сообщений).
+    agents.CorruptLine = message => Notice("agents", message);
     var gitWorkspace = new GitWorkspace(gitService, repos, workspaceDir);
 
     // Реестр тулз проекта: менеджмент/git/ревью/todo-тулзы захватывают сервисы
@@ -381,6 +384,10 @@ ProjectContainer Factory(
         BackgroundRunner = backgroundRunner,
         ToolRegistry = toolRegistry,
         Files = files,
+        // Удаление проекта: закрыть персистентность ДО удаления каталогов —
+        // запоздалый персист идущего хода не восставит удалённый каталог
+        // (AtomicFile/AppendText создают каталог при записи).
+        ClosePersistence = () => store.Close(),
     };
 
     // Авто-именование (PROJECTS.md «Именование», волна 4): триггер подписан

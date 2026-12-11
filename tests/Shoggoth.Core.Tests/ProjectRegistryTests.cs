@@ -1,7 +1,9 @@
+using System.Runtime.CompilerServices;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Background;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Git;
+using Shoggoth.Core.Llm;
 using Shoggoth.Core.Projects;
 using Shoggoth.Core.Review;
 using Shoggoth.Core.Runtime;
@@ -26,12 +28,17 @@ public class ProjectRegistryTests : IDisposable
         Path.Combine(Path.GetTempPath(), "shoggoth_registry_" + Guid.NewGuid().ToString("N")[..8]);
 
     private readonly ScriptedLlmClient _llm = new();
+
+    /// <summary>LLM контейнеров фикстуры (подменяется тестами гонки).</summary>
+    private ILlmClient _containerLlm = null!;
+
     private readonly JsonProjectStore _projectStore;
     private readonly ProjectRegistry _registry;
 
     public ProjectRegistryTests()
     {
         Directory.CreateDirectory(_root);
+        _containerLlm = _llm;
         _projectStore = new JsonProjectStore(new JsonFileStore(_root));
         _registry = new ProjectRegistry(_projectStore, NewContainer);
     }
@@ -70,7 +77,7 @@ public class ProjectRegistryTests : IDisposable
         var agents = new FileAgentStore(store);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
-            _ => _llm);
+            _ => _containerLlm);
         var supervisor = new AgentSupervisor(new InMemoryToolRegistry(), events, kanban, slots, agents);
         supervisor.RegisterProfile(new AgentProfile { Id = DefaultProfiles.Director, Name = "Директор" });
         supervisor.RegisterProfile(new AgentProfile { Id = DefaultProfiles.Worker, Name = "Работник" });
@@ -103,6 +110,7 @@ public class ProjectRegistryTests : IDisposable
             BackgroundRunner = new BackgroundJobRunner(backgroundQueue, backgroundTypes, new BackgroundJobOptions(), slots, events),
             ToolRegistry = new InMemoryToolRegistry(),
             Files = new AgentFileService(supervisor, agents),
+            ClosePersistence = () => store.Close(),
         };
     }
 
@@ -180,7 +188,7 @@ public class ProjectRegistryTests : IDisposable
     }
 
     [Fact]
-    public void Create_ProvisionalName_AfterDelete_NoDuplicate()
+    public async Task Create_ProvisionalName_AfterDelete_NoDuplicate()
     {
         // Регресс: «Проект 1», «Проект 2» → удалить первый → счётчик по
         // количеству дал бы снова «Проект 2» (дубль в сайдбаре). Берём
@@ -189,7 +197,7 @@ public class ProjectRegistryTests : IDisposable
         Seed("bbbb2222", "Проект 2", DateTimeOffset.UtcNow.AddHours(-1));
         _registry.LoadAll();
 
-        _registry.Delete("aaaa1111");
+        await _registry.DeleteAsync("aaaa1111");
         var created = _registry.Create(null);
 
         Assert.Equal("Проект 3", created.Project.Name);
@@ -233,7 +241,7 @@ public class ProjectRegistryTests : IDisposable
     }
 
     [Fact]
-    public void Delete_RemovesData_SwitchesActive()
+    public async Task Delete_RemovesData_SwitchesActive()
     {
         Seed("aaaa1111", "А", DateTimeOffset.UtcNow.AddHours(-2));
         Seed("bbbb2222", "Б", DateTimeOffset.UtcNow.AddHours(-1));
@@ -246,7 +254,7 @@ public class ProjectRegistryTests : IDisposable
         File.WriteAllText(Path.Combine(a.ProjectDir, "marker.txt"), "x");
         Directory.CreateDirectory(a.WorkspaceDir);
 
-        Assert.True(_registry.Delete("aaaa1111"));
+        Assert.True(await _registry.DeleteAsync("aaaa1111"));
 
         Assert.False(Directory.Exists(a.ProjectDir));
         Assert.False(Directory.Exists(a.WorkspaceDir));
@@ -254,19 +262,68 @@ public class ProjectRegistryTests : IDisposable
         Assert.Equal("bbbb2222", _registry.Active!.Project.Id);
         Assert.Single(_registry.Containers);
 
-        Assert.False(_registry.Delete("aaaa1111"));
+        Assert.False(await _registry.DeleteAsync("aaaa1111"));
     }
 
     [Fact]
-    public void Delete_LastProject_ActiveNull()
+    public async Task Delete_LastProject_ActiveNull()
     {
         Seed("aaaa1111", "А", DateTimeOffset.UtcNow);
         _registry.LoadAll();
 
-        Assert.True(_registry.Delete("aaaa1111"));
+        Assert.True(await _registry.DeleteAsync("aaaa1111"));
 
         Assert.Null(_registry.Active);
         Assert.Empty(_registry.Containers);
+    }
+
+    [Fact]
+    public async Task Delete_WhileTurnRunning_NoZombieDirectory()
+    {
+        // Регресс гонки: Pause лишь ЗАПРАШИВАЕТ отмену ходов, их finally
+        // дописывает персистентность. Удаление каталогов до завершения хода
+        // восставило бы их записью (AtomicFile/AppendText создают каталог).
+        // DeleteAsync должен: дождаться затихания хода → закрыть
+        // персистентность → удалить каталоги.
+        _containerLlm = new BlockingLlmClient();
+
+        Seed("aaaa1111", "А", DateTimeOffset.UtcNow);
+        _registry.LoadAll();
+        var container = _registry.Active!;
+
+        var agentId = container.Supervisor.Spawn(DefaultProfiles.Worker, "Воркер");
+        var turnTask = container.Supervisor.RunTurnAsync(agentId);
+
+        // Ждём, пока ход реально стартовал (иначе удалим до гонки).
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!container.Supervisor.GetSession(agentId).Running
+               && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(20);
+        }
+
+        Assert.True(container.Supervisor.GetSession(agentId).Running);
+
+        // Удаляем проект, ПОКА ход идёт: DeleteAsync сам дождётся хода
+        // (его Pause отменит блокирующий LLM) и удалит каталоги.
+        Assert.True(await _registry.DeleteAsync("aaaa1111"));
+        await turnTask;
+
+        Assert.False(Directory.Exists(container.ProjectDir),
+            "каталог удалённого проекта восстал из-за персиста хода");
+        Assert.False(Directory.Exists(container.WorkspaceDir));
+    }
+
+    /// <summary>LLM, который висит до отмены — окно гонки для теста удаления.</summary>
+    private sealed class BlockingLlmClient : ILlmClient
+    {
+        public async IAsyncEnumerable<LlmChunk> StreamAsync(
+            LlmRequest request,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            yield break;
+        }
     }
 
     [Fact]

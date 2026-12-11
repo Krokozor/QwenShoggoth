@@ -237,6 +237,53 @@ public class AgentSupervisorTests : IDisposable
     }
 
     [Fact]
+    public async Task CleanText_WorkerReport_AppendsSubordinateStatus()
+    {
+        // Статус подчинённых прилипает к концу отчёта, уходящего директору:
+        // он видит состояние всей команды, не вызывая list_agents.
+        var directorId = _supervisor.Spawn("director", "Dir");
+        var workerId = _supervisor.Spawn("worker", "Worker-1", spawnedBy: directorId);
+        _supervisor.Spawn("worker", "Worker-2", spawnedBy: directorId);
+        _llm.EnqueueText("Задача выполнена.");
+
+        await _supervisor.RunTurnAsync(workerId);
+
+        var report = Assert.Single(_supervisor.GetSession(directorId).Inbox).Text;
+        Assert.Contains("Задача выполнена.", report);          // сам отчёт
+        Assert.Contains("[Статус подчинённых", report);        // блок статуса в конце
+        Assert.Contains("Worker-1", report);                   // репортёр
+        Assert.Contains("Worker-2", report);                   // второй подчинённый
+    }
+
+    [Fact]
+    public async Task CleanText_ManagerReport_StatusCoversWholeSubtree()
+    {
+        // Статус собирается по всему поддереву SpawnedBy: менеджер доносит
+        // директору, а директор видит и менеджера, и воркеров менеджера.
+        _supervisor.RegisterProfile(new AgentProfile
+        {
+            Id = "manager",
+            Name = "Manager",
+            SystemPrompt = "Ты — менеджер.",
+            Role = AgentRole.Manager,
+        });
+        var directorId = _supervisor.Spawn("director", "Dir");
+        var managerId = _supervisor.Spawn("manager", "Mgr", spawnedBy: directorId);
+        _supervisor.Spawn("worker", "Worker-1", spawnedBy: managerId);
+
+        // Автономный ход менеджера (триггер — сообщение от директора): отчёт
+        // маршрутизируется спавнеру (директору) со статусом его подчинённых.
+        _supervisor.Send(managerId, "Доклад о команде", $"agent:{directorId.Value}");
+        _llm.EnqueueText("Команда работает.");
+
+        await _supervisor.RunTurnAsync(managerId);
+
+        var report = Assert.Single(_supervisor.GetSession(directorId).Inbox).Text;
+        Assert.Contains("Mgr", report);      // непосредственный подчинённый
+        Assert.Contains("Worker-1", report); // подчинённый подчинённого (воркер менеджера)
+    }
+
+    [Fact]
     public async Task CleanText_NoSpawner_StaysInChat()
     {
         // Спавнера нет (директор на бутстрапе) — текст остаётся в чате, пуша нет.

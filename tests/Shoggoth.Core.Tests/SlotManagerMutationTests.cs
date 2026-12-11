@@ -80,14 +80,28 @@ public class SlotManagerMutationTests
     public void UpdateEndpoint_KeepsVision()
     {
         // Регрессия: объект endpoint'а заменяется целиком — правка модели/URL
-        // не должна сбрасывать зрение (Vision задаётся в servers.json, в
-        // UI-форме редактирования его нет).
+        // без явного vision (null) не должна сбрасывать зрение.
         var manager = CreateManager(
             new ServerEndpoint { Id = "v", BaseUrl = "http://v/v1", Vision = true });
 
         Assert.True(manager.UpdateEndpoint("v", "http://v/v2", "m", 4, 0));
 
         Assert.True(Assert.Single(manager.Endpoints, e => e.Id == "v").Vision);
+    }
+
+    [Fact]
+    public void UpdateEndpoint_ChangesVision()
+    {
+        // Зрение редактируется из UI-формы: явное значение перезаписывает старое
+        // (в обе стороны — и включение, и выключение).
+        var manager = CreateManager(
+            new ServerEndpoint { Id = "v", BaseUrl = "http://v/v1", Vision = false });
+
+        Assert.True(manager.UpdateEndpoint("v", "http://v/v1", "m", 4, 0, vision: true));
+        Assert.True(Assert.Single(manager.Endpoints, e => e.Id == "v").Vision);
+
+        Assert.True(manager.UpdateEndpoint("v", "http://v/v1", "m", 4, 0, vision: false));
+        Assert.False(Assert.Single(manager.Endpoints, e => e.Id == "v").Vision);
     }
 
     [Fact]

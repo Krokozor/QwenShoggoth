@@ -19,6 +19,17 @@ public sealed class FileAgentStore : IAgentStore
     private readonly JsonFileStore _store;
     private readonly object _gate = new();
 
+    /// <summary>
+    /// Вызывается при обнаружении битой строки в JSONL (history/inbox).
+    /// Хост подключает к логированию (культура D-2: тихий пропуск битых
+    /// строк = тихая потеря сообщений при реставрации; JsonFileStore для
+    /// битых JSON-документов карантин + предупреждение — здесь тот же
+    /// принцип для строк). Дедупликация: один раз на файл+сообщение.
+    /// </summary>
+    public Action<string>? CorruptLine { get; set; }
+
+    private readonly HashSet<string> _warnedCorrupt = new(StringComparer.Ordinal);
+
     // Имена файлов/каталогов внутри agents/<id>/ (wire-формат, DESIGN.md §8.2).
     private const string AgentsDir = "agents";
     private const string StateFileName = "state.json";
@@ -318,13 +329,33 @@ public sealed class FileAgentStore : IAgentStore
                         result.Add(item);
                     }
                 }
-                catch (JsonException)
+                catch (JsonException ex)
                 {
-                    // Битая строка — пропускаем (§16.16).
+                    // Битая строка — пропускаем (§16.16), но НЕ молча
+                    // (культура D-2): тихий пропуск = тихая потеря
+                    // сообщения при реставрации.
+                    ReportCorruptLine(relativePath, ex);
                 }
             }
 
             return result;
+        }
+    }
+
+    private void ReportCorruptLine(string relativePath, JsonException ex)
+    {
+        if (!_warnedCorrupt.Add(relativePath + "|" + ex.Message))
+        {
+            return; // уже предупредили — не спамим лог на повторных чтениях
+        }
+
+        try
+        {
+            CorruptLine?.Invoke($"{relativePath}: битая JSONL-строка ({ex.Message})");
+        }
+        catch
+        {
+            // хук логирования не должен ломать чтение
         }
     }
 

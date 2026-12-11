@@ -1140,6 +1140,46 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 .ws-node.collapsed .ws-node-footer { display: none; }
 .ws-node.collapsed .ws-resize { display: none; }
 
+/* Плавный переезд нод при «Навести порядок» (workspace.js resetLayout). */
+.ws-node--moving { transition: left 0.3s ease, top 0.3s ease; }
+
+/* Пульс свежесозданной ноды: умный спавн ставит её в свободное место и
+   поднимает наверх; пульс — «вот она, новая». */
+.ws-node--spawn { animation: ws-spawn-pulse 1.6s ease-out; }
+
+@keyframes ws-spawn-pulse {
+    0% {
+        box-shadow: 0 0 0 3px var(--accent), 0 2px 8px rgba(0, 0, 0, 0.3);
+    }
+    100% {
+        box-shadow: 0 0 0 0 rgba(0, 0, 0, 0), 0 2px 8px rgba(0, 0, 0, 0.3);
+    }
+}
+
+/* Тост с «Отменить» после перестройки раскладки. Поверх .ws-world:
+   transform канвы — stacking context, z-index нод до тоста не достаёт. */
+.ws-toast {
+    position: absolute;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+    font-size: 13px;
+    z-index: 500;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ws-node--moving { transition: none; }
+    .ws-node--spawn { animation: none; }
+}
+
 .ws-msg {
     display: flex;
     gap: 8px;
@@ -1740,6 +1780,12 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     user-select: none;
 }
 .checkbox-row input[type="checkbox"] { accent-color: var(--accent); }
+
+/* Чекбокс внутри form-grid: сетка растягивает все input на 100% и ставит
+   label в колонку — для чекбоксов это не нужно (естественная ширина,
+   текст рядом). */
+.form-grid input[type="checkbox"] { width: auto; }
+.form-grid label.checkbox-row { flex-direction: row; align-items: center; }
 
 /* Селектор стиля рёбер в тулбаре /workspace (волна 4). */
 .ws-edge-style-select {

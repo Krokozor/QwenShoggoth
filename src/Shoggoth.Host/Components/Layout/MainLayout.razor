@@ -307,11 +307,11 @@
         StateHasChanged();
     }
 
-    private void DeleteProject()
+    private async Task DeleteProject()
     {
         if (Projects.Active is { } active)
         {
-            Projects.Delete(active.Project.Id);
+            await Projects.DeleteAsync(active.Project.Id);
         }
 
         CloseDialogs();

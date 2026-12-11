@@ -40,9 +40,10 @@ public sealed class AgentSession
     /// в Conversation.Count. На реставре = числу сообщений, прочитанных из
     /// файла (0 — если system-промпт синтезирован, а файл пуст).
     /// Мутируется потоком хода / surgery'ей (те под локом Running=false) —
-    /// фактически сериализованы.
+    /// фактически сериализованы. Свойство (а не поле) — чтобы персист-
+    /// счётчик нельзя было захватить по значению/передать как ref.
     /// </summary>
-    public int HistoryPersistedCount;
+    public int HistoryPersistedCount { get; set; }
 
     public Queue<InboxMessage> Inbox { get; } = new();
 
@@ -712,6 +713,38 @@ public sealed class AgentSupervisor
     }
 
     /// <summary>
+    /// Ждёт завершения ВСЕХ идущих ходов проекта (ограниченно таймаутом).
+    /// Для удаления проекта: ходы дописывают персистентность штатно, и
+    /// каталоги удаляются уже не под работающим ходом (тот же паттерн,
+    /// что и у <see cref="Kill"/> — но для всего контейнера). Ходы,
+    /// стартующие после отмены wake-токена, не запускаются (ранняя
+    /// проверка отмены в <see cref="RunTurnAsync"/>).
+    /// </summary>
+    public async Task WaitForTurnsToEndAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        var deadline = DateTimeOffset.UtcNow + timeout;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            var anyRunning = false;
+            foreach (var session in _sessions.Values)
+            {
+                if (session.Running)
+                {
+                    anyRunning = true;
+                    break;
+                }
+            }
+
+            if (!anyRunning)
+            {
+                return;
+            }
+
+            await Task.Delay(50, cancellationToken);
+        }
+    }
+
+    /// <summary>
     /// Переизбрание директора после убийства (волна 2, P1-2): самый старый
     /// живой агент с профилем director. Если не осталось — DirectorId остаётся
     /// null: сироты остаются без начальства (RouteFinalText оставит их текст
@@ -945,6 +978,17 @@ public sealed class AgentSupervisor
         bool suppressFinalTextRouting = false)
     {
         var session = GetSession(id);
+
+        // Токен уже отменён на входе (пауза проекта/shutdown: wake-токен
+        // погашен, ходы отменены) — ход НЕ стартуем: иначе его finally
+        // персистил бы состояние, а для удаляемого проекта это восставило
+        // бы каталог (Delete закрывает персистентность только после
+        // затихания). Отмена ДО TryBeginTurn — сессия остаётся нетронутой.
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return new TurnOutcome { Canceled = true };
+        }
+
         if (!session.TryBeginTurn())
         {
             return new TurnOutcome { Busy = true };
@@ -1416,12 +1460,95 @@ public sealed class AgentSupervisor
             return FinalTextRoute.DirectorChat; // Спавнер мёртв (сирота), реатач делает Kill.
         }
 
+        // Статус подчинённых — в конец отчёта (DIRECTOR_PROTOCOL): получатель
+        // (директор/менеджер) видит состояние всей команды и может переиспользовать
+        // или убить лишнего, не вызывая list_agents на каждый отчёт.
+        var statusBlock = BuildSubordinateStatus(spawner);
+        var reportText = statusBlock.Length == 0 ? text : text + "\n\n" + statusBlock;
+
         _inbox.EnqueueToAgent(
             spawner,
-            new InboxMessage(text, actor, DateTimeOffset.UtcNow));
+            new InboxMessage(reportText, actor, DateTimeOffset.UtcNow));
         Wake(spawner);
         return FinalTextRoute.ToSpawner; // Отчёт ушёл наверх — слот свободен.
     }
+
+    /// <summary>
+    /// Статус подчинённых получателя отчёта: все живые агенты в его поддереве
+    /// (цепочка <see cref="Agent.SpawnedBy"/>). Прилипает к концу отчёта, уходящего
+    /// начальству (<see cref="RouteFinalText"/>): директор/менеджер видит, кого
+    /// нанял, кто чем занят, последний отчёт и ошибки — и может переиспользовать
+    /// или убить лишнего. Пустая строка — подчинённых нет.
+    /// </summary>
+    private string BuildSubordinateStatus(AgentId recipient)
+    {
+        // BFS по поддереву SpawnedBy (иерархия вкладывается: директор →
+        // менеджер → воркеры). _sessions — конкурентный словарь: перечисление
+        // безопасно (spawn/kill не роняют чтение). visited страхует от цикла.
+        var queue = new Queue<AgentId>();
+        queue.Enqueue(recipient);
+        var visited = new HashSet<AgentId> { recipient };
+        var lines = new List<string>();
+
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            foreach (var session in _sessions.Values)
+            {
+                if (session.Agent.SpawnedBy == current && visited.Add(session.Agent.Id))
+                {
+                    lines.Add(FormatSubordinateLine(session));
+                    queue.Enqueue(session.Agent.Id);
+                }
+            }
+        }
+
+        if (lines.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        return $"[Статус подчинённых — {lines.Count} {AgentCountNoun(lines.Count)}:]\n"
+            + string.Join("\n", lines);
+    }
+
+    /// <summary>Строка статуса одного подчинённого: имя, id, состояние, задача, отчёт, ошибка.</summary>
+    private static string FormatSubordinateLine(AgentSession session)
+    {
+        var agent = session.Agent;
+        var line = $"- {agent.Name} ({agent.Id.Value}): {agent.State}, задача: {agent.CurrentTaskId ?? "—"}";
+        if (session.LastReport is { } report)
+        {
+            line += $", отчёт: {TruncateText(report, 80)}";
+        }
+
+        if (session.LastError is { } error)
+        {
+            line += $", ОШИБКА: {TruncateText(error, 80)}";
+        }
+
+        return line;
+    }
+
+    /// <summary>Склонение существительного «агент» по числу (1 агент / 2 агента / 5 агентов).</summary>
+    private static string AgentCountNoun(int count)
+    {
+        var mod100 = count % 100;
+        if (mod100 is >= 11 and <= 14)
+        {
+            return "агентов";
+        }
+
+        return (count % 10) switch
+        {
+            1 => "агент",
+            2 or 3 or 4 => "агента",
+            _ => "агентов",
+        };
+    }
+
+    private static string TruncateText(string text, int max) =>
+        text.Length <= max ? text : text[..max] + "…";
 
     /// <summary>
     /// Есть ли у агента живой вышестоящий (спавнер ≠ сам агент, найден в сессиях)?

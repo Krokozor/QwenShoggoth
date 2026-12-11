@@ -104,8 +104,7 @@ public sealed class AgentFileService
             // Бинарники не показываем: NUL-байт в первых 8 КБ.
             using var stream = File.OpenRead(full);
             var buffer = new byte[Math.Min(8192, info.Length)];
-            var read = stream.Read(buffer);
-            if (buffer.AsSpan(0, read).IndexOf((byte)0) >= 0)
+            if (ReadFully(stream, buffer) && buffer.AsSpan().IndexOf((byte)0) >= 0)
             {
                 return (false, "", "Бинарный файл");
             }
@@ -162,8 +161,7 @@ public sealed class AgentFileService
             using (var probe = OpenShared(full))
             {
                 var buffer = new byte[Math.Min(8192, info.Length)];
-                var read = probe.Read(buffer);
-                if (buffer.AsSpan(0, read).IndexOf((byte)0) >= 0)
+                if (ReadFully(probe, buffer) && buffer.AsSpan().IndexOf((byte)0) >= 0)
                 {
                     return (false, "", "Бинарный файл");
                 }
@@ -194,4 +192,25 @@ public sealed class AgentFileService
     /// <summary>Открыть файл на чтение, не мешая писателю (лог держит процесс).</summary>
     private static FileStream OpenShared(string path) =>
         new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+
+    /// <summary>
+    /// Читать до заполнения буфера или EOF: один Read может вернуть меньше
+    /// запрошенного, и NUL за первой порцией ушёл бы от пробы бинарника.
+    /// </summary>
+    private static bool ReadFully(Stream stream, byte[] buffer)
+    {
+        var total = 0;
+        while (total < buffer.Length)
+        {
+            var read = stream.Read(buffer, total, buffer.Length - total);
+            if (read == 0)
+            {
+                break; // EOF
+            }
+
+            total += read;
+        }
+
+        return total == buffer.Length;
+    }
 }

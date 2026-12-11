@@ -2,10 +2,15 @@
 // Позиции нод: .NET рендерит auto-layout в data-auto-x/y + style.left/top;
 // JS применяет сохранённые оверрайды (localStorage), тащит ноды, рисует рёбра,
 // панорамирует и зумит. .NET-перерисовки переживают через MutationObserver.
+// WS_TIDY (2026-12-11): умный спавн (новая нода ищет свободное место спиралью
+// от родительства, подъём z-index, панорама к ней) и кнопка «Навести
+// порядок» — тидай по фактическим размерам нод с анимацией, авто-впиской и
+// тостом «Отменить» (снапшот прошлой раскладки в localStorage).
 (function () {
     'use strict';
 
     const STORAGE_KEY = 'shoggoth.workspace-layout-v1';
+    const PREV_KEY = 'shoggoth.workspace-layout-prev-v1'; // снапшот для «Отменить»
     const EDGE_STYLE_KEY = 'shoggoth.workspace-edge-style-v1';
     const FRESH_WINDOW_MS = 10000; // свежесть рёбер-потоков («пульс щупальца»)
 
@@ -127,6 +132,9 @@
         liveEdges: new Map(), // squirm: ключ ребра → {path, pts, якоря, фаза}
         liveRaf: null,        // squirm: id requestAnimationFrame
         liveLast: 0,          // squirm: метка времени предыдущего кадра
+        topZ: 0,             // z-order: взаимодействие с нодой поднимает её
+        knownIds: new Set(), // реестр нод для детекта спавна (observe)
+        panAnim: null,       // rAF авто-панорамы к только что заспавненной ноде
     };
 
     function init(canvasId) {
@@ -135,9 +143,19 @@
         world = container.querySelector('.ws-world');
         edgesSvg = container.querySelector('.ws-edges');
         stopSquirm(); // audit: реинит после навигации — старая Map ссылается на мёртвый DOM
+        hideToast(); // тост прошлой навигации висел в мёртвом DOM
+        // audit: авто-панорам спавна (animatePan) — гасим при реините, иначе
+        // хвост анимации спорил бы с вьюпортом новой страницы.
+        if (state.panAnim) {
+            cancelAnimationFrame(state.panAnim);
+            state.panAnim = null;
+        }
         loadSaved();
         loadEdgeStyle();
         applySaved();
+        // Реестр «уже видимых» нод: детект спавна (detectSpawns) срабатывает
+        // только на реально новые ноды, а не на всё, что есть при загрузке.
+        state.knownIds = new Set(nodes().map(n => n.dataset.agentId));
         drawEdges();
         applyTransform();
         bind();
@@ -484,6 +502,356 @@
         }
     }
 
+    // ── z-order (E) ─────────────────────────────────────────────────────────
+    // Любое взаимодействие с нодой поднимает её наверх: «закопанные» окна
+    // не прячутся под соседями. Ноды живут внутри .ws-world (transform —
+    // stacking context), так что z-index сравнивается только между ними.
+
+    function raise(node) {
+        state.topZ += 1;
+        node.style.zIndex = String(state.topZ);
+    }
+
+    // ── Умный спавн (A) ─────────────────────────────────────────────────────
+    // MutationObserver ловит появление нового .ws-node; для ноды без
+    // пользовательского оверрайда ищем ближайшее свободное место (спираль
+    // от якоря — нода-родитель, иначе центроид нод, иначе центр вьюпорта),
+    // сохраняем его в оверрайды, поднимаем z-index и, если нода вне вьюпорта,
+    // плавно панорамируем к ней. Пульс-хайлайт — «вот она, новая».
+
+    function detectSpawns() {
+        const current = new Set();
+        nodes().forEach(n => current.add(n.dataset.agentId));
+        const fresh = [];
+        current.forEach(id => {
+            if (!state.knownIds.has(id)) fresh.push(id);
+        });
+        state.knownIds = current;
+        fresh.forEach(id => {
+            const node = nodes().find(n => n.dataset.agentId === id);
+            if (node && !state.saved[id]) placeSpawn(node);
+        });
+    }
+
+    // Спираль Золотого угла от якоря: первое место, не пересекающее ни один
+    // чужой прямоугольник (с паддингом). Радиус растёт как √i — спираль
+    // покрывает площадь равномерно. Фолбэк — линейный сдвиг вправо.
+    function findFreeSpot(cx, cy, w, h, others, pad) {
+        const fits = (x, y) => !others.some(r =>
+            x - pad < r.x + r.w && x + w + pad > r.x &&
+            y - pad < r.y + r.h && y + h + pad > r.y);
+        const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+        for (let i = 0; i < 900; i++) {
+            const radius = i === 0 ? 0 : 26 * Math.sqrt(i);
+            const angle = i * GOLDEN;
+            const x = cx - w / 2 + Math.cos(angle) * radius;
+            const y = cy - h / 2 + Math.sin(angle) * radius;
+            if (fits(x, y)) return { x, y };
+        }
+        for (let i = 1; i <= 40; i++) {
+            const x = cx - w / 2 + i * (w + pad * 2);
+            if (fits(x, cy - h / 2)) return { x, y: cy - h / 2 };
+        }
+        return { x: cx - w / 2, y: cy - h / 2 };
+    }
+
+    function placeSpawn(node) {
+        const w = node.offsetWidth;
+        const h = node.offsetHeight;
+        const others = [];
+        nodes().forEach(n => {
+            if (n !== node) others.push(rectOf(n));
+        });
+
+        // Якорь: под родителем; иначе центроид нод; иначе центр вьюпорта.
+        let cx;
+        let cy;
+        const parentId = node.dataset.parent;
+        const parentEl = parentId
+            ? nodes().find(n => n.dataset.agentId === parentId)
+            : null;
+        if (parentEl) {
+            const pr = rectOf(parentEl);
+            cx = pr.x + pr.w / 2;
+            cy = pr.y + pr.h + 40 + h / 2;
+        } else if (others.length > 0) {
+            let sx = 0;
+            let sy = 0;
+            others.forEach(r => {
+                sx += r.x + r.w / 2;
+                sy += r.y + r.h / 2;
+            });
+            cx = sx / others.length;
+            cy = sy / others.length;
+        } else {
+            const rect = container.getBoundingClientRect();
+            cx = (rect.width / 2 - state.ox) / state.scale;
+            cy = (rect.height / 2 - state.oy) / state.scale;
+        }
+
+        const spot = findFreeSpot(cx, cy, w, h, others, 32);
+        node.style.left = spot.x + 'px';
+        node.style.top = spot.y + 'px';
+        state.saved[node.dataset.agentId] = {
+            ...(state.saved[node.dataset.agentId] || {}),
+            x: spot.x,
+            y: spot.y,
+        };
+        saveSaved();
+        raise(node);
+        panIntoView(node);
+        if (!prefersReducedMotion()) {
+            node.classList.add('ws-node--spawn');
+            setTimeout(() => node.classList.remove('ws-node--spawn'), 1600);
+        }
+    }
+
+    // Плавная панорама (easeOutCubic, ~280 мс). Ручной пан отменяет её.
+    function animatePan(toX, toY) {
+        if (state.panAnim) cancelAnimationFrame(state.panAnim);
+        const fromX = state.ox;
+        const fromY = state.oy;
+        const start = performance.now();
+        const tick = (now) => {
+            const t = Math.min(1, (now - start) / 280);
+            const e = 1 - Math.pow(1 - t, 3);
+            state.ox = fromX + (toX - fromX) * e;
+            state.oy = fromY + (toY - fromY) * e;
+            applyTransform();
+            state.panAnim = t < 1 ? requestAnimationFrame(tick) : null;
+        };
+        state.panAnim = requestAnimationFrame(tick);
+    }
+
+    function panIntoView(node) {
+        if (!container) return;
+        const rect = container.getBoundingClientRect();
+        const p = pos(node);
+        const sx = p.x * state.scale + state.ox;
+        const sy = p.y * state.scale + state.oy;
+        const sw = node.offsetWidth * state.scale;
+        const sh = node.offsetHeight * state.scale;
+        const m = 48;
+        let dx = 0;
+        let dy = 0;
+        if (sx < m) dx = m - sx;
+        else if (sx + sw > rect.width - m) dx = rect.width - m - (sx + sw);
+        if (sy < m) dy = m - sy;
+        else if (sy + sh > rect.height - m) dy = rect.height - m - (sy + sh);
+        if (dx !== 0 || dy !== 0) animatePan(state.ox + dx, state.oy + dy);
+    }
+
+    // ── Тидай по фактическим размерам (C) ───────────────────────────────────
+    // Дерево из data-parent. Высота уровня = max offsetHeight нод уровня +
+    // зазор; листья получают слоты по своей ширине; родитель центрируется
+    // над детьми и клампится в диапазон поддерева — перекрытия между
+    // поддеревьями невозможны by construction. В отличие от .NET-раскладки
+    // (фиксированные слоты 380×480), знает реальные размеры: свёрнутые,
+    // заресайженные и «Закреплённые файлы» (height: auto).
+
+    function computeTidyPositions() {
+        const HGAP = 60;
+        const VGAP = 60;
+        const ns = nodes();
+        const byId = new Map(ns.map(n => [n.dataset.agentId, n]));
+        const children = new Map();
+        const roots = [];
+        ns.forEach(n => {
+            const pid = n.dataset.parent;
+            if (pid && pid !== n.dataset.agentId && byId.has(pid)) {
+                if (!children.has(pid)) children.set(pid, []);
+                children.get(pid).push(n);
+            } else {
+                roots.push(n);
+            }
+        });
+
+        // Глубина + высота уровня по реальным offsetHeight.
+        const depth = new Map();
+        const levelH = [];
+        const setDepth = (n, d) => {
+            depth.set(n, d);
+            levelH[d] = Math.max(levelH[d] || 0, n.offsetHeight);
+            (children.get(n.dataset.agentId) || []).forEach(k => setDepth(k, d + 1));
+        };
+        roots.forEach(r => setDepth(r, 0));
+        const yOf = [];
+        let acc = 0;
+        for (let d = 0; d < levelH.length; d++) {
+            yOf[d] = acc;
+            acc += (levelH[d] || 140) + VGAP;
+        }
+
+        // X: place(n, left) возвращает правый край поддерева.
+        const posMap = new Map();
+        const place = (n, left) => {
+            const kids = children.get(n.dataset.agentId) || [];
+            const ownW = n.offsetWidth;
+            if (kids.length === 0) {
+                posMap.set(n, { x: left, w: ownW });
+                return left + ownW + HGAP;
+            }
+            let cur = left;
+            kids.forEach(k => { cur = place(k, cur); });
+            const kidsEnd = cur - HGAP; // правый край последнего ребёнка
+            const c0 = posMap.get(kids[0]);
+            const c1 = posMap.get(kids[kids.length - 1]);
+            const center = (c0.x + c0.w / 2 + c1.x + c1.w / 2) / 2;
+            let x = center - ownW / 2;
+            // Родитель не выезжает за левую границу поддерева; если он шире
+            // детей — выходит вправо, но возврат это учитывает (сосед не
+            // наедет).
+            x = Math.max(left, Math.min(x, kidsEnd - ownW));
+            posMap.set(n, { x, w: ownW });
+            return Math.max(kidsEnd, x + ownW) + HGAP;
+        };
+        let left = 0;
+        roots.forEach(r => { left = place(r, left); });
+
+        const out = new Map();
+        posMap.forEach((v, n) => {
+            out.set(n.dataset.agentId, { x: v.x, y: yOf[depth.get(n)] });
+        });
+        return out;
+    }
+
+    // Плавный переезд нод в новые позиции (класс .ws-node--moving = CSS
+    // transition на left/top). prefers-reduced-motion — мгновенно.
+    function moveNodes(positions, onDone) {
+        const els = new Map(nodes().map(n => [n.dataset.agentId, n]));
+        const animate = !prefersReducedMotion();
+        if (animate) els.forEach(n => n.classList.add('ws-node--moving'));
+        positions.forEach((p, id) => {
+            const node = els.get(id);
+            if (!node) return;
+            node.style.left = p.x + 'px';
+            node.style.top = p.y + 'px';
+            // Оверрайды мержим: перестройка не стирает размеры пользователя.
+            state.saved[id] = { ...(state.saved[id] || {}), x: p.x, y: p.y };
+        });
+        saveSaved();
+        drawEdges();
+        if (animate) {
+            setTimeout(() => {
+                els.forEach(n => n.classList.remove('ws-node--moving'));
+                if (onDone) onDone();
+            }, 340);
+        } else if (onDone) {
+            onDone();
+        }
+    }
+
+    // ── Тост (undo и подсказки) ─────────────────────────────────────────────
+    // Живёт внутри .ws-canvas (position: relative), поверх .ws-world —
+    // transform канвы создаёт stacking context, z-index нод до тоста не
+    // достаёт. Автоскрытие через 8 с.
+
+    let toastEl = null;
+    let toastTimer = null;
+
+    function hideToast() {
+        if (toastTimer) {
+            clearTimeout(toastTimer);
+            toastTimer = null;
+        }
+        if (toastEl) {
+            toastEl.remove();
+            toastEl = null;
+        }
+    }
+
+    function showToast(text, actionLabel, action) {
+        if (!container) return;
+        hideToast();
+        toastEl = document.createElement('div');
+        toastEl.className = 'ws-toast';
+        const span = document.createElement('span');
+        span.textContent = text;
+        toastEl.appendChild(span);
+        if (actionLabel && action) {
+            const btn = document.createElement('button');
+            btn.className = 'btn btn-xs';
+            btn.textContent = actionLabel;
+            btn.addEventListener('click', () => {
+                hideToast();
+                action();
+            });
+            toastEl.appendChild(btn);
+        }
+        container.appendChild(toastEl);
+        toastTimer = setTimeout(hideToast, 8000);
+    }
+
+    // Откат раскладки к снапшоту PREV_KEY (тост «Отменить» после resetLayout
+    // и публичный workspace.restoreLayout). Снапшот хранит оверрайды ДО
+    // перестройки: ноды из снапшота возвращаются на сохранённые позиции, а
+    // ноды вне его (до перестройки стояли в auto-layout, либо заспавнились
+    // после) — на позиции auto-layout: откат полный, а не частичный.
+    // Пустой снапшот ({}) — оверрайдов до перестройки не было — валидный
+    // случай: все ноды уходят в auto-layout. «Нечего откатывать» — только
+    // если снапшота нет вовсе (localStorage не сохранил/подменён).
+    function restoreLayoutSnapshot() {
+        let snap = null;
+        try {
+            snap = JSON.parse(localStorage.getItem(PREV_KEY) || 'null');
+        } catch {
+            snap = null;
+        }
+        if (!snap || typeof snap !== 'object' || Array.isArray(snap)) {
+            showToast('Предыдущей раскладки нет — откатывать нечего');
+            return;
+        }
+        state.saved = snap;
+        const els = nodes();
+        const animate = !prefersReducedMotion();
+        if (animate) els.forEach(n => n.classList.add('ws-node--moving'));
+        // Ноды вне снапшота — в auto-layout (.NET data-auto-x/y): без этого
+        // откат возвращал бы только ноды с оверрайдами, остальные оставались
+        // бы в позициях перестройки.
+        els.forEach(node => {
+            if (snap[node.dataset.agentId]) return;
+            const a = autoPos(node);
+            node.style.left = a.x + 'px';
+            node.style.top = a.y + 'px';
+        });
+        applySaved();
+        saveSaved();
+        drawEdges();
+        if (animate) {
+            setTimeout(() => {
+                els.forEach(n => n.classList.remove('ws-node--moving'));
+                fitView();
+            }, 340);
+        } else {
+            fitView();
+        }
+        showToast('Раскладка восстановлена');
+    }
+
+    // Вписать все ноды во вьюпорт (публичный workspace.fit; используется и
+    // внутри — после тидея/отката, чтобы всё было видно).
+    function fitView() {
+        const ns = nodes();
+        if (ns.length === 0 || !container) return;
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        ns.forEach(n => {
+            const p = pos(n);
+            minX = Math.min(minX, p.x);
+            minY = Math.min(minY, p.y);
+            maxX = Math.max(maxX, p.x + n.offsetWidth);
+            maxY = Math.max(maxY, p.y + n.offsetHeight);
+        });
+        const rect = container.getBoundingClientRect();
+        const pad = 60;
+        const w = maxX - minX + pad * 2;
+        const h = maxY - minY + pad * 2;
+        const scale = Math.min(1.5, Math.min(rect.width / w, rect.height / h));
+        state.scale = Math.max(0.25, scale);
+        state.ox = pad - minX * state.scale + (rect.width - w * state.scale) / 2;
+        state.oy = pad - minY * state.scale + (rect.height - h * state.scale) / 2;
+        applyTransform();
+    }
+
     function bind() {
         // Зум колесом к курсору.
         container.addEventListener('wheel', (e) => {
@@ -491,6 +859,11 @@
             if (e.target.closest('.ws-node-body')) return;
             // Колесо над системным доком скроллит сам док (SYSTEM_DOCK).
             if (e.target.closest('.sysdock')) return;
+            // Зум отменяет авто-пан спавна (animatePan) — анимация не спорит.
+            if (state.panAnim) {
+                cancelAnimationFrame(state.panAnim);
+                state.panAnim = null;
+            }
             e.preventDefault();
             const rect = container.getBoundingClientRect();
             const mx = e.clientX - rect.left;
@@ -504,6 +877,11 @@
         }, { passive: false });
 
         container.addEventListener('pointerdown', (e) => {
+            // z-order (E): любое взаимодействие с нодой (включая кнопки внутри)
+            // поднимает её наверх — до раннего выхода ниже.
+            const nodeEl = e.target.closest('.ws-node');
+            if (nodeEl) raise(nodeEl);
+
             // Кнопки/ссылки внутри нод (свернуть, полный чат) не трогаем:
             // setPointerCapture + preventDefault выше съедают их клик,
             // и Blazor-обработчик (@onclick) никогда не срабатывает.
@@ -549,6 +927,11 @@
             }
 
             if (!e.target.closest('.ws-node')) {
+                // Ручная панорама отменяет авто-пан спавна (animatePan).
+                if (state.panAnim) {
+                    cancelAnimationFrame(state.panAnim);
+                    state.panAnim = null;
+                }
                 state.panning = {
                     startX: e.clientX,
                     startY: e.clientY,
@@ -612,10 +995,12 @@
     }
 
     function observe() {
-        // После перерисовки .NET: вернуть оверрайды и перерисовать рёбра.
+        // После перерисовки .NET: вернуть оверрайды, разложить свежий спавн
+        // (умное место + z-order + панорама) и перерисовать рёбра.
         const observer = new MutationObserver(() => {
             requestAnimationFrame(() => {
                 applySaved();
+                detectSpawns();
                 drawEdges();
             });
         });
@@ -639,17 +1024,23 @@
         getEdgeStyle() {
             return state.edgeStyle;
         },
+        // «Навести порядок»: тидай по фактическим размерам нод (computeTidyPositions),
+        // плавный переезд, авто-вписка, тост «Отменить» — прошлая раскладка
+        // снапшотится в PREV_KEY и не теряется.
         resetLayout() {
-            state.saved = {};
-            saveSaved();
-            nodes().forEach(node => {
-                const a = autoPos(node);
-                node.style.left = a.x + 'px';
-                node.style.top = a.y + 'px';
-                node.style.width = '';
-                node.style.height = '';
-            });
-            drawEdges();
+            if (!container) return;
+            try {
+                localStorage.setItem(PREV_KEY, JSON.stringify(state.saved));
+            } catch {
+                // localStorage недоступен — откат не сохраним, не критично.
+            }
+            moveNodes(computeTidyPositions(), fitView);
+            showToast('Раскладка перестроена по фактическим размерам нод',
+                'Отменить', restoreLayoutSnapshot);
+        },
+        // Откат раскладки к снапшоту (тост «Отменить» после resetLayout).
+        restoreLayout() {
+            restoreLayoutSnapshot();
         },
         // Залипание скролла нод к концу: force — принудительно (первая
         // отрисовка/отправка), иначе — только если пользователь у конца.
@@ -662,25 +1053,7 @@
             });
         },
         fit() {
-            const ns = nodes();
-            if (ns.length === 0 || !container) return;
-            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-            ns.forEach(n => {
-                const p = pos(n);
-                minX = Math.min(minX, p.x);
-                minY = Math.min(minY, p.y);
-                maxX = Math.max(maxX, p.x + n.offsetWidth);
-                maxY = Math.max(maxY, p.y + n.offsetHeight);
-            });
-            const rect = container.getBoundingClientRect();
-            const pad = 60;
-            const w = maxX - minX + pad * 2;
-            const h = maxY - minY + pad * 2;
-            const scale = Math.min(1.5, Math.min(rect.width / w, rect.height / h));
-            state.scale = Math.max(0.25, scale);
-            state.ox = pad - minX * state.scale + (rect.width - w * state.scale) / 2;
-            state.oy = pad - minY * state.scale + (rect.height - h * state.scale) / 2;
-            applyTransform();
+            fitView();
         },
     };
 })();

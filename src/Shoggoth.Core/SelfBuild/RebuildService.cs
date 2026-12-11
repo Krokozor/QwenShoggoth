@@ -218,7 +218,11 @@ public sealed class RebuildService
         }
     }
 
-    /// <summary>Каталог версии: run/<yyyyMMdd-HHmmss>-<8hex> (формат RebuildService).</summary>
+    /// <summary>
+    /// Каталог версии: run/<yyyyMMdd-HHmmss>-<8hex> (формат RebuildService).
+    /// Строгий формат нужен prune'у: в run/ лежат и другие каталоги
+    /// (snapshots/) — вычищать можно только настоящие версии.
+    /// </summary>
     private static bool IsVersionDirName(string name) =>
         name.Length == 24
         && name[8] == '-' && name[15] == '-'

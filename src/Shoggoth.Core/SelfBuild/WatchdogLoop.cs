@@ -78,6 +78,15 @@ public sealed class WatchdogLoop
                 return 1;
             }
 
+            // Defense-in-depth: имя версии — путь внутри run/. Битый/
+            // подменённый pointer не должен вести к запуску чужого exe
+            // (path traversal через имя версии).
+            if (!IsSafePathComponent(version))
+            {
+                _log?.Invoke($"небезопасный id версии в pointer: {version}");
+                return 1;
+            }
+
             var exe = Path.Combine(_runDir, version, _exeName);
             if (!File.Exists(exe))
             {
@@ -176,6 +185,16 @@ public sealed class WatchdogLoop
 
         return 0;
     }
+
+    /// <summary>
+    /// Имя версии безопасно как путь внутри run/: не пустое, не «.»/«..»,
+    /// без разделителей пути (иначе Path.Combine уводил бы за пределы run/).
+    /// </summary>
+    private static bool IsSafePathComponent(string value) =>
+        value.Length > 0
+        && value is not "." and not ".."
+        && !value.Contains('/')
+        && !value.Contains('\\');
 
     /// <summary>
     /// Последняя стабильная версия (null — нет/нечитаема). Чтение best-effort:

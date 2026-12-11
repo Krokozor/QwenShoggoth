@@ -274,6 +274,47 @@ public class FileAgentStoreTests : IDisposable
         Assert.True(File.Exists(Path.Combine(_root, relative)));
     }
 
+    [Fact]
+    public void LoadHistory_CorruptLine_ReportsButSkips()
+    {
+        // Культура D-2 для JSONL: битая строка пропускается (журнал цела),
+        // но НЕ молча — хук CorruptLine получает предупреждение.
+        var store = CreateStore();
+        store.SaveHistory("agent1",
+            [new ChatMessage { Id = 1, Role = ChatRole.User, Content = "ok" }]);
+
+        // Дописываем битую строку в history.jsonl.
+        var historyPath = Path.Combine(_root, "agents", "agent1", "history.jsonl");
+        File.AppendAllText(historyPath, "{битый json\n");
+
+        var warnings = new List<string>();
+        store.CorruptLine = warnings.Add;
+
+        var loaded = store.LoadHistory("agent1");
+
+        Assert.Single(loaded); // битая строка пропущена, валидная цела
+        Assert.Single(warnings);
+        Assert.Contains("history.jsonl", warnings[0]);
+    }
+
+    [Fact]
+    public void LoadHistory_CorruptLine_DeduplicatesWarnings()
+    {
+        // Повторные чтения не спамят лог (дедупликация как у JsonFileStore).
+        var store = CreateStore();
+        store.SaveHistory("agent1", []);
+        var historyPath = Path.Combine(_root, "agents", "agent1", "history.jsonl");
+        File.AppendAllText(historyPath, "{битый json\n");
+
+        var warnings = new List<string>();
+        store.CorruptLine = warnings.Add;
+
+        store.LoadHistory("agent1");
+        store.LoadHistory("agent1");
+
+        Assert.Single(warnings);
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, true); }

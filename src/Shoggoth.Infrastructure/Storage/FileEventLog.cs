@@ -56,6 +56,14 @@ public sealed class FileEventLog : IEventLog, IDisposable
     {
         lock (_gate)
         {
+            // Хранилище закрыто (проект удалён) — журнал не пишем и не
+            // пересоздаём писателя (иначе Directory.CreateDirectory в
+            // GetWriter восставил бы удалённый каталог проекта).
+            if (_store.IsClosed)
+            {
+                return;
+            }
+
             ev.Seq = ++_lastSeq;
             RotateIfNeeded();
             var line = JsonSerializer.Serialize(ev, JsonFileStore.CompactOptions);

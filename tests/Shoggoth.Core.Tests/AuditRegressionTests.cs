@@ -80,8 +80,10 @@ public class AuditRegressionTests
         await fixture.Supervisor.RunTurnAsync(workerId);
 
         // Сообщение должно выжить рестарт: лежит в сторе, а не только в памяти.
+        // К концу отчёта прилипает статус подчинённых — сверяем начало (сам вопрос).
         var persisted = fixture.AgentStore.LoadInbox(directorId.Value);
-        Assert.Contains(persisted, m => m.Text == "Что делать с X?");
+        Assert.Contains(persisted,
+            m => m.Text.StartsWith("Что делать с X?", StringComparison.Ordinal));
     }
 
     // ── P1-6: well-formedness разговора при прерванном батче тулз ─────────

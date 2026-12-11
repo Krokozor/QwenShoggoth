@@ -55,7 +55,7 @@
         <thead>
         <tr>
             <th>Id</th><th>Base URL</th><th>Модель</th><th>Приоритет</th>
-            <th>Слотов</th><th>Лимиты (ctx/out)</th><th>Статус</th><th></th>
+            <th>Слотов</th><th>Лимиты (ctx/out)</th><th>Зрение</th><th>Статус</th><th></th>
         </tr>
         </thead>
         <tbody>
@@ -71,6 +71,16 @@
                     @(endpoint.ContextLimit > 0 ? endpoint.ContextLimit.ToString("N0") : "—")
                     /
                     @(endpoint.OutputLimit > 0 ? endpoint.OutputLimit.ToString("N0") : "—")
+                </td>
+                <td>
+                    @if (endpoint.Vision)
+                    {
+                        <span class="badge badge-ok" title="Сервер поддерживает мультимодальные запросы — картинки уходят модели как есть.">зрение</span>
+                    }
+                    else
+                    {
+                        <span class="badge badge-down" title="Нет зрения: картинки заменяются текстовой заглушкой ([изображение недоступно: …]) — модель их не видит. Включите галочкой «Зрение» в форме правки.">нет зрения</span>
+                    }
                 </td>
                 <td>
                     <span class="badge @(Slots.GetState(endpoint.Id) == EndpointState.Up ? "badge-ok" : "badge-down")">
@@ -123,6 +133,10 @@
             <label title="Сколько токенов модель может сгенерировать в ответе. 0 = неизвестен (справочно).">
                 Выход (токенов, 0 = неизвестен)
                 <input type="number" @bind="ServerFormOutputLimit" />
+            </label>
+            <label class="checkbox-row" title="Сервер поддерживает картинки (мультимодальные запросы). Выключено — изображения, отправленные агентам, заменяются текстовой заглушкой: модель их не видит.">
+                <input type="checkbox" @bind="ServerFormVision" />
+                Зрение (мультимодальность)
             </label>
             <label title="Bearer-ключ для серверов, требующих авторизацию (OpenRouter, прокси с токеном). Пусто — без заголовка Authorization (локальные llama.cpp/vLLM).">
                 API-ключ
@@ -617,6 +631,7 @@ else if (Tab == TabUi)
     private int ServerFormMaxParallel = 4;
     private int ServerFormContextLimit;
     private int ServerFormOutputLimit;
+    private bool ServerFormVision;
 
     private async Task PingAsync(ServerEndpoint endpoint)
     {
@@ -634,6 +649,7 @@ else if (Tab == TabUi)
         ServerFormMaxParallel = endpoint.MaxParallel;
         ServerFormContextLimit = endpoint.ContextLimit;
         ServerFormOutputLimit = endpoint.OutputLimit;
+        ServerFormVision = endpoint.Vision;
     }
 
     private void CancelServerEdit()
@@ -647,6 +663,7 @@ else if (Tab == TabUi)
         ServerFormMaxParallel = 4;
         ServerFormContextLimit = 0;
         ServerFormOutputLimit = 0;
+        ServerFormVision = false;
     }
 
     private void SaveServer()
@@ -666,6 +683,7 @@ else if (Tab == TabUi)
             return;
         }
 
+        var apiKey = string.IsNullOrWhiteSpace(ServerFormApiKey) ? null : ServerFormApiKey.Trim();
         if (EditingServerId is null)
         {
             Slots.AddEndpoint(new ServerEndpoint
@@ -677,7 +695,8 @@ else if (Tab == TabUi)
                 Priority = ServerFormPriority,
                 ContextLimit = ServerFormContextLimit,
                 OutputLimit = ServerFormOutputLimit,
-                ApiKey = string.IsNullOrWhiteSpace(ServerFormApiKey) ? null : ServerFormApiKey.Trim(),
+                ApiKey = apiKey,
+                Vision = ServerFormVision,
             });
         }
         else
@@ -686,8 +705,13 @@ else if (Tab == TabUi)
                 EditingServerId, url, ServerFormModel.Trim(),
                 Math.Max(1, ServerFormMaxParallel), ServerFormPriority,
                 ServerFormContextLimit, ServerFormOutputLimit,
-                string.IsNullOrWhiteSpace(ServerFormApiKey) ? null : ServerFormApiKey.Trim());
+                apiKey, ServerFormVision);
         }
+
+        // Цензура секретов: ключ, добавленный/сменённый через UI в рантайме,
+        // регистрируется для Redact'а (стартовый набор регистрирует Program).
+        // Иначе ключ нового endpoint'а не редактировался бы из history/inbox.
+        SecretRedactor.Register(apiKey);
 
         ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
         status = $"Endpoint '{id}' сохранён.";
@@ -734,6 +758,9 @@ else if (Tab == TabUi)
             }
 
             Slots.AddEndpoint(endpoint);
+            // Цензура секретов: ключ импортированного endpoint'а — в реестр
+            // Redact'а (иначе не редактировался бы из history/inbox).
+            SecretRedactor.Register(endpoint.ApiKey);
             added++;
         }
 

@@ -61,8 +61,8 @@ public static class Api
                 : Results.NotFound();
         });
 
-        app.MapDelete("/api/projects/{id}", (string id) =>
-            projects.Delete(id)
+        app.MapDelete("/api/projects/{id}", async (string id) =>
+            await projects.DeleteAsync(id)
                 ? Results.Ok(new { ok = true })
                 : Results.NotFound());
 

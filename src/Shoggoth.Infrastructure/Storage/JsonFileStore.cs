@@ -28,6 +28,7 @@ public sealed class JsonFileStore
 
     private readonly string _root;
     private readonly HashSet<string> _warnedCorrupt = new(StringComparer.Ordinal);
+    private volatile bool _closed;
 
     public JsonFileStore(string root)
     {
@@ -35,6 +36,16 @@ public sealed class JsonFileStore
     }
 
     public string Root => _root;
+
+    /// <summary>
+    /// Хранилище закрыто (проект удалён): записи — no-op. Страховка от
+    /// «зомби-каталога»: AtomicFile/AppendText создают каталог при записи,
+    /// и запоздалый персист идущего хода восставил бы удалённый каталог
+    /// проекта. Читатели не блокируются (чтение с диска возможно всегда).
+    /// </summary>
+    public bool IsClosed => _closed;
+
+    public void Close() => _closed = true;
 
     /// <summary>
     /// Вызывается при обнаружении битого JSON-файла (путь + описание). Хост
@@ -119,7 +130,14 @@ public sealed class JsonFileStore
     }
 
     public void Write<T>(string relativePath, T value) where T : class
-        => AtomicFile.WriteAllText(Resolve(relativePath), JsonSerializer.Serialize(value, Options));
+    {
+        if (_closed)
+        {
+            return; // хранилище закрыто (проект удалён) — запись no-op
+        }
+
+        AtomicFile.WriteAllText(Resolve(relativePath), JsonSerializer.Serialize(value, Options));
+    }
 
     public string? ReadText(string relativePath)
     {
@@ -128,7 +146,14 @@ public sealed class JsonFileStore
     }
 
     public void WriteText(string relativePath, string contents)
-        => AtomicFile.WriteAllText(Resolve(relativePath), contents);
+    {
+        if (_closed)
+        {
+            return; // хранилище закрыто (проект удалён) — запись no-op
+        }
+
+        AtomicFile.WriteAllText(Resolve(relativePath), contents);
+    }
 
     /// <summary>
     /// Дописать в файл (создав каталог и файл при необходимости). Для
@@ -139,6 +164,11 @@ public sealed class JsonFileStore
     /// </summary>
     public void AppendText(string relativePath, string contents)
     {
+        if (_closed)
+        {
+            return; // хранилище закрыто (проект удалён) — запись no-op
+        }
+
         var path = Resolve(relativePath);
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(directory))

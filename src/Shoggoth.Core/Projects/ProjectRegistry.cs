@@ -203,25 +203,51 @@ public sealed class ProjectRegistry
     }
 
     /// <summary>
+    /// Таймаут ожидания затихания ходов при удалении (тот же горизонт,
+    /// что и у AgentSupervisor.Kill): дальше — best effort, персист
+    /// запоздалых ходов глушится ClosePersistence.
+    /// </summary>
+    private static readonly TimeSpan DeleteQuiesceTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
     /// Удалить проект вместе с данными (решение владельца 2026-12-11: чаты,
-    /// борд, закреплённые файлы, ворктри). Пауза → каталоги → индекс.
+    /// борд, закреплённые файлы, ворктри). Пауза → затихание → каталоги → индекс.
     /// Git-ветки (task/*, agents/*) остаются в репозитории: несолитая работа
     /// видна оператору (философия D-5). Если удалён активный — переключение
     /// на следующий (по LastActiveAt); проектов не осталось — Active = null.
     /// Сбой удаления каталога бросается наружу: индекс не тронут, повтор
     /// безопасен.
+    ///
+    /// Асинхронность — ради затихания: Pause лишь ЗАПРАШИВАЕТ отмену ходов,
+    /// их finally-блоки дописывают персистентность. Удаление каталогов до
+    /// завершения ходов восставило бы их записями (AtomicFile/AppendText
+    /// создают каталог) — «зомби-каталог» удалённого проекта. Поэтому:
+    /// пауза → ждём идущие ходы (ограниченно) → закрываем персистентность
+    /// (записи стора становятся no-op) → удаляем каталоги и индекс.
     /// </summary>
-    public bool Delete(string projectId)
+    public async Task<bool> DeleteAsync(string projectId, CancellationToken cancellationToken = default)
     {
+        ProjectContainer container;
         lock (_gate)
         {
-            if (!_containers.TryGetValue(projectId, out var container))
+            if (!_containers.TryGetValue(projectId, out container!))
             {
                 return false;
             }
 
             container.Pause();
+            // До удаления каталогов контейнер ещё жив в реестре —
+            // конкурентный SetActive не должен возбудить его wake-цикл.
+            container.MarkDeleted();
+        }
 
+        // Затихание вне лока (ожидание асинхронно; lock не переживёт await).
+        await container.Supervisor.WaitForTurnsToEndAsync(
+            DeleteQuiesceTimeout, cancellationToken);
+        container.ClosePersistence?.Invoke();
+
+        lock (_gate)
+        {
             DeleteDirectoryIfExists(container.ProjectDir);
             DeleteDirectoryIfExists(container.WorkspaceDir);
 
@@ -242,8 +268,9 @@ public sealed class ProjectRegistry
             }
 
             ContainersChanged?.Invoke();
-            return true;
         }
+
+        return true;
     }
 
     /// <summary>

@@ -103,6 +103,7 @@ public class ProjectNamingTests : IDisposable
             BackgroundRunner = backgroundRunner,
             ToolRegistry = new InMemoryToolRegistry(),
             Files = new AgentFileService(supervisor, agents),
+            ClosePersistence = () => store.Close(),
         };
 
         _ = new ProjectNameTrigger(container, backgroundRunner, _options);

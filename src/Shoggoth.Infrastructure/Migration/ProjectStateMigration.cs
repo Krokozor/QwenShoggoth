@@ -265,6 +265,9 @@ public static class ProjectStateMigration
             GitResult result;
             try
             {
+                // Синхронно осознанно: миграция выполняется на старте хоста
+                // (до построения приложения, без sync context — дедлока
+                // нет), а Migrate — синхронный API.
                 result = git.RunAsync(repo.Path, ["worktree", "repair", .. owned]).GetAwaiter().GetResult();
             }
             catch (Exception ex)

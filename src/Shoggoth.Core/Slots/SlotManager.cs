@@ -123,6 +123,8 @@ public sealed class SlotManager
     /// <paramref name="apiKey"/> — новый Bearer-ключ (null/пусто — ключевика нет;
     /// объект заменяется целиком, поэтому непереданный ключ сбрасывается —
     /// вызывающий обязан передать текущее значение, если не хочет его потерять).
+    /// <paramref name="vision"/> — поддержка зрения (MULTIMODAL): null — не менять
+    /// (сохраняется текущее значение), bool — явная установка из UI-формы.
     /// </summary>
     public bool UpdateEndpoint(
         string id,
@@ -132,7 +134,8 @@ public sealed class SlotManager
         int priority,
         int contextLimit = 0,
         int outputLimit = 0,
-        string? apiKey = null)
+        string? apiKey = null,
+        bool? vision = null)
     {
         lock (_gate)
         {
@@ -154,11 +157,10 @@ public sealed class SlotManager
                 ContextLimit = contextLimit,
                 OutputLimit = outputLimit,
                 ApiKey = newApiKey,
-                // Vision НЕ параметр редактирования (в UI-форме его нет,
-                // задаётся в servers.json): объект заменяется целиком — без
-                // явного сохранения правка любой модели/URL молча сбрасывала
-                // зрение (MULTIMODAL волна 1 ломалась после правки сервера).
-                Vision = old.Vision,
+                // Vision: объект заменяется целиком — null (параметр не передан)
+                // сохраняет текущее значение (правка модели/URL не сбрасывает
+                // зрение), bool — явная установка из UI-формы (MULTIMODAL волна 1).
+                Vision = vision ?? old.Vision,
             };
 
             if (_gates.TryGetValue(id, out var gate))

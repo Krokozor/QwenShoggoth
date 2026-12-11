@@ -264,6 +264,21 @@ public class WatchdogLoopTests : IDisposable
     }
 
     [Fact]
+    public async Task PointerTraversal_RefusesToLaunch()
+    {
+        // Defense-in-depth: битый/подменённый current.txt с path traversal
+        // не должен заставлять watchdog запустить exe за пределами run/.
+        var launches = 0;
+        VersionPointer.Write(_runDir, "..\\..\\evil");
+        var loop = new WatchdogLoop(
+            launch: (_, _) => { launches++; return Task.FromResult(0); },
+            runDir: _runDir);
+
+        Assert.Equal(1, await loop.RunAsync());
+        Assert.Equal(0, launches);
+    }
+
+    [Fact]
     public async Task CrashLoop_RollsBackToLastGood()
     {
         // QP SwapService-паттерн: v1 стабильна (прогон > healthyRun), v2 крашится.
