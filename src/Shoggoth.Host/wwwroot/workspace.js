@@ -227,8 +227,32 @@
         });
     }
 
+    // Стрелка направления иерархии (TEAM_SETUP волна 2): «спускающееся дерево» —
+    // маркер на конце ребра родитель→ребёнок (у ребёнка), видно кто кого породил.
+    // Определяется один раз в <defs> (drawEdges сохраняет defs при очистке путей).
+    function ensureArrowDefs() {
+        if (!edgesSvg || edgesSvg.querySelector('defs')) return;
+        const NS = 'http://www.w3.org/2000/svg';
+        const defs = document.createElementNS(NS, 'defs');
+        const marker = document.createElementNS(NS, 'marker');
+        marker.setAttribute('id', 'ws-arrow');
+        marker.setAttribute('viewBox', '0 0 10 10');
+        marker.setAttribute('refX', '9');
+        marker.setAttribute('refY', '5');
+        marker.setAttribute('markerWidth', '7');
+        marker.setAttribute('markerHeight', '7');
+        marker.setAttribute('orient', 'auto');
+        const tip = document.createElementNS(NS, 'path');
+        tip.setAttribute('d', 'M 0 0 L 10 5 L 0 10 z');
+        tip.setAttribute('fill', 'var(--accent, #6ea8fe)');
+        marker.appendChild(tip);
+        defs.appendChild(marker);
+        edgesSvg.appendChild(defs);
+    }
+
     function drawEdges() {
         if (!edgesSvg) return;
+        ensureArrowDefs();
         const style = EDGE_STYLES[state.edgeStyle] || EDGE_STYLES.line;
         // Живое щупальце: пути постоянные, их двигает физика (rAF) — при
         // драге/ресайзе обновляем только якоря, SVG не пересоздаём.
@@ -237,7 +261,11 @@
             return;
         }
         stopSquirm();
-        while (edgesSvg.firstChild) edgesSvg.removeChild(edgesSvg.firstChild);
+        // Очистка путей с сохранением <defs> (маркер стрелки) — не пересоздаём.
+        for (let i = edgesSvg.childNodes.length - 1; i >= 0; i--) {
+            const child = edgesSvg.childNodes[i];
+            if (child.nodeName !== 'defs') edgesSvg.removeChild(child);
+        }
         const byId = {};
         const rects = {};
         nodes().forEach(n => {
@@ -251,8 +279,9 @@
             // Иерархия спавна: якоря — точки на периметрах в направлении
             // друг на друга, при перетаскивании скользят по краю нод без
             // скачков. «Толстые ленивые щупальца», пресет задаёт форму пути.
+            // Стрелка (marker-end) — от родителя к ребёнку (TEAM_SETUP).
             const hier = edgeBetween(rects[parentId], rects[n.dataset.agentId]);
-            addEdge(style, hier.from, hier.to);
+            addEdge(style, hier.from, hier.to, null, true);
             // Рёбра-потоки (CHAT_STYLE_EDGES волна 4): data-flow-in=
             // "fromId:epochMs,..." — кто писал в эту ноду. Тоже от границы
             // к границе (не из центра в центр — линия не режет ноды).
@@ -270,10 +299,11 @@
         });
     }
 
-    function addEdge(style, from, to, cls) {
+    function addEdge(style, from, to, cls, marker) {
         const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
         path.setAttribute('d', style.path(from, to));
         path.setAttribute('class', cls || style.cls);
+        if (marker) path.setAttribute('marker-end', 'url(#ws-arrow)');
         edgesSvg.appendChild(path);
     }
 
@@ -306,7 +336,7 @@
             if (parentId && byId[parentId]) {
                 const e = edgeBetween(rects[parentId], rects[n.dataset.agentId]);
                 desired.set('h:' + parentId + '>' + n.dataset.agentId,
-                    { cls: style.cls, from: e.from, to: e.to });
+                    { cls: style.cls, from: e.from, to: e.to, marker: true });
             }
             (n.dataset.flowIn || '').split(',').forEach(entry => {
                 const [fromId, ts] = entry.split(':');
@@ -315,7 +345,7 @@
                 const e = edgeBetween(rects[fromId], rects[n.dataset.agentId]);
                 desired.set('f:' + fromId + '>' + n.dataset.agentId, {
                     cls: 'ws-edge ws-edge-flow' + (fresh ? ' ws-edge-fresh' : ''),
-                    from: e.from, to: e.to,
+                    from: e.from, to: e.to, marker: false,
                 });
             });
         });
@@ -328,7 +358,7 @@
         for (const [key, d] of desired) {
             let sim = state.liveEdges.get(key);
             if (!sim) {
-                sim = makeSquirmEdge(d.cls, d.from, d.to);
+                sim = makeSquirmEdge(d.cls, d.from, d.to, d.marker);
                 state.liveEdges.set(key, sim);
             } else {
                 sim.path.setAttribute('class', d.cls);
@@ -341,7 +371,7 @@
         ensureSquirmLoop();
     }
 
-    function makeSquirmEdge(cls, from, to) {
+    function makeSquirmEdge(cls, from, to, marker) {
         const n = SQUIRM.points;
         const dx = to.x - from.x;
         const dy = to.y - from.y;
@@ -358,6 +388,7 @@
         }
         const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
         path.setAttribute('class', cls);
+        if (marker) path.setAttribute('marker-end', 'url(#ws-arrow)');
         edgesSvg.appendChild(path);
         return {
             path,
@@ -992,6 +1023,14 @@
             state.dragging = null;
             state.panning = null;
         });
+
+        // TEAM_SETUP волна 2: drag-and-drop из палитры. dragover с
+        // preventDefault делает канву валидной зоной сброса (иначе drop не
+        // сработает); сам drop обрабатывает Blazor (@ondrop на .ws-canvas).
+        container.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        });
     }
 
     function observe() {
@@ -1054,6 +1093,14 @@
         },
         fit() {
             fitView();
+        },
+        // TEAM_SETUP волна 2: id ноды под точкой вьюпорта (clientX/clientY)
+        // или null. Нужно drop-обработчику, чтобы понять — бросили на ноду
+        // (ребёнок) или в пустое место (корень). Учитывает pan/zoom (визуально).
+        nodeAtPoint(clientX, clientY) {
+            const el = document.elementFromPoint(clientX, clientY);
+            const node = el && el.closest ? el.closest('.ws-node') : null;
+            return node && node.dataset.agentId ? node.dataset.agentId : null;
         },
     };
 })();

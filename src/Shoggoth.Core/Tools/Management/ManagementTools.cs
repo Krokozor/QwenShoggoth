@@ -296,6 +296,15 @@ public sealed class KillAgentTool : ITool
             return $"Error: агент '{agentRef}' не найден";
         }
 
+        // TEAM_SETUP: залоченные ноды директор не трогает — защита «хороших»
+        // агентов с ценным промптом от случайного kill_agent. Человек убивает
+        // залоченного через UI с подтверждением (там лока обходима).
+        if (session.Agent.Locked)
+        {
+            return $"Error: агент '{session.Agent.Name}' залочен владельцем — " +
+                   "удаление заблокировано. Разлокай ноду в UI, если она больше не нужна.";
+        }
+
         var killed = await _supervisor.Kill(session.Agent.Id, cancellationToken);
         return killed
             ? $"Агент {session.Agent.Name} ({session.Agent.Id.Value}) убит"

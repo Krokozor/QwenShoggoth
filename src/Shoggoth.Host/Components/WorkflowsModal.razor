@@ -1,0 +1,428 @@
+@using Shoggoth.Core.Workflows
+@using Shoggoth.Core.Serialization
+@inject ConfigPaths Paths
+@inject IJSRuntime JS
+
+@* Воркфлоу (TEAM_SETUP волна 3): глобальные шаблоны команды
+   (config/workflows/*.json). Список / применение / экспорт / импорт / удаление
+   + «сохранить текущий граф как воркфлоу». Применение заменяет команду:
+   убивает нелокнутых, спавнит дерево шаблона, локи выживает (корни). *@
+
+@if (Visible)
+{
+    <div class="modal-overlay" @onclick="Close">
+        <div class="wf-modal" @onclick:stopPropagation>
+            <div class="wf-head">
+                <strong>🧩 Воркфлоу команды</strong>
+                <button class="btn btn-icon" title="Закрыть" @onclick="Close">✕</button>
+            </div>
+
+            @if (_error is not null)
+            {
+                <div class="wf-error">⚠ @_error</div>
+            }
+            @if (_status is not null)
+            {
+                <div class="wf-status">@_status</div>
+            }
+
+            @* ── Подтверждение применения ── *@
+            @if (_confirmApply is not null)
+            {
+                <div class="wf-confirm">
+                    <p>
+                        Применить <strong>@_confirmApply.Name</strong>? Существующие ноды
+                        будут <strong>удалены</strong> (кроме залоченных — их сохранит и
+                        оставит корнями).
+                    </p>
+                    @{
+                        var diffs = ProfileDiffWarnings(_confirmApply);
+                    }
+                    @if (diffs.Count > 0)
+                    {
+                        <div class="wf-warn">
+                            <strong>Внимание — профили отличаются от локальных:</strong>
+                            <ul>
+                                @foreach (var d in diffs)
+                                {
+                                    <li>@d</li>
+                                }
+                            </ul>
+                            При применении локальные версии будут перезаписаны снапшотами.
+                        </div>
+                    }
+                    <div class="modal-actions">
+                        <button class="btn" disabled="@_busy" @onclick="() => _confirmApply = null">
+                            Отмена
+                        </button>
+                        <button class="btn btn-primary" disabled="@_busy" @onclick="ApplyConfirmed">
+                            @_busy ? "Применяю…" : "Применить"
+                        </button>
+                    </div>
+                </div>
+            }
+            else
+            {
+                @* ── Сохранить текущий граф ── *@
+                <div class="wf-section">
+                    <div class="wf-section-title">Сохранить текущую команду</div>
+                    <div class="wf-row">
+                        <input class="field" @bind="_saveName" @bind:event="oninput"
+                               placeholder="Название воркфлоу" />
+                        <button class="btn btn-primary" disabled="@_busy" @onclick="SaveCurrent">
+                            Сохранить
+                        </button>
+                    </div>
+                    <small class="muted">
+                        Сохраняет ноды, имена, промпты, локи и иерархию. История чатов — нет.
+                    </small>
+                </div>
+
+                @* ── Список воркфлоу ── *@
+                <div class="wf-section">
+                    <div class="wf-section-title">
+                        Сохранённые (@_workflows.Count)
+                        <button class="btn btn-xs" style="margin-left:auto" @onclick="LoadWorkflows"
+                                title="Обновить список">⟳</button>
+                    </div>
+                    @if (_workflows.Count == 0)
+                    {
+                        <p class="muted wf-empty">Пока нет. Сохраните текущую команду выше.</p>
+                    }
+                    @foreach (var wf in _workflows)
+                    {
+                        <div class="wf-item">
+                            <div class="wf-item-info">
+                                <span class="wf-item-name">@wf.Name</span>
+                                <span class="muted wf-item-meta">
+                                    @wf.Agents.Count агт. · @wf.Profiles.Count проф.
+                                </span>
+                            </div>
+                            <div class="wf-item-actions">
+                                <button class="btn btn-xs"
+                                        title="@(AnyRunning
+                                            ? "Дождитесь окончания генерации — применение заменяет команду"
+                                            : "Применить (заменит текущую команду)")"
+                                        disabled="@(_busy || AnyRunning)"
+                                        @onclick="() => ConfirmApply(wf)">Применить</button>
+                                <button class="btn btn-xs" title="Скачать .json + скопировать в буфер"
+                                        @onclick="() => Export(wf)">Экспорт</button>
+                                <button class="btn btn-xs btn-danger" title="Удалить воркфлоу"
+                                        @onclick="() => Delete(wf)">✕</button>
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                @* ── Импорт ── *@
+                <div class="wf-section">
+                    <div class="wf-section-title">Импорт</div>
+                    <textarea class="field wf-import" rows="3" @bind="_importText" @bind:event="oninput"
+                              placeholder='Вставьте JSON воркфлоу…'></textarea>
+                    <div class="wf-row">
+                        <label class="btn btn-xs" style="cursor:pointer;">
+                            📁 Из файла
+                            <InputFile OnChange="OnImportFile" accept=".json,application/json"
+                                       style="display:none;" />
+                        </label>
+                        <button class="btn btn-primary btn-xs" disabled="@_busy" @onclick="Import">
+                            Импортировать
+                        </button>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>Модальное окно открыто (владелец — Workspace.razor).</summary>
+    [Parameter] public bool Visible { get; set; }
+
+    /// <summary>Супервайзер активного проекта (спавн/килл при применении).</summary>
+    [Parameter] public AgentSupervisor Supervisor { get; set; } = default!;
+
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private const string FormatHint = "shoggoth.workflow/v1";
+
+    private List<WorkflowTemplate> _workflows = [];
+    private string _saveName = "";
+    private string _importText = "";
+    private string? _status;
+    private string? _error;
+    private WorkflowTemplate? _confirmApply;
+    private bool _busy;
+    private bool _loaded;
+
+    private string WorkflowsDir => Path.Combine(Paths.ConfigDirectory, "workflows");
+
+    /// <summary>
+    /// Идёт генерация (ход хоть одного агента): применение воркфлоу заменяет
+    /// команду (кил/спавн агентов) — заблокировано до конца ходов (TEAM_SETUP).
+    /// </summary>
+    private bool AnyRunning => Supervisor.Sessions.Any(s => s.Running);
+
+    protected override void OnParametersSet()
+    {
+        if (Visible && !_loaded)
+        {
+            _loaded = true;
+            LoadWorkflows();
+        }
+
+        if (!Visible)
+        {
+            // Сброс при закрытии: следующее открытие стартует заново.
+            _loaded = false;
+            _confirmApply = null;
+            _status = null;
+            _error = null;
+            _importText = "";
+        }
+    }
+
+    private void LoadWorkflows()
+    {
+        try
+        {
+            _workflows = WorkflowStore.Load(WorkflowsDir, msg => _error = msg).ToList();
+        }
+        catch (Exception ex)
+        {
+            _error = $"Не удалось загрузить воркфлоу: {ex.Message}";
+            _workflows = [];
+        }
+    }
+
+    private void SaveCurrent()
+    {
+        _error = null;
+        _status = null;
+        if (string.IsNullOrWhiteSpace(_saveName))
+        {
+            _error = "Введите название воркфлоу";
+            return;
+        }
+
+        var name = _saveName.Trim();
+        // Переиспользуем id существующего воркфлоу с тем же именем (перезапись),
+        // иначе — новый.
+        var existing = _workflows.FirstOrDefault(
+            w => string.Equals(w.Name, name, StringComparison.OrdinalIgnoreCase));
+        var id = existing?.Id ?? "wf-" + Guid.NewGuid().ToString("N")[..8];
+
+        try
+        {
+            var template = WorkflowSerializer.FromGraph(Supervisor, name, id);
+            WorkflowStore.Save(WorkflowsDir, template);
+            _saveName = "";
+            LoadWorkflows();
+            _status = $"Воркфлоу «{name}» сохранён ({template.Agents.Count} агентов)";
+        }
+        catch (Exception ex)
+        {
+            _error = $"Не удалось сохранить: {ex.Message}";
+        }
+    }
+
+    private void ConfirmApply(WorkflowTemplate template)
+    {
+        _error = null;
+        _status = null;
+        _confirmApply = template;
+    }
+
+    private async Task ApplyConfirmed()
+    {
+        if (_confirmApply is null)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            var service = new WorkflowService(Supervisor);
+            var result = await service.ApplyAsync(_confirmApply);
+            _status =
+                $"Применено: создано {result.Spawned}, удалено {result.Killed}, " +
+                $"сохранено (лок) {result.PreservedLocked}";
+            _confirmApply = null;
+            await OnClose.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+            _confirmApply = null;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Export(WorkflowTemplate template)
+    {
+        _error = null;
+        _status = null;
+        try
+        {
+            // DomainJson.Indented — те же правила, что и у WorkflowStore.Save
+            // (enum-роли строками), иначе экспортируемый файл разъезжался бы
+            // с форматом хранилища/профилей.
+            var json = JsonSerializer.Serialize(template, DomainJson.Indented);
+            await JS.InvokeVoidAsync("copyToClipboard", json);
+            await JS.InvokeVoidAsync("downloadFile", $"workflow_{template.Id}.json", json);
+            _status = $"Воркфлоу «{template.Name}» экспортирован (буфер + файл)";
+        }
+        catch (Exception ex)
+        {
+            _error = $"Не удалось экспортировать: {ex.Message}";
+        }
+    }
+
+    private async Task OnImportFile(InputFileChangeEventArgs e)
+    {
+        _error = null;
+        try
+        {
+            using var stream = e.File.OpenReadStream(2 * 1024 * 1024);
+            using var reader = new StreamReader(stream);
+            _importText = await reader.ReadToEndAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = $"Не удалось прочитать файл: {ex.Message}";
+        }
+    }
+
+    private void Import()
+    {
+        _error = null;
+        _status = null;
+        if (string.IsNullOrWhiteSpace(_importText))
+        {
+            _error = "Вставьте JSON или выберите файл";
+            return;
+        }
+
+        WorkflowTemplate? template;
+        try
+        {
+            template = JsonSerializer.Deserialize<WorkflowTemplate>(
+                _importText, DomainJson.Options);
+        }
+        catch (JsonException)
+        {
+            _error = "Не удалось разобрать JSON";
+            return;
+        }
+
+        if (template is null)
+        {
+            _error = "Пустой шаблон";
+            return;
+        }
+
+        var errors = template.Validate();
+        if (errors.Count > 0)
+        {
+            _error = "Шаблон невалиден: " + string.Join("; ", errors);
+            return;
+        }
+
+        // Валидный id (для имени файла); иначе — новый.
+        if (!WorkflowStore.IsValidId(template.Id))
+        {
+            template.Id = "wf-" + Guid.NewGuid().ToString("N")[..8];
+        }
+
+        try
+        {
+            WorkflowStore.Save(WorkflowsDir, template);
+            _importText = "";
+            LoadWorkflows();
+
+            var diffs = ProfileDiffWarnings(template);
+            _status = $"Воркфлоу «{template.Name}» импорирован";
+            if (diffs.Count > 0)
+            {
+                _status += ". Внимание: " + string.Join("; ", diffs);
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = $"Не удалось импортировать: {ex.Message}";
+        }
+    }
+
+    private void Delete(WorkflowTemplate template)
+    {
+        _error = null;
+        try
+        {
+            WorkflowStore.Delete(WorkflowsDir, template.Id);
+            LoadWorkflows();
+            _status = $"Воркфлоу «{template.Name}» удалён";
+        }
+        catch (Exception ex)
+        {
+            _error = $"Не удалось удалить: {ex.Message}";
+        }
+    }
+
+    /// <summary>
+    /// Дифф профилей шаблона с локально зарегистрированными (TEAM_SETUP):
+    /// предупреждение, если список тулз / промпт / роль отличаются — при
+    /// применении локальные версии будут перезаписаны снапшотами шаблона.
+    /// </summary>
+    private IReadOnlyList<string> ProfileDiffWarnings(WorkflowTemplate template)
+    {
+        var warnings = new List<string>();
+        foreach (var profile in template.Profiles)
+        {
+            if (!Supervisor.Profiles.TryGetValue(profile.Id, out var local))
+            {
+                warnings.Add(
+                    $"профиль «{profile.Id}» отсутствует локально — будет установлен из снапшота");
+                continue;
+            }
+
+            var diffs = new List<string>();
+            if (!ToolsEqual(local.AllowedTools, profile.AllowedTools)
+                || !ToolsEqual(local.DeniedTools, profile.DeniedTools))
+            {
+                diffs.Add("список тулз");
+            }
+
+            if (local.SystemPrompt != profile.SystemPrompt)
+            {
+                diffs.Add("системный промпт");
+            }
+
+            if (local.EffectiveRole != profile.EffectiveRole)
+            {
+                diffs.Add($"роль ({local.EffectiveRole} → {profile.EffectiveRole})");
+            }
+
+            if (diffs.Count > 0)
+            {
+                warnings.Add(
+                    $"профиль «{profile.Id}» отличается: {string.Join(", ", diffs)}");
+            }
+        }
+
+        return warnings;
+    }
+
+    private static bool ToolsEqual(IReadOnlyList<string>? a, IReadOnlyList<string>? b)
+    {
+        var left = new HashSet<string>(a ?? [], StringComparer.Ordinal);
+        var right = new HashSet<string>(b ?? [], StringComparer.Ordinal);
+        return left.SetEquals(right);
+    }
+
+    private Task Close() => OnClose.InvokeAsync();
+}

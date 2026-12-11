@@ -23,6 +23,8 @@ internal static class SessionRecordMapper
         ReasoningEffortOverride = session.ReasoningEffortOverride,
         FinalAnswerToUser = session.FinalAnswerToUser,
         SpawnedBy = session.Agent.SpawnedBy?.Value,
+        SystemPromptOverride = session.Agent.SystemPromptOverride,
+        Locked = session.Agent.Locked,
         State = session.Agent.State,
         SpawnOrder = session.SpawnOrder,
         NextMessageId = session.MessageIds.Next,

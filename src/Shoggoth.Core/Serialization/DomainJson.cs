@@ -15,4 +15,17 @@ public static class DomainJson
         PropertyNameCaseInsensitive = true,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
     };
+
+    /// <summary>
+    /// Те же правила, что и <see cref="Options"/>, но с отступами — для
+    /// читаемых экспортов (воркфлоу-шаблоны и т.п.). Держать в синхроне с
+    /// <see cref="Options"/>: расхождение enum-конвертера сломало бы
+    /// совместимость wire-формата экспорта и хранилища.
+    /// </summary>
+    public static readonly JsonSerializerOptions Indented = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
+    };
 }

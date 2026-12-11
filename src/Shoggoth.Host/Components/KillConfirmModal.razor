@@ -1,0 +1,39 @@
+@* Подтверждение убийства залоченной ноды (TEAM_SETUP, решение #5): лок
+   защищает от kill_agent директора, но случайный клик человека тоже стоит
+   подтвердить — на ноде может быть ценный промпт/история. Нелокнутые агенты
+   убиваются без модалки (как и раньше). *@
+
+@if (Visible)
+{
+    <div class="modal-overlay" @onclick="Cancel">
+        <div class="modal" @onclick:stopPropagation style="width:min(420px,92vw);">
+            <h3>⚠ Нода залочена</h3>
+            <p>
+                Агент <strong>@AgentName</strong> защищён от удаления (лок).
+                Директор его не тронет, а случайный клик — может. Точно убить?
+            </p>
+            <div class="modal-actions">
+                <button class="btn" @onclick="Cancel">Отмена</button>
+                <button class="btn btn-danger" @onclick="Confirm">Убить</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>Модалка открыта (владелец — страница).</summary>
+    [Parameter] public bool Visible { get; set; }
+
+    /// <summary>Отображаемое имя агента, которого собираются убить.</summary>
+    [Parameter] public string AgentName { get; set; } = "";
+
+    /// <summary>«Убить» подтверждено.</summary>
+    [Parameter] public EventCallback OnConfirm { get; set; }
+
+    /// <summary>«Отмена» / клик по оверлею.</summary>
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    private Task Confirm() => OnConfirm.InvokeAsync();
+
+    private Task Cancel() => OnCancel.InvokeAsync();
+}

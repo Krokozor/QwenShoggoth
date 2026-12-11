@@ -35,6 +35,13 @@ public static class DomainEventTypes
     public const string AgentReattached = "agent.reattached";
     public const string AgentSentMessage = "agent.sent_message";
 
+    // TEAM_SETUP: ручное редактирование графа (сборка команды до работы).
+    public const string AgentRenamed = "agent.renamed";
+    public const string AgentReparented = "agent.reparented";
+    public const string AgentLockToggled = "agent.lock_toggled";
+    public const string AgentPromptOverridden = "agent.prompt_overridden";
+    public const string WorkflowApplied = "workflow.applied";
+
     /// <summary>
     /// Ход агента упал в wake-цикле с необработанным исключением (аудит: раньше
     /// ошибка молча глоталась — баг в ходе был невидим; состояние персистентно,

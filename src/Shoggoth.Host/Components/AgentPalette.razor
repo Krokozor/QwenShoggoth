@@ -1,0 +1,58 @@
+@* Палитра агентов (TEAM_SETUP волна 2): сворачиваемая панель с «типами»
+   агентов (профилями). Драг типа на канву — появится корневой агент (чатбот);
+   драг на ноду — его ребёнок. Состояние драга передаётся владельцу
+   (Workspace.razor) через OnDragStart/OnDragEnd — надёжнее dataTransfer
+   в Blazor Server. *@
+
+<div class="ws-palette @(Collapsed ? "collapsed" : "")">
+    <div class="ws-palette-head">
+        @if (!Collapsed)
+        {
+            <span class="ws-palette-title">🧩 Типы агентов</span>
+        }
+        <button class="btn btn-icon" title="@(Collapsed ? "Развернуть палитру" : "Свернуть палитру")"
+                @onclick="Toggle">@(Collapsed ? "◂" : "▸")</button>
+    </div>
+
+    @if (!Collapsed)
+    {
+        <div class="ws-palette-hint muted">
+            Перетащи на канву — корневой агент (чатбот); на ноду — его ребёнок.
+        </div>
+        <div class="ws-palette-list">
+            @foreach (var profile in Profiles)
+            {
+                var swatch = ChatStyle.SanitizeColor(profile.Color) ?? "var(--accent)";
+                <div class="ws-palette-item" draggable="true"
+                     title="Перетащить на канву"
+                     @ondragstart="_ => OnDragStart.InvokeAsync(profile.Id)"
+                     @ondragend="_ => OnDragEnd.InvokeAsync()">
+                    <span class="ws-palette-swatch" style="background:@swatch;"></span>
+                    <span class="ws-palette-item-body">
+                        <span class="ws-palette-name">@profile.Name</span>
+                        <span class="ws-palette-role muted">@profile.EffectiveRole</span>
+                    </span>
+                </div>
+            }
+            @if (Profiles.Count == 0)
+            {
+                <p class="muted ws-empty">Профилей нет.</p>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    /// <summary>Профили для показа («типы» агентов).</summary>
+    [Parameter] public IReadOnlyList<AgentProfile> Profiles { get; set; } = [];
+
+    /// <summary>Начат драг профиля (id) — владелец запоминает тип.</summary>
+    [Parameter] public EventCallback<string> OnDragStart { get; set; }
+
+    /// <summary>Драг завершён (отпущен или отменён).</summary>
+    [Parameter] public EventCallback OnDragEnd { get; set; }
+
+    private bool Collapsed { get; set; }
+
+    private void Toggle() => Collapsed = !Collapsed;
+}

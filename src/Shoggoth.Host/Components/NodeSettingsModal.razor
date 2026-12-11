@@ -1,0 +1,162 @@
+@* Настройки ноды (TEAM_SETUP волна 2): ручное редактирование конкретной ноды
+   графа /workspace — имя, оверрайд системного промпта, лок, приоритет слотов,
+   родитель. Значения применяются через AgentSupervisor (обработчик в
+   Workspace.razor). Read-only: профиль/persistent/роль — свойства спавна. *@
+
+@if (Visible)
+{
+    <div class="modal-overlay" @onclick="Close">
+        <div class="modal" @onclick:stopPropagation style="width:min(560px,92vw);">
+            <h3>⚙ Настройки ноды</h3>
+
+            <div class="field">
+                <label>Имя</label>
+                <input class="field" @bind="_name" @bind:event="oninput" placeholder="Отображаемое имя" />
+            </div>
+
+            <div class="field">
+                <label>Системный промпт (оверрайд ноды)</label>
+                <textarea class="field" rows="6" @bind="_prompt" @bind:event="oninput"
+                          placeholder="@PromptPlaceholder"></textarea>
+                <small class="muted">
+                    Пусто — промпт из профиля «@ProfileName».
+                    @(HasOverride ? "Сейчас задан оверрайд ноды." : "Оверрайд не задан.")
+                    Правка действует со следующего хода (агент не в ходе).
+                </small>
+            </div>
+
+            <div class="field">
+                <label>Родитель (кто кого породил)</label>
+                <select @bind="_parentId" disabled="@GenerationInProgress"
+                        title="@(GenerationInProgress
+                            ? "Дождитесь окончания генерации — смена родителя это структурная операция"
+                            : "Кого «породил» этот агент (отчёты уходят ему)")">
+                    <option value="">— (корень: отчёты уходят юзеру в чат)</option>
+                    @foreach (var parent in Parents)
+                    {
+                        <option value="@parent.Id">@parent.Name</option>
+                    }
+                </select>
+                @if (GenerationInProgress)
+                {
+                    <small class="muted">⏸ Идёт генерация — смена родителя недоступна.</small>
+                }
+                else
+                {
+                    <small class="muted">Смена родителя — структурная операция.</small>
+                }
+            </div>
+
+            <div class="field">
+                <label>Приоритет на серверные слоты</label>
+                <input type="number" @bind="_slotPriority" />
+            </div>
+
+            <label class="checkbox-row" style="display:flex;align-items:center;gap:8px;margin:10px 0;">
+                <input type="checkbox" @bind="_locked" style="width:auto;" />
+                <span>
+                    Залочена — <code>kill_agent</code> директора её не тронет
+                    (человек может убить с подтверждением). Компакция доступна всегда.
+                </span>
+            </label>
+
+            <p class="muted" style="font-size:12px;">
+                Профиль: <strong>@ProfileName</strong> ·
+                persistent: @(Persistent ? "да" : "нет") ·
+                роль: @Role
+            </p>
+
+            <div class="modal-actions">
+                <button class="btn" @onclick="Close">Отмена</button>
+                <button class="btn btn-primary" @onclick="Save">Сохранить</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>Модальное окно открыто (владелец — Workspace.razor).</summary>
+    [Parameter] public bool Visible { get; set; }
+
+    [Parameter] public string AgentId { get; set; } = "";
+    [Parameter] public string Name { get; set; } = "";
+
+    /// <summary>Текущий оверрайд промпта ноды (null — промпт профиля).</summary>
+    [Parameter] public string? SystemPromptOverride { get; set; }
+
+    /// <summary>Промпт профиля — для плейсхолдера и сброса оверрайда.</summary>
+    [Parameter] public string? ProfilePrompt { get; set; }
+
+    [Parameter] public string ProfileName { get; set; } = "";
+    [Parameter] public bool Persistent { get; set; }
+    [Parameter] public string Role { get; set; } = "";
+    [Parameter] public bool Locked { get; set; }
+    [Parameter] public int SlotPriority { get; set; }
+
+    /// <summary>Текущий родитель (null — корень).</summary>
+    [Parameter] public string? CurrentParentId { get; set; }
+
+    /// <summary>Кандидаты в родители (без самой ноды).</summary>
+    [Parameter] public IReadOnlyList<ParentOption> Parents { get; set; } = [];
+
+    /// <summary>
+    /// Идёт генерация (ход хоть одного агента): смена родителя — структурная
+    /// операция — заблокирована (гейт «сборка команды до работы», TEAM_SETUP).
+    /// </summary>
+    [Parameter] public bool GenerationInProgress { get; set; }
+
+    [Parameter] public EventCallback<NodeSettingsPayload> OnSave { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private string _name = "";
+    private string _prompt = "";
+    private string _parentId = "";
+    private bool _locked;
+    private int _slotPriority;
+    private string? _initializedFor;
+
+    private bool HasOverride => !string.IsNullOrWhiteSpace(SystemPromptOverride);
+
+    private string PromptPlaceholder =>
+        string.IsNullOrWhiteSpace(ProfilePrompt)
+            ? "Системный промпт этой ноды…"
+            : ProfilePrompt.Length > 200
+                ? ProfilePrompt[..200] + "…"
+                : ProfilePrompt;
+
+    protected override void OnParametersSet()
+    {
+        // Пересинхронизить локальные поля при смене ноды или открытии.
+        if (!Visible)
+        {
+            _initializedFor = null;
+            return;
+        }
+
+        if (_initializedFor == AgentId)
+        {
+            return;
+        }
+
+        _initializedFor = AgentId;
+        _name = Name;
+        _prompt = SystemPromptOverride ?? "";
+        _parentId = CurrentParentId ?? "";
+        _locked = Locked;
+        _slotPriority = SlotPriority;
+    }
+
+    private Task Save()
+    {
+        var payload = new NodeSettingsPayload(
+            AgentId,
+            _name.Trim(),
+            string.IsNullOrWhiteSpace(_prompt) ? null : _prompt.Trim(),
+            _locked,
+            _slotPriority,
+            string.IsNullOrEmpty(_parentId) ? null : _parentId);
+        return OnSave.InvokeAsync(payload);
+    }
+
+    private Task Close() => OnClose.InvokeAsync();
+}

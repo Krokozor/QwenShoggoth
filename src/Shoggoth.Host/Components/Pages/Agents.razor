@@ -184,6 +184,12 @@ else
     </div>
 }
 
+@* TEAM_SETUP решение #5: подтверждение убийства залоченной ноды. *@
+<KillConfirmModal Visible="_confirmKillId is not null"
+                  AgentName="@_confirmKillName"
+                  OnConfirm="ConfirmKillLocked"
+                  OnCancel="() => _confirmKillId = null" />
+
 @code {
     private const string PinStorageKey = "shoggoth.pinned-agents";
 
@@ -425,7 +431,40 @@ else
         spawnServerId = "";
     }
 
-    private async Task KillAsync(AgentId id) => await Supervisor.Kill(id);
+    /// <summary>
+    /// «Убить» из карточки агента. Залоченная нода (TEAM_SETUP) — только
+    /// через подтверждение (решение #5): лок защищает от директора, но
+    /// случайный клик человека тоже стоит отсечь.
+    /// </summary>
+    private async Task KillAsync(AgentId id)
+    {
+        var session = Supervisor.FindSession(id);
+        if (session?.Agent.Locked == true)
+        {
+            _confirmKillId = id;
+            _confirmKillName = session.Agent.Name;
+            return;
+        }
+
+        await Supervisor.Kill(id);
+    }
+
+    /// <summary>Id залоченного агента, ждущего подтверждения (null — нет).</summary>
+    private AgentId? _confirmKillId;
+
+    /// <summary>Имя агента для модалки подтверждения.</summary>
+    private string _confirmKillName = "";
+
+    private async Task ConfirmKillLocked()
+    {
+        if (_confirmKillId is not { } id)
+        {
+            return;
+        }
+
+        _confirmKillId = null;
+        await Supervisor.Kill(id);
+    }
 
     private void CancelTurn(AgentId id) => Supervisor.CancelTurn(id);
 

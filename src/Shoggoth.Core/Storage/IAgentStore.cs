@@ -55,6 +55,19 @@ public sealed class AgentStateRecord
     /// <summary>Кто заспавнил агента (id; null — корень иерархии).</summary>
     public string? SpawnedBy { get; set; }
 
+    /// <summary>
+    /// Оверрайд системного промпта ноды (TEAM_SETUP): null — промпт из профиля.
+    /// Write-through в state.json; при восстановлении подставляется в system-
+    /// сообщение вместо <see cref="Agents.AgentProfile.SystemPrompt"/>.
+    /// </summary>
+    public string? SystemPromptOverride { get; set; }
+
+    /// <summary>
+    /// Защита от удаления (TEAM_SETUP): true — тулза kill_agent отклоняет убийство.
+    /// Write-through в state.json.
+    /// </summary>
+    public bool Locked { get; set; }
+
     public AgentState State { get; set; } = AgentState.Idle;
 
     /// <summary>

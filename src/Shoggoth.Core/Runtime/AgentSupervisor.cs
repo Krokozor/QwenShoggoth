@@ -478,7 +478,10 @@ public sealed class AgentSupervisor
         string? taskId = null,
         int slotPriority = 0,
         AgentId? spawnedBy = null,
-        string? serverId = null)
+        string? serverId = null,
+        string? systemPromptOverride = null,
+        bool locked = false,
+        bool humanInitiated = false)
     {
         if (!_profiles.TryGetValue(profileId, out var profile))
         {
@@ -495,7 +498,14 @@ public sealed class AgentSupervisor
         // иерархия проверяется для всех агентских спавнов. Сессия не найдена —
         // гонка «спавнера убили во время хода» либо тестовый вызов с фиктивным
         // id: не блокируем (сам спавненый агент ограничен своей ролью дальше).
-        if (spawnedBy is { } spawnerId && _sessions.TryGetValue(spawnerId, out var spawner))
+        //
+        // humanInitiated (TEAM_SETUP): ручная сборка команды (палитра, применение
+        // воркфлоу, репарентинг) — человек полноправный архитектор графа
+        // (DESIGN.md §0), иерархия ролей на него не распространяется: он может
+        // собрать любое дерево, а не только director→manager→worker.
+        if (!humanInitiated
+            && spawnedBy is { } spawnerId
+            && _sessions.TryGetValue(spawnerId, out var spawner))
         {
             if (!CanSpawn(spawner.Profile.EffectiveRole, profile.EffectiveRole))
             {
@@ -559,18 +569,25 @@ public sealed class AgentSupervisor
                 SlotPriority = slotPriority,
                 SpawnedBy = spawnedBy,
                 ServerId = string.IsNullOrWhiteSpace(serverId) ? null : serverId,
+                SystemPromptOverride = string.IsNullOrWhiteSpace(systemPromptOverride)
+                    ? null
+                    : systemPromptOverride,
+                Locked = locked,
             },
             Profile = profile,
         };
         session.SpawnOrder = Interlocked.Increment(ref _spawnCounter);
 
-        if (!string.IsNullOrWhiteSpace(profile.SystemPrompt))
+        // Системный промпт: оверрайд ноды (TEAM_SETUP) приоритетнее профиля —
+        // «сетап» уникального агента без плодящего профиля в config/profiles.
+        var systemPrompt = session.Agent.SystemPromptOverride ?? profile.SystemPrompt;
+        if (!string.IsNullOrWhiteSpace(systemPrompt))
         {
             session.Conversation.Add(new ChatMessage
             {
                 Id = session.MessageIds.Next++,
                 Role = ChatRole.System,
-                Content = profile.SystemPrompt,
+                Content = systemPrompt,
             });
         }
 
@@ -584,7 +601,7 @@ public sealed class AgentSupervisor
         {
             Type = DomainEventTypes.AgentSpawned,
             PayloadJson = JsonSerializer.Serialize(
-                new { id = id.Value, name, profileId, persistent, taskId, slotPriority, spawnedBy = spawnedBy?.Value, serverId },
+                new { id = id.Value, name, profileId, persistent, taskId, slotPriority, spawnedBy = spawnedBy?.Value, serverId, locked },
                 DomainJson.Options),
             Actor = Actors.System,
         });
@@ -706,6 +723,236 @@ public sealed class AgentSupervisor
                 new { id = id.Value, name = session.Agent.Name }, DomainJson.Options),
             Actor = Actors.System,
         });
+        return true;
+    }
+
+    // ── TEAM_SETUP: ручное редактирование графа (сборка команды до работы) ──
+    //
+    // Мутации структуры/данных ноды, которые человек делает вручную до начала
+    // генерации. Гейт «во время генерации» (EnsureNoTurnsRunning) стоит только
+    // на структурных операциях (Reparent, применение воркфлоу); rename/лок/пин —
+    // всегда (решение владельца 2026-12-12).
+
+    /// <summary>
+    /// Гейт «сборка команды до работы» (TEAM_SETUP): структурное редактирование
+    /// графа (репарентинг, применение воркфлоу) запрещено, пока хоть один агент
+    /// генерит ход — иначе сменим маршрутизацию/состав под идущей генерацией.
+    /// Бросает <see cref="InvalidOperationException"/> с понятным текстом.
+    /// Публичный — им пользуется <c>WorkflowService.Apply</c>.
+    /// </summary>
+    public void EnsureNoTurnsRunning(string operation)
+    {
+        foreach (var session in _sessions.Values)
+        {
+            if (session.Running)
+            {
+                throw new InvalidOperationException(
+                    $"{operation}: идёт генерация (агент «{session.Agent.Name}»). " +
+                    "Дождитесь окончания ходов — ручное редактирование графа " +
+                    "это «сборка команды до работы».");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Переименовать агента (отображаемое имя). Всегда разрешено (не структурная
+    /// операция). Персистится в state.json; UI перерисовывается через SessionsChanged.
+    /// </summary>
+    public bool Rename(AgentId id, string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || !_sessions.TryGetValue(id, out var session))
+        {
+            return false;
+        }
+
+        lock (session)
+        {
+            session.Agent.Name = name.Trim();
+        }
+
+        _store?.SaveState(ToRecord(session));
+        _events.Append(new DomainEvent
+        {
+            Type = DomainEventTypes.AgentRenamed,
+            PayloadJson = JsonSerializer.Serialize(
+                new { id = id.Value, name = session.Agent.Name }, DomainJson.Options),
+            Actor = Actors.Human,
+        });
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
+        return true;
+    }
+
+    /// <summary>
+    /// Вкл/выкл защиту от удаления (TEAM_SETUP). Залоченного агента тулза
+    /// kill_agent отклоняет; человек может убить через UI с подтверждением.
+    /// Компакция локом не блокируется. Всегда разрешено.
+    /// </summary>
+    public bool SetLocked(AgentId id, bool locked)
+    {
+        if (!_sessions.TryGetValue(id, out var session))
+        {
+            return false;
+        }
+
+        lock (session)
+        {
+            session.Agent.Locked = locked;
+        }
+
+        _store?.SaveState(ToRecord(session));
+        _events.Append(new DomainEvent
+        {
+            Type = DomainEventTypes.AgentLockToggled,
+            PayloadJson = JsonSerializer.Serialize(
+                new { id = id.Value, locked }, DomainJson.Options),
+            Actor = Actors.Human,
+        });
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
+        return true;
+    }
+
+    /// <summary>
+    /// Сменить родителя ноды (репарентинг, TEAM_SETUP): <paramref name="newParentId"/>
+    /// — новый спавнер или null (нода становится корнем). Структурная операция —
+    /// гейт «во время генерации» (<see cref="EnsureNoTurnsRunning"/>).
+    /// </summary>
+    /// <returns>false — сессии нет; бросает <see cref="InvalidOperationException"/>
+    /// при нарушении иерархии (сам себе родитель / несуществующий родитель / цикл).</returns>
+    public bool Reparent(AgentId id, AgentId? newParentId)
+    {
+        EnsureNoTurnsRunning("Репарентинг");
+
+        if (!_sessions.TryGetValue(id, out var session))
+        {
+            return false;
+        }
+
+        if (newParentId is { } parentId)
+        {
+            if (parentId == id)
+            {
+                throw new InvalidOperationException("Агент не может быть родителем сам себе");
+            }
+
+            if (!_sessions.ContainsKey(parentId))
+            {
+                throw new InvalidOperationException("Родитель не найден");
+            }
+
+            // Защита от цикла: новый родитель не должен быть потомком перемещаемого
+            // (иначе дерево превратится в граф с циклом — layout и маршрутизация разъедутся).
+            if (IsDescendantOf(parentId, id))
+            {
+                throw new InvalidOperationException(
+                    "Нельзя сделать потомка родителем — получится цикл в иерархии");
+            }
+        }
+
+        lock (session)
+        {
+            session.Agent.SpawnedBy = newParentId;
+        }
+
+        _store?.SaveState(ToRecord(session));
+        _events.Append(new DomainEvent
+        {
+            Type = DomainEventTypes.AgentReparented,
+            PayloadJson = JsonSerializer.Serialize(
+                new { id = id.Value, newParent = newParentId?.Value }, DomainJson.Options),
+            Actor = Actors.Human,
+        });
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
+        return true;
+    }
+
+    /// <summary>
+    /// Является ли <paramref name="candidate"/> потомком <paramref name="ancestor"/>
+    /// (подъём по цепочке SpawnedBy). Защита от циклов при репарентинге. Guard
+    /// от бесконечного цикла (на случай уже повреждённой иерархии).
+    /// </summary>
+    private bool IsDescendantOf(AgentId candidate, AgentId ancestor)
+    {
+        var current = candidate;
+        var guard = 0;
+        while (_sessions.TryGetValue(current, out var session)
+               && session.Agent.SpawnedBy is { } parent
+               && guard++ <= _sessions.Count)
+        {
+            if (parent == ancestor)
+            {
+                return true;
+            }
+
+            current = parent;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Оверрайд системного промпта ноды (TEAM_SETUP) + применение к живому агенту.
+    /// Пишет <see cref="Agent.SystemPromptOverride"/> (персист в state.json) и
+    /// перезаписывает system-сообщение в разговоре, чтобы агент реально поменял
+    /// промпт со следующего хода. Только когда агент не в ходе (иначе цикл мутирует
+    /// разговор параллельно — как у EditMessage).
+    /// </summary>
+    /// <param name="prompt">
+    /// Новый промпт; null/пусто — сбросить оверрайд (system-сообщение возвращается
+    /// к промпту профиля).
+    /// </param>
+    public bool SetSystemPromptOverride(AgentId id, string? prompt)
+    {
+        if (!_sessions.TryGetValue(id, out var session) || session.Running)
+        {
+            return false;
+        }
+
+        var normalized = string.IsNullOrWhiteSpace(prompt) ? null : prompt.Trim();
+        var profilePrompt = session.Profile.SystemPrompt;
+
+        lock (session.ConversationGate)
+        {
+            session.Agent.SystemPromptOverride = normalized;
+
+            var systemMessage = session.Conversation
+                .FirstOrDefault(m => m.Role == ChatRole.System);
+            if (normalized is not null)
+            {
+                if (systemMessage is not null)
+                {
+                    systemMessage.Content = normalized;
+                }
+                else
+                {
+                    // System-сообщения ещё нет — вставляем в начало (у системного
+                    // промпта штатно позиция 0; ContextCompactor это учитывает).
+                    session.Conversation.Insert(0, new ChatMessage
+                    {
+                        Id = session.MessageIds.Next++,
+                        Role = ChatRole.System,
+                        Content = normalized,
+                    });
+                }
+            }
+            else if (systemMessage is not null)
+            {
+                // Сброс оверрайда — возвращаем промпт профиля (если он есть).
+                systemMessage.Content = profilePrompt ?? "";
+            }
+        }
+
+        _store?.SaveState(ToRecord(session));
+        _store?.SaveHistory(id.Value, session.ConversationSnapshot());
+        session.HistoryPersistedCount = session.Conversation.Count;
+        RaiseHistoryChanged(id);
+        _events.Append(new DomainEvent
+        {
+            Type = DomainEventTypes.AgentPromptOverridden,
+            PayloadJson = JsonSerializer.Serialize(
+                new { id = id.Value, overridden = normalized is not null }, DomainJson.Options),
+            Actor = Actors.Human,
+        });
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
         return true;
     }
 
@@ -1867,13 +2114,14 @@ public sealed class AgentSupervisor
             // персистнут, счётчик = 0 (первый конец хода допишет его вместе
             // с сообщениями хода).
             var persistedCount = conversation.Count;
-            if (conversation.Count == 0 && !string.IsNullOrWhiteSpace(profile.SystemPrompt))
+            var restoreSystemPrompt = record.SystemPromptOverride ?? profile.SystemPrompt;
+            if (conversation.Count == 0 && !string.IsNullOrWhiteSpace(restoreSystemPrompt))
             {
                 conversation.Add(new ChatMessage
                 {
                     Id = 1,
                     Role = ChatRole.System,
-                    Content = profile.SystemPrompt,
+                    Content = restoreSystemPrompt,
                 });
                 persistedCount = 0;
             }
@@ -1892,6 +2140,8 @@ public sealed class AgentSupervisor
                     SpawnedBy = record.SpawnedBy is null
                         ? null
                         : new AgentId(record.SpawnedBy),
+                    SystemPromptOverride = record.SystemPromptOverride,
+                    Locked = record.Locked,
                     State = AgentState.Idle, // сирота: сброс в idle (§8.3)
                 },
                 Profile = profile,

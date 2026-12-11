@@ -30,6 +30,8 @@
 @using Shoggoth.Core.Todo
 @using System.IO
 
+<div class="ws-layout">
+<div class="ws-main">
 <div class="ws-toolbar">
     <button class="btn" @onclick="FitAsync">Вписать</button>
     @* WS_TIDY (2026-12-11): тидай по фактическим размерам нод (workspace.js
@@ -37,6 +39,8 @@
        с снапшотом прошлой раскладки. *@
     <button class="btn" @onclick="ResetLayoutAsync"
             title="Перестроить раскладку по фактическим размерам нод: без перекрытий, плавно; прошлую раскладку можно вернуть кнопкой «Отменить» в уведомлении">Навести порядок</button>
+    <button class="btn" @onclick="() => _workflowsOpen = true"
+            title="Воркфлоу команды: сохранить текущий состав, применить/экспорт/импорт шаблон (config/workflows)">🧩 Воркфлоу</button>
     @* CHAT_STYLE_EDGES (волна 4): реестр пресетов рёбер — выбор на ходу,
        сохраняется в localStorage (workspace.js). *@
     <select class="ws-edge-style-select" value="@EdgeStyle" @onchange="OnEdgeStyleChange"
@@ -52,7 +56,9 @@
     </span>
 </div>
 
-<div class="ws-canvas" id="ws-canvas">
+<div class="ws-canvas" id="ws-canvas"
+     @ondragover:preventDefault="true"
+     @ondrop="OnCanvasDrop">
     <div class="ws-world">
         <svg class="ws-edges"></svg>
 
@@ -121,6 +127,11 @@
                      style="left:@(node.AutoX)px; top:@(node.AutoY)px;@(NodeAccentStyle(node))">
                     <div class="ws-node-header" @onclick:stopPropagation="true">
                         <span class="ws-node-title">
+                            @if (node.IsHumanCreated)
+                            {
+                                <span class="ws-human-marker"
+                                      title="Создан вручную (не директором) — «важная» нода. Директор её не убьёт, если залочить (⋮ → Настройки ноды).">👤</span>
+                            }
                             @node.Name
                             <small class="muted">@node.Id</small>
                         </span>
@@ -189,6 +200,11 @@
                                 @if (ui.MenuOpen)
                                 {
                                     <div class="popup-menu">
+                                        <button @onclick="() => OpenNodeSettings(node)"
+                                                title="Переименовать, системный промпт, лок, родитель, приоритет слотов">
+                                            ⚙ Настройки ноды
+                                        </button>
+                                        <hr />
                                         <button @onclick="() => CopyChatAsync(node)"
                                                 title="Скопировать весь разговор в буфер обмена">Скопировать чат</button>
                                         <button @onclick="() => SaveChatAsync(node)"
@@ -607,6 +623,12 @@
        (серверные слоты и прочее) — поверх графа, не ездит с панорамой. *@
     <SystemDock />
 </div>
+</div>
+@* TEAM_SETUP волна 2: палитра «типов» агентов (драг на канву/ноду). *@
+<AgentPalette Profiles="@PaletteProfiles"
+              OnDragStart="OnPaletteDragStart"
+              OnDragEnd="OnPaletteDragEnd" />
+</div>
 
 @* TOOL_VISIBILITY волна 1: ридер — общий компонент ReaderOverlay
    (тот же, что в чате для результатов тулз). *@
@@ -617,6 +639,36 @@
               StartDirectory="@Proj.WorkspaceDir"
               OnPin="PinFromModal"
               OnClose="() => _pinModalOpen = false" />
+
+@* TEAM_SETUP волна 2: ручное редактирование ноды (имя/промпт/лок/родитель/
+   приоритет). Применяется через AgentSupervisor в SaveNodeSettings. *@
+<NodeSettingsModal Visible="_settingsAgentId is not null"
+                   AgentId="@(_settingsAgentId ?? "")"
+                   Name="@(SettingsNode?.Name ?? "")"
+                   SystemPromptOverride="@SettingsNode?.Session?.Agent.SystemPromptOverride"
+                   ProfilePrompt="@SettingsNode?.Session?.Profile.SystemPrompt"
+                   ProfileName="@(SettingsNode?.Session?.Profile.Name ?? "")"
+                   Persistent="@(SettingsNode?.Session?.Agent.Persistent ?? false)"
+                   Role="@RoleLabel(SettingsNode)"
+                   Locked="@(SettingsNode?.Session?.Agent.Locked ?? false)"
+                   SlotPriority="@(SettingsNode?.Session?.Agent.SlotPriority ?? 0)"
+                   CurrentParentId="@SettingsNode?.Session?.Agent.SpawnedBy?.Value"
+                   Parents="@ParentOptions()"
+                   GenerationInProgress="@AnyAgentRunning()"
+                   OnSave="SaveNodeSettings"
+                   OnClose="CloseNodeSettings" />
+
+@* TEAM_SETUP волна 3: управление воркфлоу команды (сохранение/применение/
+   экспорт/импорт). Применение заменяет команду через WorkflowService. *@
+<WorkflowsModal Visible="_workflowsOpen"
+                Supervisor="Supervisor"
+                OnClose="() => _workflowsOpen = false" />
+
+@* TEAM_SETUP решение #5: подтверждение убийства залоченной ноды. *@
+<KillConfirmModal Visible="_confirmKillId is not null"
+                  AgentName="@_confirmKillName"
+                  OnConfirm="ConfirmKillLocked"
+                  OnCancel="() => _confirmKillId = null" />
 
 @code {
     private enum NodeKind { Agent, Files }
@@ -643,6 +695,12 @@
         /// "fromId:epochMs,..." для data-flow-in; свежесть считает JS.
         /// </summary>
         public string FlowIn { get; set; } = "";
+
+        /// <summary>
+        /// Создан вручную (корень, не директор) — TEAM_SETUP: маркер «важной»
+        /// ноды, в отличие от disposable-нод, которых спавнит директор.
+        /// </summary>
+        public bool IsHumanCreated { get; init; }
     }
 
     /// <summary>
@@ -821,6 +879,10 @@
         // по своим часам, атрибут не протухает между перерисовками .NET.
         var links = Supervisor.Links.List();
 
+        // TEAM_SETUP: директор — единственный легитимный корень от системы;
+        // остальные корни (SpawnedBy=null) — созданы вручную («важные» ноды).
+        var directorIdValue = Supervisor.DirectorId?.Value;
+
         foreach (var session in Supervisor.Sessions)
         {
             var agent = session.Agent;
@@ -834,6 +896,7 @@
                 Session = session,
                 LiveTail = Hub.GetStream(agent.Id),
                 CurrentTool = Hub.GetCurrentTool(agent.Id),
+                IsHumanCreated = agent.SpawnedBy is null && agent.Id.Value != directorIdValue,
                 FlowIn = string.Join(",", links
                     .Where(l => l.ToAgentId == agent.Id.Value)
                     .Select(l => $"{l.FromAgentId}:{l.LastAt.ToUnixTimeMilliseconds()}")),
@@ -1025,11 +1088,37 @@
     /// «Убить агента» из меню ноды (паритет с кнопкой «убить» на /agents):
     /// ход останавливается, сессия удаляется — нода исчезает с канвы по
     /// SessionsChanged. Ветки и работа в git сохраняются.
+    /// Залоченная нода (TEAM_SETUP) — только через подтверждение.
     /// </summary>
     private async Task KillAgentAsync(NodeModel node)
     {
         Ui(node.Id).MenuOpen = false;
+
+        if (node.Session?.Agent.Locked == true)
+        {
+            _confirmKillId = node.Id;
+            _confirmKillName = node.Name;
+            return;
+        }
+
         await Supervisor.Kill(new AgentId(node.Id));
+    }
+
+    /// <summary>Id залоченной ноды, ждущей подтверждения убийства (null — нет).</summary>
+    private string? _confirmKillId;
+
+    /// <summary>Имя ноды для модалки подтверждения.</summary>
+    private string _confirmKillName = "";
+
+    private async Task ConfirmKillLocked()
+    {
+        if (_confirmKillId is not { } id)
+        {
+            return;
+        }
+
+        _confirmKillId = null;
+        await Supervisor.Kill(new AgentId(id));
     }
 
     // — Фоновые процессы ноды (TOOL_VISIBILITY волна 4) —
@@ -1655,6 +1744,186 @@
     {
         Pinned.Unpin(pin.AgentId, pin.Path);
         StateHasChanged();
+    }
+
+    // — TEAM_SETUP волна 2: настройки ноды (ручное редактирование) —
+
+    /// <summary>Id ноды с открытой модалкой настроек (null — закрыта).</summary>
+    private string? _settingsAgentId;
+
+    /// <summary>Модалка «Воркфлоу» открыта (волна 3).</summary>
+    private bool _workflowsOpen;
+
+    private NodeModel? SettingsNode => _settingsAgentId is null
+        ? null
+        : Nodes.FirstOrDefault(n => n.Id == _settingsAgentId);
+
+    private void OpenNodeSettings(NodeModel node)
+    {
+        Ui(node.Id).MenuOpen = false;
+        _settingsAgentId = node.Id;
+    }
+
+    private void CloseNodeSettings() => _settingsAgentId = null;
+
+    /// <summary>
+    /// Идёт ли генерация (ход хоть одного агента). Гейт «сборка команды до
+    /// работы» (TEAM_SETUP): структурные операции (смена родителя, применение
+    /// воркфлоу) заблокированы, пока агент генерит.
+    /// </summary>
+    private bool AnyAgentRunning() => Supervisor.Sessions.Any(s => s.Running);
+
+    private static string RoleLabel(NodeModel? node) =>
+        node?.Session?.Profile.EffectiveRole.ToString() ?? "";
+
+    /// <summary>Кандидаты в родители: все агентские ноды кроме редактируемой.</summary>
+    private IReadOnlyList<ParentOption> ParentOptions() => Nodes
+        .Where(n => n.Kind == NodeKind.Agent && n.Id != _settingsAgentId)
+        .Select(n => new ParentOption(n.Id, n.Name))
+        .ToList();
+
+    /// <summary>
+    /// Применяет изменения ноды из модалки: имя, лок, приоритет слотов, оверрайд
+    /// промпта, смену родителя. Каждая операция — через AgentSupervisor (персист +
+    /// события + SessionsChanged → перерисовка). Ошибки (генерация идёт / цикл в
+    /// иерархии) — в статусную строку ноды, модалка при этом закрыта.
+    /// </summary>
+    private void SaveNodeSettings(NodeSettingsPayload payload)
+    {
+        _settingsAgentId = null;
+        var id = new AgentId(payload.AgentId);
+        var session = Supervisor.FindSession(id);
+        if (session is null)
+        {
+            return;
+        }
+
+        var ui = Ui(payload.AgentId);
+
+        if (session.Agent.Name != payload.Name && !string.IsNullOrWhiteSpace(payload.Name))
+        {
+            Supervisor.Rename(id, payload.Name);
+        }
+
+        if (session.Agent.Locked != payload.Locked)
+        {
+            Supervisor.SetLocked(id, payload.Locked);
+        }
+
+        if (session.Agent.SlotPriority != payload.SlotPriority)
+        {
+            Supervisor.SetSlotPriority(id, payload.SlotPriority);
+        }
+
+        if ((session.Agent.SystemPromptOverride ?? "") != (payload.SystemPrompt ?? ""))
+        {
+            if (!Supervisor.SetSystemPromptOverride(id, payload.SystemPrompt))
+            {
+                ui.StatusText = "Промпт не изменён: агент занят — дождитесь конца его хода";
+            }
+        }
+
+        var currentParent = session.Agent.SpawnedBy?.Value;
+        if (currentParent != payload.ParentId)
+        {
+            try
+            {
+                Supervisor.Reparent(
+                    id, payload.ParentId is null ? null : new AgentId(payload.ParentId));
+            }
+            catch (InvalidOperationException ex)
+            {
+                ui.StatusText = ex.Message;
+            }
+        }
+
+        StateHasChanged();
+    }
+
+    // — TEAM_SETUP волна 2: палитра + drag-and-drop спавн —
+
+    /// <summary>Профиль, который сейчас тянут (id); null — драга нет.</summary>
+    private string? _draggingProfileId;
+
+    /// <summary>«Типы» агентов для палитры (профили, отсортированные по имени).</summary>
+    private IReadOnlyList<AgentProfile> PaletteProfiles =>
+        Supervisor.Profiles.Values.OrderBy(p => p.Name, StringComparer.Ordinal).ToList();
+
+    private void OnPaletteDragStart(string profileId) => _draggingProfileId = profileId;
+
+    private void OnPaletteDragEnd() => _draggingProfileId = null;
+
+    /// <summary>
+    /// Сброс на канву: спавн агента из тянутого профиля. На ноду — ребёнок
+    /// (spawnedBy), в пустое место — корень (чатбот). Иерархия ролей не
+    /// связывает (humanInitiated) — человек архитектор графа.
+    /// </summary>
+    private async Task OnCanvasDrop(DragEventArgs e)
+    {
+        var profileId = _draggingProfileId;
+        _draggingProfileId = null;
+        if (profileId is null)
+        {
+            return;
+        }
+
+        string? targetId = null;
+        try
+        {
+            targetId = await JS.InvokeAsync<string?>(
+                "workspace.nodeAtPoint", e.ClientX, e.ClientY);
+        }
+        catch
+        {
+            // JS-модуль устарел/не загрузился — спавним корнем.
+        }
+
+        SpawnFromPalette(profileId, targetId);
+    }
+
+    private void SpawnFromPalette(string profileId, string? targetId)
+    {
+        if (!Supervisor.Profiles.TryGetValue(profileId, out var profile))
+        {
+            return;
+        }
+
+        AgentId? spawnedBy = null;
+        if (targetId is not null && Supervisor.FindSession(new AgentId(targetId)) is { } target)
+        {
+            spawnedBy = target.Agent.Id;
+        }
+
+        Supervisor.Spawn(
+            profileId,
+            UniqueAgentName(profile.Name),
+            spawnedBy: spawnedBy,
+            humanInitiated: true);
+    }
+
+    /// <summary>Имя агента без коллизий в текущей сессии («Исполнитель 2», …).</summary>
+    private string UniqueAgentName(string baseName)
+    {
+        if (string.IsNullOrWhiteSpace(baseName))
+        {
+            baseName = "Агент";
+        }
+
+        var taken = new HashSet<string>(
+            Supervisor.Sessions.Select(s => s.Agent.Name), StringComparer.Ordinal);
+        if (taken.Contains(baseName))
+        {
+            for (var n = 2; ; n++)
+            {
+                var candidate = $"{baseName} {n}";
+                if (!taken.Contains(candidate))
+                {
+                    return candidate;
+                }
+            }
+        }
+
+        return baseName;
     }
 
     private async Task FitAsync()

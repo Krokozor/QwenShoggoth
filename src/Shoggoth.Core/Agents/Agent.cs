@@ -18,8 +18,8 @@ public sealed class Agent
 {
     public required AgentId Id { get; init; }
 
-    /// <summary>Отображаемое имя (из профиля).</summary>
-    public required string Name { get; init; }
+    /// <summary>Отображаемое имя (из профиля; может быть переименовано человеком — TEAM_SETUP).</summary>
+    public required string Name { get; set; }
 
     /// <summary>Id профиля (config/profiles/*.json).</summary>
     public required string ProfileId { get; init; }
@@ -47,4 +47,21 @@ public sealed class Agent
     /// Выставляется при спавне (директор); 0 — обычный приоритет.
     /// </summary>
     public int SlotPriority { get; set; }
+
+    /// <summary>
+    /// Оверрайд системного промпта ноды (TEAM_SETUP): если задан — именно он
+    /// уходит system-сообщением при спавне/восстановлении вместо
+    /// <see cref="AgentProfile.SystemPrompt"/>. Null — промпт из профиля.
+    /// Позволяет «сетапить» уникального агента, не плодя профиль в
+    /// config/profiles. Персистится в state.json.
+    /// </summary>
+    public string? SystemPromptOverride { get; set; }
+
+    /// <summary>
+    /// Защита от удаления (TEAM_SETUP): true — тулза <c>kill_agent</c> отклоняет
+    /// убийство этого агента (директор случайно не снесёт «хорошего» агента с
+    /// ценным промптом). Человек может убить залоченного через UI с подтверждением.
+    /// Компакция («почистить контекст») локом НЕ блокируется. Персистится.
+    /// </summary>
+    public bool Locked { get; set; }
 }
