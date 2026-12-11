@@ -1724,6 +1724,11 @@ public sealed class AgentSupervisor
         var statusBlock = BuildSubordinateStatus(spawner);
         var reportText = statusBlock.Length == 0 ? text : text + "\n\n" + statusBlock;
 
+        // CHAT_STYLE_EDGES: отчёт наверх — связь «подчиненный → директор» для
+        // восходящего импульса щупальца в /workspace. Нисходящие (delegate_task /
+        // сообщение директору) уже пишутся в AgentInbox.Send.
+        Links.Record(session.Agent.Id.Value, spawner.Value, DateTimeOffset.UtcNow);
+
         _inbox.EnqueueToAgent(
             spawner,
             new InboxMessage(reportText, actor, DateTimeOffset.UtcNow));

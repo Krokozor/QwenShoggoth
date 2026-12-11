@@ -26,12 +26,12 @@
             </div>
 
             <div class="field">
-                <label>Родитель (кто кого породил)</label>
+                <label>Директор (перед кем отчитывается)</label>
                 <select @bind="_parentId" disabled="@GenerationInProgress"
                         title="@(GenerationInProgress
-                            ? "Дождитесь окончания генерации — смена родителя это структурная операция"
-                            : "Кого «породил» этот агент (отчёты уходят ему)")">
-                    <option value="">— (корень: отчёты уходят юзеру в чат)</option>
+                            ? "Дождитесь окончания генерации — смена директора это структурная операция"
+                            : "Кому подчинён этот агент: его отчёты уходят сюда. Пусто — отчёты идут юзеру в чат.")">
+                    <option value="">— (нет: отчёты уходят юзеру в чат)</option>
                     @foreach (var parent in Parents)
                     {
                         <option value="@parent.Id">@parent.Name</option>
@@ -39,11 +39,11 @@
                 </select>
                 @if (GenerationInProgress)
                 {
-                    <small class="muted">⏸ Идёт генерация — смена родителя недоступна.</small>
+                    <small class="muted">⏸ Идёт генерация — смена директора недоступна.</small>
                 }
                 else
                 {
-                    <small class="muted">Смена родителя — структурная операция.</small>
+                    <small class="muted">Директор = тот, кто породил ноду. Смена — структурная операция.</small>
                 }
             </div>
 

@@ -12,6 +12,7 @@
 @inject ProjectRegistry Projects
 @inject LiveHub Hub
 @inject IJSRuntime JS
+@inject ConfigPaths Paths
 @implements IDisposable
 
 @code {
@@ -92,7 +93,7 @@
                             @if (!view.Endpoint.Enabled)
                             {
                                 <span class="badge badge-down"
-                                      title="Сервер выключен вручную: не участвует в маршрутизации. Включить — в настройках (вкладка «Серверы») или кнопкой ⏻ в дропдауне сервера ноды workspace.">
+                                      title="Сервер выключен вручную: не участвует в маршрутизации. Включить — кнопкой питания справа (или в настройках, вкладка «Серверы»).">
                                     выключен
                                 </span>
                             }
@@ -103,6 +104,13 @@
                                   title="Занятые слоты / ёмкость endpoint'а">
                                 @view.Active/@view.Capacity
                             </span>
+                            <button class="slot-row-toggle"
+                                    title="@(view.Endpoint.Enabled
+                                        ? $"Выключить сервер {view.Endpoint.Id}: перестанет выбираться автоматически и для пиннинга; агенты, запиненные на него, уйдут на доступные серверы (конфиг сохраняется — включите обратно одной кнопкой)"
+                                        : $"Включить сервер {view.Endpoint.Id}: вернётся в маршрутизацию, пины на него снова заработают")"
+                                    @onclick="() => ToggleServerEnabled(view.Endpoint.Id)">
+                                <svg class="power-icon" aria-hidden="true"><use href="#i-power" /></svg>
+                            </button>
                         </div>
                         <div class="slot-bar" title="Занятость endpoint'а">
                             <div class="slot-bar-fill @(view.IsFull ? "full" : "")"
@@ -183,6 +191,24 @@
     private string AgentName(string agentId) =>
         Supervisor.Sessions.FirstOrDefault(s => s.Agent.Id.Value == agentId)?.Agent.Name
         ?? agentId;
+
+    /// <summary>
+    /// Быстрый вкл/выкл маршрутизации endpoint'а (SERVER_TOGGLE) прямо из дока:
+    /// выключенный сервер не выбирается ни в авто-режиме, ни для пиннинга (пины
+    /// на него мягко фолбэкаются). Персист в servers.json — как в настройках и
+    /// в дропдауне сервера ноды workspace.
+    /// </summary>
+    private void ToggleServerEnabled(string serverId)
+    {
+        var endpoint = Slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
+        if (endpoint is null)
+        {
+            return;
+        }
+
+        Slots.SetEnabled(serverId, !endpoint.Enabled);
+        ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
+    }
 
     private static string Elapsed(DateTimeOffset since)
     {

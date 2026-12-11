@@ -860,9 +860,21 @@ h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); }
     flex-shrink: 0;
     padding: 6px 8px;
     color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
 }
 
 .server-menu-toggle:hover { color: var(--text); }
+
+/* Иконка питания (вкл/выкл сервера) — inline SVG из спрапта, красится
+   currentColor'ом кнопки (muted → text при hover). */
+.power-icon {
+    width: 14px;
+    height: 14px;
+    display: block;
+    flex-shrink: 0;
+}
 
 /* Статус-точка на кнопке-группе: состояние без открытия панелей (паттерн QP:
    точка «идёт сжатие», «pigeon подключён»). Приоритет: ошибка > ход > inbox. */
@@ -1194,6 +1206,7 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     display: flex;
     gap: 12px;
     min-height: 0;
+    position: relative;
 }
 
 .ws-main {
@@ -1217,10 +1230,16 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     overflow: hidden;
 }
 
+/* Свёрнутая палитра — компактный таб в правом верхнем углу: не занимает
+   место в раскладке (канва разворачивается на всю ширину), парит над графом. */
 .ws-palette.collapsed {
-    width: 44px;
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: auto;
     padding: 6px;
     align-items: center;
+    z-index: 30;
 }
 
 .ws-palette-head {
@@ -1231,8 +1250,8 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 }
 
 .ws-palette.collapsed .ws-palette-head {
-    flex-direction: column;
-    justify-content: flex-start;
+    flex-direction: row;
+    justify-content: center;
 }
 
 .ws-palette-title {
@@ -1396,6 +1415,14 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     font-size: 11px;
     margin-right: 4px;
     opacity: 0.85;
+}
+
+/* TEAM_SETUP: замок залоченной ноды — визуально отличается от обычных
+   (килл её не тронет; лок ставится/снимается в «Настройках ноды»). */
+.ws-lock-marker {
+    font-size: 11px;
+    margin-right: 4px;
+    opacity: 0.9;
 }
 
 .ws-header-actions { display: flex; gap: 4px; }
@@ -2093,13 +2120,26 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 }
 
 /* Живое щупальце (squirm): форму каждый кадр считает физика Верле
-   (workspace.js), CSS только рисует — чуть толще и скруглённые концы,
-   «органика». Без фильтров: дёргаем много путей, drop-shadow дороже. */
+   (workspace.js), CSS только рисует. Это ЗАЛИТНЫЙ конус (толстое основание
+   у родителя → тонкий кончик у ребёнка), а не штрих — именно сужение делает
+   его похожим на щупальце. Без фильтров: дёргаем много путей, drop-shadow
+   дороже. */
 .ws-edge--squirm {
-    opacity: 0.6;
-    stroke-width: 2.4;
+    fill: var(--accent);
+    stroke: none;
+    opacity: 0.55;
+}
+
+/* «Комета» — бегущий импульс director↔подчиненный по щупальцу. Светлый
+   отрезок осевой, цвет задаёт JS (вниз — голубой, вверх — зелёный), свечение
+   через currentColor. Поверх щупальца, не ловит указатель. */
+.ws-tentacle-comet {
+    fill: none;
+    stroke-width: 3.5;
     stroke-linecap: round;
     stroke-linejoin: round;
+    pointer-events: none;
+    filter: drop-shadow(0 0 5px currentColor);
 }
 
 /* Ребро-поток: кто кому писал (data-flow-in на нодах → workspace.js). */
@@ -2384,6 +2424,26 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 }
 
 .slot-row-count.full { color: var(--warn); font-weight: 600; }
+
+/* Быстрый вкл/выкл маршрутизации endpoint'а (SERVER_TOGGLE) прямо в строке
+   дока — та же кнопка ⏻, что в дропдауне сервера ноды и в настройках. */
+.slot-row-toggle {
+    flex-shrink: 0;
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 2px 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.slot-row-toggle:hover {
+    color: var(--text);
+    background: var(--panel-2);
+}
 
 /* Полоса занятости: ёмкость endpoint'а (MaxParallel, llama.cpp -np). */
 .slot-bar {

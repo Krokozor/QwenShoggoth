@@ -132,6 +132,11 @@
                                 <span class="ws-human-marker"
                                       title="Создан вручную (не директором) — «важная» нода. Директор её не убьёт, если залочить (⋮ → Настройки ноды).">👤</span>
                             }
+                            @if (node.Locked)
+                            {
+                                <span class="ws-lock-marker"
+                                      title="Нода залочена: kill_agent её не тронет. Снять лок — ⋮ → Настройки ноды.">🔒</span>
+                            }
                             @node.Name
                             <small class="muted">@node.Id</small>
                         </span>
@@ -153,7 +158,7 @@
                                игнорирует button в pointerdown — drag хедера не конфликтует. *@
                             <div class="popup-group">
                                 <button class="btn btn-xs ws-server-pin-btn"
-                                        title="Сервер для ходов этого чата: — = сервер выбирает сам (по приоритету и свободным слотам); пиннутый сервер лёг или выключен — ходы уходят на доступный с предупреждением. ⏻ в списке — включить/выключить сервер. Переключение во время хода действует со следующего шага генерации — останавливать ход не нужно"
+                                        title="Сервер для ходов этого чата: — = сервер выбирает сам (по приоритету и свободным слотам); пиннутый сервер лёг или выключен — ходы уходят на доступный с предупреждением. Кнопка питания в списке — включить/выключить сервер. Переключение во время хода действует со следующего шага генерации — останавливать ход не нужно"
                                         @onclick="() => ToggleServerMenu(node.Id)">
                                     🖥 @(node.Session?.Agent.ServerId ?? "авто")
                                     <span class="caret">▾</span>
@@ -182,7 +187,7 @@
                                                             ? $"Выключить сервер {endpoint.Id}: перестанет выбираться автоматически и для пиннинга; агенты, запиненные на него, уйдут на доступные серверы"
                                                             : $"Включить сервер {endpoint.Id}: вернётся в маршрутизацию")"
                                                         @onclick="() => ToggleServerEnabled(endpoint.Id)">
-                                                    ⏻
+                                                    <svg class="power-icon" aria-hidden="true"><use href="#i-power" /></svg>
                                                 </button>
                                             </div>
                                         }
@@ -701,6 +706,12 @@
         /// ноды, в отличие от disposable-нод, которых спавнит директор.
         /// </summary>
         public bool IsHumanCreated { get; init; }
+
+        /// <summary>
+        /// Залочена (защита от kill_agent) — TEAM_SETUP: визуально отличается
+        /// от обычных нод (замок в заголовке), чтобы «важные» ноды не терялись.
+        /// </summary>
+        public bool Locked { get; init; }
     }
 
     /// <summary>
@@ -897,6 +908,7 @@
                 LiveTail = Hub.GetStream(agent.Id),
                 CurrentTool = Hub.GetCurrentTool(agent.Id),
                 IsHumanCreated = agent.SpawnedBy is null && agent.Id.Value != directorIdValue,
+                Locked = agent.Locked,
                 FlowIn = string.Join(",", links
                     .Where(l => l.ToAgentId == agent.Id.Value)
                     .Select(l => $"{l.FromAgentId}:{l.LastAt.ToUnixTimeMilliseconds()}")),

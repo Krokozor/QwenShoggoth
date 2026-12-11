@@ -13,6 +13,7 @@
     const PREV_KEY = 'shoggoth.workspace-layout-prev-v1'; // снапшот для «Отменить»
     const EDGE_STYLE_KEY = 'shoggoth.workspace-edge-style-v1';
     const FRESH_WINDOW_MS = 10000; // свежесть рёбер-потоков («пульс щупальца»)
+    const PULSE_DUR_MS = 1100;     // длительность бегущего импульса по щупальцу
 
     // Реестр пресетов рёбер (CHAT_STYLE_EDGES волна 4): один пресет = один
     // класс + одна функция пути. Селектор в ws-toolbar, выбор переживает
@@ -256,8 +257,14 @@
         const style = EDGE_STYLES[state.edgeStyle] || EDGE_STYLES.line;
         // Живое щупальце: пути постоянные, их двигает физика (rAF) — при
         // драге/ресайзе обновляем только якоря, SVG не пересоздаём.
-        if (style.live && !prefersReducedMotion()) {
-            syncSquirm(style);
+        // prefers-reduced-motion: статичные сужающиеся щупальца.
+        if (style.live) {
+            if (prefersReducedMotion()) {
+                stopSquirm();
+                renderStaticSquirm(style);
+            } else {
+                syncSquirm(style);
+            }
             return;
         }
         stopSquirm();
@@ -336,29 +343,38 @@
             if (parentId && byId[parentId]) {
                 const e = edgeBetween(rects[parentId], rects[n.dataset.agentId]);
                 desired.set('h:' + parentId + '>' + n.dataset.agentId,
-                    { cls: style.cls, from: e.from, to: e.to, marker: true });
+                    {
+                        cls: style.cls, from: e.from, to: e.to, marker: false,
+                        filled: true, parentId, childId: n.dataset.agentId,
+                    });
             }
             (n.dataset.flowIn || '').split(',').forEach(entry => {
                 const [fromId, ts] = entry.split(':');
                 if (!fromId || fromId === n.dataset.agentId || !byId[fromId]) return;
+                // Прямая пара «родитель↔ребёнок» уже показана щупальцем (импульс
+                // вниз/вверх) — отдельное тонкое ребро было бы дублем.
+                if (fromId === parentId) return;
+                if (byId[fromId].dataset.parent === n.dataset.agentId) return;
                 const fresh = ts && now - Number(ts) <= FRESH_WINDOW_MS;
                 const e = edgeBetween(rects[fromId], rects[n.dataset.agentId]);
                 desired.set('f:' + fromId + '>' + n.dataset.agentId, {
                     cls: 'ws-edge ws-edge-flow' + (fresh ? ' ws-edge-fresh' : ''),
-                    from: e.from, to: e.to, marker: false,
+                    from: e.from, to: e.to, marker: false, filled: false,
                 });
             });
         });
         for (const [key, sim] of state.liveEdges) {
             if (!desired.has(key)) {
                 sim.path.remove();
+                if (sim.comet) sim.comet.remove();
                 state.liveEdges.delete(key);
             }
         }
         for (const [key, d] of desired) {
             let sim = state.liveEdges.get(key);
             if (!sim) {
-                sim = makeSquirmEdge(d.cls, d.from, d.to, d.marker);
+                sim = makeSquirmEdge(d.cls, d.from, d.to, d.marker, d.filled,
+                    d.parentId, d.childId);
                 state.liveEdges.set(key, sim);
             } else {
                 sim.path.setAttribute('class', d.cls);
@@ -371,7 +387,7 @@
         ensureSquirmLoop();
     }
 
-    function makeSquirmEdge(cls, from, to, marker) {
+    function makeSquirmEdge(cls, from, to, marker, filled, parentId, childId) {
         const n = SQUIRM.points;
         const dx = to.x - from.x;
         const dy = to.y - from.y;
@@ -390,9 +406,27 @@
         path.setAttribute('class', cls);
         if (marker) path.setAttribute('marker-end', 'url(#ws-arrow)');
         edgesSvg.appendChild(path);
+        // Импульс «директор↔подчиненный»: для щупальца — световой комет,
+        // бегущий по осевой от основания к кончику (вниз) или обратно (вверх).
+        let comet = null;
+        if (filled) {
+            comet = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            comet.setAttribute('class', 'ws-tentacle-comet');
+            comet.style.display = 'none';
+            edgesSvg.appendChild(comet);
+        }
+        const now = Date.now();
         return {
             path,
+            comet,
             pts,
+            filled: !!filled, // true — щупальце (залитый конус), false — линия потока
+            parentId: parentId || null,
+            childId: childId || null,
+            seenDown: now, // последний обработанный timestamp «вниз» (parent→child)
+            seenUp: now,   // …и «вверх» (child→parent)
+            pulse: null,   // { dir: +1|-1, start } — бегущий импульс
+            energy: 0,     // 0..1 — подхлёст физики на время импульса
             ax: from.x, ay: from.y, // якоря (цели для концов цепочки)
             bx: to.x, by: to.y,
             phase: Math.random() * Math.PI * 2, // у каждого щупальца свой ритм
@@ -425,8 +459,11 @@
                 const vy = (p.y - p.py) * SQUIRM.damping;
                 p.px = p.x;
                 p.py = p.y;
-                p.x += vx + perpX * wave * SQUIRM.waveAmp * dt2;
-                p.y += vy + (perpY * wave * SQUIRM.waveAmp + SQUIRM.gravity) * dt2;
+                // Энергия импульса (директор↔подчиненный) подхлёстывает волну:
+                // щупальце «чуёт» в момент передачи, затем затухает.
+                const amp = SQUIRM.waveAmp * (1 + (sim.energy || 0) * 1.8);
+                p.x += vx + perpX * wave * amp * dt2;
+                p.y += vy + (perpY * wave * amp + SQUIRM.gravity) * dt2;
             }
             // Ограничения расстояния: концы неподвижны, средние делят
             // поправку пополам; несколько итераций — цепочка почти не тянется.
@@ -451,14 +488,15 @@
                     }
                 }
             }
-            sim.path.setAttribute('d', squirmPath(pts));
+            sim.path.setAttribute('d', sim.filled ? tentacleOutline(pts) : squirmPath(pts));
         });
     }
 
-    // Catmull-Rom → кубические Безье: гладкое щупальце через все точки.
-    function squirmPath(pts) {
+    // Catmull-Rom → кубические Безье через все точки. move=true — начать с M,
+    // false — продолжить C-сегментами от текущей точки (замкнутый контур).
+    function catmullRom(pts, move) {
         const n = pts.length;
-        let d = 'M ' + round1(pts[0].x) + ' ' + round1(pts[0].y);
+        let d = move ? 'M ' + round1(pts[0].x) + ' ' + round1(pts[0].y) : '';
         for (let i = 0; i < n - 1; i++) {
             const p0 = pts[i > 0 ? i - 1 : 0];
             const p1 = pts[i];
@@ -473,8 +511,160 @@
         return d;
     }
 
+    // Гладкая осевая линия через все точки (рёбра-потоки: тонкий штрих).
+    function squirmPath(pts) {
+        return catmullRom(pts, true);
+    }
+
+    // Залитое «щупальце»: замкнутый контур вокруг цепочки, ширина сужается
+    // от толстого основания (родитель) к тонкому кончику (ребёнок). Именно
+    // сужение делает ребро похожим на щупальце, а не на червя равной толщины.
+    // Конструкция: нормали к цепочке → левый/правый края → Catmull-Rom по
+    // краям + крышки у основания и кончика.
+    function tentacleOutline(pts) {
+        const n = pts.length;
+        const BASE = 6;   // px — ширина у основания
+        const TIP = 0.5;  // px — ширина у кончика
+        const left = [];
+        const right = [];
+        for (let i = 0; i < n; i++) {
+            const t = i / (n - 1);
+            // (1-t)^0.8: у основания держится толстой, к кончику сужается.
+            const w = (TIP + (BASE - TIP) * Math.pow(1 - t, 0.8)) / 2;
+            const prev = pts[i > 0 ? i - 1 : 0];
+            const next = pts[i < n - 1 ? i + 1 : n - 1];
+            let tx = next.x - prev.x;
+            let ty = next.y - prev.y;
+            const len = Math.hypot(tx, ty) || 1;
+            tx /= len; ty /= len;
+            const nx = -ty, ny = tx; // нормаль к касательной
+            left.push({ x: pts[i].x + nx * w, y: pts[i].y + ny * w });
+            right.push({ x: pts[i].x - nx * w, y: pts[i].y - ny * w });
+        }
+        // Замкнутый контур: левый край основание→кончик, крышка кончика,
+        // правый край кончик→основание, замыкание (Z) по основанию.
+        let d = catmullRom(left, true);
+        d += ' L ' + round1(right[n - 1].x) + ' ' + round1(right[n - 1].y);
+        d += catmullRom(right.slice().reverse(), false);
+        return d + ' Z';
+    }
+
+    // Статичное щупальце для prefers-reduced-motion: кубическая Безье (те же
+    // управляющие точки, что у tentaclePath) сэмплируется в цепочку и
+    // прогоняется через контур — получается тот же конус без физики.
+    function staticTentacle(a, b) {
+        const k = Math.min(130, Math.max(26, Math.hypot(b.x - a.x, b.y - a.y) * 0.42));
+        const c1 = { x: a.x + a.dx * k, y: a.y + a.dy * k };
+        const c2 = { x: b.x + b.dx * k, y: b.y + b.dy * k };
+        const pts = [];
+        const N = 12;
+        for (let i = 0; i < N; i++) {
+            const t = i / (N - 1);
+            const mt = 1 - t;
+            pts.push({
+                x: mt * mt * mt * a.x + 3 * mt * mt * t * c1.x + 3 * mt * t * t * c2.x + t * t * t * b.x,
+                y: mt * mt * mt * a.y + 3 * mt * mt * t * c1.y + 3 * mt * t * t * c2.y + t * t * t * b.y,
+            });
+        }
+        return tentacleOutline(pts);
+    }
+
     function round1(v) {
         return Math.round(v * 10) / 10;
+    }
+
+    // ── Импульсы «директор↔подчиненный» по щупальцам ────────────────────────
+    // Когда между родителем и ребёнком появляется новое сообщение (в любую
+    // сторону), по щупальцу бежит вспышка: основание→кончик (вниз, делегирование
+    // / промпт директору→подчинённому) или кончик→основание (вверх, отчёт).
+    // ЦветDirection указывает; физика одновременно «подхлёстывает» щупальце
+    // (energy). Оценивается каждый rAF-кадр: data-flow-in обновляет .NET на
+    // Hub.Changed, а мы читаем атрибут напрямую — задержка ≈ один кадр.
+
+    function updatePulses() {
+        const now = Date.now();
+        const byId = {};
+        nodes().forEach(n => { byId[n.dataset.agentId] = n; });
+        state.liveEdges.forEach(sim => {
+            if (!sim.filled || !sim.parentId) return;
+            const child = byId[sim.childId];
+            const parent = byId[sim.parentId];
+            if (!child || !parent) return;
+            const downTs = latestTs(child.dataset.flowIn, sim.parentId);
+            const upTs = latestTs(parent.dataset.flowIn, sim.childId);
+            let newPulse = null;
+            if (downTs > sim.seenDown) {
+                sim.seenDown = downTs;
+                newPulse = { dir: 1, ts: downTs };
+            }
+            if (upTs > sim.seenUp) {
+                sim.seenUp = upTs;
+                if (!newPulse || upTs >= newPulse.ts) newPulse = { dir: -1, ts: upTs };
+            }
+            if (newPulse) {
+                sim.pulse = { dir: newPulse.dir, start: now };
+                sim.energy = 1;
+            }
+            if (sim.pulse) {
+                const p = (now - sim.pulse.start) / PULSE_DUR_MS;
+                if (p >= 1) {
+                    sim.pulse = null;
+                    sim.energy = 0;
+                    if (sim.comet) sim.comet.style.display = 'none';
+                } else {
+                    sim.energy = 1 - p;
+                    renderComet(sim, p);
+                }
+            }
+        });
+    }
+
+    // Последний timestamp из «id:ts,id:ts» для конкретного id (0 — нет связи).
+    function latestTs(flowIn, id) {
+        if (!flowIn) return 0;
+        let best = 0;
+        flowIn.split(',').forEach(entry => {
+            const parts = entry.split(':');
+            if (parts[0] === id) {
+                const v = Number(parts[1]) || 0;
+                if (v > best) best = v;
+            }
+        });
+        return best;
+    }
+
+    // Точка на ломаной при параметре t (0..1) — линейная интерполяция звена.
+    function pointAt(pts, t) {
+        const n = pts.length;
+        const idx = Math.min(1, Math.max(0, t)) * (n - 1);
+        const i0 = Math.min(n - 2, Math.floor(idx));
+        const f = idx - i0;
+        const a = pts[i0];
+        const b = pts[i0 + 1];
+        return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
+    }
+
+    // «Комета» — короткий светлый отрезок осевой щупальца, бегущий от основания
+    // к кончику (dir=+1, вниз) или обратно (dir=-1, вверх). Рисуется поверх
+    // щупальца, цвет — по направлению.
+    function renderComet(sim, p) {
+        if (!sim.comet) return;
+        const dir = sim.pulse.dir;
+        const center = dir > 0 ? p : 1 - p;
+        const half = 0.10; // половина длины «кометы» в параметрах осевой
+        const t0 = Math.max(0, center - half);
+        const t1 = Math.min(1, center + half);
+        const steps = 6;
+        let d = '';
+        for (let i = 0; i <= steps; i++) {
+            const pt = pointAt(sim.pts, t0 + (t1 - t0) * (i / steps));
+            d += (i === 0 ? 'M ' : ' L ') + round1(pt.x) + ' ' + round1(pt.y);
+        }
+        sim.comet.setAttribute('d', d);
+        const color = dir > 0 ? '#acd4ff' : '#8ff0b4';
+        sim.comet.setAttribute('stroke', color);
+        sim.comet.style.color = color; // drop-shadow(currentColor) — свечение в цвет
+        sim.comet.style.display = '';
     }
 
     function ensureSquirmLoop() {
@@ -491,6 +681,7 @@
             // now прыгает — dt клампим, физика не взрывается.
             const dt = Math.min(0.033, Math.max(0.001, (now - state.liveLast) / 1000));
             state.liveLast = now;
+            updatePulses();
             stepSquirm(dt, now);
             state.liveRaf = requestAnimationFrame(tick);
         };
@@ -503,6 +694,49 @@
             state.liveRaf = null;
         }
         state.liveEdges.clear();
+    }
+
+    // Статичный рендер squirm для prefers-reduced-motion: иерархия — залитые
+    // щупальца, потоки — тонкие штриховые осевые. Те же классы, что и в
+    // физическом режиме, поэтому CSS не меняется.
+    function renderStaticSquirm(style) {
+        for (let i = edgesSvg.childNodes.length - 1; i >= 0; i--) {
+            const child = edgesSvg.childNodes[i];
+            if (child.nodeName !== 'defs') edgesSvg.removeChild(child);
+        }
+        const byId = {};
+        const rects = {};
+        nodes().forEach(n => {
+            byId[n.dataset.agentId] = n;
+            rects[n.dataset.agentId] = rectOf(n);
+        });
+        const now = Date.now();
+        nodes().forEach(n => {
+            const parentId = n.dataset.parent;
+            if (parentId && byId[parentId]) {
+                const e = edgeBetween(rects[parentId], rects[n.dataset.agentId]);
+                addEdgePath(style.cls, staticTentacle(e.from, e.to));
+            }
+            (n.dataset.flowIn || '').split(',').forEach(entry => {
+                const [fromId, ts] = entry.split(':');
+                if (!fromId || fromId === n.dataset.agentId || !byId[fromId]) return;
+                // Прямая пара «родитель↔ребёнок» уже показана щупальцем —
+                // отдельное тонкое ребро было бы дублем (как в syncSquirm).
+                if (fromId === parentId) return;
+                if (byId[fromId].dataset.parent === n.dataset.agentId) return;
+                const fresh = ts && now - Number(ts) <= FRESH_WINDOW_MS;
+                const e = edgeBetween(rects[fromId], rects[n.dataset.agentId]);
+                addEdgePath('ws-edge ws-edge-flow' + (fresh ? ' ws-edge-fresh' : ''),
+                    tentaclePath(e.from, e.to));
+            });
+        });
+    }
+
+    function addEdgePath(cls, d) {
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('d', d);
+        path.setAttribute('class', cls);
+        edgesSvg.appendChild(path);
     }
 
     // prefers-reduced-motion на ходу (Accessibility): переключили —
