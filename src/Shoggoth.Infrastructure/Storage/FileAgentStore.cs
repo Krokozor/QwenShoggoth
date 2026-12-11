@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Compaction;
+using Shoggoth.Core.Security;
 using Shoggoth.Core.Storage;
 using Shoggoth.Core.Todo;
 
@@ -76,7 +77,7 @@ public sealed class FileAgentStore : IAgentStore
     {
         lock (_gate)
         {
-            _store.Write(Path.Combine(AgentDir(record.Id), StateFileName), record);
+            _store.Write(Path.Combine(AgentDir(record.Id), StateFileName), WithRedactedReport(record));
         }
     }
 
@@ -119,7 +120,7 @@ public sealed class FileAgentStore : IAgentStore
     {
         lock (_gate)
         {
-            _store.Write(Path.Combine(AgentDir(agentId), LayersFileName), layers);
+            _store.Write(Path.Combine(AgentDir(agentId), LayersFileName), WithRedactedLayers(layers));
         }
     }
 
@@ -177,7 +178,9 @@ public sealed class FileAgentStore : IAgentStore
         {
             var name = $"att_{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}_{Guid.NewGuid().ToString("N")[..8]}.txt";
             var relative = Path.Combine(AgentDir(agentId), AttachmentsDir, name);
-            _store.WriteText(relative, content);
+            // Цензура секретов (волна S): артефакт вывода тулзы — персистентный
+            // файл, зарегистрированные credentials в него не пишем.
+            _store.WriteText(relative, SecretRedactor.Redact(content));
             return _store.Resolve(relative);
         }
     }
@@ -214,6 +217,67 @@ public sealed class FileAgentStore : IAgentStore
             return File.Exists(full) ? File.ReadAllBytes(full) : null;
         }
     }
+
+    /// <summary>
+    /// Копия рекорда с цензурнутым LastReport (волна S, «секреты не персистятся»):
+    /// отчёт агента — его текст, в нём может быть credential, эхо которого модель
+    /// повторил. Копия, а не мутация: рекорд caller'а (in-memory сессия) остаётся
+    /// живым — цензура касается только диска.
+    /// </summary>
+    private static AgentStateRecord WithRedactedReport(AgentStateRecord record)
+    {
+        if (record.LastReport is not { } report)
+        {
+            return record;
+        }
+
+        var redacted = SecretRedactor.Redact(report);
+        if (string.Equals(redacted, report, StringComparison.Ordinal))
+        {
+            return record; // цензурировать нечего — пишем как есть
+        }
+
+        return new AgentStateRecord
+        {
+            Id = record.Id,
+            Name = record.Name,
+            ProfileId = record.ProfileId,
+            Persistent = record.Persistent,
+            CurrentTaskId = record.CurrentTaskId,
+            Version = record.Version,
+            ServerId = record.ServerId,
+            WorkDir = record.WorkDir,
+            SlotPriority = record.SlotPriority,
+            ReasoningEffortOverride = record.ReasoningEffortOverride,
+            FinalAnswerToUser = record.FinalAnswerToUser,
+            SpawnedBy = record.SpawnedBy,
+            State = record.State,
+            SpawnOrder = record.SpawnOrder,
+            NextMessageId = record.NextMessageId,
+            LastReport = redacted,
+            UpdatedAt = record.UpdatedAt,
+        };
+    }
+
+    /// <summary>Копия слоёв с цензурнутым содержимым (сводки — производные от текста разговора).</summary>
+    private static AgentLayers WithRedactedLayers(AgentLayers layers)
+    {
+        var l1 = RedactLayer(layers.L1);
+        var l2 = RedactLayer(layers.L2);
+        var l3 = RedactLayer(layers.L3);
+        if (Same(l1, layers.L1) && Same(l2, layers.L2) && Same(l3, layers.L3))
+        {
+            return layers; // цензурировать нечего
+        }
+
+        return new AgentLayers { L1 = l1, L2 = l2, L3 = l3 };
+    }
+
+    private static string? RedactLayer(string? layer) =>
+        layer is null ? null : SecretRedactor.Redact(layer);
+
+    private static bool Same(string? a, string? b) =>
+        string.Equals(a, b, StringComparison.Ordinal);
 
     private static string SanitizeUploadName(string fileName)
     {
@@ -285,7 +349,11 @@ public sealed class FileAgentStore : IAgentStore
         var sb = new StringBuilder();
         foreach (var item in items)
         {
-            sb.Append(JsonSerializer.Serialize(item, JsonFileStore.CompactOptions));
+            // Цензура секретов (TOOL_EXPANSION волна S, позиция QP «секреты не
+            // персистятся»): история/inbox — транскрипт, редактируется при
+            // записи. Плейсхолдер <redacted> валиден внутри JSON-строки.
+            sb.Append(SecretRedactor.Redact(
+                JsonSerializer.Serialize(item, JsonFileStore.CompactOptions)));
             sb.Append('\n');
         }
 

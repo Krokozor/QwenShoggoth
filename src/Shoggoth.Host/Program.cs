@@ -12,6 +12,7 @@ using Shoggoth.Core.Llm;
 using Shoggoth.Core.Projects;
 using Shoggoth.Core.Review;
 using Shoggoth.Core.Runtime;
+using Shoggoth.Core.Security;
 using Shoggoth.Core.SelfBuild;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Storage;
@@ -19,10 +20,12 @@ using Shoggoth.Core.Todo;
 using Shoggoth.Core.Tools;
 using Shoggoth.Core.Tools.Files;
 using Shoggoth.Core.Tools.Git;
+using Shoggoth.Core.Tools.Images;
 using Shoggoth.Core.Tools.Management;
 using Shoggoth.Core.Tools.SelfBuild;
 using Shoggoth.Core.Tools.Shell;
 using Shoggoth.Core.Tools.Todo;
+using Shoggoth.Core.Tools.Web;
 using Shoggoth.Host;
 using Shoggoth.Host.Components;
 using Shoggoth.Infrastructure.Config;
@@ -42,10 +45,12 @@ builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(
         new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower)));
 
-// Blazor Server (DESIGN.md §10): интерактивный рендер + live-хаб обновлений.
+// Blazor Server (DESIGN.md §10): интерактивный рендер. LiveHub регистрируется
+// ниже фабрикой (подписки следят за АКТИВНЫМ проектом) — единственная
+// регистрация; прежний дубль AddSingleton<LiveHub>() здесь был мёртвым
+// (последняя регистрация побеждает, а конструкторы супервайзера в DI нет).
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
-builder.Services.AddSingleton<LiveHub>();
 
 // Композиционный корень (DESIGN.md §16.8): единственный владелец графа сервисов.
 
@@ -332,6 +337,8 @@ ProjectContainer Factory(
     GitTools.RegisterAll(toolRegistry, gitService, gitWorkspace, kanban, supervisor);
     ReviewTools.RegisterAll(toolRegistry, review);
     FileTools.RegisterAll(toolRegistry, toolLimits);
+    LoadImageTools.RegisterAll(toolRegistry, multimodal);
+    WebFetchTools.RegisterAll(toolRegistry, toolLimits);
     ShellTools.RegisterAll(toolRegistry, toolLimits, shellService, detachedManager);
     if (OperatingSystem.IsWindows())
     {
@@ -462,6 +469,17 @@ app.UseAntiforgery();
 // Опциональный ключ для /api/* (Shoggoth:ApiKey). Blazor UI работает через
 // DI и ключ не требует; ключ нужен, когда порт проброшен наружу.
 var apiKey = builder.Configuration["Shoggoth:ApiKey"];
+
+// Цензура секретов (TOOL_EXPANSION волна S, порт QP SecretRedactor): известные
+// credentials регистрируются — history/inbox/attachments редактируются при
+// записи («секреты не персистятся»). Бэклог: endpoint'ы, добавленные из UI
+// в рантайме, не регистрируются (только стартовый набор).
+SecretRedactor.Register(apiKey);
+foreach (var endpoint in serverEndpoints)
+{
+    SecretRedactor.Register(endpoint.ApiKey);
+}
+
 if (!string.IsNullOrWhiteSpace(apiKey))
 {
     app.Use(async (context, next) =>

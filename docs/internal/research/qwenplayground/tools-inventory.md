@@ -28,8 +28,8 @@
 | Самоуправление | `sanity_check`, `TODO_add`, `TODO_manage`, `message_edit_content`, `get_settings`, `set_settings`, `set_session_root`, `sleep` | не в базовый набор (см. §4) |
 | Память | `memory_add/get/list/delete/merge/manage` | отдельная волна (подсистема, не тулзы) |
 | Субагенты | `spawn_subagent`, `subagent_send/status/read/continue/todo` | уже есть аналоги в Shoggoth |
-| Мультимодальность | `attach_image`, `load_image`, `remove_attachments` | не-цель v1 |
-| Web | `webfetch` | отложено (зависимость AngleSharp, не ядро программирования) |
+| Мультимодальность | `attach_image`, `load_image`, `remove_attachments` | **load_image взят** (TOOL_EXPANSION волна E, 2026-12-11: «глаза модели» — стейджинг + инжект user-сообщения); attach/remove — бэклог |
+| Web | `webfetch` | **взят** (TOOL_EXPANSION волна W, 2026-12-11: AngleSharp в Core допустим guard-тестами) |
 | Интуиция | `intuition_choice/rating/vibe` | не переносимо (llama.cpp native API) |
 | Desktop (App) | `desktop_screenshot/move/click/type/...` | отложено (Win32, specialized; кандидат на плейтест геймдева) |
 
@@ -178,8 +178,8 @@ DESIGN §16.14. Базовый набор тулз — первый потреб
 | `message_edit_content` | Хирургия контекста; придёт вместе с компакцией L1/L2/L3 |
 | `memory_*` (6 шт.) | Подсистема (классификация, дедуп, surfacing), не набор тулз; отдельная волна |
 | `spawn_subagent` + `subagent_*` (5 шт.) | Аналоги уже есть: spawn_agent, delegate_task, agent_status, read_agent, send_to_agent |
-| `attach_image`/`load_image`/`remove_attachments` | Мультимодальность — не-цель v1 |
-| `webfetch` | Зависимость AngleSharp; raw-fetch повторяется curl из shell. Кандидат «потом» для research-задач (ценность: HTML→markdown, outline/section-режимы) |
+| `attach_image`/`load_image`/`remove_attachments` | **load_image взят** (TOOL_EXPANSION волна E, 2026-12-11 — «глаза модели»: стейджинг в uploads/ + инжект user-сообщения после батча); attach/remove — бэклог |
+| `webfetch` | **Взят** (TOOL_EXPANSION волна W, 2026-12-11): AngleSharp в Core допустим guard-тестами; ценность — HTML→markdown, outline/section/element-режимы, trust-notice |
 | `intuition_*` (3 шт.) | Требуют llama.cpp native API (пробы слотов, n_probs); мы только OpenAI-compatible |
 | `desktop_*` | Win32 GUI-автоматизация; specialized. Кандидат на плейтест в геймдеве (отдельное решение) |
 | MCP/QCP-провайдеры | Инфраструктура; в плане, не тулз |

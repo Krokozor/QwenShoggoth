@@ -446,4 +446,192 @@ public class AgentLoopTests
 
         return events;
     }
+
+    // ── TOOL_EXPANSION волна E: «глаза модели» — инжект стейдженых картинок ──
+
+    /// <summary>Контекст с фейковым стейджингом: каждый вызов добавляет вложение.</summary>
+    private static ToolContext NewContextWithStaging()
+    {
+        var context = new ToolContext { AgentId = AgentId.New() };
+        context.StageImage = path =>
+        {
+            var attachment = new ChatAttachment { Path = path, Mime = "image/png", SizeBytes = 100 };
+            context.StagedImages.Add(attachment);
+            return attachment;
+        };
+        return context;
+    }
+
+    private sealed class StageImageTool : ITool
+    {
+        public ToolDefinition Definition { get; } = new()
+        {
+            Name = "stage",
+            Description = "Стейджит картинку (тест инжекта)",
+        };
+
+        public Task<string> ExecuteAsync(
+            string argumentsJson,
+            ToolContext context,
+            CancellationToken cancellationToken = default)
+        {
+            context.StageImage?.Invoke("/fake/screenshot.png");
+            return Task.FromResult("staged");
+        }
+    }
+
+    [Fact]
+    public async Task StagedImages_InjectedAsUserMessage_AfterToolBatch()
+    {
+        var client = new ScriptedLlmClient();
+        client.EnqueueToolCall("stage", "{}");
+        client.EnqueueText("Вижу картинку.");
+        var registry = new InMemoryToolRegistry();
+        registry.Register(new StageImageTool());
+        var conversation = new List<ChatMessage>();
+
+        await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = conversation,
+            Llm = client,
+            ToolRegistry = registry,
+            Tools = [new ToolDefinition { Name = "stage", Description = "тест" }],
+            Context = NewContextWithStaging(),
+        });
+
+        // разговор: assistant(tool_call) + tool(результат) + USER(вложение) + assistant(текст)
+        Assert.Equal(4, conversation.Count);
+        var injected = conversation[2];
+        Assert.Equal(ChatRole.User, injected.Role);
+        Assert.Equal("runtime", injected.From);
+        Assert.NotNull(injected.Attachments);
+        Assert.Single(injected.Attachments!);
+        Assert.Equal("/fake/screenshot.png", injected.Attachments![0].Path);
+        // список стейджинга очищен после инжекта
+        // (контекст per-turn — проверяем на том же экземпляре нельзя, он внутри запроса)
+    }
+
+    [Fact]
+    public async Task StagedImages_TwoCallsOneBatch_SingleUserMessage()
+    {
+        // Два вызова stage в ОДНОМ батче (разные аргументы — LoopGuard не дедупит)
+        // → ОДНО user-сообщение с двумя вложениями.
+        var client = new TwoCallLlmClient(
+            (0, "call_1", "stage", "{\"n\":1}"),
+            (1, "call_2", "stage", "{\"n\":2}"));
+        var registry = new InMemoryToolRegistry();
+        registry.Register(new StageImageTool());
+        var conversation = new List<ChatMessage>();
+
+        await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = conversation,
+            Llm = client,
+            ToolRegistry = registry,
+            Tools = [new ToolDefinition { Name = "stage", Description = "тест" }],
+            Context = NewContextWithStaging(),
+        });
+
+        var injected = conversation.FirstOrDefault(m => m.Role == ChatRole.User);
+        Assert.NotNull(injected);
+        Assert.Equal(2, injected!.Attachments!.Count);
+    }
+
+    [Fact]
+    public async Task StagedImages_TerminalToolInBatch_NoInjection()
+    {
+        // Терминальная тулза в том же батче завершает ход — инжекта нет
+        // (код после батча недостижим: yield break внутри цикла).
+        var client = new TwoCallLlmClient(
+            (0, "call_1", "stage", "{\"n\":1}"),
+            (1, "call_2", TerminalTools.SendMessage, "{\"to\":\"x\",\"text\":\"y\"}"));
+        var registry = new InMemoryToolRegistry();
+        registry.Register(new StageImageTool());
+        var conversation = new List<ChatMessage>();
+
+        var events = await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = conversation,
+            Llm = client,
+            ToolRegistry = registry,
+            Tools = [new ToolDefinition { Name = "stage", Description = "тест" }],
+            Context = NewContextWithStaging(),
+        });
+
+        Assert.Contains(events, e => e is TerminalToolCalledEvent);
+        Assert.DoesNotContain(conversation, m => m.Role == ChatRole.User);
+    }
+
+    [Fact]
+    public async Task NoStaging_NoUserInjection()
+    {
+        // Обычный тулз (не стейджит) — user-сообщений в разговоре нет.
+        var client = new ScriptedLlmClient();
+        client.EnqueueToolCall("echo", "{\"text\":\"hi\"}");
+        client.EnqueueText("Got it.");
+        var registry = new InMemoryToolRegistry();
+        registry.Register(new EchoTool());
+        var conversation = new List<ChatMessage>();
+
+        await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = conversation,
+            Llm = client,
+            ToolRegistry = registry,
+            Tools = [new ToolDefinition { Name = "echo", Description = "тест" }],
+            Context = NewContext(),
+        });
+
+        Assert.DoesNotContain(conversation, m => m.Role == ChatRole.User);
+    }
+
+    /// <summary>
+    /// LLM с несколькими tool-вызовами в ОДНОМ ответе (батч); на второй запрос —
+    /// текстовый ответ (иначе цикл зациклится на бесконечных батчах).
+    /// </summary>
+    private sealed class TwoCallLlmClient : ILlmClient
+    {
+        private readonly (int Index, string Id, string Name, string Arguments)[] _calls;
+        private bool _firstResponse = true;
+
+        public TwoCallLlmClient(params (int Index, string Id, string Name, string Arguments)[] calls)
+            => _calls = calls;
+
+        public Task<int?> CountTokensAsync(string text, CancellationToken cancellationToken = default)
+            => Task.FromResult<int?>(null);
+
+        public async IAsyncEnumerable<LlmChunk> StreamAsync(
+            LlmRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            if (_firstResponse)
+            {
+                _firstResponse = false;
+                foreach (var (index, id, name, arguments) in _calls)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    yield return new LlmChunk
+                    {
+                        Kind = LlmChunkKind.ToolCallStart,
+                        ToolCallIndex = index,
+                        ToolCallId = id,
+                        ToolCallName = name,
+                    };
+                    yield return new LlmChunk
+                    {
+                        Kind = LlmChunkKind.ToolCallArguments,
+                        ToolCallIndex = index,
+                        ArgumentsDelta = arguments,
+                    };
+                }
+
+                yield return new LlmChunk { Kind = LlmChunkKind.Final, FinishReason = "tool_calls" };
+                yield break;
+            }
+
+            yield return new LlmChunk { Kind = LlmChunkKind.ContentDelta, Text = "Готово." };
+            yield return new LlmChunk { Kind = LlmChunkKind.Final, FinishReason = "stop" };
+            await Task.CompletedTask;
+        }
+    }
 }

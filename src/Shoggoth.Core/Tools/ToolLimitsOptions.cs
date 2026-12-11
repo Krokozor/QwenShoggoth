@@ -20,6 +20,9 @@ public sealed class ToolLimitsOptions
 
     public ShellLimits Shell { get; set; } = new();
 
+    /// <summary>webfetch (TOOL_EXPANSION волна W): бюджет ответа, таймаут, редиректы.</summary>
+    public WebFetchLimits WebFetch { get; set; } = new();
+
     /// <summary>Автокаппинг вывода тулз в AgentLoop (&gt;порога → attachment + превью).</summary>
     public AutoCapLimits AutoCap { get; set; } = new();
 
@@ -53,6 +56,11 @@ public sealed class ToolLimitsOptions
 
         if (AutoCap.ThresholdChars <= 0) { AutoCap.ThresholdChars = defaults.AutoCap.ThresholdChars; }
         if (AutoCap.PreviewChars <= 0) { AutoCap.PreviewChars = defaults.AutoCap.PreviewChars; }
+
+        if (WebFetch.DefaultMaxBytes <= 0) { WebFetch.DefaultMaxBytes = defaults.WebFetch.DefaultMaxBytes; }
+        if (WebFetch.TimeoutSeconds <= 0) { WebFetch.TimeoutSeconds = defaults.WebFetch.TimeoutSeconds; }
+        if (WebFetch.MaxRedirects <= 0) { WebFetch.MaxRedirects = defaults.WebFetch.MaxRedirects; }
+        if (WebFetch.MaxUrlLength <= 0) { WebFetch.MaxUrlLength = defaults.WebFetch.MaxUrlLength; }
     }
 }
 
@@ -112,6 +120,27 @@ public sealed class ShellLimits
     /// может запросить любой таймаут, включая -1 (без таймаута).
     /// </summary>
     public int MaxTimeoutSeconds { get; set; } = 600;
+}
+
+/// <summary>
+/// webfetch (TOOL_EXPANSION волна W, порт QP WebFetchTool): бюджет ответа —
+/// agent-controlled download limit (каппинг вывода в AgentLoop — отдельный слой);
+/// таймаут запроса; редиректы — только same-origin, потолок 5.
+/// </summary>
+public sealed class WebFetchLimits
+{
+    /// <summary>Бюджет ответа по умолчанию (байты). Модель может запросить больше
+    /// параметром max_bytes (0 = без лимита) — осознанный download budget.</summary>
+    public long DefaultMaxBytes { get; set; } = 5 * 1024 * 1024;
+
+    /// <summary>Таймаут запроса (секунды).</summary>
+    public int TimeoutSeconds { get; set; } = 30;
+
+    /// <summary>Потолок same-origin редиректов.</summary>
+    public int MaxRedirects { get; set; } = 5;
+
+    /// <summary>Максимальная длина URL (символы).</summary>
+    public int MaxUrlLength { get; set; } = 2048;
 }
 
 /// <summary>

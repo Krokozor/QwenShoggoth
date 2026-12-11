@@ -43,6 +43,7 @@ public static class ToolCallSummary
         [ToolNames.GitLog] = ["count"],
         [ToolNames.GitCommit] = ["message"],
         [ToolNames.MergeBranch] = ["task_id"],
+        [ToolNames.WebFetch] = ["url"],
     };
 
     public static string Summarize(string toolName, string? argumentsJson)

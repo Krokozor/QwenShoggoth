@@ -53,6 +53,12 @@ public static class ToolNames
     // ── TODO-план ────────────────────────────────────────────────────────────
     public const string TodoWrite = "todo_write";
 
+    // ── Изображения (TOOL_EXPANSION волна E) ─────────────────────────────────
+    public const string LoadImage = "load_image";
+
+    // ── Web (TOOL_EXPANSION волна W) ─────────────────────────────────────────
+    public const string WebFetch = "webfetch";
+
     // ── Терминальные (завершают ход, DESIGN.md §4.3) ─────────────────────────
     // report_done/ask_director удалены (DIRECTOR_PROTOCOL, волна 1): чистовой
     // текст хода маршрутизирует начальству RouteFinalText.

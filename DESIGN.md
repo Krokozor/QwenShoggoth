@@ -1632,3 +1632,80 @@ read_file (симв./строку, вывод, порог «целиком», п
   системы…]», интервал в настройках; логика QP TodoReminder (хэш изменения +
   периодичность + «edited by user» + капы 15×120). Пробуждение агента
   правкой плана НЕ делаем (правка доедет на ближайшем ходе).
+
+---
+
+## 20. Расширение тулз (TOOL_EXPANSION, реализовано 2026-12-11)
+
+Источник: исследование QwenPlayground (tools-inventory.md + разбор механизмов,
+не вошедших в базовый набор). План и ход решений —
+docs/internal/plans/TOOL_EXPANSION.md. Четыре волны:
+
+### 20.1 Волна R — фундамент рефлексии тулз
+
+- `[Tool(name, desc)]` на классе тулзы + вложенный класс `Args` со
+  свойствами `[ToolParameter(desc, Required, Name)]`. `ToolSchema.From<TTool>()`
+  генерирует `ToolDefinition` — схема строится кодом, класс багов ручных
+  JSON-строк (ToolSchemaTests) становится невозможен.
+- `ToolBinding.Bind<TArgs>(JsonDocument)` — строгий биндинг (порт QP Convert):
+  битый bool/int/enum → исключение, не тихий default (урок QP: max_bytes='abc'
+  означало unbounded); голое значение → коллекция из одного элемента
+  (обобщение D-3 ToolArguments.GetStringArray); JSON-null = «не задан».
+- **Args-объект, а не свойства тулзы**: QP ReflectionToolProvider создаёт НОВЫЙ
+  экземпляр тулзы на вызов и биндит в его свойства; у нас тулзы конструируются
+  один раз с сервисами и шарятся между параллельными агентами проекта
+  (реестр per-project, ходы на разных слотах) — биндинг в экземпляр был бы гонкой.
+- Регистрация остаётся ручной (RegisterAll): тулзы конструируются с DI-сервисами.
+  Новая тулза = класс с [Tool] + строка в RegisterAll. Существующие тулзы не
+  мигрированы (ручные схемы под guard'ом ToolSchemaTests); миграция инкрементальная.
+
+### 20.2 Волна E — load_image («глаза модели»)
+
+- MULTIMODAL волна 3 «глаза модели» (отложена): tool-текст + инжект
+  user-сообщения. Картинки только в user-роли (правило 3 wire-формата).
+- `ToolContext.StageImage` (провайдер — супервайзер: копия в uploads/,
+  ChatAttachment с data-root-путём) + `ToolContext.StagedImages` (per-turn).
+- `AgentLoop`: после ВСЕГО батча tool-ответов (well-formedness:
+  assistant(tool_calls) → tool×N → user) — инжект ОДНОГО user-сообщения с
+  вложениями (From=runtime). Нет инжекта при терминальной тулзе/отмене/лимите.
+- `LoadImageTool`: paths (массив, single-element fallback), валидация
+  (существование, image-MIME whitelist, размер ≤ MaxUploadBytes, песочница
+  ToolPaths), кап 8 за вызов. Деградация (endpoint без зрения) — на стороне
+  клиента (заглушка); PromptSnapshot/компакция/рендер UI — уже есть
+  (MULTIMODAL волны 1/2/4).
+
+### 20.3 Волна W — webfetch
+
+- Порт QP WebFetchTool (AngleSharp 1.7.3 в Core — guard-тесты.разрешают
+  PackageReference): Fetch → Readability → Convert → Target. Режимы
+  full/outline/section/element; бюджет 5 МБ (параметр max_bytes, 0 = без
+  лимита); same-origin редиректы ≤5; только http/https, без credentials.
+- Trust-notice в выводе: внешний контент — данные, не инструкции — для
+  мультиагентки критично (контент чужого сайта может лететь в контекст
+  директора через отчёт воркера).
+- SSRF (localhost/приватные IP) осознанно не фильтруем в v1 (агент доверенный,
+  §16.12 п.3) — бэклог, позиция зафиксирована в коде.
+- Лимиты: WebFetchLimits (config/tools.json + UI «Настройки → Инструменты»).
+
+### 20.4 Волна S — SecretRedactor
+
+- Порт QP SecretRedactor: точечная цензура зарегистрированных credentials
+  (raw- и JSON-escaped-вариант — дефолтный JavaScriptEncoder, совпадает с
+  форматом JsonFileStore: кавычка → \u0022).
+- Регистрация на старте: Shoggoth:ApiKey + ключи endpoint'ов servers.json.
+  Бэклог: endpoint'ы, добавленные из UI в рантайме.
+- Точки цензуры: history.jsonl/inbox.jsonl (SerializeJsonl) и attachments
+  (SaveAttachment). Позиция: «секреты не персистятся» (QP красит транскрипт —
+  SessionStore). Компромисс: после рестарта агент видит <redacted> вместо
+  секрета. Detach-логи (сырой редирект процесса) — бэклог.
+
+### 20.5 Осознанно не сделано
+
+- message_edit_content — модель не видит id сообщений (state-блока/префилла
+  нет); контекст-разгрузка закрыта автокапингом + компакцией.
+- memory_* — сёрфейсинг требует state-блока; канала нет.
+- intuition_* — llama.cpp native API (пробы слотов, n_probs); мы
+  OpenAI-compatible.
+- Полки (ToolGroup) — нет динамических наборов тулз; вернуться с MCP.
+- MCP — большая волна; пререквизиты: реестр (TryRegister/UnregisterByPrefix/
+  volatile-снапшот) + динамические определения.

@@ -49,6 +49,88 @@ public class ToolSchemaTests : IDisposable
             document.RootElement.GetProperty("type").GetString());
     }
 
+    // ── TOOL_EXPANSION волна R: схема из атрибутов ([Tool] + [ToolParameter]) ──
+
+    [Tool("sample_tool", "Пример тулзы для теста схемы")]
+    public sealed class SampleTool
+    {
+        public sealed class Args
+        {
+            [ToolParameter("Путь к файлу", Required = true)]
+            public string Path { get; set; } = string.Empty;
+
+            [ToolParameter("Максимум строк")]
+            public int? Limit { get; set; }
+
+            [ToolParameter("Флаг отладки")]
+            public bool Debug { get; set; }
+
+            [ToolParameter("Режим")]
+            public SampleMode Mode { get; set; }
+
+            [ToolParameter("Пути")]
+            public List<string> Paths { get; set; } = [];
+
+            [ToolParameter("Явное имя", Name = "custom_name")]
+            public string? Custom { get; set; }
+        }
+    }
+
+    public enum SampleMode
+    {
+        Fast,
+        Slow,
+    }
+
+    [Fact]
+    public void From_ToolAttribute_BuildsValidSchema()
+    {
+        var definition = ToolSchema.From<SampleTool>();
+
+        Assert.Equal("sample_tool", definition.Name);
+        Assert.Equal("Пример тулзы для теста схемы", definition.Description);
+        AssertValidSchema(definition);
+
+        using var document = JsonDocument.Parse(definition.ParametersJsonSchema);
+        var properties = document.RootElement.GetProperty("properties");
+
+        // snake_case от имён свойств + явное Name перекрывает его.
+        Assert.Equal("string", properties.GetProperty("path").GetProperty("type").GetString());
+        Assert.Equal("integer", properties.GetProperty("limit").GetProperty("type").GetString());
+        Assert.Equal("boolean", properties.GetProperty("debug").GetProperty("type").GetString());
+        Assert.Equal("string", properties.GetProperty("mode").GetProperty("type").GetString());
+        Assert.Equal("array", properties.GetProperty("paths").GetProperty("type").GetString());
+        Assert.True(properties.TryGetProperty("custom_name", out _));
+
+        var required = document.RootElement.GetProperty("required");
+        Assert.Equal(1, required.GetArrayLength());
+        Assert.Equal("path", required[0].GetString());
+    }
+
+    [Fact]
+    public void From_MissingToolAttribute_Throws()
+    {
+        Assert.Throws<InvalidOperationException>(() => ToolSchema.From<NoAttributeTool>());
+    }
+
+    [Fact]
+    public void From_MissingArgsClass_Throws()
+    {
+        Assert.Throws<InvalidOperationException>(() => ToolSchema.From<NoArgsTool>());
+    }
+
+    [Tool("no_args", "Тулза без Args")]
+    public sealed class NoArgsTool
+    {
+    }
+
+    public sealed class NoAttributeTool
+    {
+        public sealed class Args
+        {
+        }
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root))

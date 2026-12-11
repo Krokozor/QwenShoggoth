@@ -106,7 +106,12 @@ public sealed class GitWorkspace
             // (конфиг репозитория нужно починить), а не тихий форк от HEAD.
             var created = await _git.RunAsync(
                 repo.Path, ["branch", taskBranch, repo.BaseBranch], cancellationToken);
-            if (!created.Success)
+
+            // Гонка: конкурентное создание той же ветки (двух агентов назначили
+            // на одну задачу) — «already exists» НЕ ошибка, ветка пригодна.
+            // Перепроверка отделяет гонку от настоящего отказа (BaseBranch нет).
+            if (!created.Success
+                && !await _git.BranchExistsAsync(repo.Path, taskBranch, cancellationToken))
             {
                 return new GitResult(
                     false, created.ExitCode, created.Output,
@@ -119,7 +124,10 @@ public sealed class GitWorkspace
         {
             var created = await _git.RunAsync(
                 repo.Path, ["branch", agentBranch, taskBranch], cancellationToken);
-            if (!created.Success)
+
+            // Та же гонка на ветке агента: перепроверка — уже существует или отказ.
+            if (!created.Success
+                && !await _git.BranchExistsAsync(repo.Path, agentBranch, cancellationToken))
             {
                 return created;
             }

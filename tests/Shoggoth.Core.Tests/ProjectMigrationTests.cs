@@ -200,6 +200,45 @@ public class ProjectMigrationTests : IDisposable
     }
 
     [Fact]
+    public void Migrate_HealthyMultiProjectLayout_WorkspacesNotSwallowed()
+    {
+        // Аудит: здоровый layout после миграции + второй проект с worktree'ами:
+        // projects/{default,p2} + projects.json + workspaces/{default,p2}.
+        // workspaces/<projectId> — каталог НОВОГО layout, а не legacy-каталог
+        // задачи: повторный прогон (Migration вызывается на КАЖДОМ старте хоста)
+        // не должен схлопывать его в default/ — иначе git-метаданные worktree'ов
+        // p2 указывают на исчезнувший путь и проект ломается.
+        Directory.CreateDirectory(Path.Combine(_dataDir, "projects", "default", "board"));
+        Directory.CreateDirectory(Path.Combine(_dataDir, "projects", "p2", "board"));
+        File.WriteAllText(Path.Combine(_dataDir, "projects.json"), "[]");
+        Directory.CreateDirectory(Path.Combine(_dataDir, "workspaces", "default", "T-1", "agent11111"));
+        Directory.CreateDirectory(Path.Combine(_dataDir, "workspaces", "p2", "T-2", "agent22222"));
+
+        ProjectStateMigration.Migrate(_dataDir);
+
+        Assert.True(Directory.Exists(Path.Combine(_dataDir, "workspaces", "p2", "T-2", "agent22222")));
+        Assert.False(Directory.Exists(Path.Combine(_dataDir, "workspaces", "default", "p2")));
+    }
+
+    [Fact]
+    public void Migrate_LostCacheMultiProject_WorkspacesNotSwallowed()
+    {
+        // Тот же сценарий, но projects.json потерян (Migrate_LostCache_*):
+        // каталоги projects/{p1,p2} — источник истины, workspaces/{p1,p2} —
+        // их каталоги НОВОГО layout. Кэш перестраивается, worktree'ы целы.
+        Directory.CreateDirectory(Path.Combine(_dataDir, "projects", "p1", "board"));
+        Directory.CreateDirectory(Path.Combine(_dataDir, "projects", "p2", "board"));
+        Directory.CreateDirectory(Path.Combine(_dataDir, "workspaces", "p1", "T-1", "agent11111"));
+        Directory.CreateDirectory(Path.Combine(_dataDir, "workspaces", "p2", "T-2", "agent22222"));
+
+        ProjectStateMigration.Migrate(_dataDir);
+
+        Assert.True(Directory.Exists(Path.Combine(_dataDir, "workspaces", "p1", "T-1", "agent11111")));
+        Assert.True(Directory.Exists(Path.Combine(_dataDir, "workspaces", "p2", "T-2", "agent22222")));
+        Assert.True(File.Exists(Path.Combine(_dataDir, "projects.json"))); // кэш перестроен
+    }
+
+    [Fact]
     public void Migrate_WorkspacesWithoutRepos_MovedButNoRepair()
     {
         var repo = Path.Combine(_root, "repo");

@@ -11,4 +11,15 @@
     <InternalsVisibleTo Include="Shoggoth.Core.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- webfetch (TOOL_EXPANSION волна W): HTML-парсинг и конвертация в markdown.
+         Пакетная ссылка в Core допустима (guard-тесты слоёв запрещают там только
+         веб/WPF-пакеты и ссылки на проекты); у QP AngleSharp — так же в Core. -->
+    <PackageReference Include="AngleSharp" Version="1.7.3" />
+    <!-- System.Text.Encoding.CodePages в net10.0 доступен автоматически (NU1510:
+         явная ссылка не нужна). Провайдер РЕГИСТРИРУЕТСЯ вручную — в статическом
+         конструкторе WebFetchTool: без регистрации GetEncoding("windows-1251")
+         бросает ArgumentException, и фолбэк UTF-8 молча ронял кириллицу в мохибэк. -->
+  </ItemGroup>
+
 </Project>

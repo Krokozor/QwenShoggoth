@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using Shoggoth.Core.Chat;
+using Shoggoth.Core.Events;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Tools;
 
@@ -281,6 +282,28 @@ public sealed class AgentLoop
                 AddToolResponse(request, call.Id, result, durationMs);
                 toolCallsExecuted++;
                 yield return new ToolCallFinishedEvent(call.Name, result, durationMs);
+            }
+
+            // «Глаза модели» (TOOL_EXPANSION волна E, MULTIMODAL волна 3): картинки,
+            // стейдженые тулзами батча (load_image), инжектятся ОДНИМ user-сообщением
+            // после ВСЕХ tool-ответов (well-formedness: assistant(tool_calls) →
+            // tool×N → user). Картинки только в user-роли — MULTIMODAL правило 3;
+            // tool-роль картинку нести не может. До сюда доходим только при нормальном
+            // завершении батча: терминальная тулза/лимит/отмена завершают ход раньше
+            // (картинки батча теряются — осознанно, ход и так закончен).
+            if (request.Context.StagedImages.Count > 0)
+            {
+                var staged = request.Context.StagedImages;
+                AddToConversation(request, new ChatMessage
+                {
+                    Id = request.MessageIds.Next++,
+                    Role = ChatRole.User,
+                    Content = "[изображения из load_image]",
+                    From = Actors.Runtime,
+                    Timestamp = DateTimeOffset.UtcNow,
+                    Attachments = [.. staged],
+                });
+                staged.Clear();
             }
         }
 

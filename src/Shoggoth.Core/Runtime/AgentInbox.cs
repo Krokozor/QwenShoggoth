@@ -281,6 +281,14 @@ public sealed class AgentInbox
     /// <summary>Поиск агента по id (точному или префиксу) либо по имени.</summary>
     public AgentSession? FindAgent(string reference)
     {
+        // Пустой reference — никого: StartsWith("") истина для всех, и находился
+        // бы первый попавшийся агент (урок M-11 в TerminalRouter — теперь guard
+        // внутри метода, а не в каждом вызывающем).
+        if (string.IsNullOrWhiteSpace(reference))
+        {
+            return null;
+        }
+
         foreach (var session in _sessions.Values)
         {
             if (string.Equals(session.Agent.Id.Value, reference, StringComparison.OrdinalIgnoreCase)

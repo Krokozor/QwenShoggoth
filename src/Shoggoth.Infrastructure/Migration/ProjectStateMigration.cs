@@ -89,7 +89,11 @@ public static class ProjectStateMigration
         var workspacesDir = Path.Combine(fullData, "workspaces");
         if (Directory.Exists(workspacesDir))
         {
-            MoveWorktreesToDefault(workspacesDir, reposFile, log);
+            // Id проектов (имена каталогов projects/) — в здоровом проектном
+            // layout workspaces/<projectId> это каталог НОВОГО layout, а не
+            // legacy-каталог задачи: повторный прогон на здоровом
+            // мультипроектном layout не должен схлопывать его в default/.
+            MoveWorktreesToDefault(workspacesDir, ProjectIds(fullData), reposFile, log);
         }
 
         // Метаданные дефолтного проекта (нет при первом переносе и при возврате
@@ -101,7 +105,11 @@ public static class ProjectStateMigration
         }
     }
 
-    private static void MoveWorktreesToDefault(string workspacesDir, string? reposFile, Action<string>? log)
+    private static void MoveWorktreesToDefault(
+        string workspacesDir,
+        HashSet<string> projectIds,
+        string? reposFile,
+        Action<string>? log)
     {
         var defaultDir = Path.Combine(workspacesDir, DefaultProjectId);
         Directory.CreateDirectory(defaultDir);
@@ -110,9 +118,14 @@ public static class ProjectStateMigration
         foreach (var child in Directory.EnumerateFileSystemEntries(workspacesDir))
         {
             var name = Path.GetFileName(child);
-            if (name.Equals(DefaultProjectId, StringComparison.OrdinalIgnoreCase))
+            if (name.Equals(DefaultProjectId, StringComparison.OrdinalIgnoreCase)
+                || projectIds.Contains(name))
             {
-                continue; // уже на месте (возврат после сбоя / устоявшийся layout)
+                // Уже на месте (возврат после сбоя / устоявшийся layout) либо
+                // каталог проекта НОВОГО layout (workspaces/<projectId>) —
+                // не трогаем: схлопывание чужого проекта в default/ ломает
+                // его worktree'ы (git-метаданные привязаны к путям).
+                continue;
             }
 
             MoveEntry(child, Path.Combine(defaultDir, name));
@@ -123,6 +136,20 @@ public static class ProjectStateMigration
         {
             RepairWorktrees(defaultDir, reposFile, log);
         }
+    }
+
+    /// <summary>Id проектов — имена каталогов data/projects/ (пусто, если каталога нет).</summary>
+    private static HashSet<string> ProjectIds(string fullData)
+    {
+        var projectsDir = Path.Combine(fullData, "projects");
+        if (!Directory.Exists(projectsDir))
+        {
+            return [];
+        }
+
+        return new HashSet<string>(
+            Directory.EnumerateDirectories(projectsDir).Select(dir => Path.GetFileName(dir)!),
+            StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>Чистая установка (нет legacy, нет проектов): создать default.</summary>

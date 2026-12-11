@@ -1,0 +1,160 @@
+using System.Text;
+using Shoggoth.Core.Chat;
+using Shoggoth.Core.Llm;
+using Shoggoth.Core.Tools.Files;
+
+namespace Shoggoth.Core.Tools.Images;
+
+/// <summary>
+/// «Глаза модели» (TOOL_EXPANSION волна E, MULTIMODAL волна 3): загрузка
+/// изображений из файлов в контекст модели. Механика: тулза валидирует пути
+/// (существует, картинка из whitelist, размер в лимите, песочница ToolPaths —
+/// worktree/абсолют, позиция v1) и стейджит каждый через ToolContext.StageImage
+/// (провайдер копирует байты в agents/&lt;id&gt;/uploads/). AgentLoop после батча
+/// инжектит user-сообщение с вложениями — картинки только в user-роли
+/// (MULTIMODAL правило 3 wire-формата). Деградация (endpoint без зрения) —
+/// на стороне клиента: заглушка вместо image-части, запрос не падает.
+///
+/// Регистрация через рефлексию (TOOL_EXPANSION волна R): [Tool] + вложенный
+/// Args + ToolSchema.From/ToolBinding.Bind.
+/// </summary>
+[Tool(ToolNames.LoadImage,
+    "Загрузить изображения из файлов в свой контекст: пути (относительно рабочей " +
+    "директории или абсолютные) в параметре paths. Картинки появятся в следующем " +
+    "запросе (user-сообщение с вложениями) — вы их увидите. Используйте для отладки " +
+    "UI, просмотра скриншотов, проверки картинок. Если вы их не видите — у endpoint'а " +
+    "нет зрения (картинки деградируют в текстовую заглушку). png/jpeg/gif/webp.")]
+public sealed class LoadImageTool : ITool
+{
+    /// <summary>Параметры вызова (wire-имена — snake_case от имён свойств).</summary>
+    public sealed class Args
+    {
+        [ToolParameter("Пути к изображениям (png/jpeg/gif/webp): относительно рабочей директории агента или абсолютные.", Required = true)]
+        public List<string> Paths { get; set; } = [];
+    }
+
+    /// <summary>Кап на количество картинок за один вызов (контекст не тонет в одном вызове).</summary>
+    private const int MaxImagesPerCall = 8;
+
+    private readonly MultimodalOptions _multimodal;
+
+    public LoadImageTool(MultimodalOptions multimodal) => _multimodal = multimodal;
+
+    public ToolDefinition Definition { get; } = ToolSchema.From<LoadImageTool>();
+
+    public Task<string> ExecuteAsync(
+        string argumentsJson,
+        ToolContext context,
+        CancellationToken cancellationToken = default)
+    {
+        if (context.StageImage is null)
+        {
+            return Task.FromResult(
+                "Error: стейджинг изображений недоступен в этом контексте (нет каталога данных агента).");
+        }
+
+        using var document = ToolArguments.Parse(argumentsJson);
+        var args = ToolBinding.Bind<Args>(document);
+
+        if (args.Paths.Count == 0)
+        {
+            return Task.FromResult("Error: параметр 'paths' пуст — укажите пути к изображениям.");
+        }
+
+        if (args.Paths.Count > MaxImagesPerCall)
+        {
+            return Task.FromResult(
+                $"Error: слишком много изображений за вызов ({args.Paths.Count} > {MaxImagesPerCall}). " +
+                "Загрузите частями.");
+        }
+
+        var staged = new List<string>();
+        var errors = new List<string>();
+
+        foreach (var path in args.Paths)
+        {
+            var (fullPath, error) = TryResolve(context, path);
+            if (fullPath is null)
+            {
+                errors.Add($"{path}: {error}");
+                continue;
+            }
+
+            if (!File.Exists(fullPath))
+            {
+                errors.Add($"{path}: файл не найден");
+                continue;
+            }
+
+            if (!ImageMimes.TryGet(fullPath, out var mime))
+            {
+                errors.Add($"{path}: не картинка (png/jpeg/gif/webp)");
+                continue;
+            }
+
+            if (!_multimodal.AllowedMimeTypes.Contains(mime, StringComparer.OrdinalIgnoreCase))
+            {
+                errors.Add($"{path}: MIME {mime} вне whitelist загрузок");
+                continue;
+            }
+
+            var size = new FileInfo(fullPath).Length;
+            if (size > _multimodal.MaxUploadBytes)
+            {
+                errors.Add($"{path}: размер {size / 1024 / 1024} МБ превышает лимит " +
+                           $"{_multimodal.MaxUploadBytes / 1024 / 1024} МБ");
+                continue;
+            }
+
+            var attachment = context.StageImage(fullPath);
+            if (attachment is null)
+            {
+                errors.Add($"{path}: не удалось стейджить (копия в uploads/)");
+                continue;
+            }
+
+            staged.Add(Path.GetFileName(fullPath));
+        }
+
+        if (staged.Count == 0)
+        {
+            return Task.FromResult("Error: не загружено ни одного изображения. " + string.Join("; ", errors));
+        }
+
+        var sb = new StringBuilder();
+        sb.Append("Загружено изображений: ").Append(staged.Count).Append(" (")
+          .Append(string.Join(", ", staged)).Append("). ");
+        sb.Append("Они появятся в следующем запросе (user-сообщение с вложениями). ");
+        sb.Append("Если вы их не видите — у endpoint'а нет зрения (картинки деградируют в заглушку).");
+        if (errors.Count > 0)
+        {
+            sb.Append("\nОшибки по другим путям: ").Append(string.Join("; ", errors));
+        }
+
+        return Task.FromResult(sb.ToString());
+    }
+
+    /// <summary>
+    /// Резолв пути источника: песочница файловых тулз (относительный — от
+    /// WorkDir без выхода; абсолютный — как есть, позиция v1).
+    /// </summary>
+    private static (string? FullPath, string? Error) TryResolve(ToolContext context, string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return (null, "пустой путь");
+        }
+
+        var (fullPath, error) = ToolPaths.Resolve(context, path, "paths");
+
+        // ToolPaths отчитывается префиксом «Error: » (другие тулзы возвращают
+        // его как есть — там он к месту); здесь ошибка входит в составное
+        // сообщение «путь: ошибка» — префикс дублировался бы.
+        if (error is not null && error.StartsWith("Error: ", StringComparison.Ordinal))
+        {
+            error = error["Error: ".Length..];
+        }
+
+        return (fullPath, error);
+    }
+}

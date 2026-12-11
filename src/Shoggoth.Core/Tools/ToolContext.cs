@@ -1,4 +1,5 @@
 using Shoggoth.Core.Agents;
+using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
 
 namespace Shoggoth.Core.Tools;
@@ -37,6 +38,24 @@ public sealed class ToolContext
     /// Null — стрим не привязан (тесты/прямой запуск цикла).
     /// </summary>
     public Action<string>? ReportOutput { get; set; }
+
+    /// <summary>
+    /// Стейджинг картинки для «глаз модели» (TOOL_EXPANSION волна E, MULTIMODAL
+    /// волна 3): тулза валидирует путь и зовёт StageImage(абсолютный путь) —
+    /// провайдер (супервайзер) копирует байты в agents/&lt;id&gt;/uploads/ и
+    /// добавляет ChatAttachment в <see cref="StagedImages"/>. AgentLoop после
+    /// ВСЕГО батча tool-ответов инжектит user-сообщение с вложениями (картинки
+    /// только в user-роли — MULTIMODAL правило 3 wire-формата; tool-роль
+    /// картинку нести не может). Null — стейджинг недоступен (тесты).
+    /// </summary>
+    public Func<string, ChatAttachment?>? StageImage { get; set; }
+
+    /// <summary>
+    /// Картинки, стейдженые тулзами за этот ход (контекст per-turn — создаётся
+    /// на каждый ход в BuildLoopRequest). AgentLoop инжектит их user-сообщением
+    /// после батча tool-ответов и очищает список.
+    /// </summary>
+    public List<ChatAttachment> StagedImages { get; } = [];
 
     /// <summary>Актор для событий: "agent:&lt;id&gt;".</summary>
     public string Actor => Actors.Agent(AgentId.Value);

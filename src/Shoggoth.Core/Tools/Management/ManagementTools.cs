@@ -3,6 +3,7 @@ using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
+using Shoggoth.Core.Tools.Images;
 using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
 namespace Shoggoth.Core.Tools.Management;
@@ -308,17 +309,6 @@ public sealed class SendToAgentTool : ITool
 
     public SendToAgentTool(AgentSupervisor supervisor) => _supervisor = supervisor;
 
-    /// <summary>MIME по расширению (whitelist картинок, MULTIMODAL волна 3).</summary>
-    private static readonly Dictionary<string, string> ImageMimeByExtension =
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            [".png"] = "image/png",
-            [".jpg"] = "image/jpeg",
-            [".jpeg"] = "image/jpeg",
-            [".gif"] = "image/gif",
-            [".webp"] = "image/webp",
-        };
-
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.SendToAgent,
@@ -397,7 +387,7 @@ public sealed class SendToAgentTool : ITool
             return false;
         }
 
-        if (!ImageMimeByExtension.TryGetValue(System.IO.Path.GetExtension(normalized), out var mime))
+        if (!ImageMimes.TryGet(normalized, out var mime))
         {
             error = $"{path}: не картинка (png/jpeg/gif/webp)";
             return false;

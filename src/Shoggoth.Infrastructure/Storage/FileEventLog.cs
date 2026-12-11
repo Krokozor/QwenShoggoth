@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Shoggoth.Core.Events;
+using Shoggoth.Core.Security;
 using Shoggoth.Core.Storage;
 
 namespace Shoggoth.Infrastructure.Storage;
@@ -58,7 +59,11 @@ public sealed class FileEventLog : IEventLog, IDisposable
             ev.Seq = ++_lastSeq;
             RotateIfNeeded();
             var line = JsonSerializer.Serialize(ev, JsonFileStore.CompactOptions);
-            GetWriter().WriteLine(line);
+            // Цензура секретов (волна S, политика «секреты не персистятся»):
+            // payload событий несёт тексты сообщений/отчётов/карточек — те же
+            // credentials, что редактируются в history/inbox/attachments.
+            // Raw- и JSON-escaped-варианты редактора покрывают формат строки.
+            GetWriter().WriteLine(SecretRedactor.Redact(line));
         }
     }
 

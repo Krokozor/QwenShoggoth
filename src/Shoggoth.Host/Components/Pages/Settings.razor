@@ -457,6 +457,28 @@ else if (Tab == TabTools)
     </div>
 
     <div class="panel">
+        <h2>webfetch</h2>
+        <div class="form-grid">
+            <label title="Бюджет ответа по умолчанию (МБ). Модель может запросить больше параметром max_bytes (0 = без лимита) — осознанный download budget.">
+                Бюджет ответа, МБ
+                <input type="number" @bind="FormWebFetchDefaultMb" />
+            </label>
+            <label title="Таймаут HTTP-запроса (секунды).">
+                Таймаут запроса, с
+                <input type="number" @bind="FormWebFetchTimeout" />
+            </label>
+            <label title="Потолок same-origin редиректов (cross-origin не отслеживается автоматически).">
+                Макс. редиректов
+                <input type="number" @bind="FormWebFetchMaxRedirects" />
+            </label>
+            <label title="Максимальная длина URL (символы).">
+                Макс. длина URL
+                <input type="number" @bind="FormWebFetchMaxUrlLength" />
+            </label>
+        </div>
+    </div>
+
+    <div class="panel">
         <h2>Автокаппинг вывода</h2>
         <p class="muted">
             Вывод тулзы крупнее порога сохраняется в файл (data/agents/&lt;id&gt;/attachments/),
@@ -1001,6 +1023,10 @@ else if (Tab == TabUi)
     private int FormGrepMatchTimeout;
     private int FormShellDefaultTimeout;
     private int FormShellMaxTimeout;
+    private int FormWebFetchDefaultMb;
+    private int FormWebFetchTimeout;
+    private int FormWebFetchMaxRedirects;
+    private int FormWebFetchMaxUrlLength;
     private bool FormAutoCapEnabled;
     private int FormAutoCapThresholdKb;
     private int FormAutoCapPreviewKb;
@@ -1079,6 +1105,10 @@ else if (Tab == TabUi)
         FormGrepMatchTimeout = Limits.Grep.MatchTimeoutSeconds;
         FormShellDefaultTimeout = Limits.Shell.DefaultTimeoutSeconds;
         FormShellMaxTimeout = Limits.Shell.MaxTimeoutSeconds;
+        FormWebFetchDefaultMb = (int)(Limits.WebFetch.DefaultMaxBytes / (1024 * 1024));
+        FormWebFetchTimeout = Limits.WebFetch.TimeoutSeconds;
+        FormWebFetchMaxRedirects = Limits.WebFetch.MaxRedirects;
+        FormWebFetchMaxUrlLength = Limits.WebFetch.MaxUrlLength;
         FormAutoCapEnabled = Limits.AutoCap.Enabled;
         FormAutoCapThresholdKb = Limits.AutoCap.ThresholdChars / 1024;
         FormAutoCapPreviewKb = Limits.AutoCap.PreviewChars / 1024;
@@ -1092,6 +1122,8 @@ else if (Tab == TabUi)
             || FormReadWholeKb <= 0 || FormReadMaxFileMb <= 0
             || FormGrepMaxMatches <= 0 || FormGrepMaxOutputChars <= 0 || FormGrepMaxLineChars <= 0
             || FormGrepMaxFileMb <= 0 || FormGrepMatchTimeout <= 0
+            || FormWebFetchDefaultMb <= 0 || FormWebFetchTimeout <= 0
+            || FormWebFetchMaxRedirects <= 0 || FormWebFetchMaxUrlLength <= 0
             || FormAutoCapThresholdKb <= 0 || FormAutoCapPreviewKb <= 0)
         {
             status = "Ошибка: все лимиты должны быть положительными.";
@@ -1127,6 +1159,10 @@ else if (Tab == TabUi)
         Limits.Grep.MatchTimeoutSeconds = FormGrepMatchTimeout;
         Limits.Shell.DefaultTimeoutSeconds = FormShellDefaultTimeout;
         Limits.Shell.MaxTimeoutSeconds = FormShellMaxTimeout;
+        Limits.WebFetch.DefaultMaxBytes = FormWebFetchDefaultMb * 1024L * 1024L;
+        Limits.WebFetch.TimeoutSeconds = FormWebFetchTimeout;
+        Limits.WebFetch.MaxRedirects = FormWebFetchMaxRedirects;
+        Limits.WebFetch.MaxUrlLength = FormWebFetchMaxUrlLength;
         Limits.AutoCap.Enabled = FormAutoCapEnabled;
         Limits.AutoCap.ThresholdChars = FormAutoCapThresholdKb * 1024;
         Limits.AutoCap.PreviewChars = FormAutoCapPreviewKb * 1024;

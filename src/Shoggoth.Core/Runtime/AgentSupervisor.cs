@@ -14,6 +14,7 @@ using Shoggoth.Core.Serialization;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Storage;
 using Shoggoth.Core.Tools;
+using Shoggoth.Core.Tools.Images;
 using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
 namespace Shoggoth.Core.Runtime;
@@ -2124,22 +2125,7 @@ public sealed class AgentSupervisor
             // Политика профиля применяется при исполнении тулз (H-1), а не
             // только при их рекламировании в промпте.
             Profile = session.Profile,
-            Context = new ToolContext
-            {
-                AgentId = agentId,
-                TaskId = session.Agent.CurrentTaskId,
-                // WorkDir сессии (worktree задачи либо пин директора); если нет —
-                // дефолтная рабочая папка хоста, чтобы shell/git не умирали.
-                WorkDir = session.WorkDir ?? _defaultWorkDir,
-                // Артефакты и пути данных агента (автокаппинг вывода, detach-логи).
-                // Null без стора — тесты/прямой запуск цикла.
-                SaveAttachment = _store is null
-                    ? null
-                    : content => _store.SaveAttachment(agentId.Value, content),
-                ResolveAgentPath = _store is null
-                    ? null
-                    : relative => _store.ResolveAgentPath(agentId.Value, relative),
-            },
+            Context = CreateToolContext(session),
             ToolOutputCaps = _toolLimits?.AutoCap,
             MaxIterations = session.Profile.Limits.MaxTurns,
             MaxToolCalls = session.Profile.Limits.MaxToolCallsPerTurn,
@@ -2170,6 +2156,96 @@ public sealed class AgentSupervisor
             ToolOutputSink = (callId, chunk) => SafeEvents.Invoke(
                 OnAgentEvent, agentId, new ToolOutputEvent(callId, chunk), OnEventError),
         };
+    }
+
+    /// <summary>
+    /// Контекст тулз хода (per-turn): агент, WorkDir, артефакты, стейджинг
+    /// картинок («глаза модели», TOOL_EXPANSION волна E).
+    /// </summary>
+    private ToolContext CreateToolContext(AgentSession session)
+    {
+        var agentId = session.Agent.Id;
+        var context = new ToolContext
+        {
+            AgentId = agentId,
+            TaskId = session.Agent.CurrentTaskId,
+            // WorkDir сессии (worktree задачи либо пин директора); если нет —
+            // дефолтная рабочая папка хоста, чтобы shell/git не умирали.
+            WorkDir = session.WorkDir ?? _defaultWorkDir,
+            // Артефакты и пути данных агента (автокаппинг вывода, detach-логи).
+            // Null без стора — тесты/прямой запуск цикла.
+            SaveAttachment = _store is null
+                ? null
+                : content => _store.SaveAttachment(agentId.Value, content),
+            ResolveAgentPath = _store is null
+                ? null
+                : relative => _store.ResolveAgentPath(agentId.Value, relative),
+        };
+
+        // Стейджинг картинок (load_image): провайдер копирует байты в uploads/
+        // и добавляет ChatAttachment в StagedImages — AgentLoop инжектит их
+        // user-сообщением после батча tool-ответов. Добавление в список —
+        // обязанность провайдера (контракт ToolContext.StageImage): без него
+        // цикл видит пустой StagedImages и инжекта не происходит.
+        if (_store is not null)
+        {
+            context.StageImage = absolutePath =>
+            {
+                var attachment = TryStageImage(agentId, absolutePath);
+                if (attachment is not null)
+                {
+                    context.StagedImages.Add(attachment);
+                }
+
+                return attachment;
+            };
+        }
+
+        return context;
+    }
+
+    /// <summary>
+    /// Копия картинки в agents/&lt;id&gt;/uploads/ → ChatAttachment (data-root путь).
+    /// Валидация defense-in-depth (тулза валидирует раньше): существование,
+    /// MIME-whitelist, размер. Любая неудача — null (тулз отчитается ошибкой
+    /// по пути), исключение наружу не пускаем.
+    /// </summary>
+    private ChatAttachment? TryStageImage(AgentId agentId, string absolutePath)
+    {
+        try
+        {
+            if (!File.Exists(absolutePath) || !ImageMimes.TryGet(absolutePath, out var mime))
+            {
+                return null;
+            }
+
+            var multimodal = _multimodal ?? new MultimodalOptions();
+            if (!multimodal.AllowedMimeTypes.Contains(mime, StringComparer.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            var size = new FileInfo(absolutePath).Length;
+            if (size > multimodal.MaxUploadBytes)
+            {
+                return null;
+            }
+
+            var bytes = File.ReadAllBytes(absolutePath);
+            var fileName = Path.GetFileName(absolutePath);
+            var relative = _store!.SaveUpload(agentId.Value, fileName, bytes);
+            return new ChatAttachment
+            {
+                Path = relative,
+                Mime = mime,
+                SizeBytes = size,
+                Caption = fileName,
+            };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private IReadOnlyList<ToolDefinition> BuildToolDefinitions(AgentSession session)
