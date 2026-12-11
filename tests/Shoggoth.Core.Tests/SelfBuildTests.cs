@@ -469,6 +469,7 @@ public class RebuildServiceTests : IDisposable
         });
 
         _service = new RebuildService(_repo, _runDir, _runner, _supervisor, _kanban);
+        _service.TestRetryDelay = TimeSpan.Zero; // пауза ретрая — только в проде
     }
 
     [Fact]
@@ -524,6 +525,60 @@ public class RebuildServiceTests : IDisposable
         Assert.False(result.Success);
         Assert.Null(VersionPointer.Read(_runDir));
         Assert.Equal(BuildStatus.FailedTests, Assert.Single(BuildJournal.Read(_runDir)).Status);
+    }
+
+    [Fact]
+    public async Task TestGate_Flaky_RetryPasses_Deploys()
+    {
+        // Порт QP SelfBuildService: «flaky fails once, real fails twice».
+        // Первый прогон тест-гейта упал, второй прошёл — версия задеплоена,
+        // а результат честно сообщает о повторном прогоне.
+        var testRuns = 0;
+        _runner.Responder = arguments =>
+        {
+            if (!arguments.Contains("test"))
+            {
+                return new ProcessResult(true, 0, "", "");
+            }
+
+            testRuns++;
+            return testRuns == 1
+                ? new ProcessResult(false, 1, "не пройдено 1", "")
+                : new ProcessResult(true, 0, "", "");
+        };
+
+        var result = await _service.RebuildAsync();
+
+        Assert.True(result.Success, result.Message);
+        Assert.Contains("повторного прогона", result.Message);
+        Assert.NotNull(VersionPointer.Read(_runDir));
+        Assert.Equal(BuildStatus.Deployed, Assert.Single(BuildJournal.Read(_runDir)).Status);
+        Assert.Equal(2, testRuns);
+    }
+
+    [Fact]
+    public async Task TestGate_FailsTwice_NoDeploy_JournalFailedTests()
+    {
+        // Два провала подряд — реальный провал, не flaky: не деплоим,
+        // и ретрай ровно один (больше прогонов не будет).
+        var testRuns = 0;
+        _runner.Responder = arguments =>
+        {
+            if (!arguments.Contains("test"))
+            {
+                return new ProcessResult(true, 0, "", "");
+            }
+
+            testRuns++;
+            return new ProcessResult(false, 1, "не пройдено 3", "");
+        };
+
+        var result = await _service.RebuildAsync();
+
+        Assert.False(result.Success);
+        Assert.Null(VersionPointer.Read(_runDir));
+        Assert.Equal(BuildStatus.FailedTests, Assert.Single(BuildJournal.Read(_runDir)).Status);
+        Assert.Equal(2, testRuns);
     }
 
     [Fact]

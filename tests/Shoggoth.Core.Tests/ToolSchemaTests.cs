@@ -119,6 +119,55 @@ public class ToolSchemaTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => ToolSchema.From<NoArgsTool>());
     }
 
+    // ── [Tool(Order=N)]: порядок тулз в списке запроса (порт QP ToolRegistry) ──
+
+    [Tool("ordered_tool", "Тулза с явным порядком", Order = 5)]
+    public sealed class OrderedTool
+    {
+        public sealed class Args
+        {
+        }
+    }
+
+    [Fact]
+    public void From_ToolAttribute_OrderPickedUp()
+    {
+        Assert.Equal(5, ToolSchema.From<OrderedTool>().Order);
+
+        // Не задан — null («хвост», порядок регистрации).
+        Assert.Null(ToolSchema.From<SampleTool>().Order);
+    }
+
+    [Fact]
+    public void Registry_Definitions_SortedByOrder_NullsKeepRegistrationOrder()
+    {
+        var registry = new InMemoryToolRegistry();
+        registry.Register(new FakeTool("alpha"));
+        registry.Register(new FakeTool("beta", order: 2));
+        registry.Register(new FakeTool("gamma", order: 1));
+        registry.Register(new FakeTool("delta"));
+
+        var names = registry.Definitions.Select(d => d.Name).ToList();
+
+        // Order — вперёд по возрастанию; null — хвост в порядке регистрации
+        // (стабильная сортировка: alpha раньше delta).
+        Assert.Equal(["gamma", "beta", "alpha", "delta"], names);
+    }
+
+    private sealed class FakeTool : ITool
+    {
+        public FakeTool(string name, int? order = null) =>
+            Definition = new ToolDefinition { Name = name, Description = name, Order = order };
+
+        public ToolDefinition Definition { get; }
+
+        public Task<string> ExecuteAsync(
+            string argumentsJson,
+            ToolContext context,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult("ok");
+    }
+
     [Tool("no_args", "Тулза без Args")]
     public sealed class NoArgsTool
     {

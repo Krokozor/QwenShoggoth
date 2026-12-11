@@ -28,6 +28,9 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Shoggoth.Core\Shoggoth.Core.csproj" />
     <ProjectReference Include="..\..\src\Shoggoth.Infrastructure\Shoggoth.Infrastructure.csproj" />
+    <!-- Герметичный stdio-сервер для MCP-тестов: dll копируется в выход тестов,
+         спавнится через dotnet (без зависимости от python — в отличие от QP). -->
+    <ProjectReference Include="..\Shoggoth.Mcp.TestServer\Shoggoth.Mcp.TestServer.csproj" />
   </ItemGroup>
 
 </Project>

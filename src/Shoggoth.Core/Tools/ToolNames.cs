@@ -59,6 +59,10 @@ public static class ToolNames
     // ── Web (TOOL_EXPANSION волна W) ─────────────────────────────────────────
     public const string WebFetch = "webfetch";
 
+    // ── MCP (волна 2; динамические тулзы серверов — {server}_{tool}) ────────
+    public const string McpStatus = "mcp_status";
+    public const string McpReload = "mcp_reload";
+
     // ── Терминальные (завершают ход, DESIGN.md §4.3) ─────────────────────────
     // report_done/ask_director удалены (DIRECTOR_PROTOCOL, волна 1): чистовой
     // текст хода маршрутизирует начальству RouteFinalText.

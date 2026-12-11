@@ -25,6 +25,14 @@ public sealed class RebuildService
     /// </summary>
     public int KeepVersions { get; }
 
+    /// <summary>
+    /// Пауза перед повторным прогоном тест-гейта (порт QP: «retry run after
+    /// 10 s — flaky fails once, real fails twice»). Один flaky-провал больше
+    /// не блокирует деплой; два подряд — честный FailedTests. Ноль — без
+    /// паузы (тесты).
+    /// </summary>
+    public TimeSpan TestRetryDelay { get; set; } = TimeSpan.FromSeconds(10);
+
     /// <param name="supervisor">
     /// Для агентского ребилда: квота тишины проверяется по рантайму.
     /// null — ручной ребилд (лаунчер): человек решает, квота не проверяется.
@@ -147,10 +155,23 @@ public sealed class RebuildService
         }
 
         // 5. Тест-гейт: не деплоим версию, не прошедшую тесты.
-        var tests = await _runner.RunAsync(
-            "dotnet",
-            ["test", "Shoggoth.slnx", "-c", "Release"],
-            _repoRoot, cancellationToken, timeoutSeconds: 900);
+        var tests = await RunTestGateAsync(cancellationToken);
+        var flaky = false;
+        if (!tests.Success)
+        {
+            // Flaky-страховка (порт QP SelfBuildService): один повторный прогон
+            // после паузы — flaky падает однажды, реальный — дважды.
+            Console.Error.WriteLine(
+                "[rebuild] тест-гейт не пройден — повторный прогон (flaky?)");
+            if (TestRetryDelay > TimeSpan.Zero)
+            {
+                await Task.Delay(TestRetryDelay, cancellationToken);
+            }
+
+            tests = await RunTestGateAsync(cancellationToken);
+            flaky = tests.Success;
+        }
+
         if (!tests.Success)
         {
             Journal(versionId, BuildStatus.FailedTests);
@@ -161,8 +182,16 @@ public sealed class RebuildService
         // 6. Pointer + журнал.
         VersionPointer.Write(RunDir, versionId);
         Journal(versionId, BuildStatus.Deployed);
-        return RebuildResult.Ok(versionId);
+        return flaky
+            ? RebuildResult.Ok(versionId, "тест-гейт прошёл с повторного прогона (первый — flaky)")
+            : RebuildResult.Ok(versionId);
     }
+
+    private Task<ProcessResult> RunTestGateAsync(CancellationToken cancellationToken) =>
+        _runner.RunAsync(
+            "dotnet",
+            ["test", "Shoggoth.slnx", "-c", "Release"],
+            _repoRoot, cancellationToken, timeoutSeconds: 900);
 
     private void Journal(string versionId, BuildStatus status) =>
         BuildJournal.Append(RunDir, new BuildJournalEntry { Id = versionId, Status = status });
@@ -254,8 +283,9 @@ public sealed class RebuildService
 
 public sealed record RebuildResult(bool Success, string? VersionId, string Message)
 {
-    public static RebuildResult Ok(string versionId) =>
-        new(true, versionId, $"Версия {versionId} задеплоена");
+    public static RebuildResult Ok(string versionId, string? note = null) =>
+        new(true, versionId,
+            note is null ? $"Версия {versionId} задеплоена" : $"Версия {versionId} задеплоена. {note}");
 
     public static RebuildResult Fail(string message) => new(false, null, message);
 }

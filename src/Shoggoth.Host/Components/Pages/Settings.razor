@@ -7,6 +7,7 @@
 @inject BackgroundJobOptions BackgroundOptions
 @inject IJSRuntime JS
 @inject HostRuntimeOptions HostOptions
+@inject McpServerManager Mcp
 
 @code {
     // PROJECTS (волна 2, PROJECTS.md): супервайзер/git-воркспейс/типы джоб —
@@ -35,6 +36,9 @@
     </button>
     <button class="btn @(Tab == TabTools ? "btn-primary" : "")" @onclick="() => Tab = TabTools">
         Инструменты
+    </button>
+    <button class="btn @(Tab == TabMcp ? "btn-primary" : "")" @onclick="OpenMcpTab">
+        MCP
     </button>
     <button class="btn @(Tab == TabBackground ? "btn-primary" : "")" @onclick="() => Tab = TabBackground">
         Фоновые задачи
@@ -518,6 +522,163 @@ else if (Tab == TabTools)
         <button class="btn" @onclick="LoadToolLimits">Сбросить к сохранённым</button>
     </div>
 }
+else if (Tab == TabMcp)
+{
+    <p class="muted">
+        Внешние инструменты через Model Context Protocol (config/mcp.json). Тулзы
+        подключённых серверов становятся доступны агентам как <code>{server}_{tool}</code>
+        (коллизия с builtin-тулзой — тулза MCP пропускается с предупреждением).
+        Сохранение переподключает серверы сразу; опции таймаутов читаются на старте хоста.
+    </p>
+
+    <div class="toolbar">
+        <button class="btn" @onclick="ReloadMcpAsync"
+                title="Перечитать config/mcp.json: отключить все серверы, подключить включённые, перерегистрировать тулзы у агентов. Применяй после правок конфига вручную или когда сервер «умер».">
+            Переподключить все
+        </button>
+    </div>
+
+    @if (McpServers.Count == 0)
+    {
+        <p class="muted">
+            MCP-серверы не настроены. Добавь сервер в форме ниже — его тулзы появятся
+            у агентов проекта (например: blender, unity, huggingface, test_server).
+        </p>
+    }
+    else
+    {
+        <table class="data-table">
+            <thead>
+            <tr>
+                <th>Имя</th><th>Транспорт</th><th>Адрес</th><th>Вкл</th>
+                <th>Статус</th><th>Тулз</th><th>Описание</th><th></th>
+            </tr>
+            </thead>
+            <tbody>
+            @foreach (var server in McpServers)
+            {
+                var client = Mcp.GetClient(server.Name);
+                var connected = client is { IsConnected: true, Initialized: true };
+                <tr>
+                    <td><code>@server.Name</code></td>
+                    <td>@server.Transport</td>
+                    <td class="muted" title="@(server.IsStdio ? "Команда с аргументами (stdio)" : "URL сервера (http)")">
+                        @(server.IsStdio
+                            ? server.Command + (server.Args.Count > 0 ? " " + string.Join(" ", server.Args) : "")
+                            : server.Url)
+                    </td>
+                    <td>
+                        <input type="checkbox" checked="@server.Enabled"
+                               @onchange="() => ToggleMcpEnabledAsync(server.Name)"
+                               title="Включён — подключается при старте/reload, тулзы видны агентам. Выключен — соединение рвётся, тулзы исчезают из промпта." />
+                    </td>
+                    <td>
+                        @if (!server.Enabled)
+                        {
+                            <span class="badge" title="Сервер выключен в конфиге — соединение не устанавливается.">выключен</span>
+                        }
+                        else if (connected)
+                        {
+                            <span class="badge badge-ok" title="Подключён: handshake прошёл, тулзы зарегистрированы у агентов.">подключён</span>
+                        }
+                        else
+                        {
+                            <span class="badge badge-down" title="Не подключён: сервер не отвечает или ошибка конфига. Жми «тест» — покажет причину (stderr-хвост, таймаут).">нет связи</span>
+                        }
+                    </td>
+                    <td>@(connected ? client!.Tools.Count.ToString() : "—")</td>
+                    <td class="muted" title="@server.Description">@server.Description</td>
+                    <td>
+                        <button class="btn" @onclick="() => TestMcpServerAsync(server.Name)"
+                                title="Переподключить этот сервер и показать результат: число тулз или причину ошибки.">тест</button>
+                        <button class="btn" @onclick="() => StartEditMcp(server.Name)"
+                                title="Загрузить запись в форму ниже для правки.">править</button>
+                        <button class="btn btn-danger" @onclick="() => DeleteMcpServerAsync(server.Name)"
+                                title="Удалить сервер из конфига и переподключить остальные.">удалить</button>
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    }
+
+    <div class="panel">
+        <h2>@(McpEditingName is null ? "Добавить MCP-сервер" : $"Правка сервера: {McpEditingName}")</h2>
+        <div class="form-grid">
+            <label title="Уникальное имя сервера: строчная латинская буква, дальше цифры и _ (например blender, hf_server). Тулзы получают префикс «имя_».">
+                Имя
+                <input @bind="McpFormName" disabled="@(McpEditingName is not null)" placeholder="blender" />
+            </label>
+            <label title="stdio — хост спавнит дочерний процесс (команда + аргументы, общение через stdin/stdout); http — запросы на URL сервера (Streamable HTTP).">
+                Транспорт
+                <select @bind="McpFormTransport">
+                    <option value="stdio">stdio (процесс)</option>
+                    <option value="http">http</option>
+                </select>
+            </label>
+            @if (McpFormTransport == "stdio")
+            {
+                <label title="Исполняемый файл сервера (python, dotnet, node…). На Windows npm-shims (.cmd/.ps1) не исполняются через Process.Start — указывай .exe.">
+                    Команда
+                    <input @bind="McpFormCommand" placeholder="python" />
+                </label>
+                <label title="Аргументы командной строки — по одному в строке.">
+                    Аргументы (по одному в строке)
+                    <textarea rows="3" @bind="McpFormArgs" placeholder="-m blmcp"></textarea>
+                </label>
+                <label title="Переменные окружения дочернего процесса — по одной в строке, формат KEY=VALUE (например порт Blender-моста).">
+                    Переменные окружения (KEY=VALUE по строке)
+                    <textarea rows="2" @bind="McpFormEnv" placeholder="BLENDER_MCP_PORT=10064"></textarea>
+                </label>
+            }
+            else
+            {
+                <label title="URL MCP-сервера (http-транспорт).">
+                    URL
+                    <input @bind="McpFormUrl" placeholder="https://huggingface.co/mcp" />
+                </label>
+            }
+            <label class="checkbox-row" title="Включён — сервер подключается при старте хоста и при reload.">
+                <input type="checkbox" @bind="McpFormEnabled" />
+                Включён
+            </label>
+            <label title="Описание — видно в таблице настроек и в mcp_status агента.">
+                Описание
+                <input @bind="McpFormDescription" placeholder="Blender MCP" />
+            </label>
+        </div>
+        <div class="toolbar">
+            <button class="btn btn-primary" @onclick="SaveMcpServerAsync">
+                @(McpEditingName is null ? "Добавить" : "Сохранить")
+            </button>
+            @if (McpEditingName is not null)
+            {
+                <button class="btn" @onclick="CancelMcpEdit">Отмена</button>
+            }
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2>Опции MCP</h2>
+        <div class="form-grid">
+            <label title="Бюджет handshake + tools/list при подключении (сек). Зависший сервер не блокирует старт хоста: подключение идёт в фоне.">
+                Таймаут подключения, с
+                <input type="number" min="1" @bind="McpFormHandshakeTimeout" />
+            </label>
+            <label title="Таймаут вызова тулзы (сек). Канал сервера сериальный: висящий вызов блокирует последующие вызовы этого сервера до таймаута.">
+                Таймаут вызова тулзы, с
+                <input type="number" min="1" @bind="McpFormCallTimeout" />
+            </label>
+        </div>
+        <p class="muted">
+            Опции читаются менеджером на старте хоста — правки применяются после
+            рестарта. Файл: config/mcp.json (серверы + опции).
+        </p>
+        <div class="toolbar">
+            <button class="btn" @onclick="SaveMcpOptionsAsync">Сохранить опции</button>
+        </div>
+    </div>
+}
 else if (Tab == TabBackground)
 {
     <p class="muted">
@@ -615,6 +776,7 @@ else if (Tab == TabUi)
     private const int TabTools = 3;
     private const int TabBackground = 4;
     private const int TabUi = 5;
+    private const int TabMcp = 6;
 
     private int Tab = TabServers;
     private string? status;
@@ -724,6 +886,234 @@ else if (Tab == TabUi)
         ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
         pingResults.Remove(id);
         status = $"Endpoint '{id}' удалён.";
+    }
+
+    // ── MCP (волна 3: config/mcp.json + менеджер серверов) ─────────────────
+
+    private List<McpServerConfig> McpServers = [];
+    private string? McpEditingName;
+    private string McpFormName = "";
+    private string McpFormTransport = "stdio";
+    private string McpFormCommand = "";
+    private string McpFormArgs = "";
+    private string McpFormEnv = "";
+    private string McpFormUrl = "";
+    private bool McpFormEnabled = true;
+    private string McpFormDescription = "";
+    private int McpFormHandshakeTimeout;
+    private int McpFormCallTimeout;
+
+    private void OpenMcpTab()
+    {
+        Tab = TabMcp;
+        RefreshMcp();
+    }
+
+    /// <summary>Перечитать конфиг в поля таблицы/формы (файл — источник истины).</summary>
+    private void RefreshMcp()
+    {
+        var config = McpConfigStore.Load(Paths.McpFile);
+        McpServers = config.Servers;
+        McpFormHandshakeTimeout = config.Options.HandshakeTimeoutSeconds;
+        McpFormCallTimeout = config.Options.CallTimeoutSeconds;
+    }
+
+    private void StartEditMcp(string name)
+    {
+        var server = McpServers.FirstOrDefault(s => s.Name == name);
+        if (server is null)
+        {
+            status = $"Ошибка: сервер '{name}' не найден в конфиге.";
+            return;
+        }
+
+        McpEditingName = name;
+        McpFormName = server.Name;
+        McpFormTransport = server.IsStdio ? "stdio" : "http";
+        McpFormCommand = server.Command;
+        McpFormArgs = string.Join("\n", server.Args);
+        McpFormEnv = string.Join("\n", server.Env.Select(pair => $"{pair.Key}={pair.Value}"));
+        McpFormUrl = server.Url;
+        McpFormEnabled = server.Enabled;
+        McpFormDescription = server.Description;
+    }
+
+    private void CancelMcpEdit()
+    {
+        McpEditingName = null;
+        McpFormName = "";
+        McpFormTransport = "stdio";
+        McpFormCommand = "";
+        McpFormArgs = "";
+        McpFormEnv = "";
+        McpFormUrl = "";
+        McpFormEnabled = true;
+        McpFormDescription = "";
+    }
+
+    private async Task SaveMcpServerAsync()
+    {
+        if (string.IsNullOrWhiteSpace(McpFormName))
+        {
+            status = "Ошибка: имя сервера обязательно.";
+            return;
+        }
+
+        var name = McpFormName.Trim();
+        var config = McpConfigStore.Load(Paths.McpFile);
+
+        if (McpEditingName is null && config.Servers.Any(s => s.Name == name))
+        {
+            status = $"Ошибка: сервер '{name}' уже существует.";
+            return;
+        }
+
+        var server = new McpServerConfig
+        {
+            Name = name,
+            Enabled = McpFormEnabled,
+            Transport = McpFormTransport,
+            Command = McpFormCommand.Trim(),
+            Args = McpFormArgs.Split('\n')
+                .Select(arg => arg.Trim()).Where(arg => arg.Length > 0).ToList(),
+            Env = ParseMcpEnv(McpFormEnv),
+            Url = McpFormUrl.Trim(),
+            Description = McpFormDescription.Trim(),
+        };
+
+        var error = server.Validate();
+        if (error is not null)
+        {
+            status = $"Ошибка: {error}";
+            return;
+        }
+
+        if (McpEditingName is null)
+        {
+            config.Servers.Add(server);
+        }
+        else
+        {
+            var index = config.Servers.FindIndex(s => s.Name == McpEditingName);
+            if (index >= 0)
+            {
+                config.Servers[index] = server;
+            }
+            else
+            {
+                config.Servers.Add(server);
+            }
+        }
+
+        McpConfigStore.Save(Paths.McpFile, config);
+        var (connected, failed) = await Mcp.ReloadAsync();
+        status = $"Сервер '{name}' сохранён. Переподключено: {connected}" +
+                 (failed.Count > 0 ? $", не подключилось: {string.Join(", ", failed)}" : "") + ".";
+        CancelMcpEdit();
+        RefreshMcp();
+    }
+
+    private async Task DeleteMcpServerAsync(string name)
+    {
+        var config = McpConfigStore.Load(Paths.McpFile);
+        config.Servers.RemoveAll(s => s.Name == name);
+        McpConfigStore.Save(Paths.McpFile, config);
+        await Mcp.ReloadAsync();
+        if (McpEditingName == name)
+        {
+            CancelMcpEdit();
+        }
+
+        status = $"Сервер '{name}' удалён.";
+        RefreshMcp();
+    }
+
+    private async Task ToggleMcpEnabledAsync(string name)
+    {
+        var config = McpConfigStore.Load(Paths.McpFile);
+        var server = config.Servers.FirstOrDefault(s => s.Name == name);
+        if (server is null)
+        {
+            RefreshMcp();
+            return;
+        }
+
+        server.Enabled = !server.Enabled;
+        McpConfigStore.Save(Paths.McpFile, config);
+
+        // Применение без полного reload: включён → подключить, выключен → отключить.
+        if (server.Enabled)
+        {
+            await Mcp.ConnectAsync(server);
+        }
+        else
+        {
+            await Mcp.DisconnectAsync(name);
+        }
+
+        status = $"Сервер '{name}' {(server.Enabled ? "включён" : "выключен")}.";
+        RefreshMcp();
+    }
+
+    /// <summary>Кнопка «тест» (QP-паттерн): переподключить и честно доложить результат.</summary>
+    private async Task TestMcpServerAsync(string name)
+    {
+        var config = McpConfigStore.Load(Paths.McpFile);
+        var server = config.Servers.FirstOrDefault(s => s.Name == name);
+        if (server is null)
+        {
+            status = $"Ошибка: сервер '{name}' не найден в конфиге.";
+            return;
+        }
+
+        await Mcp.DisconnectAsync(name);
+        var client = await Mcp.ConnectAsync(server);
+        status = client is not null
+            ? $"Сервер '{name}' подключён: {client.Tools.Count} тулз."
+            : $"Сервер '{name}' не подключился — причина в статусе сервера и stderr-логах (logs/mcp/).";
+        RefreshMcp();
+    }
+
+    private async Task ReloadMcpAsync()
+    {
+        var (connected, failed) = await Mcp.ReloadAsync();
+        status = $"MCP reload: подключено {connected}" +
+                 (failed.Count > 0 ? $", ошибки: {string.Join(", ", failed)}" : "") + ".";
+        RefreshMcp();
+    }
+
+    private async Task SaveMcpOptionsAsync()
+    {
+        var config = McpConfigStore.Load(Paths.McpFile);
+        config.Options.HandshakeTimeoutSeconds = Math.Max(1, McpFormHandshakeTimeout);
+        config.Options.CallTimeoutSeconds = Math.Max(1, McpFormCallTimeout);
+        McpConfigStore.Save(Paths.McpFile, config);
+        status = "Опции MCP сохранены — применятся после рестарта хоста.";
+        RefreshMcp();
+    }
+
+    /// <summary>Env из textarea: KEY=VALUE по строкам; мусорные строки пропускаются.</summary>
+    private static Dictionary<string, string> ParseMcpEnv(string text)
+    {
+        var result = new Dictionary<string, string>();
+        foreach (var line in text.Split('\n'))
+        {
+            var trimmed = line.Trim();
+            if (trimmed.Length == 0)
+            {
+                continue;
+            }
+
+            var separator = trimmed.IndexOf('=');
+            if (separator <= 0)
+            {
+                continue;
+            }
+
+            result[trimmed[..separator].Trim()] = trimmed[(separator + 1)..].Trim();
+        }
+
+        return result;
     }
 
     // ── Импорт конфигов (экспорт бота /provider shoggoth_config) ───────────

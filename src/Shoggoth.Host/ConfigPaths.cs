@@ -12,4 +12,5 @@ public sealed record ConfigPaths(
     string ToolsFile,
     string DataDirectory,
     string BackgroundFile,
-    string SettingsFile);
+    string SettingsFile,
+    string McpFile);

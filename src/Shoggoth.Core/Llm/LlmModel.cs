@@ -63,6 +63,14 @@ public sealed record ToolDefinition
 
     /// <summary>JSON Schema параметров.</summary>
     public string ParametersJsonSchema { get; init; } = "{\"type\":\"object\"}";
+
+    /// <summary>
+    /// Порядок в списке тулз запроса (порт QP [Tool(Order=N)], кластеризация
+    /// путаниц-тулз). HARNESS-поле: на wire не уходит (BuildPayload берёт
+    /// только Name/Description/ParametersJsonSchema). null — хвост: тулза
+    /// стоит на своём месте в порядке регистрации (стабильная сортировка).
+    /// </summary>
+    public int? Order { get; init; }
 }
 
 public enum LlmChunkKind

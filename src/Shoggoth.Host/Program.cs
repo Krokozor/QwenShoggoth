@@ -9,6 +9,7 @@ using Shoggoth.Core.Events;
 using Shoggoth.Core.Git;
 using Shoggoth.Core.IO;
 using Shoggoth.Core.Llm;
+using Shoggoth.Core.Mcp;
 using Shoggoth.Core.Projects;
 using Shoggoth.Core.Review;
 using Shoggoth.Core.Runtime;
@@ -82,6 +83,7 @@ var reposFile = Path.Combine(configDirectory, "repos.json");
 var toolsFile = Path.Combine(configDirectory, "tools.json");
 var settingsFile = Path.Combine(configDirectory, "settings.json");
 var backgroundFile = Path.Combine(configDirectory, "background.json");
+var mcpFile = Path.Combine(configDirectory, "mcp.json");
 
 // D-18 (волна 4): предупреждения загрузки конфигов/профилей видны в UI
 // (баннер MainLayout), а не только в консоли — битый director.json раньше
@@ -230,7 +232,7 @@ builder.Services.AddSingleton<SlotManager>(services => new SlotManager(
     }));
 builder.Services.AddSingleton(new ConfigPaths(
     configDirectory, profilesDir, serversFile, reposFile, toolsFile, dataDirectory, backgroundFile,
-    settingsFile));
+    settingsFile, mcpFile));
 builder.Services.AddSingleton<IGitService>(_ => new GitService());
 builder.Services.AddSingleton<IProcessRunner>(sp =>
 {
@@ -270,6 +272,24 @@ builder.Services.AddSingleton(sp => new RebuildService(
 // per-project (фабрика ниже, BACKGROUND_JOBS.md).
 builder.Services.AddSingleton(backgroundOptions);
 
+// MCP (волна 2): соединения глобальны на хост (config/mcp.json); тулзы
+// регистрируются per-project (фабрика + ServersChanged → RegisterMcpTools
+// в бутстрапе). ConfigProvider читает файл заново: reload подхватывает
+// правки без рестарта. DI диспоузит менеджер на shutdown (DisconnectAll →
+// tree-kill, сироты не остаются).
+var mcpConfig = McpConfigStore.Load(mcpFile, message => Notice("mcp", message));
+mcpConfig.Options.StderrLogDirectory = Path.Combine(repoRoot, "logs", "mcp");
+builder.Services.AddSingleton(sp =>
+{
+    var manager = new McpServerManager(
+        mcpConfig.Options,
+        message => Console.Error.WriteLine($"[mcp] {message}"),
+        message => Console.Error.WriteLine($"[mcp] {message}"));
+    manager.ConfigProvider = () => McpConfigStore.Load(mcpFile, null)
+        .Servers.Where(server => server.Enabled).ToList();
+    return manager;
+});
+
 // ── PROJECTS (волна 2, PROJECTS.md) ────────────────────────────────────────
 // Реестр проектов: контейнеры per-project (борд, агенты, канбан, супервайзер,
 // git-воркспейс, тулзы, фоновые джобы), глобальные — SlotManager, тулзы-инфра,
@@ -290,7 +310,8 @@ ProjectContainer Factory(
     IShellService shellService,
     IPtyService ptyService,
     DetachedProcessManager detachedManager,
-    RebuildService rebuildService)
+    RebuildService rebuildService,
+    McpServerManager mcpManager)
 {
     var projectDir = Path.Combine(dataDirectory, "projects", project.Id);
     var workspaceDir = Path.Combine(workspaceRoot, project.Id);
@@ -351,6 +372,12 @@ ProjectContainer Factory(
     toolRegistry.Register(new RebuildTool(rebuildService));
     toolRegistry.Register(new TodoWriteTool(todos));
 
+    // MCP (волна 2): управляющие тулзы. Динамические тулзы подключённых
+    // серверов ({server}_{tool}) добавляет McpToolRegistrar (бутстрап +
+    // ServersChanged/ContainersChanged).
+    toolRegistry.Register(new McpStatusTool(mcpManager));
+    toolRegistry.Register(new McpReloadTool(mcpManager));
+
     foreach (var profile in loadedProfiles)
     {
         supervisor.RegisterProfile(profile);
@@ -409,11 +436,13 @@ builder.Services.AddSingleton<ProjectRegistry>(sp =>
     var ptyService = sp.GetRequiredService<IPtyService>();
     var detachedManager = sp.GetRequiredService<DetachedProcessManager>();
     var rebuildService = sp.GetRequiredService<RebuildService>();
+    var mcpManager = sp.GetRequiredService<McpServerManager>();
 
     return new ProjectRegistry(
         projectStore,
         project => Factory(
-            project, gitService, slots, shellService, ptyService, detachedManager, rebuildService));
+            project, gitService, slots, shellService, ptyService, detachedManager, rebuildService,
+            mcpManager));
 });
 
 // LiveHub следует за активным проектом (PROJECTS.md волна 2).
@@ -539,6 +568,42 @@ foreach (var container in projects.Containers)
 app.Logger.LogInformation("Восстановлено сессий агентов: {Restored}", restoredSessions);
 
 projects.EnsureDirectors();
+
+// MCP (волна 2): тулзы подключённых серверов → во все живые реестры проектов.
+// Перерегистрация: ServersChanged (подключение/отключение/reload/ленивый
+// реконнект) + ContainersChanged (новый проект). Обработчик итерирует ЖИВЫЕ
+// контейнеры — реестр удалённого проекта не трогает (утечки подписок нет).
+var mcpManager = app.Services.GetRequiredService<McpServerManager>();
+void RegisterMcpTools()
+{
+    foreach (var container in projects.Containers)
+    {
+        var (_, warnings) = McpToolRegistrar.RegisterAll(container.ToolRegistry, mcpManager);
+        foreach (var warning in warnings)
+        {
+            Notice("mcp", warning);
+        }
+    }
+}
+
+projects.ContainersChanged += RegisterMcpTools;
+mcpManager.ServersChanged += RegisterMcpTools;
+RegisterMcpTools(); // снапшот уже подключённых (ConnectAll ниже — в фоне)
+
+// Стартовое подключение — в фоне: handshake каждого сервера ограничен таймаутом
+// (15 с), зависший сервер не блокирует старт хоста. Готовые тулзы доедут по
+// ServersChanged → RegisterMcpTools.
+_ = Task.Run(async () =>
+{
+    try
+    {
+        await mcpManager.ConnectAllAsync(app.Lifetime.ApplicationStopping);
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"[mcp] ConnectAll не удался: {ex.Message}");
+    }
+});
 
 // Квота тишины ребилда — по ВСЕМ проектам (ребилд рестартит весь хост).
 app.Services.GetRequiredService<RebuildService>().QuotaSource = () =>

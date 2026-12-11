@@ -1714,6 +1714,66 @@ docs/internal/plans/TOOL_EXPANSION.md. Четыре волны:
 - memory_* — сёрфейсинг требует state-блока; канала нет.
 - intuition_* — llama.cpp native API (пробы слотов, n_probs); мы
   OpenAI-compatible.
-- Полки (ToolGroup) — нет динамических наборов тулз; вернуться с MCP.
-- MCP — большая волна; пререквизиты: реестр (TryRegister/UnregisterByPrefix/
-  volatile-снапшот) + динамические определения.
+- Полки (ToolGroup) — нет динамических наборов тулз; вернуться с MCP
+  (MCP реализован без полок — см. §21, решение 1).
+- MCP — реализован (§21, 2026-12-11): пререквизиты реестра закрыты
+  (TryRegister/UnregisterWhere — отклонение от UnregisterByPrefix, см. §21.3).
+
+## 21. MCP — внешние инструменты (реализовано 2026-12-11)
+
+Клиент Model Context Protocol для тулз агентов: внешние серверы (Blender, Unity,
+HuggingFace, тест-серверы, БД) становятся тулзами всех агентов проекта без кода
+под каждый инструмент. Источник: QwenPlayground (hand-rolled JSON-RPC 2.0, без
+SDK); карта и грабли — docs/internal/research/qwenplayground/mcp-inventory.md,
+план и ход решений — docs/internal/plans/MCP.md.
+
+### 21.1 Архитектура
+
+- **Core/Mcp/**: `McpClient` (протокол: stdio-процесс или http-запрос/ответ,
+  handshake 15 с, tools/list, tools/call, stderr-pump с логом и ротацией,
+  kill-дерево на всех путях отказа), `McpServerManager` (жизненный цикл,
+  ленивый реконнект при вызове, reload, событие ServersChanged),
+  `McpToolRegistrar`/`McpTool` (регистрация в реестр проекта),
+  `McpTools` (mcp_status/mcp_reload). Конфиг-стор — Infrastructure/Config
+  (config/mcp.json: серверы + опции; битый файл → дефолты + предупреждение).
+- **Имена тулз**: `{server}_{tool}`; замыкание захватывает пару (server, tool) —
+  сплита имён нет вовсе (графля QP: сплит по первому '_' ломает сервера с '_'
+  в имени). Коллизия с builtin → warn+skip (builtin выживает).
+- **Host-композиция**: менеджер — синглтон хоста (серверы машинные, не
+  проектные); тулзы регистрируются во все живые реестры проектов
+  (ContainersChanged + ServersChanged); стартовый ConnectAll — в фоне
+  (зависший сервер не блокирует старт); DI-диспоуз на shutdown (tree-kill).
+- **UI**: вкладка «MCP» в настройках — таблица серверов (статус, тулзы,
+  вкл/выкл immediate), форма add/edit, «тест» (честный отчёт), «Переподключить
+  все», опции таймаутов.
+
+### 21.2 Решения (отличия от QP)
+
+1. **Без полок**: MCP-тулзы видны как обычные тулзы реестра; профили фильтруют
+   AllowedTools/DeniedTools (точные имена; маски — когда понадобится).
+2. **Без фонового авто-реконнект-лупа**: ленивый реконнект при вызове +
+   mcp_reload (меньше движущихся частей; грабля QP «runtime-disable не
+   отключает» мимо).
+3. **Аргументы форвардятся как есть**: tool_calls.arguments модели — JSON-строка,
+   типы сохраняются; грабля QP «всё строками» к OpenAI-пути не применима.
+4. **Image-блоки результатов v1 игнорируются**; стейджинг в мультимодальность —
+   v2 (механизм ToolContext.StageImage готов из load_image).
+5. **Опции таймаутов** читаются менеджером на старте хоста (правка — после
+   рестарта; тултип UI честно говорит).
+
+### 21.3 Отклонение от пререквизитов §20.5
+
+Вместо `UnregisterByPrefix` — **`UnregisterWhere(Func<ITool,bool>)`** (очистка с
+проверкой типа): префиксная очистка `{server}_` молча съела бы builtin'ы при
+сервере с совпадающим префиксом («git» снёс бы git_status/git_diff/git_log/
+git_commit, а warn о коллизии стал бы недостижим). С type-aware очисткой
+builtin выживает, коллизия честно варнингится.
+
+### 21.4 Тесты
+
+33 MCP-теста (Core): протокол http (HttpListener-фейк: lifecycle, SSE, 202,
+hang-таймаут, 500-код) и stdio (герметичный C# тест-сервер
+tests/Shoggoth.Mcp.TestServer: skip-уведомления, stderr-дедлок, kill-дерево,
+событие выхода), стор конфига, валидация, менеджер (connect/ленивый реконнект
+после kill/reload/ServersChanged), регистратор (неймспейсы, коллизия, чистка
+висящих тулз), mcp_status/mcp_reload.

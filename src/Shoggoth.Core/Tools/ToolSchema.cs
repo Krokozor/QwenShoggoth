@@ -65,6 +65,8 @@ public static class ToolSchema
             Name = tool.Name,
             Description = tool.Description,
             ParametersJsonSchema = parameters.ToJsonString(),
+            // Сентинел атрибута (int.MaxValue = «не задан») → null в определении.
+            Order = tool.Order == int.MaxValue ? null : tool.Order,
         };
     }
 

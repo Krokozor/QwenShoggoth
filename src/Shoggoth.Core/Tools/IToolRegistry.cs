@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Shoggoth.Core.Llm;
 
 namespace Shoggoth.Core.Tools;
@@ -6,10 +7,25 @@ namespace Shoggoth.Core.Tools;
 /// Реестр тулз (DESIGN.md §16.6): имя → инструмент. Дубликат имени — ошибка
 /// регистрации (не тихий last-wins). Исполнение: неизвестная тулза → текст ошибки;
 /// исключение → "Error: ..." текст (агент может восстановиться); отмена — наверх.
+/// Динамическая регистрация (MCP, §20.5-пререквизит): TryRegister (коллизия →
+/// false, не throw) + UnregisterByPrefix (перерегистрация сервера).
 /// </summary>
 public interface IToolRegistry
 {
     IReadOnlyList<ToolDefinition> Definitions { get; }
+
+    /// <summary>Регистрация с гарантией: дубликат имени → исключение (builtin-тулзы).</summary>
+    void Register(ITool tool);
+
+    /// <summary>Регистрация без исключения: false — имя занято (MCP: коллизия с builtin → warn+skip).</summary>
+    bool TryRegister(ITool tool);
+
+    /// <summary>
+    /// Снять тулзы, подходящие под предикат; число снятых. MCP-перерегистрация:
+    /// снимает ТОЛЬКО свои тулзы (проверка типа), а не builtin'ы, случайно
+    /// разделившие префикс (сервер «git» не должен сносить git_status/git_diff).
+    /// </summary>
+    int UnregisterWhere(Func<ITool, bool> predicate);
 
     Task<string> ExecuteAsync(
         string name,
@@ -18,10 +34,12 @@ public interface IToolRegistry
         CancellationToken cancellationToken = default);
 }
 
-/// <summary>Реестр в памяти (встроенные тулзы + тестовые фейки).</summary>
+/// <summary>Реестр в памяти (встроенные тулзы + тестовые фейки + динамические MCP).</summary>
 public sealed class InMemoryToolRegistry : IToolRegistry
 {
-    private readonly Dictionary<string, ITool> _tools = new(StringComparer.OrdinalIgnoreCase);
+    // ConcurrentDictionary: MCP-регистрация приходит из фоновых потоков (reload,
+    // ленивый реконнект), пока агенты исполняют тулзы (паттерн QP ToolRegistry).
+    private readonly ConcurrentDictionary<string, ITool> _tools = new(StringComparer.OrdinalIgnoreCase);
 
     public void Register(ITool tool)
     {
@@ -32,8 +50,34 @@ public sealed class InMemoryToolRegistry : IToolRegistry
         }
     }
 
+    public bool TryRegister(ITool tool) => _tools.TryAdd(tool.Definition.Name, tool);
+
+    public int UnregisterWhere(Func<ITool, bool> predicate)
+    {
+        var removed = 0;
+        foreach (var key in _tools.Keys)
+        {
+            if (_tools.TryGetValue(key, out var tool) && predicate(tool)
+                && _tools.TryRemove(key, out _))
+            {
+                removed++;
+            }
+        }
+
+        return removed;
+    }
+
+    /// <summary>
+    /// Определения тулз в порядке для запроса модели (порт QP ToolRegistry:
+    /// стабильная сортировка по [Tool(Order=N)]). Order=null — «хвост»:
+    /// OrderBy стабилен, поэтому тулзы без порядка сохраняют порядок
+    /// регистрации (RegisterAll группирует их по категориям).
+    /// </summary>
     public IReadOnlyList<ToolDefinition> Definitions =>
-        _tools.Values.Select(tool => tool.Definition).ToList();
+        _tools.Values
+            .Select(tool => tool.Definition)
+            .OrderBy(definition => definition.Order ?? int.MaxValue)
+            .ToList();
 
     public async Task<string> ExecuteAsync(
         string name,
