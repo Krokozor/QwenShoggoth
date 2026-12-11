@@ -154,6 +154,46 @@ public class ToolSchemaTests : IDisposable
         Assert.Equal(["gamma", "beta", "alpha", "delta"], names);
     }
 
+    [Fact]
+    public void Registry_Definitions_ManyTools_RegistrationOrderPreserved()
+    {
+        // Регрессия: обход ConcurrentDictionary НЕ сохраняет порядок вставки —
+        // «хвост» Order=null держится на явном списке регистрации, иначе порядок
+        // тулз в промпте модели недетерминирован (bucket-layout). 40 тулз —
+        // за любым порогом роста ёмкости, пересортировка была бы видна.
+        var registry = new InMemoryToolRegistry();
+        var expected = new List<string>();
+        for (var i = 0; i < 40; i++)
+        {
+            var name = $"tool_{i:D2}";
+            expected.Add(name);
+            registry.Register(new FakeTool(name));
+        }
+
+        Assert.Equal(expected, registry.Definitions.Select(d => d.Name).ToList());
+    }
+
+    [Fact]
+    public void Registry_UnregisterWhere_RegistrationOrderStaysConsistent()
+    {
+        // Снятие тулз не должно ломать порядок оставшихся (список регистрации
+        // чистится синхронно с dictionary).
+        var registry = new InMemoryToolRegistry();
+        for (var i = 0; i < 20; i++)
+        {
+            registry.Register(new FakeTool($"tool_{i:D2}"));
+        }
+
+        var removed = registry.UnregisterWhere(t => t.Definition.Name == "tool_05");
+
+        Assert.Equal(1, removed);
+        var names = registry.Definitions.Select(d => d.Name).ToList();
+        Assert.DoesNotContain("tool_05", names);
+        Assert.Equal(
+            Enumerable.Range(0, 20).Where(i => i != 5).Select(i => $"tool_{i:D2}"),
+            names);
+    }
+
     private sealed class FakeTool : ITool
     {
         public FakeTool(string name, int? order = null) =>

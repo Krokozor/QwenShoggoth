@@ -8,7 +8,7 @@ namespace Shoggoth.Core.Tools;
 /// регистрации (не тихий last-wins). Исполнение: неизвестная тулза → текст ошибки;
 /// исключение → "Error: ..." текст (агент может восстановиться); отмена — наверх.
 /// Динамическая регистрация (MCP, §20.5-пререквизит): TryRegister (коллизия →
-/// false, не throw) + UnregisterByPrefix (перерегистрация сервера).
+/// false, не throw) + UnregisterWhere (перерегистрация сервера, type-aware).
 /// </summary>
 public interface IToolRegistry
 {
@@ -41,6 +41,13 @@ public sealed class InMemoryToolRegistry : IToolRegistry
     // ленивый реконнект), пока агенты исполняют тулзы (паттерн QP ToolRegistry).
     private readonly ConcurrentDictionary<string, ITool> _tools = new(StringComparer.OrdinalIgnoreCase);
 
+    // Порядок регистрации — отдельно: обход ConcurrentDictionary НЕ сохраняет
+    // порядок вставки, а Definitions обещает его тулзам без Order (стабильная
+    // сортировка + «хвост» в порядке регистрации). Лок только на этот список;
+    // гонки регистрации редки (бутстрап/reload), чтение Definitions — на запрос.
+    private readonly List<ITool> _registrationOrder = [];
+    private readonly object _orderGate = new();
+
     public void Register(ITool tool)
     {
         if (!_tools.TryAdd(tool.Definition.Name, tool))
@@ -48,9 +55,27 @@ public sealed class InMemoryToolRegistry : IToolRegistry
             throw new InvalidOperationException(
                 $"duplicate tool name '{tool.Definition.Name}': уже зарегистрирован");
         }
+
+        lock (_orderGate)
+        {
+            _registrationOrder.Add(tool);
+        }
     }
 
-    public bool TryRegister(ITool tool) => _tools.TryAdd(tool.Definition.Name, tool);
+    public bool TryRegister(ITool tool)
+    {
+        if (!_tools.TryAdd(tool.Definition.Name, tool))
+        {
+            return false;
+        }
+
+        lock (_orderGate)
+        {
+            _registrationOrder.Add(tool);
+        }
+
+        return true;
+    }
 
     public int UnregisterWhere(Func<ITool, bool> predicate)
     {
@@ -61,6 +86,10 @@ public sealed class InMemoryToolRegistry : IToolRegistry
                 && _tools.TryRemove(key, out _))
             {
                 removed++;
+                lock (_orderGate)
+                {
+                    _registrationOrder.RemoveAll(candidate => ReferenceEquals(candidate, tool));
+                }
             }
         }
 
@@ -73,11 +102,22 @@ public sealed class InMemoryToolRegistry : IToolRegistry
     /// OrderBy стабилен, поэтому тулзы без порядка сохраняют порядок
     /// регистрации (RegisterAll группирует их по категориям).
     /// </summary>
-    public IReadOnlyList<ToolDefinition> Definitions =>
-        _tools.Values
-            .Select(tool => tool.Definition)
-            .OrderBy(definition => definition.Order ?? int.MaxValue)
-            .ToList();
+    public IReadOnlyList<ToolDefinition> Definitions
+    {
+        get
+        {
+            List<ITool> snapshot;
+            lock (_orderGate)
+            {
+                snapshot = [.. _registrationOrder];
+            }
+
+            return snapshot
+                .Select(tool => tool.Definition)
+                .OrderBy(definition => definition.Order ?? int.MaxValue)
+                .ToList();
+        }
+    }
 
     public async Task<string> ExecuteAsync(
         string name,
