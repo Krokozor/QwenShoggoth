@@ -98,7 +98,7 @@ else
                     </span>
                     <span class="spacer"></span>
                     <select class="server-pin-select"
-                            title="Сервер для ходов этого чата: — = сервер выбирает сам (по приоритету); пиннутый сервер лёг — ходы уходят на доступный с предупреждением"
+                            title="Сервер для ходов этого чата: — = сервер выбирает сам (по приоритету и свободным слотам); пиннутый сервер лёг — ходы уходят на доступный с предупреждением. Переключение во время хода действует со следующего шага генерации — останавливать ход не нужно"
                             @onchange="e => OnServerPinChange(e, session)">
                         <option value="" selected="@(session.Agent.ServerId is null)">— (авто)</option>
                         @foreach (var endpoint in Slots.Endpoints)

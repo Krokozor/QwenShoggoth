@@ -1,0 +1,4 @@
+{
+  "$schema": "https://xunit.net/schema/current/xunit.schema.json",
+  "maxParallelThreads": 2
+}

@@ -19,6 +19,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Ограничение параллелизма xUnit (см. xunit.runner.json): меньше
+         одновременных спавнов cmd.exe/ping/git в тест-гейте — иначе на
+         загруженной машине часть процессов падает с 0xc0000142. -->
+    <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Shoggoth.Core\Shoggoth.Core.csproj" />
     <ProjectReference Include="..\..\src\Shoggoth.Infrastructure\Shoggoth.Infrastructure.csproj" />
   </ItemGroup>

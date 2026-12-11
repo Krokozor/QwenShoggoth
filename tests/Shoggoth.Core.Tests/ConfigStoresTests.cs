@@ -129,6 +129,18 @@ public class ConfigStoresTests : IDisposable
         Assert.Equal("tok-123", e.ApiKey); // trim
     }
 
+    [Fact]
+    public void TryParse_Vision_Preserved()
+    {
+        // Регрессия: импорт пересобирает объект endpoint'а поле-в-поле —
+        // зрение (MULTIMODAL волна 1) не должно теряться.
+        var parsed = ServerConfigStore.TryParse(
+            """[{"Id":"v","BaseUrl":"http://v/v1","Vision":true}]""", out var error);
+
+        Assert.Null(error);
+        Assert.True(Assert.Single(parsed!).Vision);
+    }
+
     [Theory]
     [InlineData("{ broken")]
     [InlineData("[]")]

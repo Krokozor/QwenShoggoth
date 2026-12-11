@@ -142,8 +142,7 @@ public sealed class SlotManager
                 return false;
             }
 
-            var oldBaseUrl = _endpoints[index].BaseUrl;
-            var oldApiKey = _endpoints[index].ApiKey;
+            var old = _endpoints[index];
             var newApiKey = string.IsNullOrWhiteSpace(apiKey) ? null : apiKey;
             _endpoints[index] = new ServerEndpoint
             {
@@ -155,6 +154,11 @@ public sealed class SlotManager
                 ContextLimit = contextLimit,
                 OutputLimit = outputLimit,
                 ApiKey = newApiKey,
+                // Vision НЕ параметр редактирования (в UI-форме его нет,
+                // задаётся в servers.json): объект заменяется целиком — без
+                // явного сохранения правка любой модели/URL молча сбрасывала
+                // зрение (MULTIMODAL волна 1 ломалась после правки сервера).
+                Vision = old.Vision,
             };
 
             if (_gates.TryGetValue(id, out var gate))
@@ -169,13 +173,13 @@ public sealed class SlotManager
             // Проверка «другие ещё используют» исключает сам обновлённый endpoint:
             // при смене только ключа он и так остаётся с тем же baseUrl.
             var urlOrKeyChanged =
-                !string.Equals(oldBaseUrl, baseUrl, StringComparison.Ordinal)
-                || !string.Equals(oldApiKey, newApiKey, StringComparison.Ordinal);
+                !string.Equals(old.BaseUrl, baseUrl, StringComparison.Ordinal)
+                || !string.Equals(old.ApiKey, newApiKey, StringComparison.Ordinal);
             var anotherUsesOldUrl = false;
             for (var i = 0; i < _endpoints.Count; i++)
             {
                 if (i != index
-                    && string.Equals(_endpoints[i].BaseUrl, oldBaseUrl, StringComparison.Ordinal))
+                    && string.Equals(_endpoints[i].BaseUrl, old.BaseUrl, StringComparison.Ordinal))
                 {
                     anotherUsesOldUrl = true;
                     break;
@@ -184,7 +188,7 @@ public sealed class SlotManager
 
             if (urlOrKeyChanged && !anotherUsesOldUrl)
             {
-                _onClientEvict?.Invoke(oldBaseUrl);
+                _onClientEvict?.Invoke(old.BaseUrl);
             }
 
             return true;
@@ -194,6 +198,16 @@ public sealed class SlotManager
     /// <summary>
     /// Выбрать endpoint: пиннутый (если доступен) либо лучший по приоритету.
     /// Пиннутый упал — fallback на доступный (аренда слотов, §5.2).
+    ///
+    /// AUTO (и fallback) дополнительно учитывают ЗАНЯТОСТЬ слотов: среди
+    /// доступных endpoint'ов предпочтительны те, у которых есть свободная
+    /// ёмкость шлюза — иначе авто-агент сидит в очереди насыщенного
+    /// приоритетного сервера, хотя на другом endpoint'е слоты свободны
+    /// (DESIGN §5.2: «выбор сервера агента ограничен доступными слотами»).
+    /// Пиннинг при этом остаётся жёстким предпочтением: пиннутый сервер
+    /// занят — очередь НА НЁМ (решение владельца: пиннутый сервер выбран
+    /// осознанно, ради его модели). Если свободных нет ни у кого — очередь
+    /// у приоритетного (прежнее поведение).
     /// </summary>
     public ServerEndpoint ResolveEndpoint(string? pinnedServerId)
     {
@@ -208,8 +222,12 @@ public sealed class SlotManager
                 }
             }
 
-            return _endpoints
-                .Where(IsAvailable)
+            var available = _endpoints.Where(IsAvailable).ToList();
+            var withFreeSlot = available.Where(HasFreeSlot).ToList();
+
+            // Сначала endpoint'ы со свободным слотом (по приоритету);
+            // если нет ни одного — любой доступный (ждём в очереди).
+            return (withFreeSlot.Count > 0 ? withFreeSlot : available)
                 .OrderByDescending(endpoint => endpoint.Priority)
                 .ThenBy(endpoint => endpoint.Id, StringComparer.Ordinal)
                 .FirstOrDefault()
@@ -217,6 +235,14 @@ public sealed class SlotManager
                     "Нет доступных LLM endpoint'ов (все Down или список пуст)");
         }
     }
+
+    /// <summary>
+    /// Есть ли у endpoint'а свободная ёмкость слотов (Active &lt; Capacity)?
+    /// Читается под локом SlotManager; PriorityGate._sync — вложенный лок
+    /// (обратного порядка SlotManager._gate ← PriorityGate._sync нет).
+    /// </summary>
+    private bool HasFreeSlot(ServerEndpoint endpoint) =>
+        _gates.TryGetValue(endpoint.Id, out var gate) && gate.Active < gate.Capacity;
 
     /// <summary>Клиент для агента: выбранный endpoint + аренда слота + репортинг здоровья.</summary>
     public ILlmClient Resolve(string? pinnedServerId) => Resolve(pinnedServerId, slotPriority: 0);

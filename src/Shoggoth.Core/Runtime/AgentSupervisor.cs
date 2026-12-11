@@ -342,8 +342,10 @@ public sealed class AgentSupervisor
         _defaultWorkDir = defaultWorkDir;
 
         // Хирургия истории: сессию ищет через FindSession, ход проводит
-        // колбэком супервайзера (ContinueTurnAsync → RunTurnAsync).
-        _history = new AgentHistorySurgery(FindSession, store, id => ContinueTurnAsync(id));
+        // колбэком супервайзера (ContinueTurnAsync → RunTurnAsync); об изменении
+        // истории оповещает UI безопасным raise'ом события HistoryChanged.
+        _history = new AgentHistorySurgery(
+            FindSession, store, id => ContinueTurnAsync(id), RaiseHistoryChanged);
 
         // Компакция: тот же резолв LLM, что и у хода (слот/фолбэк/подпись),
         // оповещение UI — безопасным raise'ом события CompactionChanged.
@@ -388,6 +390,14 @@ public sealed class AgentSupervisor
     /// троттлится до ~10 раз в секунду на агента (сам супервайзер).
     /// </summary>
     public event Action<AgentId>? CompactionChanged;
+
+    /// <summary>
+    /// История разговора изменилась хирургией (правка/откат/реролл) — UI
+    /// перерисовывает чат. Без этого события страницы с кэшированным списком
+    /// сообщений (/workspace) показывают старый разговор до полной
+    /// перезагрузки страницы (Ctrl+F5).
+    /// </summary>
+    public event Action<AgentId>? HistoryChanged;
 
     /// <summary>Компакция настроена (стор + опции) — кнопка «Сжать» в UI.</summary>
     public bool CompactionEnabled => _store is not null && _compaction is not null;
@@ -942,6 +952,12 @@ public sealed class AgentSupervisor
         // try, освобождается или удерживается в finally по интенту финального ответа
         // (отчёт наверх / директор → release; ответ человеку воркером → hold).
         SlotManager.TurnSlotLease? turnLease = null;
+
+        // Горячая смена сервера (CHAT_SLOTS волна 4): клиент хода перечитывает
+        // пиннинг перед КАЖДЫМ шагом генерации — переключение в UI действует
+        // без остановки/продолжения хода. Аренда может смениться посредине
+        // хода: finally освобождает/удерживает migrator.CurrentLease.
+        MigratingTurnClient? migrator = null;
         var holdLease = false;
 
         // Отмена хода (P1): внешний токен + внутренний CTS для CancelTurn.
@@ -986,12 +1002,28 @@ public sealed class AgentSupervisor
             // новую. Ход владеет арендой до finally; HeldSlotLease очищен под неё.
             turnLease = AcquireOrReuseTurnLease(session);
 
+            // Горячая смена сервера (CHAT_SLOTS волна 4): перед каждым шагом
+            // генерации клиент хода перечитывает пиннинг чата — переключение
+            // в UI (SetServerPin) действует со следующего шага, без ручной
+            // остановки/продолжения хода.
+            migrator = new MigratingTurnClient(
+                _slots,
+                turnLease,
+                () => session.Agent.ServerId ?? session.Profile.ServerId,
+                session.Agent.SlotPriority,
+                session.Agent.Id.Value);
+
             var request = BuildLoopRequest(
                 session,
-                turnLease.Client,
+                migrator,
                 string.IsNullOrWhiteSpace(turnLease.Endpoint.Model) ? null : turnLease.Endpoint.Model,
                 turnLease.ServerId,
                 turnLease.Endpoint.Vision);
+
+            // После миграции — обновить атрибуцию хода (модель/слот подписей
+            // сообщений) и записать фолбэк/LastServerId (та же анти-спам-логика,
+            // что и на старте хода).
+            migrator.OnMigrated = endpoint => OnTurnMigrated(session, request, endpoint);
 
             // Overflow-retry строго один (DESIGN §16.1, волна 2, P2-5): 400 с
             // сигнатурой переполнения контекста → принудительная компакция →
@@ -1127,7 +1159,10 @@ public sealed class AgentSupervisor
             // следующего хода. Всё остальное (отчёт наверх / директор / сирота /
             // ошибка / отмена) — слот освобождается. Освобождение здесь, а не в
             // теле try, гарантирует отсутствие протечки аренды при любом исходе.
-            if (turnLease is not null)
+            // Горячая смена сервера: аренда могла смениться посредине хода —
+            // освобождаем/удерживаем ТЕКУЩУЮ (migrator.CurrentLease), а не исходную.
+            var lease = migrator?.CurrentLease ?? turnLease;
+            if (lease is not null)
             {
                 // Убитый агент слот не держит: Kill освобождает HeldSlotLease до
                 // того, как отработает finally хода (ход мог не уложиться в его
@@ -1141,12 +1176,12 @@ public sealed class AgentSupervisor
 
                 if (holdLease)
                 {
-                    session.HeldSlotLease = turnLease;
+                    session.HeldSlotLease = lease;
                 }
                 else
                 {
-                    turnLease.Release();
-                    if (ReferenceEquals(session.HeldSlotLease, turnLease))
+                    lease.Release();
+                    if (ReferenceEquals(session.HeldSlotLease, lease))
                     {
                         session.HeldSlotLease = null;
                     }
@@ -1754,6 +1789,14 @@ public sealed class AgentSupervisor
     /// <see cref="AgentSession.HeldSlotLease"/> обнуляется — теперь владельцем
     /// аренды является ход (освободит или удержит её в finally RunTurnAsync по
     /// интенту финального ответа).
+    ///
+    /// Тёплая аренда переиспользуется ТОЛЬКО если пиннинг не уехал с её endpoint'а
+    /// (горячая смена через SetServerPin / правка профиля): иначе переключение
+    /// сервера в чате не действовало бы и на следующий ход, пока старая аренда
+    /// тёплая. AUTO (null) переиспользует любой endpoint — авто принимает любой
+    /// сервер. Пиннутый сервер лёг — сверяем с РЕЗУЛЬТАТОМ разрешения: тёплая
+    /// аренда на fallback-endpoint'е валидна, следующий ход всё равно разрешился
+    /// бы в тот же endpoint.
     /// </summary>
     private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(AgentSession session)
     {
@@ -1761,10 +1804,41 @@ public sealed class AgentSupervisor
         session.HeldSlotLease = null; // ход теперь владеет арендой
         if (held is { IsHeld: true })
         {
-            return held;
+            var effectivePin = session.Agent.ServerId ?? session.Profile.ServerId;
+            if (effectivePin is null || IsOnPinnedOrFallback(held, effectivePin))
+            {
+                return held;
+            }
+
+            held.Release();
         }
 
         return AcquireTurnLeaseForSession(session);
+    }
+
+    /// <summary>
+    /// Тёплая аренда стоит на endpoint'е текущего пиннинга — либо на fallback'е
+    /// лёгшего пиннутого сервера (тогда разрешение пиннинга дало бы тот же
+    /// endpoint). Ничего доступного нет — best effort: держим тёплую аренду.
+    /// </summary>
+    private bool IsOnPinnedOrFallback(SlotManager.TurnSlotLease held, string pinned)
+    {
+        if (string.Equals(held.Endpoint.Id, pinned, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        try
+        {
+            return string.Equals(
+                _slots.ResolveEndpoint(pinned).Id,
+                held.Endpoint.Id,
+                StringComparison.Ordinal);
+        }
+        catch (InvalidOperationException)
+        {
+            return true;
+        }
     }
 
     /// <summary>
@@ -1809,6 +1883,26 @@ public sealed class AgentSupervisor
                 Actor = Actors.System,
             });
         }
+    }
+
+    /// <summary>
+    /// Горячая смена сервера посредине хода (CHAT_SLOTS волна 4): обновить
+    /// атрибуцию хода (модель/слот/зрение подписей сообщений — клиент и модель
+    /// в запросе уже подменены <see cref="MigratingTurnClient"/>), записать
+    /// LastServerId и событие slot.fallback (та же анти-спам-логика, что на
+    /// старте хода), возвестить UI.
+    /// </summary>
+    private void OnTurnMigrated(AgentSession session, AgentLoopRequest request, ServerEndpoint endpoint)
+    {
+        request.Model = string.IsNullOrWhiteSpace(endpoint.Model) ? null : endpoint.Model;
+        request.ServerId = endpoint.Id;
+        request.AllowImages = endpoint.Vision;
+
+        RecordServerFallback(
+            session,
+            session.Agent.ServerId ?? session.Profile.ServerId,
+            endpoint.Id);
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
     }
 
     /// <summary>
@@ -2072,6 +2166,13 @@ public sealed class AgentSupervisor
             // Подписчик UI упал — компакция продолжается.
         }
     }
+
+    /// <summary>
+    /// Безопасный raise события HistoryChanged (культура D-8): падение
+    /// подписчика UI не прерывает хирургию истории. Колбэк AgentHistorySurgery.
+    /// </summary>
+    private void RaiseHistoryChanged(AgentId agentId) =>
+        SafeEvents.Invoke(HistoryChanged, agentId, OnEventError);
 
     // — Хирургия истории: логика в AgentHistorySurgery (аудит, разрез бог-класса) —
 

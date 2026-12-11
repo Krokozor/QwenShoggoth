@@ -64,6 +64,10 @@ public sealed class LiveHub : IDisposable
         _supervisor.SessionsChanged += OnSessionsChanged;
         _supervisor.TurnEnded += OnTurnEnded;
         _supervisor.CompactionChanged += OnCompactionChanged;
+        // Хирургия истории (правка/откат/реролл): страницы перерисовываются —
+        // /workspace держит кэш списка сообщений, без события старый разговор
+        // висел бы до перезагрузки страницы.
+        _supervisor.HistoryChanged += OnHistoryChanged;
         _kanban.Changed += RaiseChanged;
         // TODO-план агента изменился (тулза или правка человека) — страницы
         // перерисовываются и перечитывают план (AGENT_TODO.md).
@@ -78,6 +82,12 @@ public sealed class LiveHub : IDisposable
     /// стороне супервайзера (~100 мс), здесь только ретрансляция.
     /// </summary>
     private void OnCompactionChanged(AgentId agentId) => RaiseChanged();
+
+    /// <summary>
+    /// Хирургия истории (правка/откат/реролл): страницы перерисовываются —
+    /// кэш сообщений (/workspace) обновляется без перезагрузки страницы.
+    /// </summary>
+    private void OnHistoryChanged(AgentId agentId) => RaiseChanged();
 
     private void OnTurnEnded(AgentId agentId)
     {
@@ -350,6 +360,7 @@ public sealed class LiveHub : IDisposable
         _supervisor.SessionsChanged -= OnSessionsChanged;
         _supervisor.TurnEnded -= OnTurnEnded;
         _supervisor.CompactionChanged -= OnCompactionChanged;
+        _supervisor.HistoryChanged -= OnHistoryChanged;
         _kanban.Changed -= RaiseChanged;
         _todos.Changed -= OnTodoChanged;
     }

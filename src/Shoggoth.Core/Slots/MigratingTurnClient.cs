@@ -1,0 +1,127 @@
+using System.Runtime.CompilerServices;
+using Shoggoth.Core.Llm;
+
+namespace Shoggoth.Core.Slots;
+
+/// <summary>
+/// Клиент хода с горячей сменой сервера (CHAT_SLOTS, волна 4 — горячая смена
+/// пиннинга): перед КАЖДЫМ шагом генерации перечитывает пиннинг чата. Если
+/// пиннинг уехал на другой endpoint — освобождает старую аренду слота и берёт
+/// новую (SLOT_LIFETIME: новая аренда держит слот до конца хода). Идущий
+/// стрим не прерывается: смена действует со СЛЕДУЮЩЕГО шага генерации —
+/// ручная остановка/продолжение хода не нужны.
+///
+/// AUTO (пин null) посредине хода НЕ мигрирует: текущий endpoint действителен
+/// для хода, занятость переоценивается при разрешении следующего хода
+/// (иначе агент дёргался бы между серверами на каждом шаге).
+///
+/// Модель/зрение в запросе следуют за endpoint'ом: после миграции запрос
+/// несёт модель НОВОГО сервера (старая — чужая модель/400), а подписи
+/// сообщений хода обновляются через <see cref="OnMigrated"/>.
+/// </summary>
+public sealed class MigratingTurnClient : ILlmClient
+{
+    private readonly SlotManager _slots;
+    private readonly Func<string?> _pinProvider;
+    private readonly int _slotPriority;
+    private readonly string? _agentId;
+    private SlotManager.TurnSlotLease _lease;
+
+    public MigratingTurnClient(
+        SlotManager slots,
+        SlotManager.TurnSlotLease initialLease,
+        Func<string?> pinProvider,
+        int slotPriority,
+        string? agentId)
+    {
+        _slots = slots;
+        _lease = initialLease;
+        _pinProvider = pinProvider;
+        _slotPriority = slotPriority;
+        _agentId = agentId;
+    }
+
+    /// <summary>
+    /// Колбэк супервайзера после миграции: обновить подписи сообщений хода
+    /// (модель/слот), LastServerId, событие slot.fallback, перерисовку UI.
+    /// </summary>
+    public Action<ServerEndpoint>? OnMigrated { get; set; }
+
+    /// <summary>
+    /// Аренда, которую ход держит СЕЙЧАС (после миграции — новая). Ход
+    /// освобождает/удерживает в finally именно её, а не исходную аренду.
+    /// </summary>
+    public SlotManager.TurnSlotLease CurrentLease => _lease;
+
+    public async IAsyncEnumerable<LlmChunk> StreamAsync(
+        LlmRequest request,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var lease = MigrateIfNeeded();
+
+        // Модель/зрение — из endpoint'а аренды: до миграции они совпадают с
+        // исходными (пересоздавать запрос незачем), после — подменяем.
+        var model = string.IsNullOrWhiteSpace(lease.Endpoint.Model) ? null : lease.Endpoint.Model;
+        if (!string.Equals(request.Model, model, StringComparison.Ordinal)
+            || request.AllowImages != lease.Endpoint.Vision)
+        {
+            request = request with { Model = model, AllowImages = lease.Endpoint.Vision };
+        }
+
+        await foreach (var chunk in lease.Client.StreamAsync(request, cancellationToken))
+        {
+            yield return chunk;
+        }
+    }
+
+    /// <summary>
+    /// Если пиннинг уехал с endpoint'а текущей аренды — мигрировать: взять
+    /// новую аренду слота на целевом endpoint'е, освободить старую. Гонка
+    /// «пиннинг сменился между проверкой и арендой» не критична: аренда
+    /// берётся по тому же пиннингу, что и проверка.
+    /// </summary>
+    private SlotManager.TurnSlotLease MigrateIfNeeded()
+    {
+        var pin = _pinProvider();
+
+        // AUTO — не мигрируем (см. класс); пиннинг не изменился — не мигрируем.
+        if (pin is null || string.Equals(pin, _lease.Endpoint.Id, StringComparison.Ordinal))
+        {
+            return _lease;
+        }
+
+        ServerEndpoint desired;
+        try
+        {
+            desired = _slots.ResolveEndpoint(pin);
+        }
+        catch (InvalidOperationException)
+        {
+            // Ничего доступного нет — остаёмся на текущем: стрим сам
+            // сообщит отказ, супервайзер отработает ретрай/фолбэк хода.
+            return _lease;
+        }
+
+        if (string.Equals(desired.Id, _lease.Endpoint.Id, StringComparison.Ordinal))
+        {
+            return _lease;
+        }
+
+        var old = _lease;
+        try
+        {
+            _lease = _slots.AcquireTurnLease(pin, _slotPriority, _agentId);
+        }
+        catch (InvalidOperationException)
+        {
+            // Endpoint удалён между выбором и арендой — остаёмся на старом.
+            return _lease;
+        }
+
+        // Старую аренду освобождаем после успешной замены: если новая не
+        // взялась — ход продолжает работать на старом endpoint'е.
+        old.Release();
+        OnMigrated?.Invoke(_lease.Endpoint);
+        return _lease;
+    }
+}

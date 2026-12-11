@@ -224,6 +224,51 @@ public class HistorySurgeryTests : IDisposable
         Assert.Equal(10, session.MessageIds.Next);
     }
 
+    // — Оповещение UI об изменении истории (LiveHub.Changed → перерисовка) —
+
+    [Fact]
+    public void TruncateFrom_RaisesHistoryChanged()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.Add(Msg(2, ChatRole.User, "вопрос"));
+
+        AgentId? raised = null;
+        _supervisor.HistoryChanged += aid => raised = aid;
+
+        Assert.Equal(TruncateFailure.None, _supervisor.TruncateFrom(id, 2));
+        Assert.Equal(id, raised);
+    }
+
+    [Fact]
+    public void TruncateFrom_Failure_DoesNotRaiseHistoryChanged()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.Add(Msg(2, ChatRole.User, "вопрос"));
+
+        var raised = 0;
+        _supervisor.HistoryChanged += _ => raised++;
+
+        Assert.Equal(TruncateFailure.SystemMessage, _supervisor.TruncateFrom(id, 1));
+        Assert.Equal(TruncateFailure.MessageNotFound, _supervisor.TruncateFrom(id, 99));
+        Assert.Equal(0, raised);
+    }
+
+    [Fact]
+    public void EditMessage_RaisesHistoryChanged()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.Add(Msg(2, ChatRole.User, "вопрос"));
+
+        AgentId? raised = null;
+        _supervisor.HistoryChanged += aid => raised = aid;
+
+        Assert.True(_supervisor.EditMessage(id, 2, "правка", null));
+        Assert.Equal(id, raised);
+    }
+
     // — Реролл —
 
     [Fact]

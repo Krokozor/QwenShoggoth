@@ -77,6 +77,20 @@ public class SlotManagerMutationTests
     }
 
     [Fact]
+    public void UpdateEndpoint_KeepsVision()
+    {
+        // Регрессия: объект endpoint'а заменяется целиком — правка модели/URL
+        // не должна сбрасывать зрение (Vision задаётся в servers.json, в
+        // UI-форме редактирования его нет).
+        var manager = CreateManager(
+            new ServerEndpoint { Id = "v", BaseUrl = "http://v/v1", Vision = true });
+
+        Assert.True(manager.UpdateEndpoint("v", "http://v/v2", "m", 4, 0));
+
+        Assert.True(Assert.Single(manager.Endpoints, e => e.Id == "v").Vision);
+    }
+
+    [Fact]
     public void UpdateEndpoint_ApiKeyChanged_EvictsClientCache()
     {
         // Аудит: смена ApiKey при том же BaseUrl должна вытеснять кэш клиентов —

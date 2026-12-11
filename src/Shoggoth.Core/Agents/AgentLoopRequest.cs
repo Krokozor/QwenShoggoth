@@ -27,25 +27,28 @@ public sealed class AgentLoopRequest
 
     /// <summary>
     /// Имя модели с выбранного endpoint'а (D-10, волна 4). Null — серверная
-    /// дефолтная модель.
+    /// дефолтная модель. Set (не init): горячая смена сервера посредине хода
+    /// (MigratingTurnClient) обновляет подпись на модель НОВОГО endpoint'а.
     /// </summary>
-    public string? Model { get; init; }
+    public string? Model { get; set; }
 
     /// <summary>
     /// Endpoint (id из servers.json), разрешённый для хода (ResolveLlm).
     /// Цепляется к assistant-сообщениям (CHAT_STYLE_EDGES волна 2):
     /// пер-сообщенческая подпись «модель@слот» в UI. Null — прямой запуск
-    /// цикла (тесты).
+    /// цикла (тесты). Set (не init): горячая смена сервера посредине хода
+    /// (MigratingTurnClient) обновляет подпись на новый endpoint.
     /// </summary>
-    public string? ServerId { get; init; }
+    public string? ServerId { get; set; }
 
     /// <summary>
     /// Разрешены ли картинки этому ходу (MULTIMODAL волна 1): выставляется из
     /// ServerEndpoint.Vision при ResolveLlm. Прокидывается в LlmRequest.
     /// AllowImages; false — вложения деградируют в заглушку. Дефолт false
-    /// (прямой запуск цикла в тестах картинок не шлёт).
+    /// (прямой запуск цикла в тестах картинок не шлёт). Set (не init):
+    /// горячая смена сервера обновляет зрение нового endpoint'а.
     /// </summary>
-    public bool AllowImages { get; init; }
+    public bool AllowImages { get; set; }
 
     /// <summary>Тулзы, рекламируемые модели (реестр + терминальные).</summary>
     public IReadOnlyList<ToolDefinition> Tools { get; init; } = [];

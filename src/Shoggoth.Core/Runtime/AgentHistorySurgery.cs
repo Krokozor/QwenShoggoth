@@ -40,15 +40,18 @@ public sealed class AgentHistorySurgery
     private readonly Func<AgentId, AgentSession?> _findSession;
     private readonly IAgentStore? _store;
     private readonly Func<AgentId, Task<TurnOutcome>> _continueTurn;
+    private readonly Action<AgentId>? _historyChanged;
 
     public AgentHistorySurgery(
         Func<AgentId, AgentSession?> findSession,
         IAgentStore? store,
-        Func<AgentId, Task<TurnOutcome>> continueTurn)
+        Func<AgentId, Task<TurnOutcome>> continueTurn,
+        Action<AgentId>? historyChanged = null)
     {
         _findSession = findSession;
         _store = store;
         _continueTurn = continueTurn;
+        _historyChanged = historyChanged;
     }
 
     /// <summary>
@@ -96,6 +99,11 @@ public sealed class AgentHistorySurgery
 
         // Полный SaveHistory выровнял файл с памятью — счётчик персиста = длина.
         session.HistoryPersistedCount = session.Conversation.Count;
+
+        // История изменилась — оповестить UI: страницы с кэшированным списком
+        // сообщений (/workspace) иначе показывают старый разговор до
+        // перезагрузки страницы.
+        _historyChanged?.Invoke(agentId);
         return true;
     }
 
@@ -149,6 +157,10 @@ public sealed class AgentHistorySurgery
         // Полный SaveHistory выровнял файл с памятью (длина уменьшилась) —
         // счётчик персиста синхронизирован.
         session.HistoryPersistedCount = session.Conversation.Count;
+
+        // Откат изменил историю — оповестить UI (иначе кэш сообщений на
+        // страницах остаётся старым до перезагрузки; см. EditMessage).
+        _historyChanged?.Invoke(agentId);
         return TruncateFailure.None;
     }
 

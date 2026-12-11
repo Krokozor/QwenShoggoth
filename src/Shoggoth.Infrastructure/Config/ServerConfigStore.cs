@@ -87,6 +87,10 @@ public static class ServerConfigStore
                 ContextLimit = Math.Max(0, e.ContextLimit),
                 OutputLimit = Math.Max(0, e.OutputLimit),
                 ApiKey = string.IsNullOrWhiteSpace(e.ApiKey) ? null : e.ApiKey.Trim(),
+                // Импорт не должен терять зрение (MULTIMODAL волна 1): объект
+                // пересобирается поле-в-поле — без явного переноса Vision
+                // импорт из экспорта бота сбрасывал его в false.
+                Vision = e.Vision,
             });
         }
 
