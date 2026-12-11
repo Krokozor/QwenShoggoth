@@ -66,6 +66,10 @@ else
                     <button class="btn btn-danger" @onclick="HideVersion" title="скрыть версию (оригинал не удаляется)">✕</button>
                 }
                 <span class="badge">@SourceLabel(ViewedVersion?.Source)</span>
+                @if (ViewedVersion?.Author is { Length: > 0 } author)
+                {
+                    <span class="badge" title="автор версии (для генераций — слот)">@author</span>
+                }
             </div>
         }
     </div>
@@ -449,6 +453,9 @@ else
             instruction = beautifyInstruction,
             selection = (string?)null,
             reroll,
+            // Реролл — от просмотренного варианта (BACKGROUND_JOBS: «baseVersionId =
+            // текущая версия»); бьютифай — от текущего описания карточки.
+            baseVersionId = reroll ? ViewedVersion?.Id : null,
         });
         Background.Enqueue(
             KanbanBeautifyJobType.TypeId,

@@ -247,6 +247,7 @@ public static class Api
                 instruction = request.Instruction,
                 selection = request.Selection,
                 reroll = request.Reroll,
+                baseVersionId = request.BaseVersionId,
             });
             var job = p.BackgroundRunner.Enqueue(
                 KanbanBeautifyJobType.TypeId,
@@ -711,7 +712,11 @@ public sealed record TodoWriteRequest(List<TodoItemDto>? Todos);
 
 public sealed record TodoItemDto(string Content, string? Status);
 
-public sealed record BeautifyRequest(string? Instruction, string? Selection, bool Reroll);
+public sealed record BeautifyRequest(
+    string? Instruction,
+    string? Selection,
+    bool Reroll,
+    string? BaseVersionId = null);
 
 public sealed record EditDescriptionRequest(string? Text);
 

@@ -1,4 +1,5 @@
 @page "/kanban"
+@using Shoggoth.Core.Serialization
 @inject ProjectRegistry Projects
 @inject LiveHub Hub
 @implements IDisposable
@@ -9,6 +10,10 @@
         ?? throw new InvalidOperationException("Проект не выбран");
 
     private KanbanService Board => Proj.Kanban;
+
+    private TaskDescriptionService Descriptions => Proj.Descriptions;
+
+    private BackgroundJobRunner Background => Proj.BackgroundRunner;
 }
 
 <h1>Канбан</h1>
@@ -38,20 +43,26 @@
     @foreach (var status in Columns)
     {
         var columnCards = byStatus.TryGetValue(status, out var cards) ? cards : [];
-        <div class="column"
+        <div class="column col-@status"
              @ondrop="() => DropCard(status)"
              @ondragover:preventDefault="true">
             <div class="column-header">
-                <span>@Header(status)</span>
+                <span class="col-dot"></span>
+                <span class="col-name">@Header(status)</span>
                 <span class="count">@columnCards.Count</span>
             </div>
             @foreach (var card in columnCards)
             {
-                <div class="card" draggable="true"
+                var isExpanded = expandedId == card.Id;
+                var job = isExpanded ? LatestBeautifyJob(card.Id) : null;
+                <div class="card @(isExpanded ? "card-expanded" : "")" draggable="true"
                      @ondragstart="() => dragging = card"
                      @ondragend="() => dragging = null">
                     <div class="card-title">
                         <a href=@($"/tasks/{card.Id}")>@card.Title</a>
+                        <button class="card-toggle"
+                                title="@(isExpanded ? "Свернуть карточку" : "Развернуть: описание и версии")"
+                                @onclick="@(() => ToggleExpand(card))">@(isExpanded ? "▾" : "▸")</button>
                     </div>
                     <div class="card-meta">
                         <span class="badge">@card.Id</span>
@@ -63,12 +74,103 @@
                         {
                             <span class="badge">P@card.Priority</span>
                         }
+                        @if (card.Repo is { } repo)
+                        {
+                            <span class="badge" title="Репозиторий">@repo</span>
+                        }
                         @if (card.MergePolicy != MergePolicy.Director)
                         {
                             <span class="badge">@card.MergePolicy</span>
                         }
                     </div>
+                    @if (isExpanded)
+                    {
+                        <div class="card-detail">
+                            @if (ViewedVersion is not null)
+                            {
+                                <div class="card-version-head">
+                                    <span class="card-author" title="Автор версии (для генераций — слот)">
+                                        @(ViewedVersion.Author ?? "—")
+                                    </span>
+                                    <span class="badge">@SourceLabel(ViewedVersion.Source)</span>
+                                    <span class="muted card-time">
+                                        @ViewedVersion.CreatedAt.LocalDateTime.ToString("dd.MM HH:mm")
+                                    </span>
+                                </div>
+                            }
+
+                            @if (editing)
+                            {
+                                <textarea class="card-edit" rows="4" @bind="editDescription"></textarea>
+                                <div class="card-detail-actions">
+                                    <button class="btn btn-primary" @onclick="SaveDescription">Сохранить</button>
+                                    <button class="btn" @onclick="CancelEdit">Отмена</button>
+                                </div>
+                            }
+                            else
+                            {
+                                @if (string.IsNullOrWhiteSpace(DisplayedText))
+                                {
+                                    <div class="muted card-desc">— нет описания —</div>
+                                }
+                                else
+                                {
+                                    <div class="card-desc">@DisplayedText</div>
+                                }
+
+                                <div class="card-detail-actions">
+                                    @if (VisibleVersions.Count > 0)
+                                    {
+                                        <button class="btn btn-xs" disabled="@(viewIndex <= 0)"
+                                                @onclick="PrevVersion" title="предыдущая версия">←</button>
+                                        <span class="muted">@(viewIndex + 1)/@VisibleVersions.Count</span>
+                                        <button class="btn btn-xs"
+                                                disabled="@(viewIndex >= VisibleVersions.Count - 1)"
+                                                @onclick="NextVersion" title="следующая версия">→</button>
+                                        <button class="btn btn-xs" @onclick="@(() => Beautify(true))"
+                                                title="Реролл: перегенерировать этот вариант">↻</button>
+                                        @if (CanHideViewed)
+                                        {
+                                            <button class="btn btn-xs btn-danger" @onclick="HideVersion"
+                                                    title="скрыть версию (оригинал не удаляется)">✕</button>
+                                        }
+                                        @if (!IsViewingCurrent)
+                                        {
+                                            <button class="btn btn-xs" @onclick="MakeCurrent"
+                                                    title="Сделать эту версию текстом карточки">
+                                                сделать текущей
+                                            </button>
+                                        }
+                                    }
+                                    <button class="btn btn-xs" @onclick="StartEdit"
+                                            title="Редактировать описание">✏️</button>
+                                </div>
+                            }
+
+                            <div class="card-beautify">
+                                <textarea rows="2" @bind="beautifyInstruction"
+                                          placeholder="Инструкция для бьютифая…"></textarea>
+                                <div class="card-beautify-row">
+                                    <button class="btn" @onclick="@(() => Beautify(false))">✨ Бьютифай</button>
+                                    @if (job is not null)
+                                    {
+                                        <span class="badge @JobBadgeClass(job)" title="@(job.LastError ?? "")">
+                                            джоба: @JobLabel(job)
+                                        </span>
+                                    }
+                                </div>
+                                @if (beautifyMessage is not null)
+                                {
+                                    <span class="muted">@beautifyMessage</span>
+                                }
+                            </div>
+                        </div>
+                    }
                 </div>
+            }
+            @if (columnCards.Count == 0)
+            {
+                <div class="empty-col">— пусто —</div>
             }
         </div>
     }
@@ -90,11 +192,92 @@
     private string newDescription = "";
     private int newPriority;
 
-    protected override void OnInitialized() => Hub.Changed += OnChanged;
+    // ── Развёрнутая карточка (BACKGROUND_JOBS волна 3: описание + версии) ──
+    private string? expandedId;
+    private List<TaskDescriptionVersion> versions = [];
+    private int viewIndex;
+    private string beautifyInstruction = "";
+    private string? beautifyMessage;
+    private bool editing;
+    private string editDescription = "";
 
-    private void OnChanged() => InvokeAsync(StateHasChanged);
+    // Подписка на очередь фоновых джоб (статус бьютифая на карточке).
+    // Переподписка при смене проекта — OnChanged срабатывает на Hub.Changed,
+    // который поднимается и при переключении активного проекта.
+    private BackgroundJobQueue? subscribedQueue;
 
-    public void Dispose() => Hub.Changed -= OnChanged;
+    private List<TaskDescriptionVersion> VisibleVersions =>
+        versions.Where(v => !v.Hidden).ToList();
+
+    private TaskDescriptionVersion? ViewedVersion =>
+        VisibleVersions.Count > 0 && viewIndex >= 0 && viewIndex < VisibleVersions.Count
+            ? VisibleVersions[viewIndex]
+            : null;
+
+    private string DisplayedText => ViewedVersion?.Text
+        ?? (expandedId is null ? "" : Board.Find(expandedId)?.Description)
+        ?? "";
+
+    private bool IsViewingCurrent =>
+        ViewedVersion is not null
+        && expandedId is not null
+        && Board.Find(expandedId) is { } card
+        && ViewedVersion.Id == card.DescriptionVersionId;
+
+    private bool CanHideViewed =>
+        ViewedVersion is not null
+        && ViewedVersion.Source != DescriptionVersionSource.Original;
+
+    protected override void OnInitialized()
+    {
+        Hub.Changed += OnChanged;
+        EnsureBackgroundSubscription();
+    }
+
+    private void OnChanged() => InvokeAsync(() =>
+    {
+        EnsureBackgroundSubscription();
+        if (expandedId is not null)
+        {
+            if (Board.Find(expandedId) is null)
+            {
+                // Карточку сдвинули/удалили из другого места — сворачиваем.
+                expandedId = null;
+            }
+            else
+            {
+                LoadVersions(expandedId);
+            }
+        }
+
+        StateHasChanged();
+    });
+
+    private void EnsureBackgroundSubscription()
+    {
+        var queue = Proj.Background;
+        if (ReferenceEquals(subscribedQueue, queue))
+        {
+            return;
+        }
+
+        if (subscribedQueue is not null)
+        {
+            subscribedQueue.Changed -= OnChanged;
+        }
+
+        subscribedQueue = queue;
+        subscribedQueue.Changed += OnChanged;
+    }
+
+    public void Dispose()
+    {
+        Hub.Changed -= OnChanged;
+        if (subscribedQueue is not null)
+        {
+            subscribedQueue.Changed -= OnChanged;
+        }
+    }
 
     private static string Header(TaskStatus status) => status switch
     {
@@ -138,4 +321,208 @@
 
         dragging = null;
     }
+
+    // ── Развёрнутая карточка: версии описания + бьютифай ──────────────────
+
+    private void ToggleExpand(TaskCard card)
+    {
+        if (expandedId == card.Id)
+        {
+            expandedId = null;
+            return;
+        }
+
+        expandedId = card.Id;
+        beautifyInstruction = "";
+        beautifyMessage = null;
+        editing = false;
+        LoadVersions(card.Id);
+    }
+
+    private void LoadVersions(string taskId)
+    {
+        versions = [.. Descriptions.List(taskId)];
+        var visible = VisibleVersions;
+        var currentId = Board.Find(taskId)?.DescriptionVersionId;
+        var idx = currentId is null ? -1 : visible.FindIndex(v => v.Id == currentId);
+        viewIndex = idx >= 0 ? idx : Math.Max(0, visible.Count - 1);
+    }
+
+    private void PrevVersion()
+    {
+        if (viewIndex > 0)
+        {
+            viewIndex--;
+        }
+    }
+
+    private void NextVersion()
+    {
+        if (viewIndex < VisibleVersions.Count - 1)
+        {
+            viewIndex++;
+        }
+    }
+
+    private void MakeCurrent()
+    {
+        if (expandedId is null || ViewedVersion is null)
+        {
+            return;
+        }
+
+        Descriptions.Select(expandedId, ViewedVersion.Id, "human");
+        LoadVersions(expandedId);
+    }
+
+    private void HideVersion()
+    {
+        if (expandedId is null || ViewedVersion is null)
+        {
+            return;
+        }
+
+        Descriptions.Hide(expandedId, ViewedVersion.Id, "human");
+        LoadVersions(expandedId);
+    }
+
+    private void StartEdit()
+    {
+        editDescription = DisplayedText;
+        editing = true;
+    }
+
+    private void CancelEdit() => editing = false;
+
+    private void SaveDescription()
+    {
+        if (expandedId is null)
+        {
+            return;
+        }
+
+        var card = Board.Find(expandedId);
+        if (card is null)
+        {
+            editing = false;
+            return;
+        }
+
+        // Правка — новой Manual-версией (оригинал и варианты не трогаются).
+        if (editDescription != card.Description)
+        {
+            Descriptions.EnsureOriginal(card);
+            Descriptions.Add(
+                expandedId, editDescription, DescriptionVersionSource.Manual, null, "human");
+        }
+
+        editing = false;
+        LoadVersions(expandedId);
+    }
+
+    private void Beautify(bool reroll)
+    {
+        if (expandedId is null)
+        {
+            return;
+        }
+
+        var card = Board.Find(expandedId);
+        if (card is null)
+        {
+            return;
+        }
+
+        // Бьютифай без инструкции бессмысленен; реролл — «ещё раз с этого же
+        // варианта», инструкция опциональна.
+        if (!reroll && string.IsNullOrWhiteSpace(beautifyInstruction))
+        {
+            beautifyMessage = "Введи инструкцию для переработки текста.";
+            return;
+        }
+
+        Descriptions.EnsureOriginal(card);
+        var payload = JsonSerializer.Serialize(new
+        {
+            taskId = expandedId,
+            instruction = beautifyInstruction,
+            selection = (string?)null,
+            reroll,
+            baseVersionId = reroll ? ViewedVersion?.Id : null,
+        });
+        Background.Enqueue(
+            KanbanBeautifyJobType.TypeId,
+            payload,
+            [new BackgroundJobStep { Instruction = beautifyInstruction }]);
+        beautifyMessage = reroll
+            ? "Реролл в очереди — выполнится на свободном слоте."
+            : "Бьютифай в очереди — выполнится на свободном слоте.";
+    }
+
+    // ── Статус джобы бьютифая на карточке (BACKGROUND_JOBS волна 3) ───────
+
+    private BackgroundJob? LatestBeautifyJob(string taskId)
+    {
+        BackgroundJob? found = null;
+        foreach (var job in Proj.Background.List())
+        {
+            if (job.Type != KanbanBeautifyJobType.TypeId
+                || !PayloadMatchesTask(job.PayloadJson, taskId))
+            {
+                continue;
+            }
+
+            if (found is null || job.CreatedAt > found.CreatedAt)
+            {
+                found = job;
+            }
+        }
+
+        return found;
+    }
+
+    private static bool PayloadMatchesTask(string payloadJson, string taskId)
+    {
+        try
+        {
+            return JsonSerializer
+                .Deserialize<BeautifyPayloadRef>(payloadJson, DomainJson.Options)?
+                .TaskId == taskId;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private sealed class BeautifyPayloadRef
+    {
+        public string TaskId { get; set; } = "";
+    }
+
+    private static string JobLabel(BackgroundJob job) => job.Status switch
+    {
+        BackgroundJobStatus.Queued => "в очереди",
+        BackgroundJobStatus.Running => "выполняется",
+        BackgroundJobStatus.Done => "готово",
+        BackgroundJobStatus.Failed => "ошибка",
+        _ => job.Status.ToString(),
+    };
+
+    private static string JobBadgeClass(BackgroundJob job) => job.Status switch
+    {
+        BackgroundJobStatus.Failed => "badge-down",
+        BackgroundJobStatus.Done => "badge-ok",
+        BackgroundJobStatus.Running => "badge-run",
+        _ => "",
+    };
+
+    private static string SourceLabel(DescriptionVersionSource? source) => source switch
+    {
+        DescriptionVersionSource.Original => "оригинал",
+        DescriptionVersionSource.Beautify => "бьютифай",
+        DescriptionVersionSource.Reroll => "реролл",
+        DescriptionVersionSource.Manual => "правка",
+        _ => "",
+    };
 }

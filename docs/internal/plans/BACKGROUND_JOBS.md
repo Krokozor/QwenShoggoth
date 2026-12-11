@@ -14,9 +14,16 @@
 > (`/api/board/{id}/beautify|versions|description`, `/api/background/jobs`);
 > волна 3 — Settings (вкладка «Фоновые задачи»), TaskDetails (навигатор версий,
 > бьютифай/реролл/скрытие/ручная правка версией), Dashboard (очередь). Тесты:
-> `BackgroundJobTests` (14) + `TaskDescriptionVersioningTests` (10).
-> Бэклог: UI-захват выделения текста для реролла с selection (бэкенд
-> `payload.Selection` уже поддерживает).
+> `BackgroundJobTests` (14) + `TaskDescriptionVersioningTests` (16).
+> Доработка карточки канбана (2026-12-11, UI_PLAN §1.6.1): развёрнутая карточка
+> на доске (`Kanban.razor`) — описание + навигатор версий (← N →, ↻ реролл от
+> просмотренной версии через `payload.baseVersionId`, ✕ скрытие, ✏️ инлайн-правка,
+> «сделать текущей»), автор версии («имя_автора (слот)»: `TaskDescriptionVersion.Author`
+> — endpoint-генератора для бьютифая, актор для правок; `ApplyAsync` раннера
+> получает `endpointId`), статус джобы на карточке (подписка на `BackgroundJobQueue.Changed`);
+> плюс цветовой код статусов (точка колонки + левая рамка карточки), бейдж репо,
+> empty-states колонок. Бэклог: UI-захват выделения текста для реролла с selection
+> (бэкенд `payload.Selection` уже поддерживает).
 
 ## Проблема
 

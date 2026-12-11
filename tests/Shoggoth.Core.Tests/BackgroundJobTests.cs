@@ -364,7 +364,11 @@ public class BackgroundJobTests : IDisposable
             return $"prompt-{stepIndex}";
         }
 
-        public Task ApplyAsync(BackgroundJob job, string output, CancellationToken cancellationToken = default)
+        public Task ApplyAsync(
+            BackgroundJob job,
+            string output,
+            string? endpointId = null,
+            CancellationToken cancellationToken = default)
         {
             AppliedOutput = output;
             return Task.CompletedTask;

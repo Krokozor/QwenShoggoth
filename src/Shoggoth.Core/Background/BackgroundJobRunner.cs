@@ -174,7 +174,7 @@ public sealed class BackgroundJobRunner
                 Emit(DomainEventTypes.JobStepDone, job, $"шаг {i + 1}/{job.Steps.Count} на {endpoint.Id}");
             }
 
-            await type.ApplyAsync(job, previous, cancellationToken);
+            await type.ApplyAsync(job, previous, endpoint.Id, cancellationToken);
             _queue.Complete(job.Id);
             Emit(DomainEventTypes.JobDone, job, null);
         }

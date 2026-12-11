@@ -76,6 +76,7 @@ public sealed class TaskDescriptionService
                 TaskId = card.Id,
                 Text = card.Description,
                 Source = DescriptionVersionSource.Original,
+                Author = card.CreatedBy,
             };
             _store.Save(version);
             _kanban.SetDescription(card.Id, card.Description, version.Id, Actors.System);
@@ -87,13 +88,16 @@ public sealed class TaskDescriptionService
     /// <summary>
     /// Добавить версию (сгенерированную или отредактированную) и сделать текущей:
     /// обновить текст карточки и DescriptionVersionId. Родитель — текущая версия.
+    /// <paramref name="author"/> — автор версии для UI («имя_автора (слот)»):
+    /// null — автор = <paramref name="actor"/>.
     /// </summary>
     public TaskDescriptionVersion Add(
         string taskId,
         string text,
         DescriptionVersionSource source,
         string? jobId,
-        string actor)
+        string actor,
+        string? author = null)
     {
         lock (_gate)
         {
@@ -122,6 +126,7 @@ public sealed class TaskDescriptionService
                 Source = source,
                 JobId = jobId,
                 ParentId = card.DescriptionVersionId,
+                Author = author ?? actor,
             };
             _store.Save(version);
             _kanban.SetDescription(taskId, text, version.Id, actor);

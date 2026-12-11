@@ -30,6 +30,13 @@ public interface IBackgroundJobType
     /// Применить финальный выход шагов (побочный эффект: версия описания карточки,
     /// переименование чата, …). Идемпотентность по <paramref name="job"/>(Id) — на
     /// раннере (краш между LLM-вызовом и записью не должен плодить дубли).
+    /// <paramref name="endpointId"/> — id endpoint'а (слота), выполнившего шаги:
+    /// тип может сохранить его как автора результата (версия описания — «имя_автора
+    /// (слот)», BACKGROUND_JOBS волна 3).
     /// </summary>
-    Task ApplyAsync(BackgroundJob job, string output, CancellationToken cancellationToken = default);
+    Task ApplyAsync(
+        BackgroundJob job,
+        string output,
+        string? endpointId = null,
+        CancellationToken cancellationToken = default);
 }

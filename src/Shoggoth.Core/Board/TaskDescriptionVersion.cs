@@ -39,6 +39,13 @@ public sealed class TaskDescriptionVersion
     /// <summary>Id фоновой джобы, породившей версию (бьютифай/реролл); иначе null.</summary>
     public string? JobId { get; set; }
 
+    /// <summary>
+    /// Автор версии (BACKGROUND_JOBS.md волна 3, скетч карточки: «имя_автора (слот)»):
+    /// human/director/agent:{id} — для правок и оригинала; id endpoint'а (слота),
+    /// сгенерировавшего текст, — для бьютифая/рерола. Null в старых записях.
+    /// </summary>
+    public string? Author { get; set; }
+
     /// <summary>Id родительской версии (цепочка генераций); null — оригинал.</summary>
     public string? ParentId { get; set; }
 

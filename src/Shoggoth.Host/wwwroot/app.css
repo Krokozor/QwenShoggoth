@@ -146,8 +146,32 @@ textarea { resize: vertical; min-height: 60px; }
     padding: 4px 6px 10px;
     color: var(--muted);
     display: flex;
-    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
 }
+
+.column-header .count { margin-left: auto; }
+
+/* Цветовой код статусов (UI_PLAN §1.6.1): точка в шапке колонки + левая
+   рамка карточки. Backlog — нейтральный, in progress — акцент, review —
+   предупреждение, done — успех, blocked — ошибка. */
+.col-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--muted);
+}
+
+.col-InProgress .col-dot { background: var(--accent); }
+.col-Review .col-dot { background: var(--warn); }
+.col-Done .col-dot { background: var(--ok); }
+.col-Blocked .col-dot { background: var(--err); }
+
+.col-InProgress .card { border-left: 3px solid var(--accent); }
+.col-Review .card { border-left: 3px solid var(--warn); }
+.col-Done .card { border-left: 3px solid var(--ok); }
+.col-Blocked .card { border-left: 3px solid var(--err); }
 
 .card {
     background: var(--panel-2);
@@ -161,13 +185,34 @@ textarea { resize: vertical; min-height: 60px; }
 .card:hover { border-color: var(--accent); }
 .card:active { cursor: grabbing; }
 
+.card-expanded { cursor: default; }
+
+.card-title {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+}
+
 .card-title a {
     color: var(--text);
     text-decoration: none;
     font-weight: 500;
+    flex: 1;
 }
 
 .card-title a:hover { color: var(--accent); }
+
+.card-toggle {
+    background: none;
+    border: none;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 0 4px;
+    font-size: 11px;
+    flex-shrink: 0;
+}
+
+.card-toggle:hover { color: var(--accent); }
 
 .card-meta {
     margin-top: 6px;
@@ -175,6 +220,85 @@ textarea { resize: vertical; min-height: 60px; }
     gap: 6px;
     flex-wrap: wrap;
 }
+
+/* Пустая колонка — empty-state (UI_PLAN D3). */
+.empty-col {
+    padding: 14px 8px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 12px;
+    border: 1px dashed var(--border);
+    border-radius: 6px;
+    opacity: 0.75;
+}
+
+/* Развёрнутая карточка: описание + навигатор версий + бьютифай
+   (BACKGROUND_JOBS волна 3, скетч владельца: автор/слот, бейдж источника,
+   ← N →, ↻, ✕, ✏️). */
+.card-detail {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+    cursor: default;
+}
+
+.card-version-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 11px;
+    margin-bottom: 6px;
+}
+
+.card-author {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.card-time { font-size: 11px; }
+
+.card-desc {
+    white-space: pre-wrap;
+    word-break: break-word;
+    user-select: text;
+    font-size: 13px;
+}
+
+.card-edit {
+    width: 100%;
+    font-size: 12px;
+    min-height: 60px;
+}
+
+.card-detail-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+    margin-top: 6px;
+}
+
+.card-beautify {
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.card-beautify textarea {
+    font-size: 12px;
+    min-height: 40px;
+}
+
+.card-beautify-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.badge-run { color: var(--warn); }
 
 .badge {
     background: var(--panel);

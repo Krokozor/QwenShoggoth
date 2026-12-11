@@ -76,6 +76,7 @@ public sealed class ProjectNameJobType : IBackgroundJobType
     public Task ApplyAsync(
         BackgroundJob job,
         string output,
+        string? endpointId = null,
         CancellationToken cancellationToken = default)
     {
         var payload = Parse(job.PayloadJson);

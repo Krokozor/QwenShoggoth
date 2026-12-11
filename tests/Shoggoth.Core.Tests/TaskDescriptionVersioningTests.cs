@@ -127,7 +127,8 @@ public class TaskDescriptionVersioningTests : IDisposable
         string instruction,
         string? selection = null,
         bool reroll = false,
-        string? jobId = null)
+        string? jobId = null,
+        string? baseVersionId = null)
     {
         var payload = JsonSerializer.Serialize(new
         {
@@ -135,6 +136,7 @@ public class TaskDescriptionVersioningTests : IDisposable
             instruction,
             selection,
             reroll,
+            baseVersionId,
         }, DomainJson.Options);
         return new BackgroundJob
         {
@@ -181,7 +183,7 @@ public class TaskDescriptionVersioningTests : IDisposable
         var type = CreateBeautifyType();
         var job = CreateJob(card.Id, "бьютифай");
 
-        await type.ApplyAsync(job, "  отполированный текст  ", CancellationToken.None);
+        await type.ApplyAsync(job, "  отполированный текст  ", endpointId: null, CancellationToken.None);
 
         var versions = _descriptions.List(card.Id);
         Assert.Equal(2, versions.Count); // оригинал + бьютифай
@@ -197,7 +199,7 @@ public class TaskDescriptionVersioningTests : IDisposable
         var type = CreateBeautifyType();
         var job = CreateJob(card.Id, "ещё раз", reroll: true);
 
-        await type.ApplyAsync(job, "новый вариант", CancellationToken.None);
+        await type.ApplyAsync(job, "новый вариант", endpointId: null, CancellationToken.None);
 
         Assert.Contains(_descriptions.List(card.Id), v => v.Source == DescriptionVersionSource.Reroll);
     }
@@ -209,13 +211,94 @@ public class TaskDescriptionVersioningTests : IDisposable
         _descriptions.EnsureOriginal(card);
         var type = CreateBeautifyType();
 
-        await type.ApplyAsync(CreateJob(card.Id, "v1"), "версия 1", default);
-        await type.ApplyAsync(CreateJob(card.Id, "v2", reroll: true), "версия 2", default);
+        await type.ApplyAsync(CreateJob(card.Id, "v1"), "версия 1");
+        await type.ApplyAsync(CreateJob(card.Id, "v2", reroll: true), "версия 2");
 
         var versions = _descriptions.List(card.Id);
         Assert.Equal(3, versions.Count);
         var original = versions.Single(v => v.Source == DescriptionVersionSource.Original);
         Assert.Equal("самый первый текст", original.Text);
         Assert.False(original.Hidden);
+    }
+
+    // ── Автор версии («имя_автора (слот)», BACKGROUND_JOBS волна 3) ────────
+
+    [Fact]
+    public void EnsureOriginal_AuthorIsCardCreator()
+    {
+        var card = CreateCard("текст");
+
+        var original = _descriptions.EnsureOriginal(card);
+
+        Assert.Equal("human", original!.Author);
+    }
+
+    [Fact]
+    public void Add_ExplicitAuthor_OverridesActor()
+    {
+        var card = CreateCard("ориг");
+        _descriptions.EnsureOriginal(card);
+
+        var version = _descriptions.Add(
+            card.Id, "текст", DescriptionVersionSource.Beautify, "bg-1",
+            "background", author: "llama-main");
+
+        Assert.Equal("llama-main", version.Author);
+    }
+
+    [Fact]
+    public void Add_WithoutAuthor_AuthorEqualsActor()
+    {
+        var card = CreateCard("ориг");
+        _descriptions.EnsureOriginal(card);
+
+        var version = _descriptions.Add(
+            card.Id, "текст", DescriptionVersionSource.Manual, null, "human");
+
+        Assert.Equal("human", version.Author);
+    }
+
+    [Fact]
+    public async Task Beautify_ApplyAsync_EndpointIdBecomesVersionAuthor()
+    {
+        var card = CreateCard("ориг");
+        _descriptions.EnsureOriginal(card);
+        var type = CreateBeautifyType();
+
+        await type.ApplyAsync(CreateJob(card.Id, "бьютифай"), "отполированный текст", "llama-main");
+
+        Assert.Contains(
+            _descriptions.List(card.Id),
+            v => v.Source == DescriptionVersionSource.Beautify && v.Author == "llama-main");
+    }
+
+    // ── baseVersionId: реролл конкретного варианта (BACKGROUND_JOBS волна 2) ──
+
+    [Fact]
+    public void Beautify_BuildPrompt_BaseVersionId_UsesVersionTextAsBase()
+    {
+        var card = CreateCard("текст карточки");
+        _descriptions.EnsureOriginal(card);
+        var variant = _descriptions.Add(
+            card.Id, "вариант Б", DescriptionVersionSource.Beautify, null, "human");
+        var type = CreateBeautifyType();
+        var job = CreateJob(card.Id, "инструкция", baseVersionId: variant.Id);
+
+        var prompt = type.BuildPrompt(job, 0, job.Steps[0], "", new BackgroundJobTypeOptions());
+
+        Assert.Contains("вариант Б", prompt);
+        Assert.DoesNotContain("текст карточки", prompt);
+    }
+
+    [Fact]
+    public void Beautify_BuildPrompt_MissingBaseVersion_FallsBackToCardDescription()
+    {
+        var card = CreateCard("текст карточки");
+        var type = CreateBeautifyType();
+        var job = CreateJob(card.Id, "инструкция", baseVersionId: "dv-9999");
+
+        var prompt = type.BuildPrompt(job, 0, job.Steps[0], "", new BackgroundJobTypeOptions());
+
+        Assert.Contains("текст карточки", prompt);
     }
 }
