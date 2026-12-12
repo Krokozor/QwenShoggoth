@@ -189,7 +189,10 @@ public sealed class CoreReviewTests : IDisposable
         p.ToolRegistry.Register(probe);
         var card = p.Kanban.Create("Needs checkout", repo: "repo");
         _first.EnqueueToolCall("check_directory", "{}").EnqueueText("done");
-        await p.Supervisor.AssignTask(id, card.Id);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => p.Supervisor.AssignTask(id, card.Id));
+        Assert.Null(p.Supervisor.GetSession(id).Agent.CurrentTaskId);
+        Assert.Null(p.Kanban.Find(card.Id)!.Assignee);
+        Assert.Empty(p.Supervisor.GetSession(id).Inbox);
         await p.Supervisor.RunUntilIdleAsync(id);
         Assert.NotEqual(_root, probe.ObservedPath);
     }

@@ -496,6 +496,30 @@ public sealed class AgentSupervisor
         }
     }
 
+    /// <summary>Создаёт агента и назначает задачу только после подготовки каталога.</summary>
+    public async Task<AgentId> SpawnAndAssignAsync(
+        string profileId, string name, bool persistent, string? taskId, string actor,
+        int slotPriority = 0, AgentId? spawnedBy = null, bool notify = false,
+        string? taskNote = null, CancellationToken cancellationToken = default)
+    {
+        if (!string.IsNullOrWhiteSpace(taskId) && _kanban.Find(taskId) is null)
+            throw new InvalidOperationException($"Задача {taskId} не найдена на доске");
+
+        var id = Spawn(profileId, name, persistent, slotPriority: slotPriority, spawnedBy: spawnedBy);
+        if (string.IsNullOrWhiteSpace(taskId)) return id;
+
+        try
+        {
+            await AssignTask(id, taskId, actor, notify, taskNote, cancellationToken);
+            return id;
+        }
+        catch
+        {
+            await Kill(id, CancellationToken.None);
+            throw;
+        }
+    }
+
     public AgentId Spawn(
         string profileId,
         string name,
@@ -1302,6 +1326,14 @@ public sealed class AgentSupervisor
                 session.Profile = currentProfile;
             }
 
+            if (session.Agent.CurrentTaskId is { } assigned && _gitWorkspace is not null
+                && _kanban.Find(assigned) is { } task
+                && (!string.IsNullOrWhiteSpace(task.Repo) || _gitWorkspace.ResolveRepo(null) is not null)
+                && !Directory.Exists(session.WorkDir))
+            {
+                throw new InvalidOperationException($"Нет рабочего каталога {assigned}. Назначьте задачу повторно.");
+            }
+
             // Inbox → conversation как user-сообщения (паттерн QP «отправить при
             // следующей возможности», §16.1). Слив — в AgentInbox.DrainInbox
             // (под InboxGate → ConversationGate; иначе потеря/дубли сообщения).
@@ -2089,33 +2121,57 @@ public sealed class AgentSupervisor
         var card = _kanban.Find(taskId)
             ?? throw new InvalidOperationException($"Задача {taskId} не найдена");
 
-        session.Agent.CurrentTaskId = taskId;
-        _store?.SaveState(ToRecord(session));
-        SafeEvents.Invoke(SessionsChanged, OnEventError);
-        _kanban.Assign(taskId, id, actor);
+        // Один владелец рабочего каталога: назначение не может сменить его во
+        // время хода, компакции или другого назначения.
+        if (!session.TryBeginTurn())
+            throw new InvalidOperationException("Агент занят. Повторите назначение после завершения хода.");
 
-        if (_gitWorkspace is not null)
+        try
         {
-            var repo = _gitWorkspace.ResolveRepo(card.Repo);
-            if (repo is not null)
+            var workDir = session.WorkDir;
+            var repo = _gitWorkspace?.ResolveRepo(card.Repo);
+            if (repo is null && !string.IsNullOrWhiteSpace(card.Repo))
+                throw new InvalidOperationException($"Репозиторий '{card.Repo}' не настроен");
+
+            if (_gitWorkspace is not null && repo is not null)
             {
                 var result = await _gitWorkspace.EnsureWorktreeAsync(
                     repo, taskId, id.Value, cancellationToken);
-                session.WorkDir = result.Success
-                    ? _gitWorkspace.GetWorktreePath(taskId, id.Value)
-                    : null;
                 _events.Append(new DomainEvent
                 {
-                    Type = result.Success
-                        ? DomainEventTypes.WorktreeReady
-                        : DomainEventTypes.WorktreeFailed,
+                    Type = result.Success ? DomainEventTypes.WorktreeReady : DomainEventTypes.WorktreeFailed,
                     PayloadJson = JsonSerializer.Serialize(
                         new { task = taskId, agent = id.Value, output = result.Combined },
                         DomainJson.Options),
                     Actor = actor,
                 });
+                if (!result.Success)
+                    throw new InvalidOperationException($"Worktree для {taskId} не подготовлен: {result.Combined}");
+
+                workDir = _gitWorkspace.GetWorktreePath(taskId, id.Value);
+            }
+            else if (_gitWorkspace is not null && session.Agent.CurrentTaskId is { } previous
+                && workDir == _gitWorkspace.GetWorktreePath(previous, id.Value))
+            {
+                workDir = null; // прежний worktree не является ручной привязкой
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (session)
+            {
+                if (session.Killed) throw new InvalidOperationException("Агент уже остановлен");
+                card = _kanban.Assign(taskId, id, actor)
+                    ?? throw new InvalidOperationException($"Задача {taskId} удалена во время назначения");
+                session.WorkDir = workDir;
+                session.Agent.CurrentTaskId = taskId;
+                _store?.SaveState(ToRecord(session));
             }
         }
+        finally
+        {
+            session.EndTurn();
+        }
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
 
         if (notify)
         {
@@ -2267,20 +2323,18 @@ public sealed class AgentSupervisor
                 session.Inbox.Enqueue(message);
             }
 
-            // WorkDir: персистентное значение (пин директора либо прежний worktree)
-            // приоритетно, если путь ещё жив; иначе детерминированный пересчёт
-            // worktree (путь — конвенция, §9.1); иначе null → на ходу подставится
-            // дефолтная рабочая папка хоста (_defaultWorkDir).
-            if (!string.IsNullOrWhiteSpace(record.WorkDir) && Directory.Exists(record.WorkDir))
+            // До исправления назначения state.json мог содержать новый taskId
+            // вместе с worktree предыдущей задачи. Ручные каталоги вне workspace сохраняем.
+            var pinned = record.WorkDir;
+            if (session.Agent.CurrentTaskId is { } restoredTaskId && _gitWorkspace is not null
+                && (string.IsNullOrWhiteSpace(pinned)
+                    || Path.GetFullPath(pinned).StartsWith(
+                        Path.TrimEndingDirectorySeparator(_gitWorkspace.WorkspaceRoot) + Path.DirectorySeparatorChar,
+                        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
             {
-                session.WorkDir = record.WorkDir;
+                pinned = _gitWorkspace.GetWorktreePath(restoredTaskId, session.Agent.Id.Value);
             }
-            else if (session.Agent.CurrentTaskId is { } restoredTaskId && _gitWorkspace is not null)
-            {
-                var worktreePath = _gitWorkspace.GetWorktreePath(
-                    restoredTaskId, session.Agent.Id.Value);
-                session.WorkDir = Directory.Exists(worktreePath) ? worktreePath : null;
-            }
+            session.WorkDir = Directory.Exists(pinned) ? pinned : null;
 
             // Порядок спавна восстанавливается из record (W3-5): иначе после
             // рестарта у всех сессий SpawnOrder == 0 и переизбрание директора
