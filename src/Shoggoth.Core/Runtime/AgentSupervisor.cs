@@ -2076,12 +2076,14 @@ public sealed class AgentSupervisor
     /// уже получил отдельным сообщением (например, first_message при спавне):
     /// иначе он получает две копии одного и того же.
     /// </param>
+    /// <param name="taskNote">Уточнение в конце уведомления о назначении.</param>
     public async Task AssignTask(
         AgentId id,
         string taskId,
         string actor = Actors.Human,
         bool notify = true,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? taskNote = null)
     {
         var session = GetSession(id);
         var card = _kanban.Find(taskId)
@@ -2117,7 +2119,13 @@ public sealed class AgentSupervisor
 
         if (notify)
         {
-            Send(id, BuildAssignmentMessage(taskId, card), from: actor);
+            var message = BuildAssignmentMessage(taskId, card);
+            if (!string.IsNullOrWhiteSpace(taskNote))
+            {
+                message += $"\n\nУточнение к заданию:\n{taskNote}";
+            }
+
+            Send(id, message, from: actor);
         }
     }
 
