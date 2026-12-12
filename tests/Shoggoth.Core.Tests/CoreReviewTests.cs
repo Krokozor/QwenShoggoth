@@ -281,6 +281,29 @@ public sealed class CoreReviewTests : IDisposable
     }
 
     [Fact]
+    public async Task R07_RestartAfterHistoryAppendMustNotReplayTheSameDelivery()
+    {
+        var p = Standalone();
+        var id = Worker(p);
+        p.Supervisor.Send(id, "repeat", wake: false);
+        var before = p.Agents.LoadInbox(id.Value);
+        _first.EnqueueText("ok");
+        await p.Supervisor.RunTurnAsync(id);
+
+        // Первая запись уже есть в истории. Вторая с тем же текстом ещё не обработана.
+        p.Supervisor.Send(id, "repeat", wake: false);
+        p.Agents.SaveInbox(id.Value, [.. before, .. p.Agents.LoadInbox(id.Value)]);
+        var restored = Standalone();
+        restored.Supervisor.RestoreSessions();
+        var session = restored.Supervisor.GetSession(id);
+        var delivered = Assert.Single(session.ConversationSnapshot(), m => m.Role == ChatRole.User);
+        var pending = Assert.Single(session.Inbox);
+        Assert.NotNull(delivered.DeliveryId);
+        Assert.NotEqual(delivered.DeliveryId, pending.DeliveryId);
+        Assert.Single(restored.Agents.LoadInbox(id.Value));
+    }
+
+    [Fact]
     public async Task R08_InvalidServerInWorkflowMustNotDestroyCurrentTeam()
     {
         var p = Standalone();
