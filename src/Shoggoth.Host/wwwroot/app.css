@@ -1479,6 +1479,12 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     gap: 6px;
 }
 
+.ws-palette-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
 .ws-palette.collapsed .ws-palette-head {
     flex-direction: row;
     justify-content: center;

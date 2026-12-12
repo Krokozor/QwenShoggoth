@@ -950,6 +950,41 @@ else if (Tab == TabUi)
     private int Tab = TabServers;
     private string? status;
 
+    // Deep-link: /settings?tab=profiles&new=1 — открыть вкладку «Профили агентов»
+    // и сразу форму нового профиля (шорткат из палитры «Типы агентов» на канве).
+    [SupplyParameterFromQuery(Name = "tab")]
+    public string? TabQuery { get; set; }
+
+    [SupplyParameterFromQuery(Name = "new")]
+    public string? NewQuery { get; set; }
+
+    /// <summary>Применённый query (защита от повторного применения при ре-рендере).</summary>
+    private string? appliedQuery;
+
+    protected override void OnParametersSet()
+    {
+        base.OnParametersSet();
+
+        var query = $"{TabQuery}|{NewQuery}";
+        if (appliedQuery == query)
+        {
+            return;
+        }
+        appliedQuery = query;
+
+        if (string.Equals(TabQuery, "profiles", StringComparison.OrdinalIgnoreCase))
+        {
+            Tab = TabProfiles;
+        }
+
+        if (string.Equals(NewQuery, "1", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(NewQuery, "true", StringComparison.OrdinalIgnoreCase))
+        {
+            Tab = TabProfiles;
+            StartNewProfile();
+        }
+    }
+
     // ── Серверы ───────────────────────────────────────────────────────────
 
     private readonly Dictionary<string, PingResult> pingResults = new();
