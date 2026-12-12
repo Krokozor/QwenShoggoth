@@ -13,6 +13,7 @@ public static class ToolNames
     public const string WriteFile = "write_file";
     public const string EditFile = "edit_file";
     public const string Grep = "grep";
+    public const string SearchOutput = "search_output";
     public const string BranchSymbols = "branch_symbols";
 
     // ── Git ──────────────────────────────────────────────────────────────────

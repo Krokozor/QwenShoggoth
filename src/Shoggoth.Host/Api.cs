@@ -14,6 +14,8 @@ using Shoggoth.Core.Review;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Storage;
 using Shoggoth.Core.Todo;
+using Shoggoth.Core.Tools;
+using Shoggoth.Core.Security;
 using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
 namespace Shoggoth.Host;
@@ -719,6 +721,16 @@ public static class Api
             return bytes is null
                 ? Results.NotFound()
                 : Results.Bytes(bytes, ContentTypeForImage(path));
+        });
+
+        app.MapGet("/api/projects/{project}/agents/{id}/output/{name}", async (string project, string id, string name, CancellationToken token) =>
+        {
+            var active = projects.Active;
+            if (active == null || active.Project.Id != project) return Results.NotFound();
+            var path = new OutputSearch(active.Agents).Resolve(id, name);
+            if (path == null) return Results.NotFound();
+            var text = SecretRedactor.Redact(await File.ReadAllTextAsync(path, token));
+            return Results.File(Encoding.UTF8.GetBytes(text), "text/plain", name);
         });
 
         app.MapPost("/api/agents/{id}/kill", async (string id) =>
