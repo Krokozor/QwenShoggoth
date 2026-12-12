@@ -266,6 +266,15 @@ public sealed class McpServerManager : IAsyncDisposable
         return await client.CallToolAsync(toolName, arguments, cancellationToken);
     }
 
+    internal async Task<string> CallSelectedAsync(
+        string serverName, string toolName, System.Text.Json.Nodes.JsonObject arguments,
+        McpSelection selection, Func<string, string>? save, CancellationToken cancellationToken)
+    {
+        var client = await GetOrReconnectAsync(serverName, cancellationToken);
+        if (!client.AllowsSelection(toolName)) return "Error: выборка для этой операции отключена";
+        return await client.CallToolAsync(toolName, arguments, result => selection.Format(result, save), cancellationToken);
+    }
+
     private async Task<McpClient> GetOrReconnectAsync(string serverName, CancellationToken cancellationToken)
     {
         lock (_gate)

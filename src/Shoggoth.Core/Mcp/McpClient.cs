@@ -67,6 +67,8 @@ public sealed class McpClient : IAsyncDisposable
 
     public string Name => _config.Name;
 
+    internal bool AllowsSelection(string name) => _config.SelectableTools.Contains(name, StringComparer.Ordinal);
+
     public string Transport => _config.Transport;
 
     public IReadOnlyList<McpToolInfo> Tools { get; private set; } = [];
@@ -200,6 +202,13 @@ public sealed class McpClient : IAsyncDisposable
         string toolName,
         JsonObject? arguments,
         CancellationToken cancellationToken = default)
+        => await CallToolAsync(toolName, arguments, null, cancellationToken);
+
+    internal async Task<string> CallToolAsync(
+        string toolName,
+        JsonObject? arguments,
+        Func<JsonObject, string>? formatSuccess,
+        CancellationToken cancellationToken)
     {
         if (!_initialized)
         {
@@ -243,8 +252,8 @@ public sealed class McpClient : IAsyncDisposable
                 return "Error: пустой result в ответе";
             }
 
-            var text = ExtractText(result);
-            return result["isError"]?.GetValue<bool>() == true ? "Error: " + text : text;
+            if (result["isError"]?.GetValue<bool>() == true) return "Error: " + ExtractText(result);
+            return formatSuccess is null ? ExtractText(result) : formatSuccess(result);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -795,7 +804,9 @@ public sealed class McpClient : IAsyncDisposable
             var texts = content.OfType<JsonObject>()
                 .Where(block => block["type"]?.GetValue<string>() == "text")
                 .Select(block => block["text"]?.GetValue<string>() ?? "");
-            return string.Join("\n", texts);
+            var text = string.Join("\n", texts);
+            if (text.Length > 0 || result["structuredContent"] is null) return text;
+            return result["structuredContent"]!.ToJsonString();
         }
 
         // Нет массива content — весь result-узел компактным JSON (QP ExtractText).

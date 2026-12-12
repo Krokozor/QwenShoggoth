@@ -707,6 +707,10 @@ else if (Tab == TabMcp)
                 Описание
                 <input @bind="McpFormDescription" placeholder="Blender MCP" />
             </label>
+            <label title="Для операций чтения с массивами в structuredContent. Пустое поле оставляет схемы сервера без изменений.">
+                Выборка MCP (имена операций без префикса сервера через запятую)
+                <input @bind="McpFormSelectable" placeholder="list_tests, list_jobs" />
+            </label>
         </div>
         <div class="toolbar">
             <button class="btn btn-primary" @onclick="SaveMcpServerAsync">
@@ -982,6 +986,7 @@ else if (Tab == TabUi)
     private string McpFormUrl = "";
     private bool McpFormEnabled = true;
     private string McpFormDescription = "";
+    private string McpFormSelectable = "";
     private int McpFormHandshakeTimeout;
     private int McpFormCallTimeout;
 
@@ -1018,6 +1023,7 @@ else if (Tab == TabUi)
         McpFormUrl = server.Url;
         McpFormEnabled = server.Enabled;
         McpFormDescription = server.Description;
+        McpFormSelectable = string.Join(", ", server.SelectableTools);
     }
 
     private void CancelMcpEdit()
@@ -1031,6 +1037,7 @@ else if (Tab == TabUi)
         McpFormUrl = "";
         McpFormEnabled = true;
         McpFormDescription = "";
+        McpFormSelectable = "";
     }
 
     private async Task SaveMcpServerAsync()
@@ -1061,6 +1068,8 @@ else if (Tab == TabUi)
             Env = ParseMcpEnv(McpFormEnv),
             Url = McpFormUrl.Trim(),
             Description = McpFormDescription.Trim(),
+            SelectableTools = McpFormSelectable.Split(',', StringSplitOptions.TrimEntries |
+                StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).ToList(),
         };
 
         var error = server.Validate();

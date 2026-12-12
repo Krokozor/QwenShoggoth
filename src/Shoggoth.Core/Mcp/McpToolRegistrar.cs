@@ -60,6 +60,7 @@ public sealed class McpTool : ITool
     private readonly McpServerManager _manager;
     private readonly string _serverName;
     private readonly string _toolName;
+    private readonly bool _canSelect;
 
     public McpTool(
         string namespacedName,
@@ -70,12 +71,14 @@ public sealed class McpTool : ITool
         _manager = manager;
         _serverName = serverName;
         _toolName = tool.Name;
+        var extended = manager.GetClient(serverName)?.AllowsSelection(tool.Name) == true
+            ? McpSelection.ExtendSchema(tool.InputSchema) : null;
+        _canSelect = extended is not null;
         Definition = new ToolDefinition
         {
             Name = namespacedName,
             Description = tool.Description,
-            // Схема MCP — как есть (QP: verbatim pass-through); дефолт — пустой объект.
-            ParametersJsonSchema = tool.InputSchema?.ToJsonString() ?? "{\"type\":\"object\"}",
+            ParametersJsonSchema = (extended ?? tool.InputSchema)?.ToJsonString() ?? "{\"type\":\"object\"}",
         };
     }
 
@@ -101,6 +104,22 @@ public sealed class McpTool : ITool
 
         try
         {
+            if (_canSelect && arguments is not null && arguments.Remove(McpSelection.Argument, out var query))
+            {
+                McpSelection selection;
+                try
+                {
+                    selection = McpSelection.Parse(query);
+                }
+                catch (JsonException ex)
+                {
+                    return $"Error: некорректная выборка до вызова MCP: {ex.Message}";
+                }
+
+                return await _manager.CallSelectedAsync(
+                    _serverName, _toolName, arguments, selection, context.SaveAttachment, cancellationToken);
+            }
+
             return await _manager.CallToolAsync(_serverName, _toolName, arguments, cancellationToken);
         }
         catch (McpException ex)
