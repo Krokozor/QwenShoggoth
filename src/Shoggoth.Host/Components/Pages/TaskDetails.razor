@@ -149,6 +149,10 @@ else
         <MergeCheckPanel @key="(Proj, card.Id, checkRepo)" Project="Proj" TaskId="@card.Id" Repo="checkRepo" />
     }
 
+    @if (card.Assignee is not null)
+    {
+        <PreviewPanel Project="Proj" Card="card" @key="(Proj, card.Id, card.Assignee)" />
+    }
     <h2>Правка</h2>
     <div class="panel">
         <div class="form-grid">

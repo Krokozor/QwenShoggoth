@@ -33,6 +33,7 @@ using Shoggoth.Core.Tools.Todo;
 using Shoggoth.Core.Tools.Web;
 using Shoggoth.Host;
 using Shoggoth.Host.Components;
+using Shoggoth.Host.Previews;
 using Shoggoth.Infrastructure.Config;
 using Shoggoth.Infrastructure.Browser;
 using Shoggoth.Infrastructure.Git;
@@ -271,6 +272,10 @@ builder.Services.AddSingleton<IPtyService>(sp =>
     return new PtyService(msg => log.LogInformation("{Message}", msg));
 });
 builder.Services.AddSingleton<DetachedProcessManager>();
+var launches = new LaunchGateway(LaunchOptions.Load(Path.Combine(configDirectory, "launch.json")),
+    Path.Combine(dataDirectory, "previews"));
+builder.Services.AddSingleton(launches);
+builder.Services.AddHostedService(_ => launches);
 
 // Обзор диска для пикера закреплённых файлов (WORKSPACE_V2): stateless —
 // один экземпляр на хост (PinFileModal/Workspace читают через DI).
@@ -493,6 +498,7 @@ ProjectContainer Factory(
         // JsonFileStore (свой путь), глушатся тем же хуком.
         ClosePersistence = () =>
         {
+            launches.CancelObsolete(project.Id, _ => true);
             store.Close();
             pinned.Close();
         },
@@ -501,6 +507,17 @@ ProjectContainer Factory(
     // BROWSER.md §4.3: пауза проекта — закрыть вкладки браузеров его агентов
     // (глобальный профиль жив, куки не теряются; при повторном заходе вкладки
     // всплывут лениво). Fire-and-forget: Pause вызывается под локом.
+    if (launches.Recipe(project.Id) != null)
+    {
+        toolRegistry.Register(new PreviewTool(launches, gitWorkspace, kanban));
+        supervisor.AgentKilled += id => launches.CancelObsolete(project.Id, key => key.Agent == id.Value);
+        kanban.Changed += () => launches.CancelObsolete(project.Id, key =>
+        {
+            var card = kanban.Find(key.TaskId);
+            return card?.Assignee?.Value != key.Agent || card.Status == Shoggoth.Core.Board.TaskStatus.Done;
+        });
+    }
+
     container.OnPaused = () =>
     {
         if (browserHub is null)
@@ -849,6 +866,7 @@ foreach (var container in projects.Containers)
 app.MapGet("/health", () => Results.Ok(new
 {
     status = "ok",
+    previewId = Environment.GetEnvironmentVariable("SHOGGOTH_PREVIEW_ID"),
     dataDirectory,
     restoredSessions,
     agents = projects.Containers.Sum(c => c.Supervisor.Sessions.Count),
