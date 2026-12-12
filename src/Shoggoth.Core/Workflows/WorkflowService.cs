@@ -24,7 +24,25 @@ public sealed class WorkflowService
     public async Task<WorkflowApplyResult> ApplyAsync(
         WorkflowTemplate template, CancellationToken cancellationToken = default)
     {
-        var errors = template.Validate();
+        cancellationToken.ThrowIfCancellationRequested();
+        var errors = template.Validate().ToList();
+
+        // Привязка агента перекрывает профиль. Все несовместимости показываем
+        // за один проход до регистрации профилей и удаления прежней команды.
+        foreach (var spec in template.Agents)
+        {
+            var profile = template.Profiles.LastOrDefault(p => p.Id == spec.ProfileId);
+            var serverId = string.IsNullOrWhiteSpace(spec.ServerId) ? profile?.ServerId : spec.ServerId;
+            try
+            {
+                _supervisor.ValidateServerPin(serverId);
+            }
+            catch (InvalidOperationException ex)
+            {
+                errors.Add($"Агент '{spec.Key}' — {ex.Message}");
+            }
+        }
+
         if (errors.Count > 0)
         {
             throw new InvalidOperationException(

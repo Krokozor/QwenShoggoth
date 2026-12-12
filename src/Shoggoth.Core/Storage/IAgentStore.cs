@@ -36,6 +36,9 @@ public sealed class AgentStateRecord
     /// </summary>
     public string? WorkDir { get; set; }
 
+    /// <summary>True — Git управляет каталогом. Null — старое состояние без признака.</summary>
+    public bool? UsesTaskWorktree { get; set; }
+
     /// <summary>Приоритет на серверные слоты (восстанавливается при рестарте, §5.2).</summary>
     public int SlotPriority { get; set; }
 

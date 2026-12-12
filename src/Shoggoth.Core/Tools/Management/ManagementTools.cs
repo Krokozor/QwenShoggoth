@@ -265,7 +265,15 @@ public sealed class AssignTaskTool : ITool
             return $"Error: агент '{agentRef}' не найден";
         }
 
-        await _supervisor.AssignTask(session.Agent.Id, taskId, context.Actor);
+        try
+        {
+            await _supervisor.AssignTask(session.Agent.Id, taskId, context.Actor,
+                cancellationToken: cancellationToken);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return $"Error: {ex.Message}";
+        }
         return $"Задача {taskId} назначена агенту {session.Agent.Name} ({session.Agent.Id.Value})";
     }
 }
@@ -310,27 +318,17 @@ public sealed class SpawnAgentTool : ITool
 
         var slotPriority = ToolArguments.GetInt(document, "slot_priority");
 
-        // Spawn валидирует task_id по доске (D-19) — на несуществующую задачу
-        // или профиль бросает InvalidOperationException; тулзы по конвенции
-        // (§16.6) рапортуют явным "Error: ...", а не исключением.
         AgentId id;
         try
         {
-            id = _supervisor.Spawn(profileId, name, persistent, taskId, slotPriority, context.AgentId);
+            id = await _supervisor.SpawnAndAssignAsync(
+                profileId, name, persistent, taskId, context.Actor, slotPriority, context.AgentId,
+                notify: string.IsNullOrWhiteSpace(firstMessage), taskNote: taskNote,
+                cancellationToken: cancellationToken);
         }
         catch (InvalidOperationException ex)
         {
             return $"Error: {ex.Message}";
-        }
-
-        if (!string.IsNullOrWhiteSpace(taskId))
-        {
-            // D-19 (волна 4): связываем карточку полностью — assignee на доске,
-            // worktree агента. Уведомление «Назначена задача…» не дублируем, если
-            // задание агент уже получил через first_message ниже.
-            await _supervisor.AssignTask(
-                id, taskId, context.Actor,
-                notify: string.IsNullOrWhiteSpace(firstMessage), taskNote: taskNote);
         }
 
         if (!string.IsNullOrWhiteSpace(firstMessage))

@@ -155,8 +155,14 @@ public static class Api
 
             if (string.IsNullOrWhiteSpace(request.Agent))
             {
-                p.Kanban.Assign(id, null, Actors.Human);
-                return Results.Ok(p.Kanban.Find(id));
+                try
+                {
+                    return Results.Ok(p.Kanban.Assign(id, null, Actors.Human));
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return Results.Conflict(new { message = ex.Message });
+                }
             }
 
             var session = p.Supervisor.FindAgent(request.Agent);
@@ -187,7 +193,7 @@ public static class Api
                 return NoProject();
             }
 
-            if (!Enum.TryParse(request.Verdict, ignoreCase: true, out ReviewVerdict verdict))
+            if (!ReviewService.TryParseVerdict(request.Verdict, out var verdict))
             {
                 return Results.BadRequest($"Неизвестный verdict: {request.Verdict} (approve/reject)");
             }
@@ -544,7 +550,7 @@ public static class Api
                 : Results.Ok(p.Supervisor.Sessions.Select(AgentView.From).ToList());
         });
 
-        app.MapPost("/api/agents", (SpawnAgentRequest request) =>
+        app.MapPost("/api/agents", async (SpawnAgentRequest request, CancellationToken token) =>
         {
             var p = projects.Active;
             if (p is null)
@@ -559,11 +565,11 @@ public static class Api
 
             try
             {
-                var id = p.Supervisor.Spawn(
+                var id = await p.Supervisor.SpawnAndAssignAsync(
                     request.ProfileId,
                     string.IsNullOrWhiteSpace(request.Name) ? request.ProfileId : request.Name,
                     request.Persistent,
-                    request.TaskId);
+                    request.TaskId, Actors.Human, cancellationToken: token);
                 return Results.Created($"/api/agents/{id.Value}", new { id = id.Value });
             }
             catch (InvalidOperationException ex)

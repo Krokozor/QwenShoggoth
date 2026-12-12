@@ -6,6 +6,12 @@ namespace Shoggoth.Core.Chat;
 /// </summary>
 public sealed record InboxMessage(string Text, string From, DateTimeOffset ReceivedAt)
 {
+    /// <summary>Связь с вопросом при восстановлении после записи inbox до подтверждения в журнале.</summary>
+    public Guid? DecisionId { get; init; }
+
+    /// <summary>Стабильный идентификатор доставки. У старых записей отсутствует.</summary>
+    public Guid? DeliveryId { get; init; }
+
     /// <summary>
     /// Вложения (MULTIMODAL волна 2): картинки, приложенные к сообщению.
     /// Null — текстовое сообщение (старый inbox.jsonl читается как null).

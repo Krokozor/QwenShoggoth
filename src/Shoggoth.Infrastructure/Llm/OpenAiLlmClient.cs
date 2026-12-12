@@ -446,6 +446,13 @@ public sealed class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
             yield break;
         }
 
+        // HTTP 200 не гарантирует завершение генерации. Ошибка может прийти
+        // отдельным SSE-кадром после уже собранного вызова инструмента.
+        if (obj["error"] is not null)
+        {
+            throw new HttpRequestException("LLM вернула ошибку внутри SSE-потока");
+        }
+
         var usageNode = obj["usage"] as JsonObject;
 
         if (obj["choices"] is not JsonArray choices || choices.Count == 0)
@@ -470,6 +477,10 @@ public sealed class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
         }
 
         var finishReason = choice["finish_reason"]?.GetValue<string>();
+        if (choice["error"] is not null || string.Equals(finishReason, "error", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new HttpRequestException("LLM завершила генерацию с ошибкой");
+        }
         var delta = choice["delta"] as JsonObject;
 
         if (delta?["tool_calls"] is JsonArray toolCalls)

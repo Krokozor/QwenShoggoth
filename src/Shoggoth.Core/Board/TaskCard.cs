@@ -34,6 +34,13 @@ public sealed class TaskCard
 {
     public required string Id { get; init; }
 
+    /// <summary>Версия карточки. Даже возврат к прежнему тексту — новая редакция.</summary>
+    public long Revision { get; set; }
+
+    // Все поля карточки — значения либо неизменяемые строки. Отделяем
+    // прочитанную версию от изменяемого кэша доски перед асинхронной работой.
+    internal TaskCard Snapshot() => (TaskCard)MemberwiseClone();
+
     public string Title { get; set; } = "";
 
     public string Description { get; set; } = "";

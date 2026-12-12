@@ -7,6 +7,9 @@ namespace Shoggoth.Core.Events;
 /// </summary>
 public static class DomainEventTypes
 {
+    public const string DecisionAsked = "decision.asked";
+    public const string DecisionAnswered = "decision.answered";
+
     // ── task.* (канбан, DESIGN.md §6.1) ──────────────────────────────────────
     public const string TaskCreated = "task.created";
     public const string TaskStatusChanged = "task.status_changed";
@@ -57,7 +60,9 @@ public static class DomainEventTypes
     public const string AgentWakeFailed = "agent.wake_failed";
 
     // ── review.* (ревью и мердж, DESIGN.md §9.2) ─────────────────────────────
+    public const string ReviewMergeStarted = "review.merge_started";
     public const string ReviewApproved = "review.approved";
+    public const string MergeChecked = "review.merge_checked";
     public const string ReviewRejected = "review.rejected";
     public const string ReviewMergedManually = "review.merged_manually";
     public const string ReviewApprovedAwaitingHuman = "review.approved_awaiting_human";

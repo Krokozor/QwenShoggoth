@@ -32,6 +32,9 @@ public sealed class GitService : IGitService
             WorkingDirectory = workDir,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            // Git for Windows отдаёт пути (-z) в UTF-8 даже при OEM-кодировке консоли.
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
             UseShellExecute = false,
             CreateNoWindow = true,
         };

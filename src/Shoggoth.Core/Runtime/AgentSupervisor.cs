@@ -101,6 +101,8 @@ public sealed class AgentSession
 
     /// <summary>Worktree агента (git-сегрегация, §9.1); null — не настроен.</summary>
     public string? WorkDir { get; set; }
+    internal bool UsesTaskWorktree { get; set; }
+    internal bool CheckRestoredWorktree { get; set; }
 
     /// <summary>
     /// Оверрайд усилия размышления для этой сессии (QP: комбо у ввода).
@@ -164,7 +166,17 @@ public sealed class AgentSession
     /// новой. Освобождается: ходом, отчитавшимся наверх / директору после ответа
     /// человеку / Kill. Не персистится (слот — in-memory ресурс gate'а).
     /// </summary>
-    public SlotManager.TurnSlotLease? HeldSlotLease { get; set; }
+    public SlotManager.TurnSlotLease? HeldSlotLease { get; internal set; }
+
+    internal SlotManager.TurnSlotLease? TakeHeldSlot()
+    {
+        lock (this)
+        {
+            var lease = HeldSlotLease;
+            HeldSlotLease = null;
+            return lease;
+        }
+    }
 
     /// <summary>
     /// Накопленный расход токенов (статистика сессии; сбрасывается при рестарте).
@@ -330,6 +342,7 @@ public sealed class AgentSupervisor
     private readonly Channel<AgentId> _wakeQueue = Channel.CreateUnbounded<AgentId>();
     private readonly RefCountedGates _turnGates = new();
     private readonly ConcurrentDictionary<AgentId, CancellationTokenSource> _turnCts = new();
+    private volatile bool _paused;
 
     // Сессии и профили читаются из UI-потоков, wake-задач и тулз одновременно —
     // только конкурентные коллекции (иначе гонки и «collection was modified»).
@@ -397,10 +410,7 @@ public sealed class AgentSupervisor
             () => SafeEvents.Invoke(SessionsChanged, OnEventError),
             pinnedFiles);
 
-        // Маршрутизация терминалов: inbox — через AgentInbox. report_done/
-        // ask_director удалены (DIRECTOR_PROTOCOL, волна 1) — TerminalRouter
-        // маршрутизирует только send_message; чистовой текст ведёт RouteFinalText.
-        _router = new TerminalRouter(_inbox, events);
+        _router = new TerminalRouter(_inbox, events, kanban);
     }
 
     /// <summary>
@@ -511,6 +521,49 @@ public sealed class AgentSupervisor
         _ => false,
     };
 
+    internal void ValidateServerPin(string? serverId)
+    {
+        if (!string.IsNullOrWhiteSpace(serverId))
+        {
+            var endpoint = _slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
+            if (endpoint is null)
+            {
+                throw new InvalidOperationException(
+                    $"Endpoint '{serverId}' не найден в конфигурации серверов");
+            }
+
+            if (!endpoint.Enabled)
+            {
+                throw new InvalidOperationException(
+                    $"Endpoint '{serverId}' выключен — включите его в настройках серверов");
+            }
+        }
+    }
+
+    /// <summary>Создаёт агента и назначает задачу только после подготовки каталога.</summary>
+    public async Task<AgentId> SpawnAndAssignAsync(
+        string profileId, string name, bool persistent, string? taskId, string actor,
+        int slotPriority = 0, AgentId? spawnedBy = null, bool notify = false,
+        string? taskNote = null, CancellationToken cancellationToken = default)
+    {
+        if (!string.IsNullOrWhiteSpace(taskId) && _kanban.Find(taskId) is null)
+            throw new InvalidOperationException($"Задача {taskId} не найдена на доске");
+
+        var id = Spawn(profileId, name, persistent, slotPriority: slotPriority, spawnedBy: spawnedBy);
+        if (string.IsNullOrWhiteSpace(taskId)) return id;
+
+        try
+        {
+            await AssignTask(id, taskId, actor, notify, taskNote, cancellationToken);
+            return id;
+        }
+        catch
+        {
+            await Kill(id, CancellationToken.None);
+            throw;
+        }
+    }
+
     public AgentId Spawn(
         string profileId,
         string name,
@@ -565,26 +618,7 @@ public sealed class AgentSupervisor
             throw new InvalidOperationException($"Задача {taskId} не найдена на доске");
         }
 
-        // CHAT_SLOTS (волна 1): пиннинг сервера валидируется по конфигу —
-        // иначе агент получает ServerId на удалённый endpoint и молча
-        // фолбэчится на весь ход (образ D-19: отказ до мутации памяти).
-        // SERVER_TOGGLE: выключенный endpoint тоже отвергаем — пин на него
-        // превратился бы в постоянный тихий фолбэк.
-        if (!string.IsNullOrWhiteSpace(serverId))
-        {
-            var endpoint = _slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
-            if (endpoint is null)
-            {
-                throw new InvalidOperationException(
-                    $"Endpoint '{serverId}' не найден в конфигурации серверов");
-            }
-
-            if (!endpoint.Enabled)
-            {
-                throw new InvalidOperationException(
-                    $"Endpoint '{serverId}' выключен — включите его в настройках серверов");
-            }
-        }
+        ValidateServerPin(serverId);
 
         // AgentId — 32 бита: коллизия маловероятна, но молча перезаписать
         // сессию дороже, чем перепроверить. Зарезервированные id (записи, не
@@ -695,8 +729,7 @@ public sealed class AgentSupervisor
         // аренду, удерживаемую МЕЖДУ ходами (ответ человеку в прошлом ходе). Иначе
         // мёртвый агент вечно занял бы слот endpoint'а. Идемпотентно: если ход только
         // что освободил её сам — no-op.
-        session.HeldSlotLease?.Release();
-        session.HeldSlotLease = null;
+        session.TakeHeldSlot()?.Release();
 
         // Персист Dead ДО удаления из памяти (волна 3, W3-6): IO-сбой не должен
         // оставлять state.json со старым состоянием — иначе убитый агент
@@ -1228,6 +1261,33 @@ public sealed class AgentSupervisor
     /// <summary>Поставить агента в очередь пробуждения (wake-цикл крутит ходы).</summary>
     public void Wake(AgentId id) => _wakeQueue.Writer.TryWrite(id);
 
+    /// <summary>Null — явный отказ. Пробельная строка не считается ответом.</summary>
+    public bool AnswerDecision(Guid id, string? answer)
+    {
+        if (answer is not null && (string.IsNullOrWhiteSpace(answer) || answer.Length > 4000)) return false;
+        var pending = HumanDecision.Pending(_events.Read()).FirstOrDefault(q => q.Id == id);
+        if (pending is null || !_sessions.TryGetValue(new AgentId(pending.Agent), out var session)) return false;
+        lock (session.InboxGate)
+        lock (session)
+        {
+            if (session.Killed || session.Profile.EffectiveRole != AgentRole.Director) return false;
+            if (!_kanban.AnswerDecision(id, item =>
+            {
+                // Повтор после ошибки подтверждения уже сохранённого сообщения.
+                if (session.Inbox.Any(message => message.DecisionId == id)) return;
+                var response = answer is null ? "Отказ. Согласие не получено." : answer.Trim();
+                var text = $"[Решение {id} · {item.Request.Task}] {item.Request.Question}\n{response}";
+                var message = new InboxMessage(text, Actors.Human, DateTimeOffset.UtcNow) { DecisionId = id };
+                _store?.SaveInbox(session.Agent.Id.Value, [.. session.Inbox, message]);
+                session.Inbox.Enqueue(message);
+            })) return false;
+        }
+
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
+        Wake(session.Agent.Id);
+        return true;
+    }
+
     /// <summary>
     /// Wake-цикл: потребляет очередь пробуждений, крутит агентов до простоя.
     /// Каждое пробуждение — независимая задача; сериализация на агента — через
@@ -1322,6 +1382,24 @@ public sealed class AgentSupervisor
             return new TurnOutcome { Busy = true };
         }
 
+        try
+        {
+            return await RunClaimedTurnAsync(session, cancellationToken, suppressFinalTextRouting);
+        }
+        finally
+        {
+            // Running защищает и финальную запись истории, состояния и уведомлений.
+            // После EndTurn разрешены новый ход и удаление проекта, даже при ошибке I/O.
+            _turnCts.TryRemove(id, out _);
+            session.EndTurn();
+            SafeEvents.Invoke(SessionsChanged, OnEventError);
+        }
+    }
+
+    private async Task<TurnOutcome> RunClaimedTurnAsync(
+        AgentSession session, CancellationToken cancellationToken, bool suppressFinalTextRouting)
+    {
+        var id = session.Agent.Id;
         var stopwatch = Stopwatch.StartNew();
         var outcome = new TurnOutcome();
 
@@ -1346,10 +1424,8 @@ public sealed class AgentSupervisor
         // CancelTurn catches зарегистрированный CTS, либо мы здесь видим Killed.
         lock (session)
         {
-            if (session.Killed)
+            if (session.Killed || _paused)
             {
-                _turnCts.TryRemove(id, out _);
-                session.EndTurn();
                 return new TurnOutcome { Canceled = true };
             }
 
@@ -1366,13 +1442,32 @@ public sealed class AgentSupervisor
                 session.Profile = currentProfile;
             }
 
+            if (session.Agent.CurrentTaskId is { } assigned && _gitWorkspace is not null)
+            {
+                var task = _kanban.Find(assigned);
+                var repo = _gitWorkspace.ResolveRepo(task?.Repo);
+                var needsDirectory = session.UsesTaskWorktree ||
+                    (task is not null && (repo is not null || !string.IsNullOrWhiteSpace(task.Repo)));
+                if (needsDirectory && !Directory.Exists(session.WorkDir))
+                    throw new InvalidOperationException($"Нет рабочего каталога {assigned}. Назначьте задачу повторно.");
+
+                if (session.CheckRestoredWorktree)
+                {
+                    if (task is null || repo is null)
+                        throw new InvalidOperationException($"Не найден репозиторий задачи {assigned}");
+                    var check = await _gitWorkspace.CheckAgentWorktreeAsync(repo, assigned, id.Value, linkedCts.Token);
+                    if (!check.Success) throw new InvalidOperationException(check.Combined);
+                    session.CheckRestoredWorktree = false;
+                }
+            }
+
             // Inbox → conversation как user-сообщения (паттерн QP «отправить при
             // следующей возможности», §16.1). Слив — в AgentInbox.DrainInbox
             // (под InboxGate → ConversationGate; иначе потеря/дубли сообщения).
             // Состав батча (DIRECTOR_PROTOCOL, волна 2): был ли не-human источник
             // — от этого зависит, юзер-ход или автономный (тогл «кому уходит
             // ответ» влияет только на юзер-ходы).
-            var hasNonHumanSource = _inbox.DrainInbox(session);
+            var hasNonHumanSource = _inbox.DrainInbox(session, PersistHistory);
 
             // SLOT_LIFETIME: аренда слота на весь ход (не на стрим). Переиспользуем
             // удерживаемую с прошлого хода (ответ человеку — слот тёплый), иначе берём
@@ -1550,28 +1645,14 @@ public sealed class AgentSupervisor
             var lease = migrator?.CurrentLease ?? turnLease;
             if (lease is not null)
             {
-                // Убитый агент слот не держит: Kill освобождает HeldSlotLease до
-                // того, как отработает finally хода (ход мог не уложиться в его
-                // 5-секундный таймаут ожидания) — удержать аренду здесь значило
-                // бы прибить слот мёртвой сессии навсегда. Killed читаем под тем
-                // же локом, что и Kill.
+                // Пауза/остановка либо заберёт удержанную аренду, либо не даст
+                // её сохранить. Проверка и передача должны быть под одним локом.
                 lock (session)
                 {
-                    holdLease &= !session.Killed;
+                    holdLease &= !session.Killed && !_paused && !linkedCts.IsCancellationRequested;
+                    if (holdLease) session.HeldSlotLease = lease;
                 }
-
-                if (holdLease)
-                {
-                    session.HeldSlotLease = lease;
-                }
-                else
-                {
-                    lease.Release();
-                    if (ReferenceEquals(session.HeldSlotLease, lease))
-                    {
-                        session.HeldSlotLease = null;
-                    }
-                }
+                if (!holdLease) lease.Release();
             }
 
             // W3-1: чистим live-буфер UI ДО EndTurn — пока ход ещё помечен
@@ -1582,9 +1663,6 @@ public sealed class AgentSupervisor
             // требует W3-1), а риск «исключение подписчика сорвёт EndTurn и
             // персистентность» закрыт изоляцией SafeEvents.
             SafeEvents.Invoke(TurnEnded, id, OnEventError);
-
-            _turnCts.TryRemove(id, out _);
-            session.EndTurn();
 
             // Убитый во время хода — не возвращаем сессию в Idle (Kill уже
             // записал Dead); решение о записи состояния принимается под локом
@@ -1619,9 +1697,7 @@ public sealed class AgentSupervisor
                 PersistHistory(session);
                 lock (session)
                 {
-                    // Флаг Killed проверяется под локом в момент записи:
-                    // если агента убили между сбросом Running и этой строкой —
-                    // Dead на диске не перетирается.
+                    // Пока писалась история, Kill мог успеть записать Dead.
                     if (!session.Killed)
                     {
                         _store.SaveState(ToRecord(session));
@@ -1645,7 +1721,6 @@ public sealed class AgentSupervisor
             }
 
             outcome.Duration = stopwatch.Elapsed;
-            SafeEvents.Invoke(SessionsChanged, OnEventError);
         }
 
         return outcome;
@@ -2020,6 +2095,16 @@ public sealed class AgentSupervisor
         }
     }
 
+    internal void Pause()
+    {
+        _paused = true;
+        CancelAllTurns();
+        foreach (var session in _sessions.Values)
+            session.TakeHeldSlot()?.Release();
+    }
+
+    internal void Resume() => _paused = false;
+
     /// <summary>
     /// Отменить ВСЕ идущие ходы (пауза проекта, PROJECTS.md): семантика
     /// <see cref="CancelTurn"/> для каждого зарегистрированного CTS. Ходы,
@@ -2084,8 +2169,7 @@ public sealed class AgentSupervisor
         // D-11 (волна 4): рефнкаунтерный гейт — запись убирается из словаря,
         // когда последний пользователь агента вышел (словарь не растёт с числом
         // спавнов, включая dry-run'ы Diagnostics).
-        var gate = _turnGates.Acquire(id.Value);
-        await gate.WaitAsync(cancellationToken);
+        var gate = await _turnGates.AcquireAsync(id.Value, cancellationToken);
         try
         {
             while (true)
@@ -2153,33 +2237,59 @@ public sealed class AgentSupervisor
         var card = _kanban.Find(taskId)
             ?? throw new InvalidOperationException($"Задача {taskId} не найдена");
 
-        session.Agent.CurrentTaskId = taskId;
-        _store?.SaveState(ToRecord(session));
-        SafeEvents.Invoke(SessionsChanged, OnEventError);
-        _kanban.Assign(taskId, id, actor);
+        // Один владелец рабочего каталога: назначение не может сменить его во
+        // время хода, компакции или другого назначения.
+        if (!session.TryBeginTurn())
+            throw new InvalidOperationException("Агент занят. Повторите назначение после завершения хода.");
 
-        if (_gitWorkspace is not null)
+        try
         {
-            var repo = _gitWorkspace.ResolveRepo(card.Repo);
-            if (repo is not null)
+            var workDir = session.WorkDir;
+            var repo = _gitWorkspace?.ResolveRepo(card.Repo);
+            if (repo is null && !string.IsNullOrWhiteSpace(card.Repo))
+                throw new InvalidOperationException($"Репозиторий '{card.Repo}' не настроен");
+
+            if (_gitWorkspace is not null && repo is not null)
             {
                 var result = await _gitWorkspace.EnsureWorktreeAsync(
                     repo, taskId, id.Value, cancellationToken);
-                session.WorkDir = result.Success
-                    ? _gitWorkspace.GetWorktreePath(taskId, id.Value)
-                    : null;
                 _events.Append(new DomainEvent
                 {
-                    Type = result.Success
-                        ? DomainEventTypes.WorktreeReady
-                        : DomainEventTypes.WorktreeFailed,
+                    Type = result.Success ? DomainEventTypes.WorktreeReady : DomainEventTypes.WorktreeFailed,
                     PayloadJson = JsonSerializer.Serialize(
                         new { task = taskId, agent = id.Value, output = result.Combined },
                         DomainJson.Options),
                     Actor = actor,
                 });
+                if (!result.Success)
+                    throw new InvalidOperationException($"Worktree для {taskId} не подготовлен: {result.Combined}");
+
+                workDir = _gitWorkspace.GetWorktreePath(taskId, id.Value);
+            }
+            else if (_gitWorkspace is not null && session.Agent.CurrentTaskId is { } previous
+                && workDir == _gitWorkspace.GetWorktreePath(previous, id.Value))
+            {
+                workDir = null; // прежний worktree не является ручной привязкой
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (session)
+            {
+                if (session.Killed) throw new InvalidOperationException("Агент уже остановлен");
+                card = _kanban.Assign(taskId, id, actor)
+                    ?? throw new InvalidOperationException($"Задача {taskId} удалена во время назначения");
+                session.WorkDir = workDir;
+                session.UsesTaskWorktree = repo is not null;
+                session.CheckRestoredWorktree = false;
+                session.Agent.CurrentTaskId = taskId;
+                _store?.SaveState(ToRecord(session));
             }
         }
+        finally
+        {
+            session.EndTurn();
+        }
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
 
         if (notify)
         {
@@ -2329,25 +2439,45 @@ public sealed class AgentSupervisor
                 LastReport = record.LastReport,
             };
 
-            foreach (var message in _store.LoadInbox(record.Id))
+            var pending = _store.LoadInbox(record.Id);
+            if (pending.Count > 0)
             {
-                session.Inbox.Enqueue(message);
+                var delivered = conversation.Where(m => m.DeliveryId.HasValue)
+                    .Select(m => m.DeliveryId).ToHashSet();
+                foreach (var message in pending)
+                {
+                    // Сбой между SaveInbox и подтверждением. Не предлагать второй ответ.
+                    if (message.DecisionId is { } id && HumanDecision.Pending(_events.Read()).Any(q => q.Id == id))
+                        _kanban.ConfirmDecision(id);
+                    if (delivered.Contains(message.DeliveryId)) continue;
+                    session.Inbox.Enqueue(message.DeliveryId.HasValue
+                        ? message : message with { DeliveryId = Guid.NewGuid() });
+                }
+                // Разрешаем пересечение файлов и сохраняем присвоенные старым сообщениям id.
+                if (session.Inbox.Count != pending.Count || pending.Any(m => !m.DeliveryId.HasValue))
+                    _store.SaveInbox(record.Id, session.Inbox.ToList());
             }
 
-            // WorkDir: персистентное значение (пин директора либо прежний worktree)
-            // приоритетно, если путь ещё жив; иначе детерминированный пересчёт
-            // worktree (путь — конвенция, §9.1); иначе null → на ходу подставится
-            // дефолтная рабочая папка хоста (_defaultWorkDir).
-            if (!string.IsNullOrWhiteSpace(record.WorkDir) && Directory.Exists(record.WorkDir))
+            // Старый state.json мог содержать новый taskId и каталог предыдущей
+            // задачи. Для таких записей распознаём worktree по структуре пути.
+            var directory = record.WorkDir;
+            if (session.Agent.CurrentTaskId is { } restoredTaskId && _gitWorkspace is not null)
             {
-                session.WorkDir = record.WorkDir;
+                var expected = _gitWorkspace.GetWorktreePath(restoredTaskId, session.Agent.Id.Value);
+                var legacyWorktree = string.IsNullOrWhiteSpace(directory)
+                    ? Directory.Exists(expected)
+                    : Path.GetFileName(directory) == session.Agent.Id.Value
+                        && Path.GetDirectoryName(Path.GetDirectoryName(directory)) == _gitWorkspace.WorkspaceRoot;
+
+                session.UsesTaskWorktree = record.UsesTaskWorktree ?? legacyWorktree;
+                if (session.UsesTaskWorktree)
+                {
+                    directory = expected;
+                    // Git — асинхронно перед первым ходом, не на общем пути старта хоста.
+                    session.CheckRestoredWorktree = true;
+                }
             }
-            else if (session.Agent.CurrentTaskId is { } restoredTaskId && _gitWorkspace is not null)
-            {
-                var worktreePath = _gitWorkspace.GetWorktreePath(
-                    restoredTaskId, session.Agent.Id.Value);
-                session.WorkDir = Directory.Exists(worktreePath) ? worktreePath : null;
-            }
+            session.WorkDir = Directory.Exists(directory) ? directory : null;
 
             // Порядок спавна восстанавливается из record (W3-5): иначе после
             // рестарта у всех сессий SpawnOrder == 0 и переизбрание директора
@@ -2425,19 +2555,18 @@ public sealed class AgentSupervisor
     /// Тёплая аренда переиспользуется ТОЛЬКО если пиннинг не уехал с её endpoint'а
     /// (горячая смена через SetServerPin / правка профиля): иначе переключение
     /// сервера в чате не действовало бы и на следующий ход, пока старая аренда
-    /// тёплая. AUTO (null) переиспользует любой endpoint — авто принимает любой
+    /// тёплая. AUTO (null) переиспользует только действующий доступный
     /// сервер. Пиннутый сервер лёг — сверяем с РЕЗУЛЬТАТОМ разрешения: тёплая
     /// аренда на fallback-endpoint'е валидна, следующий ход всё равно разрешился
     /// бы в тот же endpoint.
     /// </summary>
     private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(AgentSession session)
     {
-        var held = session.HeldSlotLease;
-        session.HeldSlotLease = null; // ход теперь владеет арендой
+        var held = session.TakeHeldSlot();
         if (held is { IsHeld: true })
         {
             var effectivePin = session.Agent.ServerId ?? session.Profile.ServerId;
-            if (effectivePin is null || IsOnPinnedOrFallback(held, effectivePin))
+            if (held.CanReuse() && (effectivePin is null || IsOnPinnedOrFallback(held, effectivePin)))
             {
                 return held;
             }
@@ -2581,23 +2710,7 @@ public sealed class AgentSupervisor
             return false;
         }
 
-        if (!string.IsNullOrWhiteSpace(serverId))
-        {
-            var endpoint = _slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
-            if (endpoint is null)
-            {
-                throw new InvalidOperationException(
-                    $"Endpoint '{serverId}' не найден в конфигурации серверов");
-            }
-
-            // SERVER_TOGGLE: пин на выключенный сервер запрещён — включите его
-            // в настройках, если он снова нужен для этого чата.
-            if (!endpoint.Enabled)
-            {
-                throw new InvalidOperationException(
-                    $"Endpoint '{serverId}' выключен — включите его в настройках серверов");
-            }
-        }
+        ValidateServerPin(serverId);
 
         session.Agent.ServerId = string.IsNullOrWhiteSpace(serverId) ? null : serverId;
         _store?.SaveState(ToRecord(session));
@@ -2638,8 +2751,13 @@ public sealed class AgentSupervisor
                 $"Рабочая директория не существует: {full}");
         }
 
-        session.WorkDir = full;
-        _store?.SaveState(ToRecord(session));
+        lock (session)
+        {
+            session.WorkDir = full;
+            session.UsesTaskWorktree = false;
+            session.CheckRestoredWorktree = false;
+            _store?.SaveState(ToRecord(session));
+        }
         SafeEvents.Invoke(SessionsChanged, OnEventError);
         _events.Append(new DomainEvent
         {

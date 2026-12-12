@@ -3,7 +3,7 @@ namespace Shoggoth.Core.Git;
 /// <summary>
 /// Git-воркспейсы (DESIGN.md §9.1): worktree на агента, ветки задачи и агента.
 ///
-/// Именование веток: task/<taskId> и agents/<taskId>/<agentId>. В диздоке было
+/// В хосте ветки task/<projectId>/<taskId> и agents/<projectId>/<taskId>/<agentId>. В диздоке было
 /// task/<taskId>/<agentId> — git запрещает ref, который одновременно файл и
 /// директорию (task/T-1 и task/T-1/agent1 не могут сосуществовать), поэтому
 /// ветки агентов вынесены в префикс agents/.
@@ -18,6 +18,9 @@ public sealed class GitWorkspace
     private readonly object _gate = new();
 
     public string WorkspaceRoot { get; }
+
+    // Вне хоста старые автономные воркспейсы могут по-прежнему работать без проекта.
+    public string? ProjectId { get; }
 
     /// <summary>Все настроенные репозитории (для UI/дашборда).</summary>
     public IReadOnlyCollection<RepoConfig> Repos
@@ -37,9 +40,11 @@ public sealed class GitWorkspace
         lock (_gate) return _repos.Remove(name);
     }
 
-    public GitWorkspace(IGitService git, IEnumerable<RepoConfig> repos, string workspaceRoot)
+    public GitWorkspace(IGitService git, IEnumerable<RepoConfig> repos, string workspaceRoot,
+        string? projectId = null)
     {
         _git = git;
+        ProjectId = projectId;
 
         // W3-8: дубли имён репозиториев (без учёта регистра) в repos.json роняли
         // хост на старте (ToDictionary бросает ArgumentException). Оставляем
@@ -53,14 +58,13 @@ public sealed class GitWorkspace
         WorkspaceRoot = Path.GetFullPath(workspaceRoot);
     }
 
-    /// <summary>Репозиторий по имени; если имя null/неизвестно — первый (дефолт).</summary>
+    /// <summary>Репозиторий по имени; только если имя не задано — первый (дефолт).</summary>
     public RepoConfig? ResolveRepo(string? repoName)
     {
         lock (_gate)
         {
-            return repoName is not null && _repos.TryGetValue(repoName, out var repo)
-                ? repo
-                : _repos.Values.OrderBy(r => r.Name, StringComparer.Ordinal).FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(repoName)) return _repos.GetValueOrDefault(repoName);
+            return _repos.Values.OrderBy(r => r.Name, StringComparer.Ordinal).FirstOrDefault();
         }
     }
 
@@ -70,10 +74,40 @@ public sealed class GitWorkspace
     public string GetTaskWorktreePath(string taskId) =>
         Path.Combine(WorkspaceRoot, taskId, "_task");
 
-    public static string GetTaskBranch(string taskId) => $"task/{taskId}";
+    private static string TaskKey(string taskId, string? projectId) =>
+        projectId is null ? taskId : $"{projectId}/{taskId}";
 
-    public static string GetAgentBranch(string taskId, string agentId) =>
-        $"agents/{taskId}/{agentId}";
+    public static string GetTaskBranch(string taskId, string? projectId = null) =>
+        $"task/{TaskKey(taskId, projectId)}";
+
+    public static string GetAgentBranch(string taskId, string agentId, string? projectId = null) =>
+        $"agents/{TaskKey(taskId, projectId)}/{agentId}";
+
+    internal Task<GitResult> CheckAgentWorktreeAsync(
+        RepoConfig repo, string taskId, string agentId, CancellationToken token) =>
+        CheckWorktreeAsync(repo, GetWorktreePath(taskId, agentId),
+            GetAgentBranch(taskId, agentId, ProjectId), token);
+
+    private async Task<GitResult> CheckWorktreeAsync(
+        RepoConfig repo, string path, string branch, CancellationToken token)
+    {
+        // Один .git не доказывает принадлежность каталога этому проекту.
+        if (!File.Exists(Path.Combine(path, ".git")))
+            return new GitResult(false, -1, "", $"Каталог занят (не worktree): {path}");
+
+        string[] commonDir = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+        var expected = await _git.RunAsync(repo.Path, commonDir, token);
+        var actual = await _git.RunAsync(path, commonDir, token);
+        var current = await _git.RunAsync(path, ["symbolic-ref", "HEAD"], token);
+        if (!expected.Success || !actual.Success || !current.Success
+            || expected.Output.Trim() != actual.Output.Trim()
+            || current.Output.Trim() != $"refs/heads/{branch}")
+        {
+            return new GitResult(false, -1, "",
+                $"Проверьте репозиторий и ветку в {path}. Ожидалась {branch}. Файлы сохранены.");
+        }
+        return new GitResult(true, 0, $"Worktree уже существует: {path}", "");
+    }
 
     /// <summary>
     /// Гарантировать worktree агента: ветка задачи (от BaseBranch) → ветка агента
@@ -86,17 +120,12 @@ public sealed class GitWorkspace
         CancellationToken cancellationToken = default)
     {
         var worktreePath = GetWorktreePath(taskId, agentId);
+        var taskBranch = GetTaskBranch(taskId, ProjectId);
+        var agentBranch = GetAgentBranch(taskId, agentId, ProjectId);
         if (Directory.Exists(worktreePath))
         {
-            // В linked worktree .git — файл (gitfile), не директория.
-            var gitMarker = Path.Combine(worktreePath, ".git");
-            return File.Exists(gitMarker) || Directory.Exists(gitMarker)
-                ? new GitResult(true, 0, $"Worktree уже существует: {worktreePath}", "")
-                : new GitResult(false, -1, "", $"Каталог занят (не worktree): {worktreePath}");
+            return await CheckWorktreeAsync(repo, worktreePath, agentBranch, cancellationToken);
         }
-
-        var taskBranch = GetTaskBranch(taskId);
-        var agentBranch = GetAgentBranch(taskId, agentId);
 
         if (!await _git.BranchExistsAsync(repo.Path, taskBranch, cancellationToken))
         {
@@ -148,10 +177,15 @@ public sealed class GitWorkspace
         CancellationToken cancellationToken = default)
     {
         var taskWorktree = GetTaskWorktreePath(taskId);
-        var taskBranch = GetTaskBranch(taskId);
-        var agentBranch = GetAgentBranch(taskId, agentId);
+        var taskBranch = GetTaskBranch(taskId, ProjectId);
+        var agentBranch = GetAgentBranch(taskId, agentId, ProjectId);
 
-        if (!Directory.Exists(taskWorktree))
+        if (Directory.Exists(taskWorktree))
+        {
+            var check = await CheckWorktreeAsync(repo, taskWorktree, taskBranch, cancellationToken);
+            if (!check.Success) return check;
+        }
+        else
         {
             Directory.CreateDirectory(Path.GetDirectoryName(taskWorktree)!);
             var added = await _git.WorktreeAddAsync(repo.Path, taskWorktree, taskBranch, cancellationToken);
@@ -177,7 +211,24 @@ public sealed class GitWorkspace
             return new GitResult(true, 0, "Worktree не существует", "");
         }
 
-        return await _git.WorktreeRemoveAsync(repo.Path, worktreePath, cancellationToken);
+        return await RemoveCleanWorktreeAsync(repo, worktreePath,
+            GetAgentBranch(taskId, agentId, ProjectId), cancellationToken);
+    }
+
+    private async Task<GitResult> RemoveCleanWorktreeAsync(
+        RepoConfig repo, string path, string branch, CancellationToken token)
+    {
+        var check = await CheckWorktreeAsync(repo, path, branch, token);
+        if (!check.Success) return check;
+
+        // В отличие от временного пробного мерджа здесь могут быть единственные
+        // копии файлов пользователя, в том числе игнорируемые .gitignore.
+        var status = await _git.RunAsync(path, ["status", "--porcelain", "--ignored"], token);
+        if (!status.Success) return status;
+        if (!string.IsNullOrWhiteSpace(status.Output))
+            return new GitResult(false, -1, "", $"В {path} остались локальные файлы. Worktree сохранён.");
+
+        return await _git.RunAsync(repo.Path, ["worktree", "remove", path], token);
     }
 
     /// <summary>
@@ -200,7 +251,8 @@ public sealed class GitWorkspace
         var taskWorktree = GetTaskWorktreePath(taskId);
         if (Directory.Exists(taskWorktree))
         {
-            var removed = await _git.WorktreeRemoveAsync(repo.Path, taskWorktree, cancellationToken);
+            var removed = await RemoveCleanWorktreeAsync(
+                repo, taskWorktree, GetTaskBranch(taskId, ProjectId), cancellationToken);
             outputs.Add($"worktree _task: {removed.Combined}");
             if (!removed.Success)
             {
@@ -213,7 +265,7 @@ public sealed class GitWorkspace
         }
 
         // 2. Ветка задачи: -d — только если слита в base (после успешного мерджа — да).
-        var taskBranch = GetTaskBranch(taskId);
+        var taskBranch = GetTaskBranch(taskId, ProjectId);
         if (await _git.BranchExistsAsync(repo.Path, taskBranch, cancellationToken))
         {
             var deleted = await _git.RunAsync(
@@ -225,7 +277,7 @@ public sealed class GitWorkspace
 
         // 3. Ветки агентов задачи: agents/<taskId>/*.
         var list = await _git.RunAsync(
-            repo.Path, ["branch", "--list", $"agents/{taskId}/*"], cancellationToken);
+            repo.Path, ["branch", "--format=%(refname:short)", "--list", GetAgentBranch(taskId, "*", ProjectId)], cancellationToken);
         if (list.Success)
         {
             foreach (var line in list.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries))

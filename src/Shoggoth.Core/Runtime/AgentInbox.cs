@@ -102,6 +102,7 @@ public sealed class AgentInbox
 
             message = new InboxMessage(text, from, DateTimeOffset.UtcNow)
             {
+                DeliveryId = Guid.NewGuid(),
                 Attachments = attachments is { Count: > 0 } ? [.. attachments] : null,
             };
 
@@ -235,7 +236,7 @@ public sealed class AgentInbox
                 message = message with { Text = AppendPinnedFiles(message.Text) };
             }
 
-            session.Inbox.Enqueue(message);
+            session.Inbox.Enqueue(message with { DeliveryId = Guid.NewGuid() });
             PersistInbox(session);
         }
 
@@ -254,28 +255,36 @@ public sealed class AgentInbox
     /// false — весь батч human (или inbox пуст) — юзер-ход, маршрутизацию
     /// решает тогл «кому уходит ответ» (DIRECTOR_PROTOCOL, волна 2).
     /// </returns>
-    public bool DrainInbox(AgentSession session)
+    public bool DrainInbox(AgentSession session, Action<AgentSession> persistHistory)
     {
-        var hasNonHumanSource = false;
         lock (session.InboxGate)
         {
-            while (session.Inbox.TryDequeue(out var message))
-            {
-                if (message.From != Actors.Human)
-                {
-                    hasNonHumanSource = true;
-                }
+            if (session.Inbox.Count == 0) return false;
 
-                lock (session.ConversationGate)
-                {
+            var hasNonHumanSource = session.Inbox.Any(m => m.From != Actors.Human);
+            lock (session.ConversationGate)
+            {
+                var start = session.Conversation.Count;
+                foreach (var message in session.Inbox)
                     session.Conversation.Add(ToUserChatMessage(session, message));
+
+                // Пока история не записана, очередь остаётся источником истины.
+                // При сбое между двумя записями RestoreSessions сверит DeliveryId.
+                try
+                {
+                    if (_store is not null) persistHistory(session);
+                }
+                catch
+                {
+                    session.Conversation.RemoveRange(start, session.Conversation.Count - start);
+                    throw;
                 }
             }
 
+            session.Inbox.Clear();
             PersistInbox(session);
+            return hasNonHumanSource;
         }
-
-        return hasNonHumanSource;
     }
 
     /// <summary>Поиск агента по id (точному или префиксу) либо по имени.</summary>
@@ -325,6 +334,7 @@ public sealed class AgentInbox
     private static ChatMessage ToUserChatMessage(AgentSession session, InboxMessage message) => new()
     {
         Id = session.MessageIds.Next++,
+        DeliveryId = message.DeliveryId,
         Role = ChatRole.User,
         // Префикс в контенте остаётся: его видит МОДЕЛЬ (кто написал).
         // CHAT_STYLE_EDGES (волна 2): From дублируется структурно — для UI

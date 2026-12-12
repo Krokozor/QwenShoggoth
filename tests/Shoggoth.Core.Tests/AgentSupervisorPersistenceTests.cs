@@ -35,6 +35,156 @@ public class AgentSupervisorPersistenceTests : IDisposable
             _ => _llm);
     }
 
+    private AgentSupervisor WithDirector()
+    {
+        var supervisor = CreateSupervisor();
+        supervisor.RegisterProfile(new AgentProfile { Id = "director", Name = "Director" });
+        return supervisor;
+    }
+
+    private const string Question = """
+        {"task":"T-1","question":"Формат?","options":["CSV","JSON"],"recommendation":"CSV","impact":"Поменяется экспорт"}
+        """;
+
+    [Fact]
+    public async Task Decision_RestartAndRacingAnswers_DeliverOneHumanMessage()
+    {
+        _kanban.Create("Export");
+        var first = WithDirector();
+        var id = first.Spawn("director", "Dir");
+        _llm.EnqueueToolCall("ask_human", Question);
+        var outcome = await first.RunTurnAsync(id);
+        Assert.Equal("ask_human", outcome.TerminalTool);
+        Assert.Equal(AgentState.Idle, first.GetSession(id).Agent.State);
+        Assert.Null(first.GetSession(id).HeldSlotLease);
+
+        var second = WithDirector();
+        second.RestoreSessions();
+        _kanban.Update("T-1", "Export CSV", null, 2, null, "human");
+        var pending = Assert.Single(HumanDecision.Pending(_events.Read()));
+        Assert.False(pending.Stale);
+        Assert.Equal("CSV", pending.Request.Recommendation);
+        var results = await Task.WhenAll(Enumerable.Range(0, 4)
+            .Select(_ => Task.Run(() => second.AnswerDecision(pending.Id, "JSON"))));
+        Assert.Single(results, accepted => accepted);
+        Assert.Empty(HumanDecision.Pending(_events.Read()));
+
+        var third = WithDirector();
+        third.RestoreSessions();
+        Assert.False(third.AnswerDecision(pending.Id, "CSV"));
+        var message = Assert.Single(third.GetSession(id).Inbox);
+        Assert.Equal("human", message.From);
+        Assert.Contains("T-1", message.Text);
+        Assert.Contains("JSON", message.Text);
+        _llm.EnqueueText("Получено");
+        await third.RunTurnAsync(id);
+        Assert.Empty(_agentStore.LoadInbox(id.Value));
+    }
+
+    [Theory]
+    [InlineData("requirements")]
+    [InlineData("assignment")]
+    [InlineData("deleted")]
+    public async Task Decision_AnotherAttempt_CannotUseAnOldAnswer(string change)
+    {
+        _kanban.Create("Export");
+        var supervisor = WithDirector();
+        var id = supervisor.Spawn("director", "Dir");
+        _llm.EnqueueToolCall("ask_human", Question);
+        await supervisor.RunTurnAsync(id);
+        var pending = Assert.Single(HumanDecision.Pending(_events.Read()));
+        switch (change)
+        {
+            case "requirements":
+                _kanban.Update("T-1", null, null, null, "Changed", "human");
+                _kanban.Update("T-1", null, null, null, "", "human");
+                break;
+            case "assignment": _kanban.Assign("T-1", id, "human"); break;
+            case "deleted": _kanban.Delete("T-1", "human"); break;
+        }
+        Assert.True(Assert.Single(HumanDecision.Pending(_events.Read())).Stale);
+        Assert.False(supervisor.AnswerDecision(pending.Id, "CSV"));
+        Assert.Empty(supervisor.GetSession(id).Inbox);
+    }
+
+    [Fact]
+    public async Task Decision_WorkerCannotAskEvenByCallingTheToolDirectly()
+    {
+        _kanban.Create("Export");
+        var supervisor = WithDirector();
+        var worker = supervisor.Spawn("worker", "Dev");
+        _llm.EnqueueToolCall("ask_human", Question).EnqueueText("Готово");
+        var outcome = await supervisor.RunTurnAsync(worker);
+        Assert.Null(outcome.TerminalTool);
+        Assert.Empty(HumanDecision.Pending(_events.Read()));
+    }
+
+    [Fact]
+    public async Task Decision_Refusal_DoesNotApproveRecommendation()
+    {
+        _kanban.Create("Export");
+        var supervisor = WithDirector();
+        var id = supervisor.Spawn("director", "Dir");
+        _llm.EnqueueToolCall("ask_human", Question);
+        await supervisor.RunTurnAsync(id);
+        var pending = Assert.Single(HumanDecision.Pending(_events.Read()));
+        Assert.False(supervisor.AnswerDecision(pending.Id, " "));
+        Assert.True(supervisor.AnswerDecision(pending.Id, null));
+        Assert.Contains("отказ", Assert.Single(supervisor.GetSession(id).Inbox).Text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Decision_RestoreRepairsCrashAfterSavingInbox()
+    {
+        _kanban.Create("Export");
+        var first = WithDirector();
+        var id = first.Spawn("director", "Dir");
+        _llm.EnqueueToolCall("ask_human", Question);
+        await first.RunTurnAsync(id);
+        var pending = Assert.Single(HumanDecision.Pending(_events.Read()));
+        _agentStore.SaveInbox(id.Value, [new InboxMessage("TSV", "human", DateTimeOffset.UtcNow) { DecisionId = pending.Id }]);
+
+        var second = WithDirector();
+        second.RestoreSessions();
+        Assert.Empty(HumanDecision.Pending(_events.Read()));
+        Assert.False(second.AnswerDecision(pending.Id, "CSV"));
+        Assert.Equal("TSV", Assert.Single(second.GetSession(id).Inbox).Text);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"task":"T-1","question":"?","options":["A"," A "],"recommendation":"A","impact":"test"}""")]
+    [InlineData(Question)]
+    public async Task Decision_InvalidOrUnknownTask_DoesNotOpenQuestion(string payload)
+    {
+        var supervisor = WithDirector();
+        var id = supervisor.Spawn("director", "Dir");
+        _llm.EnqueueToolCall("ask_human", payload);
+        var result = await supervisor.RunTurnAsync(id);
+        Assert.NotNull(result.Error);
+        Assert.Empty(HumanDecision.Pending(_events.Read()));
+    }
+
+    [Fact]
+    public async Task Decision_DuplicateOrInvalidOptions_CannotReplaceOpenQuestion()
+    {
+        _kanban.Create("Export");
+        var supervisor = WithDirector();
+        var id = supervisor.Spawn("director", "Dir");
+        _llm.EnqueueToolCall("ask_human", Question.Replace("JSON", " csv "));
+        Assert.NotNull((await supervisor.RunTurnAsync(id)).Error);
+        Assert.Empty(HumanDecision.Pending(_events.Read()));
+
+        _llm.EnqueueToolCall("ask_human", Question);
+        await supervisor.RunTurnAsync(id);
+        var original = Assert.Single(HumanDecision.Pending(_events.Read()));
+        _llm.EnqueueToolCall("ask_human", Question);
+        Assert.NotNull((await supervisor.RunTurnAsync(id)).Error);
+        Assert.Equal(original.Id, Assert.Single(HumanDecision.Pending(_events.Read())).Id);
+        Assert.True(supervisor.AnswerDecision(original.Id, "TSV с заголовками"));
+        Assert.Contains("TSV с заголовками", Assert.Single(supervisor.GetSession(id).Inbox).Text);
+    }
+
     private AgentSupervisor CreateSupervisor(CompactionOptions? compaction = null)
     {
         var supervisor = new AgentSupervisor(
@@ -46,6 +196,63 @@ public class AgentSupervisorPersistenceTests : IDisposable
             SystemPrompt = "Ты — исполнитель.",
         });
         return supervisor;
+    }
+
+    [Fact]
+    public async Task WaitForTurnsToEnd_DoesNotReleaseProjectWhileHistoryIsBeingSaved()
+    {
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "Dev");
+        var session = supervisor.GetSession(id);
+        _llm.EnqueueText("first");
+        var streamEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var proceed = new ManualResetEventSlim();
+        supervisor.TurnEnded += _ =>
+        {
+            streamEnded.TrySetResult();
+            proceed.Wait(TimeSpan.FromSeconds(10));
+        };
+
+        var turn = Task.Run(() => supervisor.RunTurnAsync(id));
+        await streamEnded.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        bool returnedEarly;
+        bool reachedIdle;
+        Task wait;
+        // Пока удерживаем снимок разговора, PersistHistory не сможет записать файл.
+        // Idle уже выставлен, но удалять каталог в этом промежутке ещё рано.
+        lock (session.ConversationGate)
+        {
+            proceed.Set();
+            reachedIdle = SpinWait.SpinUntil(() =>
+            {
+                lock (session) return session.Agent.State == AgentState.Idle;
+            }, TimeSpan.FromSeconds(5));
+            wait = supervisor.WaitForTurnsToEndAsync(TimeSpan.FromSeconds(5));
+            returnedEarly = wait.IsCompleted;
+        }
+        await turn;
+        await wait;
+        Assert.True(reachedIdle);
+        Assert.False(returnedEarly);
+        Assert.False(session.Running);
+        Assert.Contains(_agentStore.LoadHistory(id.Value), message => message.Content == "first");
+    }
+
+    [Fact]
+    public async Task FailedHistoryWrite_ReleasesSessionForAnotherTurn()
+    {
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "Dev");
+        _llm.EnqueueText("first");
+        var history = _agentStore.ResolveAgentPath(id.Value, "history.jsonl");
+        using (File.Open(history, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            await Assert.ThrowsAnyAsync<IOException>(() => supervisor.RunTurnAsync(id));
+        }
+
+        Assert.False(supervisor.GetSession(id).Running);
+        _llm.EnqueueText("second");
+        Assert.Equal("second", (await supervisor.RunTurnAsync(id)).FinalText);
     }
 
     [Fact]

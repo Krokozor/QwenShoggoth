@@ -15,7 +15,7 @@ public static class TerminalTools
     public const string SendMessage = ToolNames.SendMessage;
 
     public static bool IsTerminal(string name) =>
-        name is SendMessage;
+        name is SendMessage or ToolNames.AskHuman;
 
     /// <summary>Определения, рекламируемые модели помимо реестра тулз.</summary>
     public static IReadOnlyList<ToolDefinition> Definitions { get; } =
@@ -27,6 +27,26 @@ public static class TerminalTools
                           "Ход завершится; сообщение попадёт в inbox получателя.",
             ParametersJsonSchema =
                 """{"type":"object","properties":{"to":{"type":"string","description":"Получатель: id или имя агента"},"text":{"type":"string","description":"Текст сообщения"}},"required":["to","text"]}""",
+        },
+        new()
+        {
+            Name = ToolNames.AskHuman,
+            Description = "Только директор. Запросить у человека решение по активной карточке. " +
+                "Укажи ID задачи, вопрос, 2–5 вариантов, рекомендацию и последствия. " +
+                "Ход завершится. Ответ или отказ придёт во входящие. До ответа не считай решение принятым.",
+            ParametersJsonSchema = """
+                {
+                  "type":"object",
+                  "properties":{
+                    "task":{"type":"string"},
+                    "question":{"type":"string","maxLength":1000},
+                    "options":{"type":"array","minItems":2,"maxItems":5,"items":{"type":"string","maxLength":300}},
+                    "recommendation":{"type":"string","maxLength":500},
+                    "impact":{"type":"string","maxLength":1000}
+                  },
+                  "required":["task","question","options","recommendation","impact"]
+                }
+                """,
         },
     ];
 }

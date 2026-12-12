@@ -122,6 +122,11 @@ public sealed class AgentLoop
                         break;
 
                     case LlmChunkKind.Final:
+                        if (string.Equals(chunk.FinishReason, "error", StringComparison.OrdinalIgnoreCase))
+                        {
+                            throw new LlmStreamTruncatedException("LLM завершила генерацию с ошибкой");
+                        }
+
                         if (chunk.Usage is { } chunkUsage)
                         {
                             usage = chunkUsage;

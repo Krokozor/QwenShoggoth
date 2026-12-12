@@ -93,6 +93,11 @@
             </td>
             @foreach (var profile in Profiles)
             {
+                if (tool.Definition.Name == ToolNames.AskHuman && profile.EffectiveRole != AgentRole.Director)
+                {
+                    <td class="access-cell" title="Только для роли директора">—</td>
+                    continue;
+                }
                 var allowed = IsAllowed(tool, profile);
                 <td class="access-cell"
                     title="@(allowed ? "Запретить" : "Разрешить") «@tool.Definition.Name» для роли «@profile.Id»"

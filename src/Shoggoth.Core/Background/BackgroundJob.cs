@@ -35,6 +35,11 @@ public sealed class BackgroundJob
     /// <summary>Id типа джобы (реестр <see cref="IBackgroundJobType"/>), напр. «kanban-beautify».</summary>
     public required string Type { get; init; }
 
+    // Только для текущей попытки beautify. После рестарта первый шаг заново
+    // читает исходный текст и фиксирует ревизию, внутренние поля не сериализуются.
+    internal long? DescriptionRevision { get; set; }
+    internal string? DescriptionSourceId { get; set; }
+
     /// <summary>Полезная нагрузка типа (JSON): для бьютифая — taskId/baseVersionId/selection.</summary>
     public string PayloadJson { get; set; } = "{}";
 

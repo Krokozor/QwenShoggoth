@@ -337,7 +337,7 @@ public sealed class SlotManager
                 agentId,
                 this,
                 holdSlot: true);
-            return new TurnSlotLease(endpoint, client);
+            return new TurnSlotLease(this, endpoint, client);
         }
     }
 
@@ -495,11 +495,13 @@ public sealed class SlotManager
     /// </summary>
     public sealed class TurnSlotLease
     {
+        private readonly SlotManager _owner;
         private readonly SlotLeaseLlmClient _client;
         private bool _released;
 
-        internal TurnSlotLease(ServerEndpoint endpoint, SlotLeaseLlmClient client)
+        internal TurnSlotLease(SlotManager owner, ServerEndpoint endpoint, SlotLeaseLlmClient client)
         {
+            _owner = owner;
             Endpoint = endpoint;
             _client = client;
         }
@@ -515,6 +517,18 @@ public sealed class SlotManager
 
         /// <summary>Слот сейчас удерживается этим lease'ом?</summary>
         public bool IsHeld => _client.IsSlotHeld;
+
+        // Проверка между ходами, без резервирования half-open пробы.
+        // Замена конфигурации с тем же id тоже инвалидирует старый клиент.
+        internal bool CanReuse()
+        {
+            lock (_owner._gate)
+            {
+                return Endpoint.Enabled
+                    && _owner._endpoints.Exists(e => ReferenceEquals(e, Endpoint))
+                    && _owner._health[Endpoint.Id].State == EndpointState.Up;
+            }
+        }
 
         /// <summary>
         /// Отпустить слот. Идемпотентно: повторный вызов — no-op. Если слот ни разу

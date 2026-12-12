@@ -1,0 +1,115 @@
+@implements IDisposable
+@inject IShellService Shell
+@inject ProjectRegistry Projects
+
+@if (string.IsNullOrWhiteSpace(Repo.MergeCheckCommand))
+{
+    <p class="muted">Для запуска тестов на результате слияния укажите команду в настройках репозитория.</p>
+}
+else
+{
+    <section class="panel">
+        <h3>Проверка слияния · исполнитель → задача → @Repo.BaseBranch</h3>
+        <p>Проверяются локальные коммиты. Команда и код проекта выполнятся на этом компьютере в отдельной рабочей копии.</p>
+        <pre class="diff">@SecretRedactor.Redact(Repo.MergeCheckCommand)</pre>
+        @if (running)
+        {
+            <button class="btn" @onclick="Cancel">Остановить проверку</button>
+        }
+        else
+        {
+            <button class="btn" @onclick="Run">Проверить слияние (@Repo.MergeCheckTimeoutSeconds с)</button>
+        }
+        @if (error is not null)
+        {
+            <p role="alert">@error</p>
+        }
+        @if (last is not null && !running)
+        {
+            <p><strong>@(current ? "Версии совпали при последней сверке" : "Результат устарел или ветки недоступны")</strong>
+                · @last.FinishedAt.ToLocalTime().ToString("g")
+                <button class="btn" @onclick="Refresh">Сверить версии</button>
+            </p>
+            <p>Git — @(last.Tree is null ? "слияние не удалось" : "слияние выполнено") · @Label(last.Status)
+                @if (last.Executed is { } count)
+                {
+                    <span> · Выполнено тестов — @count</span>
+                }
+            </p>
+            <details>
+                <summary>Версии и вывод команды</summary>
+                <pre class="diff">База          @last.Inputs.Base
+Задача        @last.Inputs.Task
+Исполнитель   @last.Inputs.Agent
+Дерево        @last.Tree
+Команда       @last.Command
+Код выхода    @last.ExitCode
+
+@last.Log</pre>
+            </details>
+        }
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public ProjectContainer Project { get; set; } = default!;
+    [Parameter, EditorRequired] public string TaskId { get; set; } = "";
+    [Parameter, EditorRequired] public RepoConfig Repo { get; set; } = default!;
+
+    private MergeCheckResult? last;
+    private bool running;
+    private bool current;
+    private string? error;
+    private CancellationTokenSource? active;
+
+    protected override Task OnInitializedAsync() => Refresh();
+
+    private static string Label(MergeCheckStatus status) => status switch
+    {
+        MergeCheckStatus.MergeFailed => "Команда не запущена",
+        MergeCheckStatus.Failed => "Проверка завершилась ошибкой",
+        MergeCheckStatus.TimedOut => "Превышено время ожидания",
+        MergeCheckStatus.NoTests => "Отчёт не содержит выполненных тестов",
+        MergeCheckStatus.Passed => "Тесты прошли",
+        _ => "Команда завершилась, результат тестов не подтверждён",
+    };
+
+    private async Task Refresh()
+    {
+        current = false;
+        last = Project.Review.LastMergeCheck(TaskId);
+        if (last is not null)
+            current = await Project.Review.IsCurrentAsync(last);
+    }
+
+    private async Task Run()
+    {
+        if (running || !ReferenceEquals(Projects.Active, Project)) return;
+        running = true;
+        error = null;
+        last = null;
+        using var cancel = new CancellationTokenSource();
+        active = cancel;
+        try
+        {
+            last = await Project.Review.CheckMergeAsync(TaskId, Shell, cancel.Token, Repo);
+            current = await Project.Review.IsCurrentAsync(last, cancel.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            error = "Проверка остановлена.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            error = SecretRedactor.Redact(ex.Message);
+        }
+        finally
+        {
+            active = null;
+            running = false;
+        }
+    }
+
+    private void Cancel() => active?.Cancel();
+    public void Dispose() => Cancel();
+}

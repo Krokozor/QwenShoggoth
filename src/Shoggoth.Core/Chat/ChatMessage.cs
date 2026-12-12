@@ -19,6 +19,9 @@ public sealed class ChatMessage
     /// </summary>
     public int Id { get; set; }
 
+    /// <summary>Связь с inbox на случай перезапуска между записью истории и очисткой очереди.</summary>
+    public Guid? DeliveryId { get; init; }
+
     public ChatRole Role { get; set; }
 
     public string Content { get; set; } = "";
