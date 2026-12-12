@@ -237,6 +237,55 @@ public class AgentSupervisorTests : IDisposable
     }
 
     [Fact]
+    public async Task TurnFailure_NotifiesSpawner_Inbox()
+    {
+        // FAILURE_NOTIFICATION: ход упал — ошибка не глотается молча, спавнер
+        // получает структурированную сводку в inbox (иначе мёртвый воркер
+        // вешает канбан: отчёта нет, wake нет).
+        var directorId = _supervisor.Spawn("director", "Dir");
+        var workerId = _supervisor.Spawn("worker", "Worker-1", spawnedBy: directorId);
+
+        // Пустая очередь скриптов → StreamAsync бросает → ход падает с ошибкой.
+        var outcome = await _supervisor.RunTurnAsync(workerId);
+
+        Assert.NotNull(outcome.Error);
+        Assert.NotNull(_supervisor.GetSession(workerId).LastError);
+
+        var message = Assert.Single(_supervisor.GetSession(directorId).Inbox);
+        Assert.Equal("runtime", message.From);
+        Assert.Contains("Worker-1", message.Text);
+        Assert.Contains("ошибкой", message.Text);
+    }
+
+    [Fact]
+    public async Task TurnFailure_DelegateSuppressed_NoSpawnerPush()
+    {
+        // delegate_task (suppressFinalTextRouting): ошибка уже вернулась
+        // директору результатом тула — двойной пуш в inbox не нужен.
+        var directorId = _supervisor.Spawn("director", "Dir");
+        var workerId = _supervisor.Spawn("worker", "Worker-1", spawnedBy: directorId);
+
+        var outcome = await _supervisor.RunTurnAsync(
+            workerId, suppressFinalTextRouting: true);
+
+        Assert.NotNull(outcome.Error);
+        Assert.Empty(_supervisor.GetSession(directorId).Inbox);
+    }
+
+    [Fact]
+    public async Task TurnFailure_NoSpawner_StaysSilent()
+    {
+        // Спавнера нет (директор на бутстрапе) — уведомление некуда, бейдж
+        // виден человеку; ход при этом падает штатно.
+        var directorId = _supervisor.Spawn("director", "Dir");
+
+        var outcome = await _supervisor.RunTurnAsync(directorId);
+
+        Assert.NotNull(outcome.Error);
+        Assert.Empty(_supervisor.GetSession(directorId).Inbox);
+    }
+
+    [Fact]
     public async Task CleanText_WorkerReport_AppendsSubordinateStatus()
     {
         // Статус подчинённых прилипает к концу отчёта, уходящего директору:

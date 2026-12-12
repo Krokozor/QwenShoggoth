@@ -35,6 +35,13 @@ public static class DomainEventTypes
     public const string AgentReattached = "agent.reattached";
     public const string AgentSentMessage = "agent.sent_message";
 
+    /// <summary>
+    /// Ход завершился ошибкой (FAILURE_NOTIFICATION): рантайм уведомил спавнера
+    /// (inbox + wake). Ошибка больше не глотается молча внутри сессии — директор
+    /// видит, кто и на чём упал, и решает: разбудить / переделывать / убить.
+    /// </summary>
+    public const string AgentTurnFailed = "agent.turn_failed";
+
     // TEAM_SETUP: ручное редактирование графа (сборка команды до работы).
     public const string AgentRenamed = "agent.renamed";
     public const string AgentReparented = "agent.reparented";

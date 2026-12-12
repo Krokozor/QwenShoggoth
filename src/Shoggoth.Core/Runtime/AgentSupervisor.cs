@@ -241,6 +241,12 @@ public sealed class TurnOutcome
 
     public int ToolCalls { get; set; }
 
+    /// <summary>
+    /// Имя последней тулзы этого хода (для постмортема и уведомления спавнера
+    /// об ошибке: «где умер» — FAILURE_NOTIFICATION).
+    /// </summary>
+    public string? LastToolCall { get; set; }
+
     /// <summary>Токены этого хода (из Final-чанков, DESIGN.md §16.1).</summary>
     public int PromptTokens { get; set; }
 
@@ -1353,8 +1359,9 @@ public sealed class AgentSupervisor
                             case AssistantMessageEvent:
                                 outcome.Iterations++;
                                 break;
-                            case ToolCallStartedEvent:
+                            case ToolCallStartedEvent toolCall:
                                 outcome.ToolCalls++;
+                                outcome.LastToolCall = toolCall.Name;
                                 break;
                             case TokenUsageEvent usage:
                                 outcome.PromptTokens += usage.Usage.PromptTokens;
@@ -1518,9 +1525,11 @@ public sealed class AgentSupervisor
             // Убитый во время хода — не возвращаем сессию в Idle (Kill уже
             // записал Dead); решение о записи состояния принимается под локом
             // в момент SaveState ниже.
+            bool killed;
             lock (session)
             {
-                if (!session.Killed)
+                killed = session.Killed;
+                if (!killed)
                 {
                     session.Agent.State = AgentState.Idle;
                 }
@@ -1554,6 +1563,21 @@ public sealed class AgentSupervisor
                         _store.SaveState(ToRecord(session));
                     }
                 }
+            }
+
+            // Уведомление спавнера об отказе (FAILURE_NOTIFICATION): ошибка не
+            // должна умирать внутри сессии — финальный текст маршрутизируется
+            // только при Error==null, а спавнер просыпается лишь на inbox-
+            // сообщения. Без этого мёртвый воркер вешает канбан: никто не
+            // знает, что задача встала. Пропускаем: отмену/убийство (осознанное
+            // действие человека) и delegate_task (suppressFinalTextRouting —
+            // ошибка уже вернулась директору результатом тула).
+            if (outcome.Error is not null
+                && !outcome.Canceled
+                && !killed
+                && !suppressFinalTextRouting)
+            {
+                NotifySpawnerOfFailure(session, outcome);
             }
 
             outcome.Duration = stopwatch.Elapsed;
@@ -1734,6 +1758,73 @@ public sealed class AgentSupervisor
             new InboxMessage(reportText, actor, DateTimeOffset.UtcNow));
         Wake(spawner);
         return FinalTextRoute.ToSpawner; // Отчёт ушёл наверх — слот свободен.
+    }
+
+    /// <summary>
+    /// Уведомление спавнера об отказе хода (FAILURE_NOTIFICATION): детерминированная
+    /// замена «отчёта об ошибке» — когда ход упал, финального текста нет, а спавнер
+    /// просыпается лишь на inbox-сообщения, иначе мёртвый воркер вешает канбан молча.
+    /// Складывает структурированную сводку (кто, какая задача, что за ошибка, где
+    /// умер, сколько прогресса, последний отчёт) и кладёт её в inbox спавнера
+    /// (EnqueueToAgent будит получателя). Спавнера нет / это сам агент / спавнер
+    /// мёртв — уведомление некуда, бейдж виден человеку (реатач делает Kill).
+    /// </summary>
+    private void NotifySpawnerOfFailure(AgentSession session, TurnOutcome outcome)
+    {
+        var spawnerId = session.Agent.SpawnedBy;
+        if (spawnerId is null || spawnerId == session.Agent.Id)
+        {
+            return; // Спавнера нет (директор на бутстрапе) — бейдж виден человеку.
+        }
+
+        if (FindSession(spawnerId.Value) is null)
+        {
+            return; // Спавнер мёртв — реатач делает Kill.
+        }
+
+        var agent = session.Agent;
+        var lines = new List<string>
+        {
+            $"[Уведомление от рантайма] Агент «{agent.Name}» ({agent.Id.Value}) завершился с ошибкой.",
+        };
+
+        if (agent.CurrentTaskId is { } taskId)
+        {
+            lines.Add($"Задача: {taskId}");
+        }
+
+        lines.Add($"Ошибка: {outcome.Error}");
+        if (outcome.LastToolCall is { } lastTool)
+        {
+            lines.Add($"Последнее действие: {lastTool}");
+        }
+
+        lines.Add($"Прогресс: {outcome.Iterations} итераций, {outcome.ToolCalls} тулзов");
+        if (session.LastReport is { } report)
+        {
+            lines.Add($"Последний отчёт: {TruncateText(report, 200)}");
+        }
+
+        lines.Add("Агент в idle: разбуди send_to_agent или убей и спавни нового.");
+
+        _events.Append(new DomainEvent
+        {
+            Type = DomainEventTypes.AgentTurnFailed,
+            PayloadJson = JsonSerializer.Serialize(
+                new
+                {
+                    agent = agent.Id.Value,
+                    task = agent.CurrentTaskId,
+                    error = outcome.Error,
+                    lastTool = outcome.LastToolCall,
+                },
+                DomainJson.Options),
+            Actor = Actors.System,
+        });
+
+        _inbox.EnqueueToAgent(
+            spawnerId.Value,
+            new InboxMessage(string.Join("\n", lines), Actors.Runtime, DateTimeOffset.UtcNow));
     }
 
     /// <summary>
