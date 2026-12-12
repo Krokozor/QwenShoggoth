@@ -78,13 +78,21 @@ public sealed record AttentionCase(
             }
         }
 
-        var times = steps.Select(s => s.Time).Append(card.CreatedAt).Append(failedAt ?? card.CreatedAt)
+        var times = steps.Select(s => s.Time).Append(card.CreatedAt)
+            .Append(failedAt ?? card.CreatedAt).Append(card.UpdatedAt ?? card.CreatedAt)
             .Distinct().Order().Index().ToDictionary(pair => pair.Item, pair => pair.Index + 1);
         return new(1, card.Status, card.MergePolicy, expected, failedAt is { } at ? times[at] : null,
-            steps.Select(s => s.Step with { At = times[s.Time] }).ToArray()) { CreatedAt = times[card.CreatedAt] };
+            steps.Select(s => s.Step with { At = times[s.Time] }).ToArray())
+        {
+            CreatedAt = times[card.CreatedAt],
+            UpdatedAt = card.UpdatedAt is { } updated ? times[updated] : null,
+            Priority = card.Priority,
+        };
     }
 
     public int CreatedAt { get; init; } = 1;
+    public int? UpdatedAt { get; init; }
+    public int Priority { get; init; }
 
     private static bool Supported(string type) => type is DomainEventTypes.TaskCreated or DomainEventTypes.TaskUpdated
         or DomainEventTypes.TaskStatusChanged or DomainEventTypes.TaskAssigned or DomainEventTypes.TaskDescriptionVersioned
@@ -96,7 +104,7 @@ public sealed record AttentionCase(
     {
         var sample = JsonSerializer.Deserialize<AttentionCase>(json, Options);
         if (sample is not { Version: 1, Steps.Length: <= MaxSteps } || sample.CreatedAt < 1 || sample.ErrorAt is < 1
-            || sample.Steps.Any(s => s is null || !Supported(s.Type) || s.At < 1))
+            || sample.UpdatedAt is < 1 || sample.Steps.Any(s => s is null || !Supported(s.Type) || s.At < 1))
             throw new JsonException("Неизвестная версия или неверные события проверки.");
         return sample;
     }
@@ -108,6 +116,8 @@ public sealed record AttentionCase(
         {
             Id = "T-1", Assignee = id, Status = Status, MergePolicy = Policy,
             CreatedAt = DateTimeOffset.UnixEpoch.AddTicks(CreatedAt),
+            UpdatedAt = UpdatedAt is { } updated ? DateTimeOffset.UnixEpoch.AddTicks(updated) : null,
+            Priority = Priority,
         };
         var session = new AgentSession
         {

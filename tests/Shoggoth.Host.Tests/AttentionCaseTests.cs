@@ -32,6 +32,7 @@ public class AttentionCaseTests
             new() { Type = DomainEventTypes.TaskUpdated, PayloadJson = "{" },
         ];
         card.Priority = 5;
+        card.UpdatedAt = card.CreatedAt.AddSeconds(2);
         void RecordUpdate() => history.Add(new DomainEvent
         {
             Type = DomainEventTypes.TaskUpdated, PayloadJson = JsonSerializer.Serialize(card),
@@ -43,8 +44,11 @@ public class AttentionCaseTests
         Assert.DoesNotContain("private", json);
         var loaded = AttentionCase.Parse(json);
         Assert.Equal(3, loaded.Steps.Length);
-        Assert.Equal(AttentionKind.Failure, loaded.Run()?.Kind);
-        Assert.Equal(1, loaded.Run()?.Failures);
+        var replay = Assert.IsType<TaskAttention>(loaded.Run());
+        Assert.Equal(AttentionKind.Failure, replay.Kind);
+        Assert.Equal(1, replay.Failures);
+        Assert.Equal(5, replay.Card.Priority);
+        Assert.True(replay.Card.UpdatedAt > replay.Card.CreatedAt);
 
         card.AcceptanceCriteria = "private-change";
         RecordUpdate();
