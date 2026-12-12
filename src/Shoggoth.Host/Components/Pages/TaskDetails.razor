@@ -129,7 +129,16 @@ else
             <button class="btn" @onclick="Merge">Смерджить (ручной мердж)</button>
         }
 
-        <button class="btn" @onclick="ShowDiff">Diff vs base</button>
+        @if (Workspace.ResolveRepo(card.Repo) is { } repo)
+        {
+            @if (ReviewDiff.ForAgent(card) is { } agentDiff)
+            {
+                <button class="btn" @onclick="() => ShowDiff(repo, agentDiff)">Diff исполнителя → задача</button>
+            }
+            <button class="btn" @onclick="() => ShowDiff(repo, ReviewDiff.ForTask(card, repo.BaseBranch))">
+                Diff задачи → @repo.BaseBranch
+            </button>
+        }
     </div>
 
     <h2>Правка</h2>
@@ -159,16 +168,19 @@ else
         <div class="message">@actionMessage</div>
     }
 
-    @if (diffFiles is not null)
+    @if (diffFiles is not null && selectedDiff is { } shown)
     {
-        <h2>Diff</h2>
+        <h2>@shown.Title</h2>
+        <p><code>@shown.Range</code></p>
+        <p class="muted">Снимок коммитов от общей базы. Незакоммиченные правки сюда не входят.
+            Для обновления нажмите кнопку сравнения ещё раз.</p>
         @if (!string.IsNullOrWhiteSpace(diffStat))
         {
             <p class="muted">@diffStat</p>
         }
         @if (diffFiles.Count == 0)
         {
-            <p class="muted">Дифф пуст.</p>
+            <p class="muted">В выбранном сравнении нет изменений.</p>
         }
         @foreach (var file in diffFiles)
         {
@@ -257,6 +269,7 @@ else
     private string? actionMessage;
     private List<DiffFile>? diffFiles;
     private string? diffStat;
+    private ReviewDiff? selectedDiff;
 
     private sealed record DiffFile(string Path, string Content);
 
@@ -501,7 +514,12 @@ else
 
     private void OnChanged() => InvokeAsync(() =>
     {
+        var previous = card;
         card = Board.Find(TaskId);
+        if (previous?.Assignee != card?.Assignee || previous?.Status != card?.Status || previous?.Repo != card?.Repo)
+        {
+            ClearDiff();
+        }
         historyCache = null; // событие канбана/агента — скорее всего, есть новое
         RefreshVersions();
         StateHasChanged();
@@ -560,6 +578,7 @@ else
     private async Task Approve()
     {
         if (card is null) return;
+        ClearDiff();
         var result = await Review.ReviewAsync(card.Id, ReviewVerdict.Approve, null, "human");
         actionMessage = result.Message;
     }
@@ -567,6 +586,7 @@ else
     private async Task Reject()
     {
         if (card is null) return;
+        ClearDiff();
         var result = await Review.ReviewAsync(card.Id, ReviewVerdict.Reject, reviewComments, "human");
         actionMessage = result.Message;
     }
@@ -574,31 +594,35 @@ else
     private async Task Merge()
     {
         if (card is null) return;
+        ClearDiff();
         var result = await Review.MergeManuallyAsync(card.Id, "human");
         actionMessage = result.Message;
     }
 
-    private async Task ShowDiff()
+    private void ClearDiff()
     {
-        if (card is null) return;
-        var repo = Workspace.ResolveRepo(card.Repo);
-        if (repo is null)
-        {
-            actionMessage = "Репозиторий не настроен (config/repos.json)";
-            return;
-        }
+        selectedDiff = null;
+        diffFiles = null;
+        diffStat = null;
+    }
 
-        var range = $"{repo.BaseBranch}...{GitWorkspace.GetTaskBranch(card.Id)}";
-        var result = await Git.RunAsync(repo.Path, ["diff", range]);
+    private async Task ShowDiff(RepoConfig repo, ReviewDiff comparison)
+    {
+        ClearDiff();
+        actionMessage = null;
+        selectedDiff = comparison;
+        var result = await Git.RunAsync(repo.Path, ["diff", "--shortstat", "--patch", comparison.Range, "--"]);
+        // Пока Git работал, пользователь мог открыть другой diff или сменить исполнителя.
+        if (!ReferenceEquals(selectedDiff, comparison)) return;
         if (!result.Success)
         {
-            actionMessage = result.Combined;
+            actionMessage = $"Не удалось сравнить {comparison.Range}. {result.Combined}";
             return;
         }
 
+        // --shortstat и патч получены одной командой, даже если агент уже делает следующий коммит.
         diffFiles = ParseDiff(result.Output);
-        var stat = await Git.RunAsync(repo.Path, ["diff", "--shortstat", range]);
-        diffStat = stat.Success ? stat.Output.Trim() : null;
+        diffStat = result.Output.Split('\n', 2)[0].Trim();
     }
 
     /// <summary>Разбор вывода git diff на файлы (блоки "diff --git …").</summary>
