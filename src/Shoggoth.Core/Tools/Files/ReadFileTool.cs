@@ -22,12 +22,15 @@ public sealed class ReadFileTool : ITool
     {
         Name = ToolNames.ReadFile,
         Description =
-            "Прочитать текстовый файл (относительно рабочей директории агента или абсолютный путь). " +
-            "Возвращает нумерованные строки. Файл больше 8 КБ (настраивается) целиком НЕ читается: " +
-            "укажи offset/limit. Длинные строки обрезаются; при обрезке ответ подсказывает, " +
-            "с какой строки продолжать. Искать файлы по имени/содержимому — grep.",
+            "Read a text file (path relative to the agent's working directory, or absolute). " +
+            "Returns numbered lines. Without offset/limit only files up to 8 KB (configurable) are " +
+            "read whole: a bigger file is not read at all - the reply gives its size and line count " +
+            "and asks for a range, so pass offset/limit to read exactly what you need " +
+            "(e.g. offset=1 limit=200). Long lines are capped; when truncated, the reply says which " +
+            "line to continue from. Binary files are refused. Use when you already know the file; " +
+            "to search file contents use grep.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"path":{"type":"string","description":"Путь к файлу"},"offset":{"type":"integer","description":"Первая строка (1-based)"},"limit":{"type":"integer","description":"Максимум строк"}},"required":["path"]}""",
+            """{"type":"object","properties":{"path":{"type":"string","description":"File path (relative to the agent's working directory, or absolute)"},"offset":{"type":"integer","description":"First line to read (1-based)"},"limit":{"type":"integer","description":"Maximum number of lines to read"}},"required":["path"]}""",
     };
 
     public async Task<string> ExecuteAsync(

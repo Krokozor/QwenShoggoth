@@ -58,7 +58,7 @@ public sealed class GitStatusTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.GitStatus,
-        Description = "git status в worktree агента: ветка, staged/unstaged изменения, untracked файлы.",
+        Description = "git status in the agent's worktree: branch, staged/unstaged changes, untracked files.",
         ParametersJsonSchema = """{"type":"object","properties":{}}""",
     };
 
@@ -85,9 +85,9 @@ public sealed class GitDiffTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.GitDiff,
-        Description = "git diff в worktree агента: незакоммиченные изменения (или против указанной цели).",
+        Description = "git diff in the agent's worktree: uncommitted changes (or against the given target).",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"target":{"type":"string","description":"Цель сравнения (ветка/коммит); пусто — незакоммиченные изменения"}}}""",
+            """{"type":"object","properties":{"target":{"type":"string","description":"Comparison target (branch/commit); empty - uncommitted changes"}}}""",
     };
 
     public async Task<string> ExecuteAsync(
@@ -115,9 +115,9 @@ public sealed class GitLogTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.GitLog,
-        Description = "История коммитов worktree агента (--oneline).",
+        Description = "Commit history of the agent's worktree (--oneline).",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"count":{"type":"integer","description":"Сколько коммитов (по умолчанию 10)"}}}""",
+            """{"type":"object","properties":{"count":{"type":"integer","description":"How many commits (default 10)"}}}""",
     };
 
     public async Task<string> ExecuteAsync(
@@ -145,9 +145,9 @@ public sealed class GitCommitTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.GitCommit,
-        Description = "Закоммитить изменения в worktree агента: add (paths или все) + commit -m message.",
+        Description = "Commit changes in the agent's worktree: add (paths or all) + commit -m message.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"message":{"type":"string","description":"Сообщение коммита"},"paths":{"type":"array","items":{"type":"string"},"description":"Пути для add; пусто — все изменения (add -A)"}},"required":["message"]}""",
+            """{"type":"object","properties":{"message":{"type":"string","description":"Commit message"},"paths":{"type":"array","items":{"type":"string"},"description":"Paths to add; empty - all changes (add -A)"}},"required":["message"]}""",
     };
 
     public async Task<string> ExecuteAsync(
@@ -189,10 +189,10 @@ public sealed class MergeBranchTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.MergeBranch,
-        Description = "Смержить ветку агента в ветку задачи (согласно merge policy задачи). " +
-                      "Policy human — мердж выполняет человек через UI.",
+        Description = "Merge the agent's branch into the task branch (according to the task's merge policy). " +
+                      "Policy human - the merge is performed by a human through the UI.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"task_id":{"type":"string"},"agent":{"type":"string","description":"Id или имя агента, чью ветку мерджим"}},"required":["task_id","agent"]}""",
+            """{"type":"object","properties":{"task_id":{"type":"string"},"agent":{"type":"string","description":"Id or name of the agent whose branch is merged"}},"required":["task_id","agent"]}""",
     };
 
     public async Task<string> ExecuteAsync(

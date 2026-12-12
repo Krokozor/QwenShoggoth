@@ -50,12 +50,13 @@ public sealed class PtyStartTool : ITool
     {
         Name = ToolNames.PtyStart,
         Description =
-            "Запустить процесс на псевдоконсоли (настоящий терминал: ReadConsole, stdin-промпты, " +
-            "«нажмите любую клавишу», TUI). Вывод — в лог; процесс отслеживается, о завершении " +
-            "придёт уведомление. Ввод — pty_send, чтение нового вывода — pty_read. Для команд БЕЗ " +
-            "интерактива используй shell.",
+            "Start a process on a pseudo-console (Windows ConPTY): it has a REAL terminal - " +
+            "ReadConsole, stdin prompts, 'press any key' screens and TUIs all work. Output goes " +
+            "to a log file; the process is tracked like a shell detach (you are notified when it " +
+            "exits). Use pty_send to type into it and pty_read to read new output. For commands " +
+            "WITHOUT interaction use the shell tool instead.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"command":{"type":"string","description":"Командная строка (cmd-синтаксис по умолчанию)"},"interpreter":{"type":"string","enum":["cmd","powershell"],"description":"Интерпретатор"}},"required":["command"]}""",
+            """{"type":"object","properties":{"command":{"type":"string","description":"Command line (cmd syntax by default)"},"interpreter":{"type":"string","enum":["cmd","powershell"],"description":"Interpreter: 'cmd' (default) or 'powershell'"}},"required":["command"]}""",
     };
 
     public async Task<string> ExecuteAsync(
@@ -165,12 +166,12 @@ public sealed class PtySendTool : ITool
     {
         Name = ToolNames.PtySend,
         Description =
-            "Напечатать в терминал PTY-процесса (запущенного через pty_start): текст и/или " +
-            "спецклавишу. Клавиши: enter, tab, escape, backspace, ctrl_c, ctrl_d, up, down, " +
-            "left, right, home, end, delete, insert, f1-f12. Переводы строк в тексте → Enter. " +
-            "После отправки читай ответ через pty_read. Для «press any key» отправь любую клавишу.",
+            "Type into a PTY process's terminal (started by pty_start): text and/or a special key. " +
+            "Keys: enter, tab, escape, backspace, ctrl_c, ctrl_d, up, down, left, right, home, end, " +
+            "delete, insert, f1-f12. Newlines in text become Enter. After sending, read the response " +
+            "with pty_read. For 'press any key' prompts send any key (e.g. key=enter or text=x).",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"pid":{"type":"integer","description":"PID процесса из pty_start"},"text":{"type":"string","description":"Текст (UTF-8; переводы строк → Enter)"},"key":{"type":"string","description":"Спецклавиша после текста"},"enter":{"type":"boolean","description":"Нажать Enter после (по умолчанию true)"}},"required":["pid"]}""",
+            """{"type":"object","properties":{"pid":{"type":"integer","description":"PID of the process from pty_start"},"text":{"type":"string","description":"Text to type (UTF-8; newlines become Enter)"},"key":{"type":"string","description":"Special key to press after the text"},"enter":{"type":"boolean","description":"Press Enter after (default true)"}},"required":["pid"]}""",
     };
 
     public Task<string> ExecuteAsync(
@@ -293,12 +294,12 @@ public sealed class PtyReadTool : ITool
     {
         Name = ToolNames.PtyRead,
         Description =
-            "Прочитать НОВЫЙ вывод PTY-процесса (запущенного через pty_start): всё, что появилось " +
-            "с момента предыдущего pty_read для этого pid (курсор per-pid), поэтому цикл REPL " +
-            "самовыравнивается: send → read → send → read. Пусто — нового вывода нет. Полная " +
-            "история — в лог-файле (read_file).",
+            "Read NEW output from a PTY process (started by pty_start): returns everything that " +
+            "appeared since the last pty_read for this pid (per-process cursor), so a REPL dialog " +
+            "loop is self-delimiting: send → read → send → read. Returns '(no new output)' when " +
+            "nothing new. The full history is in the log file (read_file).",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"pid":{"type":"integer","description":"PID процесса из pty_start"},"max_bytes":{"type":"integer","description":"Максимум байт за вызов (по умолчанию 65536)"}},"required":["pid"]}""",
+            """{"type":"object","properties":{"pid":{"type":"integer","description":"PID of the process from pty_start"},"max_bytes":{"type":"integer","description":"Maximum bytes to return in one call (default 65536)"}},"required":["pid"]}""",
     };
 
     public Task<string> ExecuteAsync(

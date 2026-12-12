@@ -26,7 +26,7 @@ internal sealed class McpSelection
         copy["properties"]![Argument] = JsonNode.Parse("""
             {
               "type":"object","required":["array"],"additionalProperties":false,
-              "description":"Локальная выборка из массива объектов structuredContent. array — ключ массива. where — равенства полей. fields — столбцы или group_by — подсчёт по строковому полю. limit — максимум строк или групп, по умолчанию 20.",
+              "description":"Local selection over the structuredContent object array. array - the array key. where - field equalities. fields - columns, or group_by - counting by a string field. limit - max rows or groups, default 20.",
               "properties":{
                 "array":{"type":"string","minLength":1},
                 "where":{"type":"object","maxProperties":8},
