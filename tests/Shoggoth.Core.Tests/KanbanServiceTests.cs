@@ -61,6 +61,58 @@ public class KanbanServiceTests : IDisposable
     }
 
     [Fact]
+    public void Move_WithReason_LogsReasonInPayload()
+    {
+        // CARD_JOURNAL: причина перемещения — в payload события (журнал карточки).
+        var service = CreateService(out var store);
+        var card = service.Create("Задача");
+
+        service.Move(card.Id, TaskStatus.InProgress, "director", reason: "исполнитель отчитался");
+
+        var ev = new FileEventLog(store).Read()
+            .Single(e => e.Type == "task.status_changed");
+        using var doc = System.Text.Json.JsonDocument.Parse(ev.PayloadJson);
+        Assert.Equal("исполнитель отчитался",
+            doc.RootElement.GetProperty("reason").GetString());
+    }
+
+    [Fact]
+    public void Move_WithoutReason_ReasonIsNull()
+    {
+        // Обратная совместимость: старые события и вызовы без причины — reason null.
+        var service = CreateService(out var store);
+        var card = service.Create("Задача");
+
+        service.Move(card.Id, TaskStatus.InProgress, "director");
+
+        var ev = new FileEventLog(store).Read()
+            .Single(e => e.Type == "task.status_changed");
+        using var doc = System.Text.Json.JsonDocument.Parse(ev.PayloadJson);
+        Assert.Equal(System.Text.Json.JsonValueKind.Null,
+            doc.RootElement.GetProperty("reason").ValueKind);
+    }
+
+    [Fact]
+    public void Move_Reason_TrimmedAndCapped()
+    {
+        var service = CreateService(out var store);
+        var card = service.Create("Задача");
+
+        service.Move(card.Id, TaskStatus.InProgress, "director",
+            reason: "  " + new string('ы', 500) + "  ");
+
+        var normalized = KanbanService.NormalizeReason("  короткая  ");
+        Assert.Equal("короткая", normalized);
+
+        var ev = new FileEventLog(store).Read()
+            .Single(e => e.Type == "task.status_changed");
+        using var doc = System.Text.Json.JsonDocument.Parse(ev.PayloadJson);
+        var reason = doc.RootElement.GetProperty("reason").GetString()!;
+        Assert.Equal(KanbanService.MaxReasonLength + 1, reason.Length); // кап + «…»
+        Assert.EndsWith("…", reason);
+    }
+
+    [Fact]
     public void Assign_SetsAssignee()
     {
         var service = CreateService(out _);

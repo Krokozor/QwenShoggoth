@@ -105,6 +105,7 @@ public class ProjectRegistryTests : IDisposable
             Pinned = new PinnedFilesService(Path.Combine(projectDir, "pinned-files.json")),
             Todos = new TodoService(agents, events),
             Descriptions = new TaskDescriptionService(new JsonTaskDescriptionStore(store), kanban, events),
+            History = new TaskHistoryService(events),
             Background = backgroundQueue,
             BackgroundTypes = backgroundTypes,
             BackgroundRunner = new BackgroundJobRunner(backgroundQueue, backgroundTypes, new BackgroundJobOptions(), slots, events),

@@ -313,6 +313,58 @@ public class WebFetchToolTests
         Assert.Equal("url", required[0].GetString());
     }
 
+    [Fact]
+    public async Task RelativeRedirects_ResolvedAgainstCurrentUrl()
+    {
+        // Относительный Location принадлежит URL, породившему ответ, а не
+        // исходному (порт QP RelativeRedirects_AreResolvedAgainstCurrentUrl).
+        var requests = new List<string>();
+        var responses = new[]
+        {
+            Redirect("/dir/next"),
+            Redirect("page"),
+            TextResponse("redirected"),
+        };
+        var index = 0;
+        var tool = NewTool(request =>
+        {
+            requests.Add(request.RequestUri!.ToString());
+            return responses[index++];
+        }, out _);
+
+        var result = await tool.ExecuteAsync(
+            """{"url":"http://example.test/start"}""", TestContext());
+
+        Assert.Contains("Загружено http://example.test/dir/page", result);
+        Assert.Contains("redirected", result);
+        Assert.Equal(
+            ["http://example.test/start", "http://example.test/dir/next", "http://example.test/dir/page"],
+            requests);
+    }
+
+    [Fact]
+    public async Task LargeOutput_NotTruncatedByTool()
+    {
+        // Тулза не режет свой вывод — каппинг в контекст это отдельный слой
+        // AgentLoop (порт QP LargeOutput_IsNotTruncatedBeforeGlobalAutoCap).
+        var marker = "END-OF-DOCUMENT";
+        var body = new string('x', 200_100) + marker;
+        var tool = NewTool(_ => TextResponse(body), out _);
+
+        var result = await tool.ExecuteAsync(
+            """{"url":"http://example.test/large.txt"}""", TestContext());
+
+        Assert.True(result.EndsWith(marker, StringComparison.Ordinal),
+            "тулза не должна обрезать вывод до автокаппинга AgentLoop");
+        Assert.True(result.Length > 200_000);
+    }
+
+    private static HttpResponseMessage TextResponse(string text) =>
+        new(HttpStatusCode.OK) { Content = new StringContent(text, Encoding.UTF8, "text/plain") };
+
+    private static HttpResponseMessage Redirect(string location) =>
+        new(HttpStatusCode.Found) { Headers = { Location = new Uri(location, UriKind.RelativeOrAbsolute) } };
+
     private static ToolContext TestContext() => new() { AgentId = AgentId.New() };
 
     private sealed class MockHandler : HttpMessageHandler

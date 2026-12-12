@@ -355,9 +355,10 @@ ProjectContainer Factory(
     var review = new ReviewService(kanban, gitWorkspace, gitService, supervisor, events);
     var todos = new TodoService(agents, events);
     var descriptions = new TaskDescriptionService(new JsonTaskDescriptionStore(store), kanban, events);
+    var history = new TaskHistoryService(events);
     var files = new AgentFileService(supervisor, agents);
 
-    ManagementTools.RegisterAll(toolRegistry, kanban, supervisor, pinned);
+    ManagementTools.RegisterAll(toolRegistry, kanban, supervisor, pinned, history);
     GitTools.RegisterAll(toolRegistry, gitService, gitWorkspace, kanban, supervisor);
     ReviewTools.RegisterAll(toolRegistry, review);
     FileTools.RegisterAll(toolRegistry, toolLimits);
@@ -406,6 +407,7 @@ ProjectContainer Factory(
         Pinned = pinned,
         Todos = todos,
         Descriptions = descriptions,
+        History = history,
         Background = backgroundQueue,
         BackgroundTypes = backgroundTypes,
         BackgroundRunner = backgroundRunner,

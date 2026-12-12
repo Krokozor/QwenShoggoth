@@ -18,8 +18,6 @@
 
     private GitWorkspace Workspace => Proj.Git;
 
-    private IEventLog Events => Proj.Events;
-
     private TaskDescriptionService Descriptions => Proj.Descriptions;
 
     private BackgroundJobRunner Background => Proj.BackgroundRunner;
@@ -110,6 +108,8 @@ else
                 <option value="@status">@status</option>
             }
         </select>
+        <input @bind="moveReason" placeholder="Причина перемещения (необязательно)"
+               title="Попадёт в журнал карточки — видно, почему статус меняется" />
         <button class="btn" @onclick="MoveStatus">Сменить статус</button>
 
         <select @bind="assigneeChoice">
@@ -138,7 +138,7 @@ else
             <label>Название
                 <input @bind="editTitle" />
             </label>
-            <label>Приоритет
+            <label title="Больше = выше приоритет задачи">Приоритет (больше = выше)
                 <input type="number" @bind="editPriority" />
             </label>
         </div>
@@ -237,17 +237,8 @@ else
         </div>
     }
 
-    <h2>События</h2>
-    <ul class="event-list">
-        @foreach (var domainEvent in TaskEvents())
-        {
-            <li>
-                <code>@domainEvent.Type</code>
-                <span class="muted">@domainEvent.Actor</span>
-                <span class="muted">@domainEvent.Timestamp.LocalDateTime.ToString("HH:mm:ss")</span>
-            </li>
-        }
-    </ul>
+    <h2>Журнал карточки</h2>
+    <TaskTimeline Entries="TaskHistory()" TaskId="TaskId" />
 }
 
 @code {
@@ -262,6 +253,7 @@ else
     private string statusChoice = "";
     private string assigneeChoice = "";
     private string reviewComments = "";
+    private string moveReason = "";
     private string? actionMessage;
     private List<DiffFile>? diffFiles;
     private string? diffStat;
@@ -274,10 +266,10 @@ else
     private ReviewService.TrialMergeResult? trialResult;
     private bool trialMerging;
 
-    // Кэш событий задачи: полный перебор events.jsonl на каждый рендер —
+    // Кэш журнала карточки: полный перебор events.jsonl на каждый рендер —
     // дорого; инвалицируем по Hub.Changed + throttle как страховка.
-    private List<DomainEvent>? taskEventsCache;
-    private DateTime taskEventsCachedAt = DateTime.MinValue;
+    private List<TaskHistoryEntry>? historyCache;
+    private DateTime historyCachedAt = DateTime.MinValue;
 
     private async Task LoadGitInfo()
     {
@@ -510,7 +502,7 @@ else
     private void OnChanged() => InvokeAsync(() =>
     {
         card = Board.Find(TaskId);
-        taskEventsCache = null; // событие канбана/агента — скорее всего, есть новое
+        historyCache = null; // событие канбана/агента — скорее всего, есть новое
         RefreshVersions();
         StateHasChanged();
     });
@@ -527,7 +519,8 @@ else
 
         try
         {
-            Board.Move(card.Id, status, "human");
+            Board.Move(card.Id, status, "human", moveReason);
+            moveReason = "";
         }
         catch (InvalidOperationException ex)
         {
@@ -646,18 +639,14 @@ else
         return path.StartsWith("b/", StringComparison.Ordinal) ? path[2..] : path;
     }
 
-    private IEnumerable<DomainEvent> TaskEvents()
+    private List<TaskHistoryEntry> TaskHistory()
     {
-        if (taskEventsCache is null || DateTime.UtcNow - taskEventsCachedAt > TimeSpan.FromSeconds(1))
+        if (historyCache is null || DateTime.UtcNow - historyCachedAt > TimeSpan.FromSeconds(1))
         {
-            taskEventsCache = Events.Read()
-                .Where(e => e.PayloadJson.Contains($"\"{TaskId}\"", StringComparison.Ordinal))
-                .ToList();
-            taskEventsCachedAt = DateTime.UtcNow;
+            historyCache = [.. Proj.History.ForTask(TaskId)];
+            historyCachedAt = DateTime.UtcNow;
         }
 
-        return taskEventsCache
-            .OrderByDescending(e => e.Seq)
-            .Take(50);
+        return historyCache;
     }
 }

@@ -126,7 +126,7 @@ public static class Api
 
             try
             {
-                var card = p.Kanban.Move(id, status, Actors.Human);
+                var card = p.Kanban.Move(id, status, Actors.Human, request.Reason);
                 return card is null ? Results.NotFound() : Results.Ok(card);
             }
             catch (InvalidOperationException ex)
@@ -691,7 +691,7 @@ public sealed record ProjectView(
 
 public sealed record CreateTaskRequest(string Title, string? Description, int Priority, string? AcceptanceCriteria);
 
-public sealed record MoveTaskRequest(string Status);
+public sealed record MoveTaskRequest(string Status, string? Reason = null);
 
 public sealed record AssignTaskRequest(string? Agent);
 

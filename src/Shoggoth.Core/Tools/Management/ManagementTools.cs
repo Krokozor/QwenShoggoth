@@ -20,11 +20,13 @@ public static class ManagementTools
         InMemoryToolRegistry registry,
         KanbanService kanban,
         AgentSupervisor supervisor,
-        PinnedFilesService pinnedFiles)
+        PinnedFilesService pinnedFiles,
+        TaskHistoryService history)
     {
         registry.Register(new CreateTaskTool(kanban));
         registry.Register(new ListTasksTool(kanban));
         registry.Register(new MoveTaskTool(kanban));
+        registry.Register(new TaskHistoryTool(history));
         registry.Register(new AssignTaskTool(kanban, supervisor));
         registry.Register(new SpawnAgentTool(supervisor));
         registry.Register(new KillAgentTool(supervisor));
@@ -123,9 +125,12 @@ public sealed class MoveTaskTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.MoveTask,
-        Description = "Передвинуть задачу между колонками канбана.",
+        Description =
+            "Передвинуть задачу между колонками канбана. Всегда передавай " +
+            "короткую причину (reason) — она попадает в журнал карточки, и " +
+            "человек видит, почему задача переезжает (в т.ч. туда-обратно).",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"task_id":{"type":"string"},"status":{"type":"string","description":"Новый статус: backlog/in_progress/review/done/blocked"}},"required":["task_id","status"]}""",
+            """{"type":"object","properties":{"task_id":{"type":"string"},"status":{"type":"string","description":"Новый статус: backlog/in_progress/review/done/blocked"},"reason":{"type":"string","description":"Короткая причина перемещения (одно предложение) — в журнал карточки"}},"required":["task_id","status"]}""",
     };
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -143,10 +148,65 @@ public sealed class MoveTaskTool : ITool
             return Task.FromResult($"Error: неизвестный статус '{statusText}'");
         }
 
-        var card = _kanban.Move(taskId, status, context.Actor);
+        var reason = ToolArguments.GetString(document, "reason");
+        var card = _kanban.Move(taskId, status, context.Actor, reason);
         return card is null
             ? Task.FromResult($"Error: задача {taskId} не найдена")
             : Task.FromResult($"Задача {card.Id} → {card.Status}");
+    }
+}
+
+/// <summary>
+/// Журнал карточки (CARD_JOURNAL): создание, перемещения с причинами,
+/// назначения, ревью. Директор видит, почему задача прыгает туда-сюда,
+/// не читая глобальный журнал событий.
+/// </summary>
+public sealed class TaskHistoryTool : ITool
+{
+    private readonly TaskHistoryService _history;
+
+    public TaskHistoryTool(TaskHistoryService history) => _history = history;
+
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = ToolNames.TaskHistory,
+        Description =
+            "Журнал карточки канбана: создание, перемещения (с причинами), " +
+            "назначения, ревью — хронология «почему задача переезжала». " +
+            "Новые записи сверху.",
+        ParametersJsonSchema =
+            """{"type":"object","properties":{"task_id":{"type":"string"},"last":{"type":"integer","description":"Сколько последних записей (по умолчанию 10)"}},"required":["task_id"]}""",
+    };
+
+    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var taskId = ToolArguments.GetString(document, "task_id");
+        if (string.IsNullOrWhiteSpace(taskId))
+        {
+            return Task.FromResult("Error: обязателен task_id");
+        }
+
+        var last = ToolArguments.GetInt(document, "last", 10);
+        if (last <= 0)
+        {
+            last = 10;
+        }
+
+        var entries = _history.ForTask(taskId, last);
+        if (entries.Count == 0)
+        {
+            return Task.FromResult($"Задача {taskId}: журнал пуст или задача не найдена.");
+        }
+
+        var lines = entries.Select(entry =>
+        {
+            var line = $"{entry.Timestamp:dd.MM HH:mm} · {entry.Summary} ({entry.Actor})";
+            return string.IsNullOrWhiteSpace(entry.Reason)
+                ? line
+                : $"{line} — «{entry.Reason}»";
+        });
+        return Task.FromResult(string.Join("\n", lines));
     }
 }
 

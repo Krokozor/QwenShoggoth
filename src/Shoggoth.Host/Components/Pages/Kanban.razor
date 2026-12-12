@@ -41,6 +41,19 @@
                 ? Visible[ViewIndex]
                 : null;
     }
+
+    /// <summary>
+    /// Журнал карточки (CARD_JOURNAL): независимый тоггл «📜» — не смешивается
+    /// с разворотом описания/версий. Кэш записей живёт пока журнал открыт.
+    /// </summary>
+    private sealed class JournalState
+    {
+        public bool Open { get; set; }
+
+        public List<TaskHistoryEntry> Entries { get; set; } = [];
+
+        public int Total { get; set; }
+    }
 }
 
 <h1>Канбан</h1>
@@ -56,7 +69,8 @@
         <div class="inline-form">
             <input @bind="newTitle" placeholder="Название" />
             <input @bind="newDescription" placeholder="Описание" />
-            <input type="number" @bind="newPriority" placeholder="Приоритет" />
+            <input type="number" @bind="newPriority" placeholder="Приоритет"
+                   title="Больше = выше приоритет задачи (0 — обычный)" />
             <button class="btn btn-primary" @onclick="CreateTask">Создать</button>
         </div>
     }
@@ -103,7 +117,7 @@
                         }
                         @if (card.Priority != 0)
                         {
-                            <span class="badge">@($"P{card.Priority}")</span>
+                            <span class="badge" title="Приоритет задачи: больше = выше">@($"P{card.Priority}")</span>
                         }
                         @if (card.Repo is { } repo)
                         {
@@ -113,6 +127,13 @@
                         {
                             <span class="badge">@card.MergePolicy</span>
                         }
+                        @{
+                            var journalCount = HistoryCounts().GetValueOrDefault(card.Id);
+                            var journalOpen = journals.TryGetValue(card.Id, out var jst0) && jst0.Open;
+                        }
+                        <button class="badge badge-btn @(journalOpen ? "badge-btn-active" : "")"
+                                title="Журнал карточки: перемещения и их причины"
+                                @onclick="@(() => ToggleJournal(card.Id))">📜 @(journalCount > 0 ? journalCount.ToString() : "")</button>
                     </div>
                     @if (isExpanded && expanded.TryGetValue(card.Id, out var st))
                     {
@@ -204,6 +225,13 @@
                             </div>
                         </div>
                     }
+                    @if (journals.TryGetValue(card.Id, out var jst) && jst.Open)
+                    {
+                        <div class="card-journal">
+                            <TaskTimeline Entries="jst.Entries" TaskId="card.Id"
+                                          ShowMoreLink="true" TotalCount="jst.Total" />
+                        </div>
+                    }
                 </div>
             }
             @if (columnCards.Count == 0)
@@ -234,6 +262,26 @@
     // Несколько карточек могут быть развёрнуты одновременно; состояние каждой —
     // отдельно (навигатор версий, инструкция бьютифая, инлайн-правка).
     private readonly Dictionary<string, CardState> expanded = new();
+
+    // ── Журнал карточек (CARD_JOURNAL): тоггл «📜» в card-meta ─────────────
+    private readonly Dictionary<string, JournalState> journals = new();
+
+    // Счётчики записей журнала для бейджей: один проход по event-логу на
+    // рендер, троттлинг как в TaskDetails (журнал может быть большим).
+    private IReadOnlyDictionary<string, int>? historyCountsCache;
+    private DateTime historyCountsCachedAt = DateTime.MinValue;
+
+    private IReadOnlyDictionary<string, int> HistoryCounts()
+    {
+        if (historyCountsCache is null
+            || DateTime.UtcNow - historyCountsCachedAt > TimeSpan.FromSeconds(1))
+        {
+            historyCountsCache = Proj.History.CountsByTask();
+            historyCountsCachedAt = DateTime.UtcNow;
+        }
+
+        return historyCountsCache;
+    }
 
     // Подписка на очередь фоновых джоб (статус бьютифая на карточке).
     // Переподписка при смене проекта — OnChanged срабатывает на Hub.Changed,
@@ -271,6 +319,18 @@
                 {
                     LoadVersions(cardId);
                 }
+            }
+        }
+
+        foreach (var cardId in journals.Keys.ToList())
+        {
+            if (Board.Find(cardId) is null)
+            {
+                journals.Remove(cardId);
+            }
+            else
+            {
+                LoadJournal(cardId);
             }
         }
 
@@ -373,6 +433,34 @@
             LoadVersions(card.Id);
         }
     }
+
+    // ── Журнал карточки (CARD_JOURNAL) ──────────────────────────────────────
+
+    private void ToggleJournal(string cardId)
+    {
+        if (journals.TryGetValue(cardId, out var st) && st.Open)
+        {
+            st.Open = false;
+            return;
+        }
+
+        journals[cardId] = new JournalState { Open = true };
+        LoadJournal(cardId);
+    }
+
+    private void LoadJournal(string cardId)
+    {
+        if (!journals.TryGetValue(cardId, out var st) || !st.Open)
+        {
+            return;
+        }
+
+        var all = Proj.History.ForTask(cardId);
+        st.Total = all.Count;
+        st.Entries = [.. all.Take(JournalPreviewCount)];
+    }
+
+    private const int JournalPreviewCount = 8;
 
     private void LoadVersions(string taskId)
     {

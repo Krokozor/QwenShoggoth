@@ -1,0 +1,60 @@
+@* Журнал карточки (CARD_JOURNAL): единый рендер таймлайна для канбана
+   (тоггл «📜» под карточкой) и страницы задачи. Причины перемещений —
+   цитатой; цвет точки — по типу события. *@
+
+@if (Entries.Count == 0)
+{
+    <div class="timeline-empty muted">Журнал пуст — карточка только что создана.</div>
+}
+else
+{
+    <ul class="timeline">
+        @foreach (var entry in Entries)
+        {
+            <li class="timeline-item timeline-@Category(entry.Type)">
+                <span class="timeline-dot"></span>
+                <div class="timeline-body">
+                    <div class="timeline-head">
+                        <span class="timeline-summary">@entry.Summary</span>
+                        <span class="muted timeline-meta">
+                            @entry.Timestamp.LocalDateTime.ToString("dd.MM HH:mm") · @entry.Actor
+                        </span>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(entry.Reason))
+                    {
+                        <div class="timeline-reason">«@entry.Reason»</div>
+                    }
+                </div>
+            </li>
+        }
+    </ul>
+}
+
+@if (ShowMoreLink && TotalCount > Entries.Count)
+{
+    <a class="timeline-more" href="@($"/tasks/{TaskId}")">Вся история (@TotalCount)</a>
+}
+
+@code {
+    /// <summary>Записи журнала (новые сверху).</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<TaskHistoryEntry> Entries { get; set; } = [];
+
+    [Parameter] public string TaskId { get; set; } = "";
+
+    /// <summary>Показывать ссылку «Вся история», если записей больше, чем отрисовано.</summary>
+    [Parameter] public bool ShowMoreLink { get; set; }
+
+    [Parameter] public int TotalCount { get; set; }
+
+    private static string Category(string type) => type switch
+    {
+        DomainEventTypes.TaskCreated => "created",
+        DomainEventTypes.TaskStatusChanged => "move",
+        DomainEventTypes.TaskAssigned => "assign",
+        DomainEventTypes.TaskDeleted => "delete",
+        DomainEventTypes.TaskUpdated => "update",
+        _ when type.StartsWith("review.", StringComparison.Ordinal) => "review",
+        _ => "other",
+    };
+}

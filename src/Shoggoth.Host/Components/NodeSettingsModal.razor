@@ -48,8 +48,9 @@
             </div>
 
             <div class="field">
-                <label>Приоритет на серверные слоты</label>
+                <label>Приоритет на серверные слоты (больше = выше)</label>
                 <input type="number" @bind="_slotPriority" />
+                <small class="muted">При нехватке слотов агенты с большим приоритетом обслуживаются раньше.</small>
             </div>
 
             <label class="checkbox-row" style="display:flex;align-items:center;gap:8px;margin:10px 0;">

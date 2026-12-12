@@ -94,7 +94,10 @@ public sealed class ReviewService
         string actor,
         CancellationToken cancellationToken)
     {
-        _kanban.Move(card.Id, TaskStatus.InProgress, actor);
+        _kanban.Move(card.Id, TaskStatus.InProgress, actor,
+            reason: string.IsNullOrWhiteSpace(comments)
+                ? "Ревью отклонено"
+                : $"Ревью отклонено: {comments}");
         _events.Append(new DomainEvent
         {
             Type = DomainEventTypes.ReviewRejected,
@@ -142,7 +145,8 @@ public sealed class ReviewService
             // Нет git-репозитория: мердж-цепочка невозможна и не нужна — агент
             // работал напрямую в рабочей папке, мерджить некуда. Вердикт
             // ревью фиксируем, задачу закрываем (Review → Done допустим).
-            _kanban.Move(card.Id, TaskStatus.Done, actor);
+            _kanban.Move(card.Id, TaskStatus.Done, actor,
+                reason: "Ревью одобрено (без мерджа: репозиторий не настроен)");
             _events.Append(new DomainEvent
             {
                 Type = DomainEventTypes.ReviewApproved,
@@ -191,7 +195,8 @@ public sealed class ReviewService
             return new ReviewResult(false, $"Мердж в base не удался:\n{toBase.Combined}");
         }
 
-        _kanban.Move(card.Id, TaskStatus.Done, actor);
+        _kanban.Move(card.Id, TaskStatus.Done, actor,
+            reason: "Ревью одобрено, смерджено в base");
         await CleanupDoneTaskAsync(repo, card.Id, actor, cancellationToken);
         _events.Append(new DomainEvent
         {
@@ -281,7 +286,7 @@ public sealed class ReviewService
                 return new ReviewResult(false, $"Мердж в base не удался:\n{toBase.Combined}");
             }
 
-            _kanban.Move(taskId, TaskStatus.Done, actor);
+            _kanban.Move(taskId, TaskStatus.Done, actor, reason: "Ручной мердж человеком");
             await CleanupDoneTaskAsync(repo, taskId, actor, cancellationToken);
             _events.Append(new DomainEvent
             {

@@ -102,7 +102,12 @@ public sealed class KanbanService
         return card;
     }
 
-    public TaskCard? Move(string taskId, TaskStatus status, string actor)
+    /// <summary>
+    /// Переместить карточку. <paramref name="reason"/> — опциональная короткая
+    /// причина (CARD_JOURNAL): попадает в payload события и в журнал карточки,
+    /// чтобы человек видел, почему задача переезжает/прыгает туда-сюда.
+    /// </summary>
+    public TaskCard? Move(string taskId, TaskStatus status, string actor, string? reason = null)
     {
         TaskCard? card;
         lock (_gate)
@@ -128,7 +133,13 @@ public sealed class KanbanService
             {
                 Type = DomainEventTypes.TaskStatusChanged,
                 PayloadJson = JsonSerializer.Serialize(
-                    new { task = taskId, from = from.ToString(), to = status.ToString() },
+                    new
+                    {
+                        task = taskId,
+                        from = from.ToString(),
+                        to = status.ToString(),
+                        reason = NormalizeReason(reason),
+                    },
                     DomainJson.Options),
                 Actor = actor,
             });
@@ -137,6 +148,24 @@ public sealed class KanbanService
 
         SafeEvents.Invoke(Changed, OnEventError); // D-8: вне лока
         return card;
+    }
+
+    /// <summary>Максимальная длина причины перемещения (журнал не должен пухнуть).</summary>
+    public const int MaxReasonLength = 200;
+
+    /// <summary>
+    /// Причина: трим + кап по длине. Пустая → null (в payload «reason»: null —
+    /// старые события без причины читаются так же, wire-формат совместим).
+    /// </summary>
+    public static string? NormalizeReason(string? reason)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            return null;
+        }
+
+        reason = reason.Trim();
+        return reason.Length <= MaxReasonLength ? reason : reason[..MaxReasonLength] + "…";
     }
 
     public TaskCard? Assign(string taskId, AgentId? agentId, string actor)

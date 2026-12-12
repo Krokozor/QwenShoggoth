@@ -38,7 +38,8 @@ public class ManagementToolsTests : IDisposable
             Name = "Worker",
             SystemPrompt = "Ты — исполнитель.",
         });
-        ManagementTools.RegisterAll(_registry, _kanban, _supervisor, new PinnedFilesService());
+        ManagementTools.RegisterAll(
+            _registry, _kanban, _supervisor, new PinnedFilesService(), new TaskHistoryService(_events));
     }
 
     private static ToolContext NewContext() => new() { AgentId = AgentId.New() };
@@ -84,6 +85,44 @@ public class ManagementToolsTests : IDisposable
 
         Assert.Contains(card.Id, result);
         Assert.Equal(TaskStatus.InProgress, _kanban.Find(card.Id)!.Status);
+    }
+
+    [Fact]
+    public async Task MoveTask_Tool_WithReason_LandsInCardJournal()
+    {
+        // CARD_JOURNAL: причина из тулзы доходит до журнала карточки.
+        var card = _kanban.Create("Задача");
+        var tool = new MoveTaskTool(_kanban);
+        await tool.ExecuteAsync(
+            $"{{\"task_id\":\"{card.Id}\",\"status\":\"in_progress\",\"reason\":\"взял в работу\"}}",
+            NewContext());
+
+        var history = new TaskHistoryService(_events).ForTask(card.Id);
+        Assert.Equal("взял в работу", history[0].Reason);
+    }
+
+    [Fact]
+    public async Task TaskHistory_Tool_ReturnsTimeline()
+    {
+        var card = _kanban.Create("Задача");
+        await new MoveTaskTool(_kanban).ExecuteAsync(
+            $"{{\"task_id\":\"{card.Id}\",\"status\":\"review\",\"reason\":\"отчёт готов\"}}",
+            NewContext());
+
+        var tool = new TaskHistoryTool(new TaskHistoryService(_events));
+        var result = await tool.ExecuteAsync($"{{\"task_id\":\"{card.Id}\"}}", NewContext());
+
+        Assert.Contains("Карточка создана", result);
+        Assert.Contains("Бэклог → Ревью", result);
+        Assert.Contains("отчёт готов", result);
+    }
+
+    [Fact]
+    public async Task TaskHistory_Tool_MissingTaskId_Error()
+    {
+        var tool = new TaskHistoryTool(new TaskHistoryService(_events));
+        var result = await tool.ExecuteAsync("{}", NewContext());
+        Assert.StartsWith("Error", result);
     }
 
     [Fact]

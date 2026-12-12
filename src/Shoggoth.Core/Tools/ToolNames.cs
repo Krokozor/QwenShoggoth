@@ -31,6 +31,7 @@ public static class ToolNames
     public const string CreateTask = "create_task";
     public const string ListTasks = "list_tasks";
     public const string MoveTask = "move_task";
+    public const string TaskHistory = "task_history";
     public const string AssignTask = "assign_task";
     public const string SpawnAgent = "spawn_agent";
     public const string KillAgent = "kill_agent";

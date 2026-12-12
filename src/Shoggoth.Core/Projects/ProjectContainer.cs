@@ -48,6 +48,9 @@ public sealed class ProjectContainer
 
     public required TaskDescriptionService Descriptions { get; init; }
 
+    /// <summary>Журнал карточек (CARD_JOURNAL): виртуальное представление event-лога.</summary>
+    public required TaskHistoryService History { get; init; }
+
     public required BackgroundJobQueue Background { get; init; }
 
     /// <summary>

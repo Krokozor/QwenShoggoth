@@ -58,12 +58,15 @@
     <table class="data-table">
         <thead>
         <tr>
-            <th>Id</th><th>Base URL</th><th>Модель</th><th>Приоритет</th>
+            <th>Id</th><th>Base URL</th><th>Модель</th>
+            <th title="Чем больше число — тем выше приоритет: при нехватке слотов endpoint'ы с большим приоритетом обслуживаются раньше. Таблица отсортирована: сверху — выбирается первым.">Приоритет ▾</th>
             <th>Слотов</th><th>Лимиты (ctx/out)</th><th>Зрение</th><th>Статус</th><th></th>
         </tr>
         </thead>
         <tbody>
-        @foreach (var endpoint in Slots.Endpoints)
+        @foreach (var endpoint in Slots.Endpoints
+                     .OrderByDescending(e => e.Priority)
+                     .ThenBy(e => e.Id, StringComparer.Ordinal))
         {
             <tr>
                 <td><code>@endpoint.Id</code></td>
@@ -136,7 +139,7 @@
                 <input @bind="ServerFormModel" placeholder="(опционально)" />
             </label>
             <label title="Приоритет выбора endpoint'а: больше — раньше берут при нескольких доступных серверах.">
-                Приоритет
+                Приоритет (больше = выше)
                 <input type="number" @bind="ServerFormPriority" />
             </label>
             <label title="Сколько параллельных генераций держит endpoint (аналог -np у llama-server). Слоты делятся между агентами по приоритету.">

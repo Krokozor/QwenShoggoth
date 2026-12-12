@@ -353,7 +353,8 @@ public static class Scenarios
                 SystemPrompt = "Ты — директор.",
             });
 
-            ManagementTools.RegisterAll(tools, kanban, supervisor, new PinnedFilesService());
+            ManagementTools.RegisterAll(
+                tools, kanban, supervisor, new PinnedFilesService(), new TaskHistoryService(events));
             GitTools.RegisterAll(tools, git, workspace, kanban, supervisor);
             ReviewTools.RegisterAll(tools, review);
 
