@@ -342,14 +342,46 @@ else if (Tab == TabProfiles)
                     </select>
                 </label>
             </div>
-            <label class="field" title="Системный промпт — роль и правила агента. Подставляется в начало каждого запроса.">
-                Системный промпт
-                <textarea rows="6" @bind="ProfileFormSystemPrompt"></textarea>
+            <label class="field">
+                Системный промпт для новых агентов
+                <textarea rows="6" @bind="ProfileFormSystemPrompt" @bind:event="oninput"></textarea>
             </label>
-            <label class="field" title="Требования к формату результата задачи (контракт): агент сверяется с ним при отчёте о завершении.">
-                Контракт результата
-                <textarea rows="3" @bind="ProfileFormResultContract"></textarea>
+            <label class="field">
+                Контракт результата (памятка)
+                <textarea rows="3" @bind="ProfileFormResultContract" @bind:event="oninput"></textarea>
             </label>
+            <div class="toolbar">
+                <button class="btn" disabled="@(PromptWithContract == ProfileFormSystemPrompt)"
+                        @onclick="() => ProfileFormSystemPrompt = PromptWithContract">
+                    Скопировать контракт в промпт
+                </button>
+                <span class="muted">Отдельное поле не отправляется модели. Копия в промпте редактируется независимо.</span>
+            </div>
+            @if (OriginalProfileId is not null)
+            {
+                <p class="muted">
+                    Открытые чаты сохранят свой системный текст. Изменения доступа к инструментам
+                    применятся со следующего хода. Персональный промпт задаётся в настройках агента.
+                </p>
+                <div class="toolbar">
+                    @foreach (var session in Supervisor.Sessions.Where(s => s.Agent.ProfileId == OriginalProfileId))
+                    {
+                        <button class="btn" @onclick="() => ComparePrompt(session)">
+                            Сравнить с чатом · @session.Agent.Name (@session.Agent.Id.Value)
+                        </button>
+                    }
+                </div>
+                @if (ComparedPrompt is { } snapshot)
+                {
+                    <details open>
+                        <summary>Снимок системного сообщения · @snapshot.Agent ·
+                            @(snapshot.Personal ? "персональный" : "из истории") ·
+                            @(snapshot.Text == ProfileFormSystemPrompt ? "совпадает с черновиком" : "отличается от черновика")
+                        </summary>
+                        <pre class="diff">@(snapshot.Text.Length == 0 ? "(нет сообщения)" : snapshot.Text)</pre>
+                    </details>
+                }
+            }
             <div class="form-grid">
                 <label class="field" title="Белый список тулзов через запятую (имена из реестра: shell, read_file, grep, ...). Пусто — доступны все.">
                     Разрешённые тулзы (через запятую; пусто = все)
@@ -1229,6 +1261,18 @@ else if (Tab == TabUi)
     private string ProfileFormRole = "";
     private string ProfileFormSystemPrompt = "";
     private string ProfileFormResultContract = "";
+    private string PromptWithContract =>
+        ProfilePrompt.WithContract(ProfileFormSystemPrompt, ProfileFormResultContract);
+
+    private (string Agent, bool Personal, string Text)? ComparedPrompt;
+
+    private void ComparePrompt(AgentSession session)
+    {
+        // У открытой сессии промпт мог остаться от предыдущей редакции профиля.
+        var system = session.ConversationSnapshot().FirstOrDefault(m => m.Role == ChatRole.System);
+        ComparedPrompt = ($"{session.Agent.Name} ({session.Agent.Id.Value})", session.Agent.SystemPromptOverride is not null, system?.Content ?? "");
+    }
+
     private string ProfileFormAllowed = "";
     private string ProfileFormDenied = "";
     private string ProfileFormServerId = "";
@@ -1251,6 +1295,7 @@ else if (Tab == TabUi)
     private void StartNewProfile()
     {
         EditingProfile = true;
+        ComparedPrompt = null;
         OriginalProfileId = null;
         copySource = null;
         ProfileFormId = "";
@@ -1308,6 +1353,7 @@ else if (Tab == TabUi)
     private void FillProfileFormFields(AgentProfile profile)
     {
         ProfileFormRole = profile.Role?.ToString() ?? "";
+        ComparedPrompt = null;
         ProfileFormSystemPrompt = profile.SystemPrompt;
         ProfileFormResultContract = profile.ResultContract;
         ProfileFormAllowed = string.Join(", ", profile.AllowedTools);
