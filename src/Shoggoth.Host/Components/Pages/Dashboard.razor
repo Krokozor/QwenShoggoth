@@ -54,6 +54,53 @@
     </div>
 </div>
 
+@{
+    var history = Events.Read();
+    var recentEvents = history.OrderByDescending(e => e.Seq).Take(15).ToList();
+    var attention = TaskAttention.Build(Board.List(), Supervisor.Sessions, history);
+}
+@if (attention.Count > 0)
+{
+    <h2>Требуют внимания (@attention.Count)</h2>
+    <table class="data-table">
+        <thead>
+            <tr><th>Действие</th><th>Задача</th><th>Основание</th><th>Исполнитель</th></tr>
+        </thead>
+        <tbody>
+            @foreach (var item in attention)
+            {
+                <tr>
+                    <td>
+                        <span class="badge">@ActionLabel(item.Kind)</span>
+                        @if (item.Failures > 1)
+                        {
+                            <span class="muted">Таких сбоев на этапе — @item.Failures</span>
+                        }
+                    </td>
+                    <td>
+                        <a href="@($"/tasks/{Uri.EscapeDataString(item.Card.Id)}")">@item.Card.Id · @item.Card.Title</a>
+                        @if (item.Card.DescriptionVersionId is { } version)
+                        {
+                            <small class="muted">Текущая версия @version</small>
+                        }
+                    </td>
+                    <td>@(item.Detail.Length > 200 ? item.Detail[..200] + "…" : item.Detail)</td>
+                    <td>
+                        @if (item.ChatId is { } chatId)
+                        {
+                            <a href="@($"/agents/{Uri.EscapeDataString(chatId)}/chat")">@AgentName(chatId) · чат</a>
+                        }
+                        else
+                        {
+                            <span class="muted">@(item.Card.Assignee?.Value ?? "—")</span>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
 <h2>Серверные слоты</h2>
 <p class="muted">Ресурсы для агентов: слоты endpoint'ов (ёмкость = -np), занятые и в очереди.
 Занято: какие чаты сейчас держат аренду слота и с какого момента (§16.2).</p>
@@ -148,14 +195,14 @@ else
 }
 
 <h2>Последние события</h2>
-@if (RecentEvents.Count == 0)
+@if (recentEvents.Count == 0)
 {
     <p class="muted">Событий пока нет.</p>
 }
 else
 {
     <ul class="event-list">
-        @foreach (var domainEvent in RecentEvents)
+        @foreach (var domainEvent in recentEvents)
         {
             <li>
                 <code>@domainEvent.Type</code>
@@ -172,11 +219,13 @@ else
         TaskStatus.Backlog, TaskStatus.InProgress, TaskStatus.Review, TaskStatus.Done, TaskStatus.Blocked,
     ];
 
-    private IReadOnlyList<DomainEvent> RecentEvents =>
-        Events.Read()
-            .OrderByDescending(e => e.Seq)
-            .Take(15)
-            .ToList();
+    private static string ActionLabel(AttentionKind kind) => kind switch
+    {
+        AttentionKind.ManualMerge => "Слить вручную",
+        AttentionKind.Blocked => "Снять блокировку",
+        AttentionKind.Failure => "Разобрать сбой",
+        _ => "Проверить работу",
+    };
 
     /// <summary>Имя агента-держателя аренды; мёртвый/неизвестный id — как есть.</summary>
     private string AgentName(string agentId) =>
