@@ -1,0 +1,60 @@
+<details class="panel">
+    <summary>Поиск в сохранённом выводе инструментов</summary>
+    <select aria-label="Агент" @bind="agent" @bind:after="Load">
+        <option value="">Выберите агента</option>
+        @foreach (var session in Project.Supervisor.Sessions)
+        {
+            <option value="@session.Agent.Id.Value">@session.Agent.Name · @session.Agent.Id.Value</option>
+        }
+    </select>
+    <button class="btn" @onclick="Load">Обновить список</button>
+    @if (agent != "")
+    {
+        <select aria-label="Последние 100 вложений" @bind="file" @bind:after="Clear">
+            @foreach (var name in names) { <option value="@name">@name</option> }
+        </select>
+        @if (file != "")
+        {
+            <input @bind="query" placeholder="Текст ошибки" />
+            <label>Контекст <input type="number" min="0" max="5" @bind="context" /></label>
+            <label>Со строки <input type="number" min="1" @bind="fromLine" /></label>
+            <label><input type="checkbox" @bind="group" /> Объединять повторы</label>
+            <button class="btn" @onclick="Run">Найти в выводе</button>
+            <a href="@($"/api/projects/{Project.Project.Id}/agents/{agent}/output/{file}")" download>Скачать оригинал</a>
+        }
+        else { <span>Нет сохранённого вывода</span> }
+    }
+    @if (result != null) { <pre class="diff">@result</pre> }
+</details>
+
+@code {
+    [Parameter, EditorRequired] public ProjectContainer Project { get; set; } = default!;
+    private string agent = "", file = "", query = "";
+    private int context = 2, fromLine = 1;
+    private bool group = true;
+    private string? result;
+    private string[] names = [];
+    private int version;
+
+    private void Clear() { result = null; version++; }
+    private void Load()
+    {
+        Clear();
+        names = new OutputSearch(Project.Agents).Recent(agent);
+        file = names.FirstOrDefault() ?? "";
+    }
+
+    private async Task Run()
+    {
+        var request = ++version;
+        try
+        {
+            var text = await new OutputSearch(Project.Agents).SearchAsync(agent, file, query, context, group, fromLine);
+            if (request == version) result = text;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (request == version) result = "Вложение недоступно. Обновите список.";
+        }
+    }
+}

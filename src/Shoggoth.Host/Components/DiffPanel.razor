@@ -1,0 +1,66 @@
+<section class="panel">
+    <h2>@Snapshot.Comparison.Title · @Snapshot.Files.Count файлов</h2>
+    <p class="muted">@Snapshot.Comparison.Range · @Snapshot.Left[..12] → @Snapshot.Right[..12] · только коммиты</p>
+    @if (Snapshot.Files.Count == 0) { <p>В выбранном сравнении нет изменений.</p> }
+    @foreach (var file in Snapshot.Files)
+    {
+        <details class="diff-file" @key="file">
+            <summary><code>@file.Path</code></summary>
+            <div class="patch-lines">
+                @foreach (var line in file.Lines)
+                {
+                    <div class="patch-row @(line.New is null ? "old-line" : line.Old is null ? "new-line" : "")">
+                        @if (CanComment && (line.Old ?? line.New) is not null)
+                        {
+                            <button class="patch-number" title="Оставить замечание с этой строки"
+                                    @onclick="() => Select(file, line)">@line.Old │ @line.New</button>
+                        }
+                        else { <span class="patch-number">@line.Old │ @line.New</span> }
+                        <code>@line.Text</code>
+                    </div>
+                    @if (CanComment && ReferenceEquals(selected, line))
+                    {
+                        <div class="toolbar">
+                            <label>Строк <input type="number" min="1" max="12" @bind="count" /></label>
+                            <input placeholder="Замечание к фрагменту" maxlength="800" @bind="message" />
+                            <button class="btn" @onclick="Add">В черновик</button>
+                            <button class="btn" @onclick="() => selected = null">Отмена</button>
+                            @error
+                        </div>
+                    }
+                }
+            </div>
+        </details>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public DiffSnapshot Snapshot { get; set; } = default!;
+    [Parameter] public bool CanComment { get; set; }
+    [Parameter] public EventCallback<DiffNote> Added { get; set; }
+    private PatchFile? active;
+    private PatchLine? selected;
+    private int count = 1;
+    private string message = "";
+    private string? error;
+
+    private void Select(PatchFile file, PatchLine line)
+    {
+        active = file;
+        selected = line;
+        count = 1;
+        error = null;
+    }
+
+    private async Task Add()
+    {
+        if (active is null || selected is null || !CanComment) return;
+        try
+        {
+            await Added.InvokeAsync(Snapshot.Note(active, selected, count, message));
+            selected = null;
+            message = "";
+        }
+        catch (InvalidOperationException ex) { error = ex.Message; }
+    }
+}

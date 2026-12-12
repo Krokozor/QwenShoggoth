@@ -1,0 +1,74 @@
+@implements IDisposable
+@inject IShellService Shell
+@inject ProjectRegistry Projects
+
+<details>
+    <summary>Проверить регрессию · @attempts.Count попыток</summary>
+    <p>На базу переносится один изменённый тестовый файл целиком. Команда выше запускается дважды с отдельными каталогами TRX. Используйте доверенный код и команду с {results}.</p>
+    <input @bind="file" placeholder="tests/ExampleTests.cs" aria-label="Файл теста" />
+    <input @bind="test" placeholder="Полное имя теста из TRX" aria-label="Имя теста" />
+    @if (active == null)
+    {
+        <button class="btn" @onclick="Run">Сравнить базу и кандидат</button>
+    }
+    else
+    {
+        <button class="btn" @onclick="Dispose">Остановить сравнение</button>
+    }
+    @if (error != null) { <p role="alert">@error</p> }
+    @if (attempts.Count > 0)
+    {
+        <p>@(current ? "Последняя попытка совпала с ветками при сверке" : "Последняя попытка устарела или не сверена")
+            <button class="btn" @onclick="Refresh">Сверить</button></p>
+    }
+    @foreach (var attempt in attempts)
+    {
+        <details open="@(attempt == attempts[0])">
+            <summary>@attempt.At.ToLocalTime().ToString("g") · @attempt.Test · @attempt.Comparison?.Before → @attempt.Comparison?.After</summary>
+            <p>@attempt.File · @attempt.Inputs.Base[..10] → @attempt.Inputs.Task[..10] + @attempt.Inputs.Agent[..10]</p>
+            <pre class="diff">@attempt.Message</pre>
+            @if (attempt.Comparison?.Regressed.Length > 0)
+            {
+                <p role="alert">Ранее проходили, теперь упали или отсутствуют</p>
+                <pre>@string.Join("\n", attempt.Comparison.Regressed)</pre>
+            }
+        </details>
+    }
+</details>
+
+@code {
+    [Parameter, EditorRequired] public ProjectContainer Project { get; set; } = default!;
+    [Parameter, EditorRequired] public string TaskId { get; set; } = "";
+    [Parameter, EditorRequired] public RepoConfig Repo { get; set; } = default!;
+    private string test = "", file = "";
+    private string? error;
+    private bool current;
+    private CancellationTokenSource? active;
+    private IReadOnlyList<RegressionAttempt> attempts = [];
+
+    protected override Task OnInitializedAsync() => Refresh();
+
+    private async Task Refresh()
+    {
+        attempts = Project.Review.RegressionHistory(TaskId);
+        current = attempts.Count > 0 && await Project.Review.IsCurrentAsync(attempts[0].Inputs);
+    }
+
+    private async Task Run()
+    {
+        if (active != null || !ReferenceEquals(Projects.Active, Project)) return;
+        error = null;
+        using var cancel = new CancellationTokenSource();
+        active = cancel;
+        try
+        {
+            await Project.Review.CheckRegressionAsync(TaskId, file, test, Shell, Repo, cancel.Token);
+            await Refresh();
+        }
+        catch (OperationCanceledException) { error = "Проверка остановлена."; }
+        catch (Exception ex) { error = SecretRedactor.Redact(ex.Message); }
+        finally { active = null; }
+    }
+
+    public void Dispose() => active?.Cancel();
+}

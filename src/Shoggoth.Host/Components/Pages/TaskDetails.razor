@@ -97,6 +97,7 @@ else
     {
         <h2>Acceptance criteria</h2>
         <p class="description">@card.AcceptanceCriteria</p>
+        <UiEvidencePanel Project="Proj" Card="card" @key="(Proj, card.Id, card.AcceptanceCriteria, card.Assignee, card.Repo)" />
     }
 
     <h2>Действия</h2>
@@ -124,7 +125,7 @@ else
         {
             <button class="btn btn-primary" @onclick="Approve">Approve</button>
             <input @bind="reviewComments" placeholder="Комментарии (для reject)" />
-            <button class="btn btn-danger" @onclick="Reject">Reject</button>
+            <button class="btn btn-danger" disabled="@returning" @onclick="Reject">Вернуть на доработку (@notes.Count)</button>
             <button class="btn" @onclick="Merge">Смерджить (ручной мердж)</button>
         }
 
@@ -176,27 +177,22 @@ else
         <div class="message">@actionMessage</div>
     }
 
-    @if (diffFiles is not null && selectedDiff is { } shown)
+    @if (notes.Count > 0)
     {
-        <h2>@shown.Title</h2>
-        <p><code>@shown.Range</code></p>
-        <p class="muted">Снимок коммитов от общей базы. Незакоммиченные правки сюда не входят.
-            Для обновления нажмите кнопку сравнения ещё раз.</p>
-        @if (!string.IsNullOrWhiteSpace(diffStat))
-        {
-            <p class="muted">@diffStat</p>
-        }
-        @if (diffFiles.Count == 0)
-        {
-            <p class="muted">В выбранном сравнении нет изменений.</p>
-        }
-        @foreach (var file in diffFiles)
-        {
-            <details class="diff-file">
-                <summary><code>@file.Path</code></summary>
-                <pre class="diff">@file.Content</pre>
-            </details>
-        }
+        <section class="panel">
+            <h3>Замечания для исполнителя · @notes.Count</h3>
+            @foreach (var note in notes)
+            {
+                <pre class="diff">@note.Describe()</pre>
+                <button class="btn" disabled="@returning" @onclick="() => notes.Remove(note)">Удалить замечание</button>
+            }
+            <button class="btn" disabled="@returning" @onclick="Reject">Вернуть все замечания одной порцией</button>
+        </section>
+    }
+    @if (snapshot is not null)
+    {
+        <DiffPanel @key="snapshot" Snapshot="snapshot" CanComment="@(card.Status == TaskStatus.Review && card.Assignee is not null && !returning && notes.Count < 20)"
+                   Added="note => notes.Add(note)" />
     }
 
     <h2>Git задачи</h2>
@@ -278,11 +274,10 @@ else
     private string reviewComments = "";
     private string moveReason = "";
     private string? actionMessage;
-    private List<DiffFile>? diffFiles;
-    private string? diffStat;
-    private ReviewDiff? selectedDiff;
-
-    private sealed record DiffFile(string Path, string Content);
+    private readonly List<DiffNote> notes = [];
+    private DiffSnapshot? snapshot;
+    private int diffRequest;
+    private bool returning;
 
     private sealed record GitInfo(IReadOnlyList<string> Commits, IReadOnlyList<string> Uncommitted);
 
@@ -372,6 +367,7 @@ else
     {
         if (loadedTaskId == TaskId) return;
         loadedTaskId = TaskId;
+        notes.Clear();
         assigneeChoice = reviewComments = moveReason = beautifyInstruction = "";
         beautifyMessage = null;
         ClearDiff();
@@ -561,6 +557,8 @@ else
         if (unchanged) LoadEditFields();
         if (previous?.Assignee != card?.Assignee || previous?.Status != card?.Status || previous?.Repo != card?.Repo)
         {
+            notes.Clear();
+            reviewComments = "";
             ClearDiff();
         }
         historyCache = null; // событие канбана/агента — скорее всего, есть новое
@@ -628,10 +626,28 @@ else
 
     private async Task Reject()
     {
-        if (!IsCurrent || card is null) return;
-        ClearDiff();
-        var result = await Review.ReviewAsync(card.Id, ReviewVerdict.Reject, reviewComments, "human");
-        actionMessage = result.Message;
+        if (!IsCurrent || card is null || returning) return;
+        var target = card;
+        var drafts = notes.ToArray();
+        returning = true;
+        try
+        {
+            if (drafts.Length > 0)
+            {
+                var repo = Workspace.ResolveRepo(target.Repo)
+                    ?? throw new InvalidOperationException("Репозиторий недоступен.");
+                foreach (var note in drafts) await note.RefreshAsync(Git, repo);
+            }
+            if (!IsCurrent || card?.Id != target.Id) return;
+            var text = string.Join("\n\n", drafts.Select(n => n.Describe()).Prepend(reviewComments)
+                .Where(s => !string.IsNullOrWhiteSpace(s)));
+            var result = await Review.ReviewAsync(target.Id, ReviewVerdict.Reject, text, "human",
+                expectedRevision: target.Revision);
+            actionMessage = result.Message;
+            if (result.Success) { notes.Clear(); reviewComments = ""; ClearDiff(); }
+        }
+        catch (InvalidOperationException ex) { actionMessage = ex.Message; }
+        finally { returning = false; }
     }
 
     private async Task Merge()
@@ -644,66 +660,26 @@ else
 
     private void ClearDiff()
     {
-        selectedDiff = null;
-        diffFiles = null;
-        diffStat = null;
+        diffRequest++;
+        snapshot = null;
     }
 
     private async Task ShowDiff(RepoConfig repo, ReviewDiff comparison)
     {
         ClearDiff();
+        var request = diffRequest;
         actionMessage = null;
-        selectedDiff = comparison;
-        var result = await Git.RunAsync(repo.Path, ["diff", "--shortstat", "--patch", comparison.Range, "--"]);
-        // Пока Git работал, пользователь мог открыть другой diff или сменить исполнителя.
-        if (!ReferenceEquals(selectedDiff, comparison)) return;
-        if (!result.Success)
+        try
         {
-            actionMessage = $"Не удалось сравнить {comparison.Range}. {result.Combined}";
-            return;
+            var next = await DiffSnapshot.LoadAsync(Git, repo, comparison);
+            if (request != diffRequest || !IsCurrent) return;
+            foreach (var note in notes.ToArray()) await note.RefreshAsync(Git, repo);
+            if (request == diffRequest && IsCurrent) snapshot = next;
         }
-
-        // --shortstat и патч получены одной командой, даже если агент уже делает следующий коммит.
-        diffFiles = ParseDiff(result.Output);
-        diffStat = result.Output.Split('\n', 2)[0].Trim();
-    }
-
-    /// <summary>Разбор вывода git diff на файлы (блоки "diff --git …").</summary>
-    private static List<DiffFile> ParseDiff(string output)
-    {
-        var files = new List<DiffFile>();
-        string? currentPath = null;
-        var lines = new List<string>();
-
-        void Flush()
+        catch (InvalidOperationException ex)
         {
-            if (currentPath is not null)
-            {
-                files.Add(new DiffFile(currentPath, string.Join("\n", lines).TrimEnd()));
-            }
-            lines.Clear();
+            if (request == diffRequest) actionMessage = ex.Message;
         }
-
-        foreach (var line in output.Split('\n'))
-        {
-            if (line.StartsWith("diff --git ", StringComparison.Ordinal))
-            {
-                Flush();
-                currentPath = ExtractPath(line);
-            }
-            lines.Add(line.TrimEnd('\r'));
-        }
-
-        Flush();
-        return files;
-    }
-
-    /// <summary>Путь b-стороны из "diff --git a/x b/y" (после последнего ' ').</summary>
-    private static string ExtractPath(string diffLine)
-    {
-        var space = diffLine.LastIndexOf(' ');
-        var path = space >= 0 ? diffLine[(space + 1)..] : diffLine;
-        return path.StartsWith("b/", StringComparison.Ordinal) ? path[2..] : path;
     }
 
     private List<TaskHistoryEntry> TaskHistory()

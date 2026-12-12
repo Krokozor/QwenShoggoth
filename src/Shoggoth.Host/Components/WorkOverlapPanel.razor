@@ -1,0 +1,60 @@
+@inject IGitService Git
+@implements IDisposable
+
+<div class="panel">
+    <button class="btn" disabled="@busy" @onclick="Scan">Обновить пересечения</button>
+    @if (error != null) { <span>@error</span> }
+    @if (report != null)
+    {
+        <span>Пар с общими файлами — @report.Pairs.Count. Совпадение пути не означает конфликт.</span>
+        @if (report.Skipped.Count > 0) { <p>Не удалось проверить @string.Join(", ", report.Skipped)</p> }
+        @foreach (var pair in report.Pairs)
+        {
+            <details>
+                <summary>@pair.Left.Repo.Name · @pair.Left.Agent ↔ @pair.Right.Agent (@pair.Paths.Length)</summary>
+                <a href="/tasks/@pair.Left.TaskId">@pair.Left.TaskId</a> ·
+                <a href="/tasks/@pair.Right.TaskId">@pair.Right.TaskId</a>
+                @foreach (var file in pair.Paths)
+                {
+                    <button class="btn" disabled="@busy" @onclick="() => Inspect(pair, file)">@file</button>
+                }
+                @if (selected == pair) { <pre>@patch</pre> }
+            </details>
+        }
+    }
+</div>
+
+@code {
+    [CascadingParameter] private ProjectContainer Proj { get; set; } = default!;
+    private readonly CancellationTokenSource stop = new();
+    private OverlapReport? report;
+    private SharedWork? selected;
+    private bool busy;
+    private string? patch, error;
+
+    private Task Scan() => Run(async scanner =>
+    {
+        selected = null;
+        report = await scanner.ScanAsync(Proj.Kanban.List(), stop.Token);
+    });
+
+    private Task Inspect(SharedWork pair, string file) => Run(async scanner =>
+    {
+        var left = await scanner.PatchAsync(pair.Left, file, stop.Token);
+        var right = await scanner.PatchAsync(pair.Right, file, stop.Token);
+        selected = pair;
+        patch = $"{pair.Left.Agent}\n{left}\n{pair.Right.Agent}\n{right}";
+    });
+
+    private async Task Run(Func<WorkOverlap, Task> action)
+    {
+        busy = true;
+        error = null;
+        try { await action(new WorkOverlap(Proj.Git, Git)); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+
+    public void Dispose() => stop.Cancel();
+}
