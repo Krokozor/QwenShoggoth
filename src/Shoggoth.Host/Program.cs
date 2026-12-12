@@ -13,6 +13,7 @@ using Shoggoth.Core.Llm;
 using Shoggoth.Core.Mcp;
 using Shoggoth.Core.Projects;
 using Shoggoth.Core.Review;
+using Shoggoth.Core.Roslyn;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Security;
 using Shoggoth.Core.SelfBuild;
@@ -91,6 +92,7 @@ var settingsFile = Path.Combine(configDirectory, "settings.json");
 var backgroundFile = Path.Combine(configDirectory, "background.json");
 var mcpFile = Path.Combine(configDirectory, "mcp.json");
 var browserFile = Path.Combine(configDirectory, "browser.json");
+var roslynFile = Path.Combine(configDirectory, "roslyn.json");
 
 // D-18 (волна 4): предупреждения загрузки конфигов/профилей видны в UI
 // (баннер MainLayout), а не только в консоли — битый director.json раньше
@@ -150,6 +152,11 @@ var hostOptions = HostSettingsStore.Load(settingsFile, message => Notice("settin
 // параллельности, endpoint'ы и системные инструкции по типам. Мутабельный
 // синглтон: раннер читает значения при каждой джобе.
 var backgroundOptions = BackgroundConfigStore.Load(backgroundFile, message => Notice("background", message));
+
+// Roslyn-диагностика (config/roslyn.json, ROSLYN.md): батчевая проверка .cs-правок.
+// Мутабельный синглтон: цикл/тулзы читают значение при каждом ходе — правка из UI
+// действует без рестарта. Битый/отсутствующий файл → дефолты (Enabled=true).
+var roslynOptions = RoslynConfigStore.Load(roslynFile, message => Notice("roslyn", message));
 
 var fileStore = new JsonFileStore(dataDirectory);
 AtomicFile.Warning = message => Notice("atomic", message);
@@ -247,7 +254,7 @@ builder.Services.AddSingleton<SlotManager>(services => new SlotManager(
     }));
 builder.Services.AddSingleton(new ConfigPaths(
     configDirectory, profilesDir, serversFile, reposFile, toolsFile, dataDirectory, backgroundFile,
-    settingsFile, mcpFile, browserFile));
+    settingsFile, mcpFile, browserFile, roslynFile));
 builder.Services.AddSingleton<IGitService>(_ => new GitService());
 builder.Services.AddSingleton<IProcessRunner>(sp =>
 {
@@ -256,6 +263,7 @@ builder.Services.AddSingleton<IProcessRunner>(sp =>
 });
 builder.Services.AddSingleton(toolLimits);
 builder.Services.AddSingleton(hostOptions);
+builder.Services.AddSingleton(roslynOptions);
 // MULTIMODAL (волна 2): лимиты загрузок/компакции. Дефолты; config-файл —
 // полировка (бэклог), сейчас мутабельный синглтон без внешнего источника.
 // Тот же инстанс читает ResolveAttachment (кап инлайн-вложений выше).
@@ -282,6 +290,11 @@ builder.Services.AddSingleton<DiskFileBrowser>();
 builder.Services.AddSingleton(sp => new RebuildService(
     repoRoot, runDir,
     sp.GetRequiredService<IProcessRunner>()));
+
+// Roslyn-диагностика (ROSLYN.md): домашний инстанс = солюшен харнесса. repoRoot —
+// единый источник истины (конфиг Shoggoth:RepoRoot / FindRepoRoot). Ленивая загрузка:
+// workspace поднимется при первой .cs-правке, не на старте.
+RoslynService.InitializeHome(Path.Combine(repoRoot, "Shoggoth.slnx"));
 
 // Настройки фоновых джоб — глобальные (конфиг); очереди/типы/раннеры —
 // per-project (фабрика ниже, BACKGROUND_JOBS.md).
@@ -388,6 +401,7 @@ ProjectContainer Factory(
         gitWorkspace: gitWorkspace,
         toolLimits: toolLimits,
         hostOptions: hostOptions,
+        roslynOptions: roslynOptions,
         multimodal: multimodal,
         defaultWorkDir: repoRoot,
         pinnedFiles: pinned,

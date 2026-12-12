@@ -5,6 +5,9 @@ obj/
 *.user
 TestResults/
 
+# Ярлык лаунчера (bootstrap.bat): машинно-зависимый путь, не версионируется.
+Shoggoth.lnk
+
 # Runtime data (state agents, workspaces, snapshots)
 data/
 run/

@@ -19,6 +19,7 @@ public static class LlmPing
     public static async Task<PingResult> PingAsync(
         string baseUrl,
         string? model = null,
+        string? apiKey = null,
         CancellationToken cancellationToken = default)
     {
         var url = baseUrl.TrimEnd('/') + "/chat/completions";
@@ -37,9 +38,23 @@ public static class LlmPing
         var stopwatch = Stopwatch.StartNew();
         try
         {
-            using var content = new StringContent(
-                payload.ToJsonString(), Encoding.UTF8, "application/json");
-            using var response = await Http.PostAsync(url, content, cancellationToken);
+            using var request = new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = new StringContent(
+                    payload.ToJsonString(), Encoding.UTF8, "application/json"),
+            };
+
+            // Bearer-авторизация (OpenRouter/прокси с токеном) — как в OpenAiLlmClient.
+            // Пустой ключ — заголовок не ставим (локальные llama.cpp/vLLM без ключа).
+            // HttpRequestMessage, а не DefaultRequestHeaders: HttpClient общий
+            // статический, ключ свой у каждого endpoint'а.
+            if (!string.IsNullOrWhiteSpace(apiKey))
+            {
+                request.Headers.TryAddWithoutValidation(
+                    "Authorization", "Bearer " + apiKey);
+            }
+
+            using var response = await Http.SendAsync(request, cancellationToken);
             stopwatch.Stop();
 
             var body = await response.Content.ReadAsStringAsync(cancellationToken);

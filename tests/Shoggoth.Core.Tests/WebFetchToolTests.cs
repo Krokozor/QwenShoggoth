@@ -179,6 +179,38 @@ public class WebFetchToolTests
         Assert.Contains("HTTP 200", result);
     }
 
+    [Fact]
+    public async Task DefaultMaxBytesMinusOne_BypassesBudget()
+    {
+        // -1 в настройках = бюджета нет: ответ крупнее дефолтных 5 МБ проходит.
+        var body = new string('x', 5 * 1024 * 1024 + 1024);
+        var limits = new ToolLimitsOptions();
+        limits.WebFetch.DefaultMaxBytes = -1;
+        var tool = new WebFetchTool(
+            limits, new HttpClient(new MockHandler(_ => TextResponse(body))));
+
+        var result = await tool.ExecuteAsync(
+            """{"url":"http://example.test/big.txt"}""", TestContext());
+
+        Assert.Contains("HTTP 200", result);
+        Assert.DoesNotContain("слишком большой", result);
+        Assert.DoesNotContain("превысил лимит", result);
+    }
+
+    [Fact]
+    public async Task TimeoutMinusOne_RequestSucceeds()
+    {
+        // -1 = без таймаута: запрос выполняется штатно (CancelAfter не ставится).
+        var limits = new ToolLimitsOptions();
+        limits.WebFetch.TimeoutSeconds = -1;
+        var tool = new WebFetchTool(
+            limits, new HttpClient(new MockHandler(_ => HtmlResponse(Html()))));
+
+        var result = await tool.ExecuteAsync($$"""{"url":"{{BaseUrl}}"}""", TestContext());
+
+        Assert.Contains("HTTP 200", result);
+    }
+
     [Theory]
     [InlineData("ftp://example.com/file")]
     [InlineData("file:///c:/windows/win.ini")]

@@ -23,17 +23,18 @@ public static class TerminalTools
         new()
         {
             Name = SendMessage,
-            Description = "Отправь сообщение другому агенту (по id или имени) или человеку. " +
-                          "Ход завершится; сообщение попадёт в inbox получателя.",
+            Description = "Send a message to another agent (by id or name) or to the human. " +
+                          "The turn ends; the message lands in the recipient's inbox.",
             ParametersJsonSchema =
-                """{"type":"object","properties":{"to":{"type":"string","description":"Получатель: id или имя агента"},"text":{"type":"string","description":"Текст сообщения"}},"required":["to","text"]}""",
+                """{"type":"object","properties":{"to":{"type":"string","description":"Recipient: agent id or name"},"text":{"type":"string","description":"Message text"}},"required":["to","text"]}""",
         },
         new()
         {
             Name = ToolNames.AskHuman,
-            Description = "Только директор. Запросить у человека решение по активной карточке. " +
-                "Укажи ID задачи, вопрос, 2–5 вариантов, рекомендацию и последствия. " +
-                "Ход завершится. Ответ или отказ придёт во входящие. До ответа не считай решение принятым.",
+            Description = "Director only. Ask the human for a decision on the active card. " +
+                "Include the task id, the question, 2-5 options, your recommendation and the " +
+                "consequences. The turn ends. The answer or refusal arrives in your inbox. " +
+                "Do not treat the decision as made until the answer arrives.",
             ParametersJsonSchema = """
                 {
                   "type":"object",

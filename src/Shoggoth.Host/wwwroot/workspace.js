@@ -208,6 +208,19 @@
         return world ? Array.from(world.querySelectorAll('.ws-node')) : [];
     }
 
+    // Минимальный размер окна канвы — единый источник истины: CSS-переменные
+    // :root (--ws-node-min-w/--ws-node-min-h), фолбэк 400/300 если их нет.
+    // Ожидаются px. Number.isFinite, а не «|| фолбэк»: 0 — валидное значение
+    // переменной, а не отсутствие (NaN/пусто → фолбэк).
+    function nodeMinSize() {
+        const cs = getComputedStyle(document.documentElement);
+        const px = (name, fallback) => {
+            const v = parseFloat(cs.getPropertyValue(name));
+            return Number.isFinite(v) ? v : fallback;
+        };
+        return { w: px('--ws-node-min-w', 400), h: px('--ws-node-min-h', 300) };
+    }
+
     // .NET кладёт auto-layout в data-auto-x/y; style.left/top может быть
     // переопределён JS — оригиналом считаем именно data-атрибуты.
     function autoPos(node) {
@@ -218,13 +231,17 @@
     }
 
     function applySaved() {
+        const min = nodeMinSize();
         nodes().forEach(node => {
             const p = state.saved[node.dataset.agentId];
             if (!p) return;
             if (p.x !== undefined) node.style.left = p.x + 'px';
             if (p.y !== undefined) node.style.top = p.y + 'px';
-            if (p.w) node.style.width = p.w + 'px';
-            if (p.h) node.style.height = p.h + 'px';
+            // Старые оверрайды меньше минимума подтягиваем до него. Ресайз-
+            // ручка есть только у окон агента/файлов — браузер-превью не трогаем.
+            const resizable = !!node.querySelector('.ws-resize');
+            if (p.w) node.style.width = (resizable ? Math.max(min.w, p.w) : p.w) + 'px';
+            if (p.h) node.style.height = (resizable ? Math.max(min.h, p.h) : p.h) + 'px';
         });
     }
 
@@ -911,7 +928,7 @@
     // зазор; листья получают слоты по своей ширине; родитель центрируется
     // над детьми и клампится в диапазон поддерева — перекрытия между
     // поддеревьями невозможны by construction. В отличие от .NET-раскладки
-    // (фиксированные слоты 380×480), знает реальные размеры: свёрнутые,
+    // (фиксированные слоты 460×480), знает реальные размеры: свёрнутые,
     // заресайженные и «Закреплённые файлы» (height: auto).
 
     function computeTidyPositions() {
@@ -1167,6 +1184,9 @@
                     startY: e.clientY,
                     startW: node.offsetWidth,
                     startH: node.offsetHeight,
+                    // Минимумы считаем один раз на жест: getComputedStyle на
+                    // каждый pointermove — лишний перерасчёт стиля на кадр.
+                    min: nodeMinSize(),
                 };
                 container.setPointerCapture(e.pointerId);
                 e.preventDefault();
@@ -1211,8 +1231,8 @@
         container.addEventListener('pointermove', (e) => {
             if (state.resizing) {
                 const r = state.resizing;
-                const w = Math.max(260, r.startW + (e.clientX - r.startX) / state.scale);
-                const h = Math.max(140, r.startH + (e.clientY - r.startY) / state.scale);
+                const w = Math.max(r.min.w, r.startW + (e.clientX - r.startX) / state.scale);
+                const h = Math.max(r.min.h, r.startH + (e.clientY - r.startY) / state.scale);
                 r.w = w;
                 r.h = h;
                 r.node.style.width = w + 'px';

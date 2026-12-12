@@ -11,6 +11,7 @@ using Shoggoth.Core.Concurrency;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Git;
 using Shoggoth.Core.Llm;
+using Shoggoth.Core.Roslyn;
 using Shoggoth.Core.Serialization;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Storage;
@@ -317,6 +318,7 @@ public sealed class AgentSupervisor
     private readonly GitWorkspace? _gitWorkspace;
     private readonly ToolLimitsOptions? _toolLimits;
     private readonly HostRuntimeOptions? _hostOptions;
+    private readonly RoslynOptions? _roslynOptions;
     private readonly MultimodalOptions? _multimodal;
 
     /// <summary>
@@ -369,6 +371,7 @@ public sealed class AgentSupervisor
         GitWorkspace? gitWorkspace = null,
         ToolLimitsOptions? toolLimits = null,
         HostRuntimeOptions? hostOptions = null,
+        RoslynOptions? roslynOptions = null,
         MultimodalOptions? multimodal = null,
         string? defaultWorkDir = null,
         PinnedFilesService? pinnedFiles = null,
@@ -383,6 +386,7 @@ public sealed class AgentSupervisor
         _gitWorkspace = gitWorkspace;
         _toolLimits = toolLimits;
         _hostOptions = hostOptions;
+        _roslynOptions = roslynOptions;
         _multimodal = multimodal;
         _defaultWorkDir = defaultWorkDir;
         _browserHub = browserHub;
@@ -2841,6 +2845,9 @@ public sealed class AgentSupervisor
             Profile = session.Profile,
             Context = CreateToolContext(session),
             ToolOutputCaps = _toolLimits?.AutoCap,
+            // ROSLYN.md волна 1: снапшот настроек Roslyn-диагностики (действует
+            // со следующего хода — как ToolOutputCaps/Profile).
+            Roslyn = _roslynOptions,
             MaxIterations = session.Profile.Limits.MaxTurns,
             MaxToolCalls = session.Profile.Limits.MaxToolCallsPerTurn,
             Temperature = session.Profile.Limits.Temperature,

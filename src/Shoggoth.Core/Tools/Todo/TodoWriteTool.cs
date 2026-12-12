@@ -28,15 +28,15 @@ public sealed class TodoWriteTool : ITool
     {
         Name = ToolNames.TodoWrite,
         Description =
-            "Создать или обновить TODO-план агента (рабочий план по текущей задаче). " +
-            "Владелец видит его в панели TODO над чатом. Используй проактивно, когда в задаче " +
-            "3 и более отдельных шага, или когда пользователь дал несколько задач. Отправляй ВЕСЬ " +
-            "список при каждом вызове — он замещает предыдущий. Помечай пункт in_progress, " +
-            "когда начал его, и completed, когда он реально сделан. Вызывай только когда " +
-            "список изменился. Пустой массив очищает список. " +
-            "Статусы: pending | in_progress | completed.",
+            "Create or update the agent's TODO plan (the working plan for the current task). " +
+            "The owner sees it in the TODO panel above the chat. Use proactively when the task " +
+            "has 3 or more separate steps, or when the user gave several tasks. Send the ENTIRE " +
+            "list on every call - it replaces the previous one. Mark an item in_progress when you " +
+            "start it, and completed when it is really done. Call only when the list changed. " +
+            "An empty array clears the list. " +
+            "Statuses: pending | in_progress | completed.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string","description":"Текст пункта (одна строка)"},"status":{"type":"string","enum":["pending","in_progress","completed"],"description":"Статус пункта (по умолчанию pending)"}},"required":["content"]},"description":"Весь TODO-список (замещает предыдущий)"},"required":["todos"]}}""",
+            """{"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string","description":"Item text (one line)"},"status":{"type":"string","enum":["pending","in_progress","completed"],"description":"Item status (default pending)"}},"required":["content"]},"description":"The whole TODO list (replaces the previous one)"},"required":["todos"]}}""",
     };
 
     public Task<string> ExecuteAsync(

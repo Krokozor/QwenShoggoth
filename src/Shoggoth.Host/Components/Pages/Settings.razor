@@ -227,7 +227,7 @@ else if (Tab == TabProfiles)
                         ? $" | denied: {string.Join(", ", profile.DeniedTools)}"
                         : "")
                 </td>
-                <td class="muted">@profile.Limits.MaxTurns ходов / @profile.Limits.MaxToolCallsPerTurn тулз</td>
+                <td class="muted">@FormatLimit(profile.Limits.MaxTurns) ходов / @FormatLimit(profile.Limits.MaxToolCallsPerTurn) тулз</td>
                 <td>
                     <button class="btn" @onclick="() => StartEditProfile(profile)">править</button>
                     <button class="btn" @onclick="() => StartCopyProfile(profile)"
@@ -275,13 +275,13 @@ else if (Tab == TabProfiles)
                         <input @bind="ProfileFormColor" placeholder="#rrggbb или пусто" />
                     </span>
                 </label>
-                <label title="Сколько итераций модели (ходов) разрешено на задачу. Защита от бесконечных циклов: исчерпал — агент останавливается.">
+                <label title="Сколько итераций модели (ходов) разрешено на задачу. Защита от бесконечных циклов: исчерпал — агент останавливается. -1 — без лимита (зацикливание ловим другими способами).">
                     Макс. ходов на задачу
-                    <input type="number" @bind="ProfileFormMaxTurns" />
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(ProfileFormMaxTurns))" @bind="ProfileFormMaxTurns" />
                 </label>
-                <label title="Сколько тулзов можно вызвать за один ход. Защита от «бешеного» цикла вызовов.">
+                <label title="Сколько тулзов можно вызвать за один ход. Защита от «бешеного» цикла вызовов. -1 — без лимита (зацикливание ловим другими способами).">
                     Макс. тулзов за ход
-                    <input type="number" @bind="ProfileFormMaxToolCalls" />
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(ProfileFormMaxToolCalls))" @bind="ProfileFormMaxToolCalls" />
                 </label>
                 <label title="Пропустить оставшиеся вызовы этого ответа, включая отправку сообщения. Следующий ответ может исправить ошибку.">
                     <input type="checkbox" @bind="ProfileFormStopOnFailure" />
@@ -487,32 +487,33 @@ else if (Tab == TabTools)
         Лимиты вывода тулз (config/tools.json). Защита контекста: капы строк/совпадений,
         порог автокаппинга в attachment. Крупная кодовая база — увеличивайте значения.
         Сохранение действует немедленно (тулзы читают значения при каждом вызове).
-        У таймаутов shell допустимо <b>-1 = без таймаута</b>; остальные капы — только
-        положительные (бесконечный кап взрывает контекст).
+        <b>-1 = без лимита</b> допустим для капов контекста (read_file, grep, бюджет
+        и таймаут webfetch) и таймаутов shell; memory-страховки (потолки размера
+        файла), ReDoS-таймаут grep и потолок редиректов — только положительные.
     </p>
 
     <div class="panel">
         <h2>read_file</h2>
         <div class="form-grid">
-            <label title="Максимум символов одной строки в выводе. Минифицированные/сгенерированные файлы с длинными строками режутся — иначе одна строка съедает контекст.">
+            <label title="Максимум символов одной строки в выводе. Минифицированные/сгенерированные файлы с длинными строками режутся — иначе одна строка съедает контекст. -1 = строки не резать.">
                 Макс. символов в строке
-                <input type="number" @bind="FormReadMaxLineChars" />
+                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormReadMaxLineChars))" @bind="FormReadMaxLineChars" />
             </label>
-            <label title="Максимум символов всего ответа read_file. Вывод крупнее — обрезается с пометкой.">
+            <label title="Максимум символов всего ответа read_file. Вывод крупнее — обрезается с пометкой. -1 = вывод не ограничивать.">
                 Макс. символов на вывод
-                <input type="number" @bind="FormReadMaxOutputChars" />
+                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormReadMaxOutputChars))" @bind="FormReadMaxOutputChars" />
             </label>
-            <label title="Сколько строк читать, когда модель указала offset, но не указала limit.">
+            <label title="Сколько строк читать, когда модель указала offset, но не указала limit. -1 = читать все строки до конца файла.">
                 Строк по умолчанию (limit)
-                <input type="number" @bind="FormReadDefaultLimit" />
+                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormReadDefaultLimit))" @bind="FormReadDefaultLimit" />
             </label>
-            <label title="Файл крупнее порога НЕ читается целиком без явного offset/limit: ответ даёт размер и число строк. Защита контекста от гигантских файлов.">
+            <label title="Файл крупнее порога НЕ читается целиком без явного offset/limit: ответ даёт размер и число строк. Защита контекста от гигантских файлов. -1 = всегда читать целиком.">
                 Читать целиком до, КБ
-                <input type="number" @bind="FormReadWholeKb" />
+                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormReadWholeKb))" @bind="FormReadWholeKb" />
             </label>
-            <label title="Жёсткий потолок: файл крупнее — «срежь через shell» (ReadAllLines держит весь файл в памяти хоста).">
+            <label title="Жёсткий потолок: файл крупнее — «срежь через shell» (ReadAllLines держит весь файл в памяти хоста). -1 не поддерживается — это memory-страховка.">
                 Жёсткий потолок файла, МБ
-                <input type="number" @bind="FormReadMaxFileMb" />
+                <input type="number" class="@InvalidClass(IsPositiveLimit(FormReadMaxFileMb))" @bind="FormReadMaxFileMb" />
             </label>
         </div>
     </div>
@@ -520,25 +521,25 @@ else if (Tab == TabTools)
     <div class="panel">
         <h2>grep</h2>
         <div class="form-grid">
-            <label title="Максимум совпадений в превью ответа. Защита от «потопления» контекста при широких паттернах.">
+            <label title="Максимум совпадений в превью ответа. Защита от «потопления» контекста при широких паттернах. -1 = все совпадения.">
                 Макс. совпадений
-                <input type="number" @bind="FormGrepMaxMatches" />
+                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormGrepMaxMatches))" @bind="FormGrepMaxMatches" />
             </label>
-            <label title="Максимум символов всего ответа grep.">
+            <label title="Максимум символов всего ответа grep. -1 = вывод не ограничивать.">
                 Макс. символов на вывод
-                <input type="number" @bind="FormGrepMaxOutputChars" />
+                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormGrepMaxOutputChars))" @bind="FormGrepMaxOutputChars" />
             </label>
-            <label title="Максимум символов одной совпавшей строки в превью.">
+            <label title="Максимум символов одной совпавшей строки в превью. -1 = строки не резать.">
                 Макс. символов в строке
-                <input type="number" @bind="FormGrepMaxLineChars" />
+                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormGrepMaxLineChars))" @bind="FormGrepMaxLineChars" />
             </label>
-            <label title="Файлы крупнее порога пропускаются (бинарные дампы, сгенерированный мусор).">
+            <label title="Файлы крупнее порога пропускаются (бинарные дампы, сгенерированный мусор). -1 не поддерживается — это memory-страховка.">
                 Пропускать файлы крупнее, МБ
-                <input type="number" @bind="FormGrepMaxFileMb" />
+                <input type="number" class="@InvalidClass(IsPositiveLimit(FormGrepMaxFileMb))" @bind="FormGrepMaxFileMb" />
             </label>
             <label title="Таймаут сопоставления regex'а на строку. Защита от ReDoS: патологический паттерн от модели не повесит агента. -1 (без таймаута) здесь не поддерживается — это страховка, а не рабочий лимит.">
                 Таймаут совпадения, с
-                <input type="number" @bind="FormGrepMatchTimeout" />
+                <input type="number" class="@InvalidClass(IsPositiveLimit(FormGrepMatchTimeout))" @bind="FormGrepMatchTimeout" />
             </label>
         </div>
     </div>
@@ -548,11 +549,11 @@ else if (Tab == TabTools)
         <div class="form-grid">
             <label title="Таймаут команды, когда модель не передала timeout_seconds. -1 = без таймаута (ждать сколько нужно; отмена хода процесс всё равно убивает). К потолку справа не привязан.">
                 Таймаут по умолчанию, с (-1 = без таймаута)
-                <input type="number" @bind="FormShellDefaultTimeout" />
+                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormShellDefaultTimeout))" @bind="FormShellDefaultTimeout" />
             </label>
             <label title="Потолок timeout_seconds, который модель может запросить сама (клампится к [1..потолок]). -1 = потолка нет: модель может запросить любой таймаут, включая -1.">
                 Потолок таймаута, с (-1 = без потолка)
-                <input type="number" @bind="FormShellMaxTimeout" />
+                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormShellMaxTimeout))" @bind="FormShellMaxTimeout" />
             </label>
         </div>
     </div>
@@ -560,21 +561,21 @@ else if (Tab == TabTools)
     <div class="panel">
         <h2>webfetch</h2>
         <div class="form-grid">
-            <label title="Бюджет ответа по умолчанию (МБ). Модель может запросить больше параметром max_bytes (0 = без лимита) — осознанный download budget.">
+            <label title="Бюджет ответа по умолчанию (МБ). Модель может запросить больше параметром max_bytes (0 = без лимита) — осознанный download budget. -1 = бюджета нет по умолчанию.">
                 Бюджет ответа, МБ
-                <input type="number" @bind="FormWebFetchDefaultMb" />
+                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormWebFetchDefaultMb))" @bind="FormWebFetchDefaultMb" />
             </label>
-            <label title="Таймаут HTTP-запроса (секунды).">
+            <label title="Таймаут HTTP-запроса (секунды). -1 = без таймаута (отмена хода всё равно убивает запрос).">
                 Таймаут запроса, с
-                <input type="number" @bind="FormWebFetchTimeout" />
+                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormWebFetchTimeout))" @bind="FormWebFetchTimeout" />
             </label>
-            <label title="Потолок same-origin редиректов (cross-origin не отслеживается автоматически).">
+            <label title="Потолок same-origin редиректов (cross-origin не отслеживается автоматически). -1 не поддерживается — страховка от циклов.">
                 Макс. редиректов
-                <input type="number" @bind="FormWebFetchMaxRedirects" />
+                <input type="number" class="@InvalidClass(IsPositiveLimit(FormWebFetchMaxRedirects))" @bind="FormWebFetchMaxRedirects" />
             </label>
             <label title="Максимальная длина URL (символы).">
                 Макс. длина URL
-                <input type="number" @bind="FormWebFetchMaxUrlLength" />
+                <input type="number" class="@InvalidClass(IsPositiveLimit(FormWebFetchMaxUrlLength))" @bind="FormWebFetchMaxUrlLength" />
             </label>
         </div>
     </div>
@@ -591,11 +592,11 @@ else if (Tab == TabTools)
             </label>
             <label title="Размер вывода (в символах, ≈ КБ), с которого тулз-вывод автоматически каппится в attachment.">
                 Порог, КБ
-                <input type="number" @bind="FormAutoCapThresholdKb" />
+                <input type="number" class="@InvalidClass(IsPositiveLimit(FormAutoCapThresholdKb))" @bind="FormAutoCapThresholdKb" />
             </label>
             <label title="Размер превью (в символах, ≈ КБ), которое остаётся в разговоре при каппинге. Режется по границе строк.">
                 Превью, КБ
-                <input type="number" @bind="FormAutoCapPreviewKb" />
+                <input type="number" class="@InvalidClass(IsPositiveLimit(FormAutoCapPreviewKb))" @bind="FormAutoCapPreviewKb" />
             </label>
         </div>
     </div>
@@ -965,7 +966,8 @@ else if (Tab == TabUi)
 
     private async Task PingAsync(ServerEndpoint endpoint)
     {
-        pingResults[endpoint.Id] = await LlmPing.PingAsync(endpoint.BaseUrl, endpoint.Model);
+        pingResults[endpoint.Id] = await LlmPing.PingAsync(
+            endpoint.BaseUrl, endpoint.Model, endpoint.ApiKey);
     }
 
     private void StartEditServer(ServerEndpoint endpoint)
@@ -1503,6 +1505,9 @@ else if (Tab == TabUi)
 
     private void CancelProfileEdit() => EditingProfile = false;
 
+    /// <summary>Лимит в таблице профилей: -1 показываем как «∞».</summary>
+    private static string FormatLimit(int value) => value < 0 ? "∞" : value.ToString();
+
     private void SaveProfile() => SaveProfileCore(setBaselineAsDefault: false);
 
     /// <summary>ROLE_TOOL_ACCESS: «сохранить как новые дефолты» — baseline ← текущий доступ.</summary>
@@ -1560,8 +1565,9 @@ else if (Tab == TabUi)
             Color = ChatStyle.SanitizeColor(ProfileFormColor),
             Limits = new AgentLimits
             {
-                MaxTurns = Math.Max(1, ProfileFormMaxTurns),
-                MaxToolCallsPerTurn = Math.Max(1, ProfileFormMaxToolCalls),
+                // -1 — «без лимита» (сохраняем как есть); остальное — минимум 1.
+                MaxTurns = ProfileFormMaxTurns < 0 ? -1 : Math.Max(1, ProfileFormMaxTurns),
+                MaxToolCallsPerTurn = ProfileFormMaxToolCalls < 0 ? -1 : Math.Max(1, ProfileFormMaxToolCalls),
                 StopOnToolFailure = ProfileFormStopOnFailure,
                 Temperature = ProfileFormTemperature,
                 MaxTokens = Math.Max(1, ProfileFormMaxTokens),
@@ -1836,12 +1842,29 @@ else if (Tab == TabUi)
             : "Сохранение промптов выключено.";
     }
 
+    // ── Подсветка некорректного ввода (красная рамка) ────────────────────
+    // Правила зеркалят валидацию SaveToolLimits/SaveProfileCore: капы
+    // контекста допускают -1 («без лимита»), memory-страховки/ReDoS/редиректы
+    // — только положительные, таймауты shell — -1 или положительные.
+
+    /// <summary>Класс поля: красная рамка, если значение не проходит правило.</summary>
+    private static string InvalidClass(bool valid) => valid ? string.Empty : "input-invalid";
+
+    /// <summary>Кап контекста/таймаут: -1 (без лимита) или положительное число.</summary>
+    private static bool IsUnlimitedCap(int value) => value is not 0 and > -1;
+
+    /// <summary>Лимит только положительный (memory-страховка, ReDoS, редиректы, URL).</summary>
+    private static bool IsPositiveLimit(int value) => value >= 1;
+
     private void LoadToolLimits()
     {
         FormReadMaxLineChars = Limits.ReadFile.MaxLineChars;
         FormReadMaxOutputChars = Limits.ReadFile.MaxOutputChars;
         FormReadDefaultLimit = Limits.ReadFile.DefaultLimit;
-        FormReadWholeKb = (int)(Limits.ReadFile.MaxWholeFileBytes / 1024);
+        // -1 (без лимита) не делим на КБ — иначе в форму приедет 0.
+        FormReadWholeKb = Limits.ReadFile.MaxWholeFileBytes < 0
+            ? -1
+            : (int)(Limits.ReadFile.MaxWholeFileBytes / 1024);
         FormReadMaxFileMb = (int)(Limits.ReadFile.MaxFileBytes / (1024 * 1024));
         FormGrepMaxMatches = Limits.Grep.MaxMatches;
         FormGrepMaxOutputChars = Limits.Grep.MaxOutputChars;
@@ -1850,7 +1873,9 @@ else if (Tab == TabUi)
         FormGrepMatchTimeout = Limits.Grep.MatchTimeoutSeconds;
         FormShellDefaultTimeout = Limits.Shell.DefaultTimeoutSeconds;
         FormShellMaxTimeout = Limits.Shell.MaxTimeoutSeconds;
-        FormWebFetchDefaultMb = (int)(Limits.WebFetch.DefaultMaxBytes / (1024 * 1024));
+        FormWebFetchDefaultMb = Limits.WebFetch.DefaultMaxBytes < 0
+            ? -1
+            : (int)(Limits.WebFetch.DefaultMaxBytes / (1024 * 1024));
         FormWebFetchTimeout = Limits.WebFetch.TimeoutSeconds;
         FormWebFetchMaxRedirects = Limits.WebFetch.MaxRedirects;
         FormWebFetchMaxUrlLength = Limits.WebFetch.MaxUrlLength;
@@ -1861,17 +1886,20 @@ else if (Tab == TabUi)
 
     private void SaveToolLimits()
     {
-        // Валидация: отрицательные/нулевые значения бессмысленны — не даём сохранить.
-        // Исключение — таймауты shell: там -1 = «без таймаута» (легитимное значение).
-        if (FormReadMaxLineChars <= 0 || FormReadMaxOutputChars <= 0 || FormReadDefaultLimit <= 0
-            || FormReadWholeKb <= 0 || FormReadMaxFileMb <= 0
-            || FormGrepMaxMatches <= 0 || FormGrepMaxOutputChars <= 0 || FormGrepMaxLineChars <= 0
-            || FormGrepMaxFileMb <= 0 || FormGrepMatchTimeout <= 0
-            || FormWebFetchDefaultMb <= 0 || FormWebFetchTimeout <= 0
+        // Валидация: капы контекста допускают -1 («без лимита»); 0 и значения
+        // < -1 — мусор. Memory-страховки (потолки размера файла), ReDoS-таймаут,
+        // потолок редиректов, длина URL и автокаппинг — только положительные.
+        if (FormReadMaxLineChars is 0 or < -1 || FormReadMaxOutputChars is 0 or < -1
+            || FormReadDefaultLimit is 0 or < -1 || FormReadWholeKb is 0 or < -1
+            || FormGrepMaxMatches is 0 or < -1 || FormGrepMaxOutputChars is 0 or < -1
+            || FormGrepMaxLineChars is 0 or < -1
+            || FormWebFetchDefaultMb is 0 or < -1 || FormWebFetchTimeout is 0 or < -1
+            || FormReadMaxFileMb <= 0 || FormGrepMaxFileMb <= 0 || FormGrepMatchTimeout <= 0
             || FormWebFetchMaxRedirects <= 0 || FormWebFetchMaxUrlLength <= 0
             || FormAutoCapThresholdKb <= 0 || FormAutoCapPreviewKb <= 0)
         {
-            status = "Ошибка: все лимиты должны быть положительными.";
+            status = "Ошибка: лимиты — положительные значения или -1 (без лимита); " +
+                     "memory-страховки, ReDoS-таймаут и потолок редиректов — только положительные.";
             return;
         }
 
@@ -1895,7 +1923,7 @@ else if (Tab == TabUi)
         Limits.ReadFile.MaxLineChars = FormReadMaxLineChars;
         Limits.ReadFile.MaxOutputChars = FormReadMaxOutputChars;
         Limits.ReadFile.DefaultLimit = FormReadDefaultLimit;
-        Limits.ReadFile.MaxWholeFileBytes = FormReadWholeKb * 1024L;
+        Limits.ReadFile.MaxWholeFileBytes = FormReadWholeKb < 0 ? -1 : FormReadWholeKb * 1024L;
         Limits.ReadFile.MaxFileBytes = FormReadMaxFileMb * 1024L * 1024L;
         Limits.Grep.MaxMatches = FormGrepMaxMatches;
         Limits.Grep.MaxOutputChars = FormGrepMaxOutputChars;
@@ -1904,7 +1932,7 @@ else if (Tab == TabUi)
         Limits.Grep.MatchTimeoutSeconds = FormGrepMatchTimeout;
         Limits.Shell.DefaultTimeoutSeconds = FormShellDefaultTimeout;
         Limits.Shell.MaxTimeoutSeconds = FormShellMaxTimeout;
-        Limits.WebFetch.DefaultMaxBytes = FormWebFetchDefaultMb * 1024L * 1024L;
+        Limits.WebFetch.DefaultMaxBytes = FormWebFetchDefaultMb < 0 ? -1 : FormWebFetchDefaultMb * 1024L * 1024L;
         Limits.WebFetch.TimeoutSeconds = FormWebFetchTimeout;
         Limits.WebFetch.MaxRedirects = FormWebFetchMaxRedirects;
         Limits.WebFetch.MaxUrlLength = FormWebFetchMaxUrlLength;

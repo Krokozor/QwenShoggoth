@@ -20,11 +20,12 @@ public sealed class GrepTool : ITool
     {
         Name = ToolNames.Grep,
         Description =
-            "Поиск по содержимому файлов (regex) в рабочей директории агента. Формат: путь:строка: текст. " +
-            "include — glob-фильтр файлов (*.cs, src/**/*.cs). Превью ограничено; при переполнении полный " +
-            "список сохраняется в файл (путь в ответе). Поиск по имени файлов недоступен — используй shell.",
+            "Search file contents with a regex in the agent's working directory. Returns matching " +
+            "lines as path:line: text. include is a glob filter for files (*.cs, src/**/*.cs). " +
+            "The preview is capped; when capped, the full match list is saved to a file (its path " +
+            "is in the reply). Searches contents only - there is no filename search, use shell for that.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"pattern":{"type":"string","description":"Regex-паттерн"},"include":{"type":"string","description":"Glob-фильтр файлов, например *.cs или src/**/*.cs"}},"required":["pattern"]}""",
+            """{"type":"object","properties":{"pattern":{"type":"string","description":"Regex pattern to search for"},"include":{"type":"string","description":"Glob filter for files, e.g. *.cs or src/**/*.cs"}},"required":["pattern"]}""",
     };
 
     public async Task<string> ExecuteAsync(
@@ -129,7 +130,9 @@ public sealed class GrepTool : ITool
                     }
                 }
 
-                if (previewCount < limits.MaxMatches && builder.Length < limits.MaxOutputChars)
+                // -1 = соответствующий кап выключен (все совпадения / неограниченный вывод).
+                if ((limits.MaxMatches < 0 || previewCount < limits.MaxMatches)
+                    && (limits.MaxOutputChars < 0 || builder.Length < limits.MaxOutputChars))
                 {
                     previewCount++;
                     if (builder.Length > 0)
@@ -211,6 +214,9 @@ public sealed class GrepTool : ITool
     private static string TrimLine(string line, int maxChars)
     {
         var trimmed = line.Trim();
-        return trimmed.Length <= maxChars ? trimmed : trimmed[..maxChars] + "…";
+        // maxChars < 0 — строки не режем (-1 = без лимита).
+        return maxChars >= 0 && trimmed.Length > maxChars
+            ? trimmed[..maxChars] + "…"
+            : trimmed;
     }
 }

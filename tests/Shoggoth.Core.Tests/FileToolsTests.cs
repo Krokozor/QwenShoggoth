@@ -300,6 +300,97 @@ public class FileToolsTests : IDisposable
         Assert.Contains("нет рабочей директории", result);
     }
 
+    // ── -1 = без лимита (капы контекста выключены настройкой) ─────────────
+
+    [Fact]
+    public async Task ReadFile_UnlimitedCaps_NoTruncation()
+    {
+        // 400 строк × ~110 симв. ≈ 45 КБ — крупнее дефолтных капов (8 КБ
+        // «читать целиком» и 32 КБ вывод). Оба капа в -1 → файл читается
+        // целиком и без обрезки.
+        _limits.ReadFile.MaxWholeFileBytes = -1;
+        _limits.ReadFile.MaxOutputChars = -1;
+        var lines = string.Join("\n", Enumerable.Range(1, 400).Select(i => $"line {i} " + new string('x', 100)));
+        await File.WriteAllTextAsync(Path.Combine(_root, "wide.txt"), lines);
+
+        var result = await new ReadFileTool(_limits).ExecuteAsync(
+            """{"path":"wide.txt"}""", _context);
+
+        Assert.DoesNotContain("слишком большой", result);
+        Assert.DoesNotContain("лимит вывода", result);
+        Assert.Contains("line 400", result);
+    }
+
+    [Fact]
+    public async Task ReadFile_MaxLineCharsMinusOne_NoLineTruncation()
+    {
+        _limits.ReadFile.MaxLineChars = -1;
+        await File.WriteAllTextAsync(Path.Combine(_root, "min.txt"), new string('y', 1000));
+
+        var result = await new ReadFileTool(_limits).ExecuteAsync(
+            """{"path":"min.txt"}""", _context);
+
+        Assert.DoesNotContain("симв.]", result); // нет пометки обрезки
+        Assert.Contains(new string('y', 1000), result);
+    }
+
+    [Fact]
+    public async Task ReadFile_DefaultLimitMinusOne_ReadsAllLines()
+    {
+        _limits.ReadFile.DefaultLimit = -1;
+        var lines = string.Join("\n", Enumerable.Range(1, 50).Select(i => $"line {i}"));
+        await File.WriteAllTextAsync(Path.Combine(_root, "range.txt"), lines);
+
+        // offset без limit → все строки до конца файла.
+        var result = await new ReadFileTool(_limits).ExecuteAsync(
+            """{"path":"range.txt","offset":40}""", _context);
+
+        Assert.Contains("строки 40-50", result);
+        Assert.Contains("из 50", result);
+    }
+
+    [Fact]
+    public async Task Grep_MaxMatchesMinusOne_AllMatchesInPreview()
+    {
+        _limits.Grep.MaxMatches = -1;
+        _limits.Grep.MaxOutputChars = -1;
+        var lines = string.Join("\n", Enumerable.Range(0, 150).Select(i => $"match line {i}"));
+        await File.WriteAllTextAsync(Path.Combine(_root, "many.txt"), lines);
+
+        string? saved = null;
+        var context = new ToolContext
+        {
+            AgentId = AgentId.New(),
+            WorkDir = _root,
+            SaveAttachment = content =>
+            {
+                saved = content;
+                return "C:\\fake\\attachment.txt";
+            },
+        };
+
+        var result = await new GrepTool(_limits).ExecuteAsync(
+            """{"pattern":"match line"}""", context);
+
+        // Нет обрезки → нет ни пометки «показано N из M», ни артефакта.
+        Assert.DoesNotContain("показано", result);
+        Assert.Null(saved);
+        Assert.Contains("match line 149", result);
+    }
+
+    [Fact]
+    public async Task Grep_MaxLineCharsMinusOne_NoTrim()
+    {
+        _limits.Grep.MaxLineChars = -1;
+        await File.WriteAllTextAsync(Path.Combine(_root, "long.txt"), "hit " + new string('z', 500));
+
+        var result = await new GrepTool(_limits).ExecuteAsync(
+            """{"pattern":"hit"}""", _context);
+
+        Assert.DoesNotContain("…", result);
+        Assert.Contains(new string('z', 500), result);
+    }
+
     // ── W5-5 (волна 5): бинарники не сканируются ──────────────────────────
 
     [Fact]

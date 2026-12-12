@@ -9,8 +9,8 @@ namespace Shoggoth.Core.Mcp;
 /// подключённых серверов» — явный ответ, а не пустота (урок QP №9).
 /// </summary>
 [Tool(ToolNames.McpStatus,
-    "Статус MCP-серверов: имя, версия, транспорт, число тулз, stderr-диагностика. " +
-    "Тулзы подключённых серверов доступны как {server}_{tool}.")]
+    "MCP server status: name, version, transport, tool count, stderr diagnostics. " +
+    "Tools of connected servers are available as {server}_{tool}.")]
 public sealed class McpStatusTool : ITool
 {
     /// <summary>Параметров нет.</summary>
@@ -68,9 +68,9 @@ public sealed class McpStatusTool : ITool
 /// автоматически (ServersChanged → host-обработчик).
 /// </summary>
 [Tool(ToolNames.McpReload,
-    "Перечитать конфиг MCP (config/mcp.json): отключить все серверы, подключить " +
-    "включённые, перерегистрировать тулзы. Применяй после правок конфига или " +
-    "когда сервер «умер»/не отвечает.")]
+    "Reload the MCP config (config/mcp.json): disconnect all servers, connect the " +
+    "enabled ones, re-register tools. Apply after config edits or when a server " +
+    "died / stopped responding.")]
 public sealed class McpReloadTool : ITool
 {
     /// <summary>Параметров нет.</summary>

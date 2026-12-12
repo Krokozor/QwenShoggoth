@@ -51,9 +51,9 @@ public sealed class CreateTaskTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.CreateTask,
-        Description = "Создать задачу в бэклоге канбана. Возвращает id задачи.",
+        Description = "Create a task in the kanban backlog. Returns the task id.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"title":{"type":"string","description":"Название задачи"},"description":{"type":"string","description":"Что и зачем нужно сделать"},"priority":{"type":"integer","description":"Приоритет: больше — выше"}},"required":["title"]}""",
+            """{"type":"object","properties":{"title":{"type":"string","description":"Task title"},"description":{"type":"string","description":"What and why needs to be done"},"priority":{"type":"integer","description":"Priority: higher - goes higher"}},"required":["title"]}""",
     };
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -83,9 +83,9 @@ public sealed class ListTasksTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.ListTasks,
-        Description = "Список задач канбана по статусу (backlog/in_progress/review/done/blocked) или одна актуальная карточка с описанием и критериями по task_id.",
+        Description = "List kanban tasks by status (backlog/in_progress/review/done/blocked), or get one up-to-date card with description and acceptance criteria by task_id.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"status":{"type":"string","description":"Фильтр по статусу"},"task_id":{"type":"string","description":"Детали одной задачи вместо списка. Без status."}}}""",
+            """{"type":"object","properties":{"status":{"type":"string","description":"Filter by status"},"task_id":{"type":"string","description":"Details of a single task instead of the list. Without status."}}}""",
     };
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -141,11 +141,10 @@ public sealed class MoveTaskTool : ITool
     {
         Name = ToolNames.MoveTask,
         Description =
-            "Передвинуть задачу между колонками канбана. Всегда передавай " +
-            "короткую причину (reason) — она попадает в журнал карточки, и " +
-            "человек видит, почему задача переезжает (в т.ч. туда-обратно).",
+            "Move a task between kanban columns. Always pass a short reason - it goes into the " +
+            "card journal, and the human sees why the task moved (including back and forth).",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"task_id":{"type":"string"},"status":{"type":"string","description":"Новый статус: backlog/in_progress/review/done/blocked"},"reason":{"type":"string","description":"Короткая причина перемещения (одно предложение) — в журнал карточки"}},"required":["task_id","status"]}""",
+            """{"type":"object","properties":{"task_id":{"type":"string"},"status":{"type":"string","description":"New status: backlog/in_progress/review/done/blocked"},"reason":{"type":"string","description":"Short reason for the move (one sentence) - goes into the card journal"}},"required":["task_id","status"]}""",
     };
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -186,11 +185,10 @@ public sealed class TaskHistoryTool : ITool
     {
         Name = ToolNames.TaskHistory,
         Description =
-            "Журнал карточки канбана: создание, перемещения (с причинами), " +
-            "назначения, ревью — хронология «почему задача переезжала». " +
-            "Новые записи сверху.",
+            "Kanban card journal: creation, moves (with reasons), assignments, reviews - the " +
+            "chronology of 'why the task moved'. Newest entries first.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"task_id":{"type":"string"},"last":{"type":"integer","description":"Сколько последних записей (по умолчанию 10)"}},"required":["task_id"]}""",
+            """{"type":"object","properties":{"task_id":{"type":"string"},"last":{"type":"integer","description":"How many recent entries (default 10)"}},"required":["task_id"]}""",
     };
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -239,9 +237,9 @@ public sealed class AssignTaskTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.AssignTask,
-        Description = "Назначить задачу агенту (по id или имени). Агент получит уведомление и проснётся.",
+        Description = "Assign a task to an agent (by id or name). The agent gets a notification and wakes up.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"task_id":{"type":"string"},"agent":{"type":"string","description":"Id или имя агента"}},"required":["task_id","agent"]}""",
+            """{"type":"object","properties":{"task_id":{"type":"string"},"agent":{"type":"string","description":"Agent id or name"}},"required":["task_id","agent"]}""",
     };
 
     public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -288,12 +286,12 @@ public sealed class SpawnAgentTool : ITool
     {
         Name = ToolNames.SpawnAgent,
         Description =
-            "Заспавнить агента по профилю. Возвращает id агента. " +
-            "Передай task_id для работы по карточке и при необходимости task_note " +
-            "с уточнением. Агент получит описание, критерии и уточнение одним сообщением. " +
-            "Для самостоятельного задания используй first_message (заменяет текст карточки).",
+            "Spawn an agent by profile. Returns the agent id. " +
+            "Pass task_id to work on a card and, if needed, task_note with a clarification. " +
+            "The agent gets the description, criteria and clarification in one message. " +
+            "For a standalone assignment use first_message (it replaces the card text).",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"profile_id":{"type":"string"},"name":{"type":"string"},"persistent":{"type":"boolean","description":"Персистентный (живёт между задачами)"},"task_note":{"type":"string","description":"Уточнение к task_id. Несовместимо с first_message."},"first_message":{"type":"string","description":"Полное задание вместо текста карточки. Укажи цель, пути, критерии приёмки и ограничения."},"task_id":{"type":"string","description":"Опционально: карточка канбана, с которой связать агента"},"slot_priority":{"type":"integer","description":"Приоритет на серверные слоты: при нехватке слотов агенты с большим приоритетом обслуживаются раньше (0 — обычный)"}},"required":["profile_id"]}""",
+            """{"type":"object","properties":{"profile_id":{"type":"string"},"name":{"type":"string"},"persistent":{"type":"boolean","description":"Persistent (lives between tasks)"},"task_note":{"type":"string","description":"Clarification for task_id. Incompatible with first_message."},"first_message":{"type":"string","description":"Full assignment instead of the card text. State the goal, paths, acceptance criteria and constraints."},"task_id":{"type":"string","description":"Optional: kanban card to link the agent to"},"slot_priority":{"type":"integer","description":"Server slot priority: when slots are scarce, agents with higher priority are served first (0 - normal)"}},"required":["profile_id"]}""",
     };
 
     public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -353,9 +351,9 @@ public sealed class KillAgentTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.KillAgent,
-        Description = "Убить агента (сессия удаляется, история остаётся на диске).",
+        Description = "Kill an agent (the session is deleted, history stays on disk).",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"}},"required":["agent"]}""",
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"}},"required":["agent"]}""",
     };
 
     public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -398,9 +396,9 @@ public sealed class SendToAgentTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.SendToAgent,
-        Description = "Отправить сообщение агенту (по id или имени). Агент проснётся и обработает его.",
+        Description = "Send a message to an agent (by id or name). The agent wakes up and processes it.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"},"text":{"type":"string","description":"Текст сообщения"},"attachments":{"type":"array","items":{"type":"string"},"description":"Пути картинок для вложения (data-root-относительные: agents/<id>/uploads/... или agents/<id>/attachments/...). Только свои файлы, только png/jpeg/gif/webp."}},"required":["agent","text"]}""",
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"},"text":{"type":"string","description":"Message text"},"attachments":{"type":"array","items":{"type":"string"},"description":"Image paths to attach (data-root-relative: agents/<id>/uploads/... or agents/<id>/attachments/...). Only your own files, only png/jpeg/gif/webp."}},"required":["agent","text"]}""",
     };
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -507,7 +505,7 @@ public sealed class ListAgentsTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.ListAgents,
-        Description = "Список живых агентов: id, имя, состояние, задача, последний отчёт.",
+        Description = "List live agents: id, name, state, task, last report.",
         ParametersJsonSchema = """{"type":"object","properties":{}}""",
     };
 
@@ -561,9 +559,9 @@ public sealed class SetSlotPriorityTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.SetSlotPriority,
-        Description = "Изменить приоритет агента на серверные слоты (больше — раньше при нехватке слотов).",
+        Description = "Change an agent's server slot priority (higher - served earlier when slots are scarce).",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"},"priority":{"type":"integer","description":"Новый приоритет (0 — обычный)"}},"required":["agent","priority"]}""",
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"},"priority":{"type":"integer","description":"New priority (0 - normal)"}},"required":["agent","priority"]}""",
     };
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -603,11 +601,11 @@ public sealed class SetWorkDirTool : ITool
     {
         Name = ToolNames.SetWorkDir,
         Description =
-            "Задать рабочую директорию агента (cwd для shell/git-тулз). " +
-            "Используй, когда агент должен работать в конкретной папке проекта, " +
-            "а не в дефолтной. Путь должен существовать.",
+            "Set the agent's working directory (cwd for shell/git tools). " +
+            "Use when the agent should work in a specific project folder " +
+            "instead of the default. The path must exist.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"},"work_dir":{"type":"string","description":"Абсолютный путь к существующей директории"}},"required":["agent","work_dir"]}""",
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"},"work_dir":{"type":"string","description":"Absolute path to an existing directory"}},"required":["agent","work_dir"]}""",
     };
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -654,10 +652,10 @@ public sealed class AgentStatusTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.AgentStatus,
-        Description = "Диагностика агента (по id или имени): состояние, идёт ли ход, " +
-                      "последний отчёт, расход токенов, ошибки. Без побочных эффектов.",
+        Description = "Agent diagnostics (by id or name): state, whether a turn is running, " +
+                      "last report, token usage, errors. No side effects.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"}},"required":["agent"]}""",
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"}},"required":["agent"]}""",
     };
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -714,10 +712,10 @@ public sealed class ReadAgentTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.ReadAgent,
-        Description = "Прочитать последние N сообщений агента (по id или имени): " +
-                      "что он делал, какие тулзы вызывал. По умолчанию 5.",
+        Description = "Read the last N messages of an agent (by id or name): " +
+                      "what it was doing, which tools it called. Default: 5.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"},"last":{"type":"integer","description":"Сколько последних сообщений (по умолчанию 5)"}},"required":["agent"]}""",
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"},"last":{"type":"integer","description":"How many recent messages (default 5)"}},"required":["agent"]}""",
     };
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -796,12 +794,12 @@ public sealed class DelegateTaskTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.DelegateTask,
-        Description = "Синхронно делегировать задачу новому агенту: спавн по профилю, " +
-                      "выполнение до отчёта, возврат отчёта как результата. Для работы, " +
-                      "которую не стоит тянуть в свой контекст (исследование, файловая " +
-                      "работа). Задача формулируется полностью — агент не видит ваш контекст.",
+        Description = "Synchronously delegate a task to a new agent: spawn by profile, " +
+                      "run until the report, return the report as the result. For work that " +
+                      "should not be pulled into your own context (research, file work). " +
+                      "The task is formulated fully - the agent cannot see your context.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"task":{"type":"string","description":"Полная формулировка задачи: цель, контекст, ограничения, что считается результатом"},"profile":{"type":"string","description":"Профиль агента (по умолчанию worker)"},"name":{"type":"string","description":"Имя агента"},"slot_priority":{"type":"integer","description":"Приоритет на серверные слоты"}},"required":["task"]}""",
+            """{"type":"object","properties":{"task":{"type":"string","description":"Full task formulation: goal, context, constraints, what counts as the result"},"profile":{"type":"string","description":"Agent profile (default worker)"},"name":{"type":"string","description":"Agent name"},"slot_priority":{"type":"integer","description":"Server slot priority"}},"required":["task"]}""",
     };
 
     public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -895,11 +893,11 @@ public sealed class PinFileTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.PinFile,
-        Description = "Закрепить файл отчёта агента на панели рабочего пространства " +
-                      "(список закреплённых файлов + ридер). Путь — относительный, " +
-                      "внутри рабочей директории агента.",
+        Description = "Pin an agent report file to the workspace panel " +
+                      "(list of pinned files + reader). Path - relative, " +
+                      "inside the agent's working directory.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"},"path":{"type":"string","description":"Путь к файлу (относительно workdir агента)"}},"required":["agent","path"]}""",
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"},"path":{"type":"string","description":"File path (relative to the agent's workdir)"}},"required":["agent","path"]}""",
     };
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -940,9 +938,9 @@ public sealed class UnpinFileTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.UnpinFile,
-        Description = "Убрать файл с панели закреплённых файлов рабочего пространства.",
+        Description = "Remove a file from the workspace pinned-files panel.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Id или имя агента"},"path":{"type":"string","description":"Путь к файлу"}},"required":["agent","path"]}""",
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"},"path":{"type":"string","description":"File path"}},"required":["agent","path"]}""",
     };
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)

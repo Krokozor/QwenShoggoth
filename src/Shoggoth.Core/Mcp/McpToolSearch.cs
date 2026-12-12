@@ -32,14 +32,14 @@ internal sealed class McpToolSearch
         tools.Add(new ToolDefinition
         {
             Name = Search,
-            Description = "Найти до 5 схем MCP по имени или словам из описания. " +
-                "После поиска вызови mcp_tool_use. Доступны " + JsonSerializer.Serialize(names),
+            Description = "Find up to 5 MCP tool schemas by name or words from their descriptions. " +
+                "After searching, call mcp_tool_use. Available: " + JsonSerializer.Serialize(names),
             ParametersJsonSchema = """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}""",
         });
         tools.Add(new ToolDefinition
         {
             Name = Use,
-            Description = "Вызвать найденную MCP-тулзу по точному имени name с объектом arguments согласно её схеме.",
+            Description = "Call a found MCP tool by its exact name with an arguments object matching its schema.",
             ParametersJsonSchema = """{"type":"object","properties":{"name":{"type":"string"},"arguments":{"type":"object"}},"required":["name","arguments"]}""",
         });
         Tools = tools;

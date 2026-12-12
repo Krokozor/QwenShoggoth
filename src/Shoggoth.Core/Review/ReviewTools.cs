@@ -25,11 +25,11 @@ public sealed class ReviewTaskTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.ReviewTask,
-        Description = "Отревьюировать задачу в статусе review: approve (смержить согласно " +
-                      "политике) или reject (вернуть в работу с комментариями). " +
-                      "Сначала посмотри дифф через git_diff.",
+        Description = "Review a task in review status: approve (merge according to " +
+                      "policy) or reject (return it to work with comments). " +
+                      "Look at the diff with git_diff first.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"task_id":{"type":"string"},"verdict":{"type":"string","description":"approve или reject"},"comments":{"type":"string","description":"Комментарии ревью (обязательны для reject)"}},"required":["task_id","verdict"]}""",
+            """{"type":"object","properties":{"task_id":{"type":"string"},"verdict":{"type":"string","description":"approve or reject"},"comments":{"type":"string","description":"Review comments (required for reject)"}},"required":["task_id","verdict"]}""",
     };
 
     public async Task<string> ExecuteAsync(
