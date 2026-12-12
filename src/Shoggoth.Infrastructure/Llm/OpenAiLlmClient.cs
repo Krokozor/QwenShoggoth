@@ -133,7 +133,9 @@ public sealed class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
                     sawFinishReason = true;
                 }
 
-                yield return chunk;
+                yield return chunk.Usage is { } usage
+                    ? chunk with { Usage = usage with { ToolBytes = ToolArrayBytes(request.Tools) } }
+                    : chunk;
             }
         }
 
@@ -267,16 +269,7 @@ public sealed class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
             var tools = new JsonArray();
             foreach (var tool in request.Tools)
             {
-                tools.Add(new JsonObject
-                {
-                    ["type"] = "function",
-                    ["function"] = new JsonObject
-                    {
-                        ["name"] = tool.Name,
-                        ["description"] = tool.Description,
-                        ["parameters"] = JsonNode.Parse(tool.ParametersJsonSchema),
-                    },
-                });
+                tools.Add(EncodeTool(tool).Json);
             }
 
             payload["tools"] = tools;
@@ -284,6 +277,32 @@ public sealed class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
 
         return payload;
     }
+
+    // Определения неизменяемы. Реестр при reload создаёт новые экземпляры,
+    // поэтому сохраняем сериализацию по ссылке, не удерживая старый каталог.
+    private sealed record EncodedTool(JsonElement Json, int Bytes);
+    private static readonly ConditionalWeakTable<ToolDefinition, EncodedTool> EncodedTools = new();
+
+    private static EncodedTool EncodeTool(ToolDefinition tool) => EncodedTools.GetValue(tool, static definition =>
+    {
+        var json = JsonSerializer.SerializeToElement(new
+        {
+            type = "function",
+            function = new
+            {
+                name = definition.Name,
+                description = definition.Description,
+                parameters = JsonNode.Parse(definition.ParametersJsonSchema),
+            },
+        });
+        return new EncodedTool(json, Encoding.UTF8.GetByteCount(json.GetRawText()));
+    });
+
+    public static int ToolBytes(ToolDefinition tool) => EncodeTool(tool).Bytes;
+
+    /// <summary>Скобки и разделители учитываются. Пустой массив клиент не отправляет.</summary>
+    public static int ToolArrayBytes(IReadOnlyList<ToolDefinition> tools) =>
+        tools.Count == 0 ? 0 : tools.Sum(ToolBytes) + tools.Count + 1;
 
     private JsonObject BuildMessage(ChatMessage message, bool allowImages)
     {
@@ -513,9 +532,18 @@ public sealed class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
         }
     }
 
-    private static LlmUsage ParseUsage(JsonObject obj) => new(
-        obj["prompt_tokens"]?.GetValue<int>() ?? 0,
-        obj["completion_tokens"]?.GetValue<int>() ?? 0);
+    private static LlmUsage ParseUsage(JsonObject obj)
+    {
+        var prompt = obj["prompt_tokens"]?.GetValue<int>() ?? 0;
+        var completion = obj["completion_tokens"]?.GetValue<int>() ?? 0;
+        var cached = (obj["prompt_tokens_details"] as JsonObject)?["cached_tokens"] as JsonValue;
+        return new LlmUsage(prompt, completion)
+        {
+            CachedTokens = cached is not null && cached.TryGetValue<int>(out var hits) && hits >= 0 && hits <= prompt
+                ? hits
+                : null,
+        };
+    }
 
     public void Dispose()
     {

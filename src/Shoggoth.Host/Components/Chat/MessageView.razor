@@ -290,6 +290,13 @@ else
         if (message.Usage is { } usage)
         {
             parts.Add($"токены: {usage.PromptTokens} + {usage.CompletionTokens}");
+            parts.Add(usage.CachedTokens is { } cached
+                ? $"из кеша {cached:N0}, новый ввод {usage.PromptTokens - cached:N0}"
+                : "кеш — нет данных");
+            if (usage.ToolBytes is > 0)
+            {
+                parts.Add($"tools {usage.ToolBytes:N0} Б");
+            }
         }
 
         return string.Join(" · ", parts);

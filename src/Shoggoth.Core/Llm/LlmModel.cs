@@ -119,4 +119,11 @@ public sealed record LlmChunk
 }
 
 /// <summary>Расход токенов (только серверные значения, без оценок — DESIGN.md §16.1).</summary>
-public sealed record LlmUsage(int PromptTokens, int CompletionTokens);
+public sealed record LlmUsage(int PromptTokens, int CompletionTokens)
+{
+    /// <summary>Часть входа из кеша. Null — сервер не сообщил пригодное значение.</summary>
+    public int? CachedTokens { get; init; }
+
+    /// <summary>Размер отправленного массива tools в UTF-8. У старых сообщений неизвестен.</summary>
+    public int? ToolBytes { get; init; }
+}
