@@ -9,6 +9,12 @@
     --ok: #5cb87a;
     --warn: #e0a44c;
     --err: #e06c6c;
+    /* Минимальный размер окон (нод) канвы «Пространство»: единый источник
+       истины для CSS (.ws-node) и workspace.js (ресайз + оверрайды из
+       localStorage); дефолтная ширина .ws-node привязана к --ws-node-min-w.
+       Браузер-превью (.ws-node-browser) минимумы не имеют. */
+    --ws-node-min-w: 400px;
+    --ws-node-min-h: 300px;
 }
 
 * { box-sizing: border-box; }
@@ -1605,8 +1611,12 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 
 .ws-node {
     position: absolute;
-    width: 320px;
+    /* Дефолт = минимум: ширина не может быть уже --ws-node-min-w (иначе
+       min-width молча перебивал бы width — мёртвое объявление). */
+    width: var(--ws-node-min-w);
     height: 420px;
+    min-width: var(--ws-node-min-w);
+    min-height: var(--ws-node-min-h);
     display: flex;
     flex-direction: column;
     background: var(--panel);
@@ -1664,7 +1674,8 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     gap: 6px;
 }
 
-.ws-node.collapsed { height: auto !important; }
+/* Свёрнутая нода — только заголовок: минимумы не применяем. */
+.ws-node.collapsed { height: auto !important; min-height: 0; }
 .ws-node.collapsed .ws-node-body { display: none; }
 .ws-node.collapsed .ws-node-footer { display: none; }
 .ws-node.collapsed .ws-resize { display: none; }
@@ -2899,10 +2910,13 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 
 /* ── Браузер агента (BROWSER.md волна 3) ─────────────────────────────── */
 
-/* Нода 🌐 рядом с агентом: превью-скриншот вкладки + кнопка оверлея. */
+/* Нода 🌐 рядом с агентом: превью-скриншот вкладки + кнопка оверлея.
+   Компактное превью, не окно: минимумы .ws-node не применяем. */
 .ws-node-browser {
     width: 260px;
     height: auto;
+    min-width: 0;
+    min-height: 0;
     border-color: var(--accent);
 }
 
