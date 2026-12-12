@@ -100,6 +100,8 @@ public sealed class AgentSession
 
     /// <summary>Worktree агента (git-сегрегация, §9.1); null — не настроен.</summary>
     public string? WorkDir { get; set; }
+    internal bool UsesTaskWorktree { get; set; }
+    internal bool CheckRestoredWorktree { get; set; }
 
     /// <summary>
     /// Оверрайд усилия размышления для этой сессии (QP: комбо у ввода).
@@ -1352,12 +1354,23 @@ public sealed class AgentSupervisor
                 session.Profile = currentProfile;
             }
 
-            if (session.Agent.CurrentTaskId is { } assigned && _gitWorkspace is not null
-                && _kanban.Find(assigned) is { } task
-                && (!string.IsNullOrWhiteSpace(task.Repo) || _gitWorkspace.ResolveRepo(null) is not null)
-                && !Directory.Exists(session.WorkDir))
+            if (session.Agent.CurrentTaskId is { } assigned && _gitWorkspace is not null)
             {
-                throw new InvalidOperationException($"Нет рабочего каталога {assigned}. Назначьте задачу повторно.");
+                var task = _kanban.Find(assigned);
+                var repo = _gitWorkspace.ResolveRepo(task?.Repo);
+                var needsDirectory = session.UsesTaskWorktree ||
+                    (task is not null && (repo is not null || !string.IsNullOrWhiteSpace(task.Repo)));
+                if (needsDirectory && !Directory.Exists(session.WorkDir))
+                    throw new InvalidOperationException($"Нет рабочего каталога {assigned}. Назначьте задачу повторно.");
+
+                if (session.CheckRestoredWorktree)
+                {
+                    if (task is null || repo is null)
+                        throw new InvalidOperationException($"Не найден репозиторий задачи {assigned}");
+                    var check = await _gitWorkspace.CheckAgentWorktreeAsync(repo, assigned, id.Value, linkedCts.Token);
+                    if (!check.Success) throw new InvalidOperationException(check.Combined);
+                    session.CheckRestoredWorktree = false;
+                }
             }
 
             // Inbox → conversation как user-сообщения (паттерн QP «отправить при
@@ -2179,6 +2192,8 @@ public sealed class AgentSupervisor
                 card = _kanban.Assign(taskId, id, actor)
                     ?? throw new InvalidOperationException($"Задача {taskId} удалена во время назначения");
                 session.WorkDir = workDir;
+                session.UsesTaskWorktree = repo is not null;
+                session.CheckRestoredWorktree = false;
                 session.Agent.CurrentTaskId = taskId;
                 _store?.SaveState(ToRecord(session));
             }
@@ -2350,18 +2365,26 @@ public sealed class AgentSupervisor
                     _store.SaveInbox(record.Id, session.Inbox.ToList());
             }
 
-            // До исправления назначения state.json мог содержать новый taskId
-            // вместе с worktree предыдущей задачи. Ручные каталоги вне workspace сохраняем.
-            var pinned = record.WorkDir;
-            if (session.Agent.CurrentTaskId is { } restoredTaskId && _gitWorkspace is not null
-                && (string.IsNullOrWhiteSpace(pinned)
-                    || Path.GetFullPath(pinned).StartsWith(
-                        Path.TrimEndingDirectorySeparator(_gitWorkspace.WorkspaceRoot) + Path.DirectorySeparatorChar,
-                        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
+            // Старый state.json мог содержать новый taskId и каталог предыдущей
+            // задачи. Для таких записей распознаём worktree по структуре пути.
+            var directory = record.WorkDir;
+            if (session.Agent.CurrentTaskId is { } restoredTaskId && _gitWorkspace is not null)
             {
-                pinned = _gitWorkspace.GetWorktreePath(restoredTaskId, session.Agent.Id.Value);
+                var expected = _gitWorkspace.GetWorktreePath(restoredTaskId, session.Agent.Id.Value);
+                var legacyWorktree = string.IsNullOrWhiteSpace(directory)
+                    ? Directory.Exists(expected)
+                    : Path.GetFileName(directory) == session.Agent.Id.Value
+                        && Path.GetDirectoryName(Path.GetDirectoryName(directory)) == _gitWorkspace.WorkspaceRoot;
+
+                session.UsesTaskWorktree = record.UsesTaskWorktree ?? legacyWorktree;
+                if (session.UsesTaskWorktree)
+                {
+                    directory = expected;
+                    // Git — асинхронно перед первым ходом, не на общем пути старта хоста.
+                    session.CheckRestoredWorktree = true;
+                }
             }
-            session.WorkDir = Directory.Exists(pinned) ? pinned : null;
+            session.WorkDir = Directory.Exists(directory) ? directory : null;
 
             // Порядок спавна восстанавливается из record (W3-5): иначе после
             // рестарта у всех сессий SpawnOrder == 0 и переизбрание директора
@@ -2428,7 +2451,7 @@ public sealed class AgentSupervisor
     /// Тёплая аренда переиспользуется ТОЛЬКО если пиннинг не уехал с её endpoint'а
     /// (горячая смена через SetServerPin / правка профиля): иначе переключение
     /// сервера в чате не действовало бы и на следующий ход, пока старая аренда
-    /// тёплая. AUTO (null) переиспользует любой endpoint — авто принимает любой
+    /// тёплая. AUTO (null) переиспользует только действующий доступный
     /// сервер. Пиннутый сервер лёг — сверяем с РЕЗУЛЬТАТОМ разрешения: тёплая
     /// аренда на fallback-endpoint'е валидна, следующий ход всё равно разрешился
     /// бы в тот же endpoint.
@@ -2613,8 +2636,13 @@ public sealed class AgentSupervisor
                 $"Рабочая директория не существует: {full}");
         }
 
-        session.WorkDir = full;
-        _store?.SaveState(ToRecord(session));
+        lock (session)
+        {
+            session.WorkDir = full;
+            session.UsesTaskWorktree = false;
+            session.CheckRestoredWorktree = false;
+            _store?.SaveState(ToRecord(session));
+        }
         SafeEvents.Invoke(SessionsChanged, OnEventError);
         _events.Append(new DomainEvent
         {
