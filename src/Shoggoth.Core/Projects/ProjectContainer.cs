@@ -129,6 +129,7 @@ public sealed class ProjectContainer
                 return;
             }
 
+            Supervisor.Resume();
             _wakeCts = CancellationTokenSource.CreateLinkedTokenSource(hostToken);
             var token = _wakeCts.Token;
             _wakeLoop = Task.Run(async () =>
@@ -154,7 +155,7 @@ public sealed class ProjectContainer
     {
         lock (_wakeGate)
         {
-            Supervisor.CancelAllTurns();
+            Supervisor.Pause();
 
             // BROWSER.md §4.3: закрыть вкладки браузеров агентов проекта
             // (профиль жив — куки не теряются). Best-effort, под локом —

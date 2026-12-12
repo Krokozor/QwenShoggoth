@@ -46,7 +46,7 @@ public sealed class ReviewTaskTool : ITool
             return "Error: обязательны task_id и verdict";
         }
 
-        if (!Enum.TryParse(verdictText, ignoreCase: true, out ReviewVerdict verdict))
+        if (!ReviewService.TryParseVerdict(verdictText, out var verdict))
         {
             return $"Error: неизвестный verdict '{verdictText}' (approve/reject)";
         }

@@ -6,9 +6,8 @@
 @implements IDisposable
 
 @code {
-    // PROJECTS (волна 2, PROJECTS.md): сервисы задачи — из контейнера активного проекта.
-    private ProjectContainer Proj => Projects.Active
-        ?? throw new InvalidOperationException("Проект не выбран");
+    // События от старой формы всегда относятся к её исходному проекту.
+    [CascadingParameter] private ProjectContainer Proj { get; set; } = default!;
 
     private KanbanService Board => Proj.Kanban;
 
@@ -57,11 +56,11 @@ else
                 <button class="btn" disabled="@(ViewIndex >= VisibleVersions.Count - 1)" @onclick="NextVersion" title="следующая версия">→</button>
                 @if (ViewedVersion is not null && !IsViewingCurrent)
                 {
-                    <button class="btn" @onclick="MakeCurrent">Сделать текущей</button>
+                    <button class="btn" @onclick="() => EditCard(MakeCurrent)">Сделать текущей</button>
                 }
                 @if (CanHideViewed)
                 {
-                    <button class="btn btn-danger" @onclick="HideVersion" title="скрыть версию (оригинал не удаляется)">✕</button>
+                    <button class="btn btn-danger" @onclick="() => EditCard(HideVersion)" title="скрыть версию (оригинал не удаляется)">✕</button>
                 }
                 <span class="badge">@SourceLabel(ViewedVersion?.Source)</span>
                 @if (ViewedVersion?.Author is { Length: > 0 } author)
@@ -82,10 +81,10 @@ else
         <textarea rows="3" @bind="beautifyInstruction"
                   placeholder="Реинтерпретируй задачу более развёрнуто…"></textarea>
         <div class="toolbar">
-            <button class="btn btn-primary" @onclick="@(() => Beautify(false))">Поставить в очередь</button>
+            <button class="btn btn-primary" @onclick="() => EditCard(() => Beautify(false))">Поставить в очередь</button>
             @if (VisibleVersions.Count > 0)
             {
-                <button class="btn" @onclick="@(() => Beautify(true))">Реролл ↻</button>
+                <button class="btn" @onclick="() => EditCard(() => Beautify(true))">Реролл ↻</button>
             }
         </div>
         @if (beautifyMessage is not null)
@@ -131,11 +130,11 @@ else
 
         @if (Workspace.ResolveRepo(card.Repo) is { } repo)
         {
-            @if (ReviewDiff.ForAgent(card) is { } agentDiff)
+            @if (ReviewDiff.ForAgent(card, Workspace.ProjectId) is { } agentDiff)
             {
                 <button class="btn" @onclick="() => ShowDiff(repo, agentDiff)">Diff исполнителя → задача</button>
             }
-            <button class="btn" @onclick="() => ShowDiff(repo, ReviewDiff.ForTask(card, repo.BaseBranch))">
+            <button class="btn" @onclick="() => ShowDiff(repo, ReviewDiff.ForTask(card, repo.BaseBranch, Workspace.ProjectId))">
                 Diff задачи → @repo.BaseBranch
             </button>
         }
@@ -167,8 +166,8 @@ else
             <textarea rows="3" @bind="editAcceptance"></textarea>
         </label>
         <div class="toolbar">
-            <button class="btn btn-primary" @onclick="SaveEdits">Сохранить</button>
-            <button class="btn btn-danger" @onclick="DeleteTask">Удалить задачу</button>
+            <button class="btn btn-primary" @onclick="() => EditCard(SaveEdits)">Сохранить</button>
+            <button class="btn btn-danger" @onclick="() => EditCard(DeleteTask)">Удалить задачу</button>
         </div>
     </div>
 
@@ -306,7 +305,7 @@ else
             return;
         }
 
-        var branch = GitWorkspace.GetTaskBranch(card.Id);
+        var branch = GitWorkspace.GetTaskBranch(card.Id, Workspace.ProjectId);
         var log = await Git.RunAsync(
             repo.Path, ["log", $"{repo.BaseBranch}..{branch}", "--oneline", "-20"]);
         var commits = log.Success
@@ -355,11 +354,35 @@ else
 
     protected override void OnInitialized()
     {
+        Hub.Changed += OnChanged;
+    }
+
+    private string? loadedTaskId;
+    private long editRevision;
+    private bool IsCurrent => ReferenceEquals(Projects.Active, Proj) && loadedTaskId == TaskId;
+
+    private void EditCard(Action edit)
+    {
+        if (!IsCurrent) return;
+        try { edit(); }
+        catch (InvalidOperationException ex) { actionMessage = ex.Message; }
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (loadedTaskId == TaskId) return;
+        loadedTaskId = TaskId;
+        assigneeChoice = reviewComments = moveReason = beautifyInstruction = "";
+        beautifyMessage = null;
+        ClearDiff();
+        gitInfo = null;
+        trialResult = null;
+        historyCache = null;
+        actionMessage = null;
         card = Board.Find(TaskId);
         statusChoice = card?.Status.ToString() ?? "";
         LoadEditFields();
         RefreshVersions();
-        Hub.Changed += OnChanged;
     }
 
     private void LoadEditFields()
@@ -369,6 +392,7 @@ else
             return;
         }
 
+        editRevision = card.Revision;
         editTitle = card.Title;
         editDescription = card.Description;
         editPriority = card.Priority;
@@ -500,16 +524,18 @@ else
         }
 
         // Заголовок/приоритет/критерии — через доску (описание не трогаем).
-        Board.Update(card.Id, editTitle, card.Description, editPriority, editAcceptance, "human");
+        var saved = Board.Update(card.Id, editTitle, null, editPriority, editAcceptance, "human", editRevision)
+            ?? throw new InvalidOperationException("Карточка удалена.");
 
         // Описание — новой Manual-версией (если изменилось), с фиксацией оригинала.
-        if (editDescription != card.Description)
+        if (editDescription != saved.Description)
         {
-            var current = Board.Find(card.Id) ?? card;
-            Descriptions.EnsureOriginal(current);
+            Descriptions.EnsureOriginal(saved);
             Descriptions.Add(card.Id, editDescription, DescriptionVersionSource.Manual, null, "human");
         }
 
+        card = Board.Find(saved.Id);
+        LoadEditFields();
         actionMessage = "Задача обновлена.";
     }
 
@@ -526,8 +552,13 @@ else
 
     private void OnChanged() => InvokeAsync(() =>
     {
+        if (!ReferenceEquals(Projects.Active, Proj)) return;
         var previous = card;
+        var unchanged = previous is not null && previous.Title == editTitle
+            && previous.Description == editDescription && previous.Priority == editPriority
+            && previous.AcceptanceCriteria == editAcceptance;
         card = Board.Find(TaskId);
+        if (unchanged) LoadEditFields();
         if (previous?.Assignee != card?.Assignee || previous?.Status != card?.Status || previous?.Repo != card?.Repo)
         {
             ClearDiff();
@@ -541,7 +572,7 @@ else
 
     private void MoveStatus()
     {
-        if (card is null || !Enum.TryParse<TaskStatus>(statusChoice, out var status)
+        if (!IsCurrent || card is null || !TaskStatusParser.TryParse(statusChoice, out var status)
             || card.Status == status)
         {
             return;
@@ -562,7 +593,7 @@ else
 
     private async Task Assign()
     {
-        if (card is null || string.IsNullOrWhiteSpace(assigneeChoice))
+        if (!IsCurrent || card is null || string.IsNullOrWhiteSpace(assigneeChoice))
         {
             return;
         }
@@ -589,7 +620,7 @@ else
 
     private async Task Approve()
     {
-        if (card is null) return;
+        if (!IsCurrent || card is null) return;
         ClearDiff();
         var result = await Review.ReviewAsync(card.Id, ReviewVerdict.Approve, null, "human");
         actionMessage = result.Message;
@@ -597,7 +628,7 @@ else
 
     private async Task Reject()
     {
-        if (card is null) return;
+        if (!IsCurrent || card is null) return;
         ClearDiff();
         var result = await Review.ReviewAsync(card.Id, ReviewVerdict.Reject, reviewComments, "human");
         actionMessage = result.Message;
@@ -605,7 +636,7 @@ else
 
     private async Task Merge()
     {
-        if (card is null) return;
+        if (!IsCurrent || card is null) return;
         ClearDiff();
         var result = await Review.MergeManuallyAsync(card.Id, "human");
         actionMessage = result.Message;

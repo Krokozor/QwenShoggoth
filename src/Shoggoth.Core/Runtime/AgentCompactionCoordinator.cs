@@ -222,13 +222,14 @@ public sealed class AgentCompactionCoordinator
             return (false, "Агент занят: компакция возможна в простое (иначе — автоматически после хода)");
         }
 
+        var warm = session.TakeHeldSlot();
         try
         {
             // Тёплая аренда прошлого хода держит слот сервера — компакция
             // переиспользует его клиент (QP-паттерн: сервисные вызовы идут
             // на слоте суммаризируемой сессии). Иначе на MaxParallel=1 она
             // встала бы в очередь за слотом, освободимым только после хода.
-            var warmClient = session.HeldSlotLease?.Client;
+            var warmClient = warm is { IsHeld: true } && warm.CanReuse() ? warm.Client : null;
             var outcome = await CompactCoreAsync(
                 session, CancellationToken.None, turnClient: warmClient, full: full);
             return outcome switch
@@ -245,6 +246,7 @@ public sealed class AgentCompactionCoordinator
         }
         finally
         {
+            warm?.Release();
             session.EndTurn();
         }
     }

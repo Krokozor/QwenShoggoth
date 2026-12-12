@@ -101,7 +101,10 @@
                     }
                 </div>
             }
-            @Body
+            @* При переключении в соседней вкладке черновики принадлежат прежнему проекту. *@
+            <CascadingValue @key="Projects.Active" Value="Projects.Active" IsFixed="true">
+                @Body
+            </CascadingValue>
         }
     </main>
 </div>

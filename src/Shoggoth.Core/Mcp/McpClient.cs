@@ -64,6 +64,7 @@ public sealed class McpClient : IAsyncDisposable
     private int _skippedAnnounced;
     private volatile bool _disposing;
     private bool _initialized;
+    private bool _declaresTools;
 
     public string Name => _config.Name;
 
@@ -152,6 +153,7 @@ public sealed class McpClient : IAsyncDisposable
 
             if (response?["result"] is JsonObject result)
             {
+                _declaresTools = result["capabilities"]?["tools"] is JsonObject;
                 if (result["serverInfo"] is JsonObject info)
                 {
                     ServerInfo = new McpServerInfo(
@@ -271,38 +273,74 @@ public sealed class McpClient : IAsyncDisposable
             throw new McpException(-1, $"MCP-клиент '{Name}' не инициализирован");
         }
 
-        await RefreshToolsCoreAsync(cancellationToken);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cts.CancelAfter(TimeSpan.FromSeconds(_options.CallTimeoutSeconds));
+        try
+        {
+            await RefreshToolsCoreAsync(cts.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new McpException(-1, $"tools/list на '{Name}' превысил {_options.CallTimeoutSeconds}s");
+        }
         ToolsChanged?.Invoke();
     }
 
     private async Task RefreshToolsCoreAsync(CancellationToken cancellationToken)
     {
-        var response = await SendRequestAsync(new JsonObject
+        // Публикуем каталог целиком. Ошибка на любой странице оставляет старую версию.
+        var list = new List<McpToolInfo>();
+        var cursors = new HashSet<string>(StringComparer.Ordinal);
+        string? cursor = null;
+        do
         {
-            ["jsonrpc"] = "2.0",
-            ["id"] = NextId(),
-            ["method"] = "tools/list",
-        }, cancellationToken);
-
-        if (response?["result"]?["tools"] is JsonArray tools)
-        {
-            var list = new List<McpToolInfo>();
-            foreach (var item in tools.OfType<JsonObject>())
+            cancellationToken.ThrowIfCancellationRequested();
+            var request = new JsonObject
             {
-                var name = item["name"]?.GetValue<string>();
-                if (string.IsNullOrEmpty(name))
-                {
-                    continue;
-                }
+                ["jsonrpc"] = "2.0",
+                ["id"] = NextId(),
+                ["method"] = "tools/list",
+            };
+            if (cursor is not null) request["params"] = new JsonObject { ["cursor"] = cursor };
 
-                list.Add(new McpToolInfo(
-                    name,
-                    item["description"]?.GetValue<string>() ?? "",
-                    item["inputSchema"]));
+            var response = await SendRequestAsync(request, cancellationToken);
+            if (response?["error"] is JsonObject error)
+            {
+                var code = error["code"]?.GetValue<int>() ?? -1;
+                // Некоторые серверы отвечают на tools/list без объявления tools.
+                // Только явный Method not found без этой capability означает пустой каталог.
+                if (code == -32601 && !_declaresTools && cursor is null && !_initialized)
+                {
+                    Tools = [];
+                    return;
+                }
+                throw new McpException(code, $"tools/list на '{Name}': {error["message"]}");
             }
 
-            Tools = list;
-        }
+            if (response?["result"] is not JsonObject result || result["tools"] is not JsonArray tools)
+            {
+                throw new McpException(-1, $"Некорректный ответ tools/list на '{Name}'");
+            }
+
+            foreach (var item in tools)
+            {
+                if (item is not JsonObject tool || tool["name"] is not JsonValue value
+                    || !value.TryGetValue<string>(out var name) || string.IsNullOrWhiteSpace(name))
+                {
+                    throw new McpException(-1, $"Некорректное имя инструмента на '{Name}'");
+                }
+
+                list.Add(new McpToolInfo(name, tool["description"]?.GetValue<string>() ?? "", tool["inputSchema"]));
+            }
+
+            cursor = result["nextCursor"]?.GetValue<string>();
+            if (cursor is not null && !cursors.Add(cursor))
+            {
+                throw new McpException(-1, $"Повторный nextCursor в tools/list на '{Name}'");
+            }
+        } while (cursor is not null);
+
+        Tools = list;
     }
 
     /// <summary>
@@ -320,8 +358,7 @@ public sealed class McpClient : IAsyncDisposable
         {
             try
             {
-                await RefreshToolsCoreAsync(CancellationToken.None);
-                ToolsChanged?.Invoke();
+                await RefreshToolsAsync();
             }
             catch (Exception ex)
             {

@@ -109,7 +109,12 @@ public class ReviewServiceTests : IDisposable
     [Fact]
     public async Task MergeCheck_UnknownRepoCannotUseDefaultCommand()
     {
-        var (card, _) = await PrepareAsync(repo: "missing");
+        // #14: неизвестный репозиторий отклоняется уже при назначении. Назначаем
+        // с существующим, затем снимаем его конфигурацию — проверка не должна
+        // откатываться на команду чужого (дефолтного) репозитория.
+        _workspace.AddRepo(new RepoConfig { Name = "temp", Path = _repo });
+        var (card, _) = await PrepareAsync(repo: "temp");
+        Assert.True(_workspace.RemoveRepo("temp"));
         ConfigureCheck("echo unexpected");
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>

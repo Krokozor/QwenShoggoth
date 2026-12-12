@@ -279,6 +279,7 @@ public sealed class FileAgentStore : IAgentStore
             Version = record.Version,
             ServerId = record.ServerId,
             WorkDir = record.WorkDir,
+            UsesTaskWorktree = record.UsesTaskWorktree,
             SlotPriority = record.SlotPriority,
             ReasoningEffortOverride = record.ReasoningEffortOverride,
             FinalAnswerToUser = record.FinalAnswerToUser,
