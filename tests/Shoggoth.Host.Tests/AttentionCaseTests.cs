@@ -56,17 +56,20 @@ public class AttentionCaseTests
         Assert.Equal(AttentionKind.Failure, loaded.Run()?.Kind);
     }
 
-    [Fact]
-    public void SavedCases_ReplayWithTheProductionDashboard()
+    public static IEnumerable<object[]> Examples()
     {
-        var files = Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "AttentionCases"), "*.json");
-        Assert.NotEmpty(files);
-        foreach (var file in files)
-        {
-            var example = AttentionCase.Parse(File.ReadAllText(file));
-            var actual = example.Run()?.Kind;
-            Assert.True(example.Expected == actual, $"{file}: expected {example.Expected}, actual {actual}");
-        }
+        var directory = Path.Combine(AppContext.BaseDirectory, "AttentionCases");
+        foreach (var file in Directory.EnumerateFiles(directory, "*.json").Order(StringComparer.Ordinal))
+            yield return [Path.GetFileName(file)];
+    }
+
+    [Theory]
+    [MemberData(nameof(Examples))]
+    public void SavedCases_ReplayWithTheProductionDashboard(string filename)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "AttentionCases", filename);
+        var example = AttentionCase.Parse(File.ReadAllText(path));
+        Assert.Equal(example.Expected, example.Run()?.Kind);
     }
 
     [Theory]

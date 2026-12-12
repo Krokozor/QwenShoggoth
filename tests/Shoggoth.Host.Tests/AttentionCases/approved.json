@@ -1,0 +1,13 @@
+{
+  "Version": 1,
+  "Status": "Review",
+  "Policy": "Human",
+  "Expected": "ManualMerge",
+  "UpdatedAt": 3,
+  "Priority": 2,
+  "Steps": [
+    { "Type": "task.created", "At": 1, "Description": 1, "Priority": 1 },
+    { "Type": "review.approved_awaiting_human", "At": 2 },
+    { "Type": "task.updated", "At": 3, "Description": 1, "Priority": 2 }
+  ]
+}
