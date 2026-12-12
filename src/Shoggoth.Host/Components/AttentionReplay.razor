@@ -1,0 +1,75 @@
+<details class="panel">
+    <summary>Сохранить случай · проверка панели «Требуют внимания»</summary>
+    <p class="muted">Сохраняются состояние карточки и влияющие на панель события. Тексты и даты заменяются номерами.</p>
+    <button class="btn" @onclick="Capture">Снять пример с карточки</button>
+    <label>Открыть сохранённый пример <InputFile OnChange="Load" accept=".json" /></label>
+    @if (error is not null)
+    {
+        <p role="alert">@error</p>
+    }
+    @if (sample is not null)
+    {
+        var json = (sample with { Expected = expected }).Export();
+        <p>Событий — @sample.Steps.Length · Статус — @sample.Status</p>
+        <label>Что должно быть на панели
+            <select @bind="expected">
+                <option value="">Нет строки</option>
+                <option value="Failure">Сбой</option>
+                <option value="Blocked">Блокировка</option>
+                <option value="Review">Ревью</option>
+                <option value="ManualMerge">Ручное слияние</option>
+            </select>
+        </label>
+        <p role="status">@(expected == actual ? "✓ Совпадает" : "✗ Расхождение") · Получено — @(actual?.ToString() ?? "нет строки")</p>
+        <a download="attention-case.json" href="@Download(json)">Скачать проверку JSON</a>
+        <details><summary>Предпросмотр файла</summary><pre style="max-height:20rem;overflow:auto">@json</pre></details>
+    }
+</details>
+
+@code {
+    [Parameter, EditorRequired] public ProjectContainer Project { get; set; } = default!;
+    [Parameter, EditorRequired] public TaskCard Card { get; set; } = default!;
+
+    private AttentionCase? sample;
+    private AttentionKind? actual;
+    private AttentionKind? expected;
+    private string? error;
+
+    private static string Download(string json) =>
+        "data:application/json;base64," + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(json));
+
+    private void Capture()
+    {
+        try
+        {
+            var session = Card.Assignee is { } id ? Project.Supervisor.FindSession(id) : null;
+            sample = AttentionCase.Capture(Card, session, Project.Events.Read(), null);
+            actual = sample.Run()?.Kind;
+            expected = actual;
+            error = null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            sample = null;
+            error = ex.Message;
+        }
+    }
+
+    private async Task Load(InputFileChangeEventArgs args)
+    {
+        sample = null;
+        try
+        {
+            await using var stream = args.File.OpenReadStream(AttentionCase.MaxBytes);
+            using var reader = new StreamReader(stream);
+            sample = AttentionCase.Parse(await reader.ReadToEndAsync());
+            expected = sample.Expected;
+            actual = sample.Run()?.Kind;
+            error = null;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException)
+        {
+            error = "Не удалось открыть пример. Нужен JSON проверки версии 1 размером до 512 КиБ.";
+        }
+    }
+}

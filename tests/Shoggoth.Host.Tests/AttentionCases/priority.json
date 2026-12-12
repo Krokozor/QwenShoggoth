@@ -1,0 +1,14 @@
+{
+  "Version": 1,
+  "Status": "InProgress",
+  "Policy": "Director",
+  "Expected": "Failure",
+  "ErrorAt": 2,
+  "UpdatedAt": 3,
+  "Priority": 2,
+  "Steps": [
+    { "Type": "task.created", "At": 1, "Description": 1, "Priority": 1 },
+    { "Type": "agent.turn_failed", "At": 2, "MatchesError": true },
+    { "Type": "task.updated", "At": 3, "Description": 1, "Priority": 2 }
+  ]
+}
