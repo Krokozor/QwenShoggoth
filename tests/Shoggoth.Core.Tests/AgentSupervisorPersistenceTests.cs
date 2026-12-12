@@ -49,6 +49,63 @@ public class AgentSupervisorPersistenceTests : IDisposable
     }
 
     [Fact]
+    public async Task WaitForTurnsToEnd_DoesNotReleaseProjectWhileHistoryIsBeingSaved()
+    {
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "Dev");
+        var session = supervisor.GetSession(id);
+        _llm.EnqueueText("first");
+        var streamEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var proceed = new ManualResetEventSlim();
+        supervisor.TurnEnded += _ =>
+        {
+            streamEnded.TrySetResult();
+            proceed.Wait(TimeSpan.FromSeconds(10));
+        };
+
+        var turn = Task.Run(() => supervisor.RunTurnAsync(id));
+        await streamEnded.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        bool returnedEarly;
+        bool reachedIdle;
+        Task wait;
+        // Пока удерживаем снимок разговора, PersistHistory не сможет записать файл.
+        // Idle уже выставлен, но удалять каталог в этом промежутке ещё рано.
+        lock (session.ConversationGate)
+        {
+            proceed.Set();
+            reachedIdle = SpinWait.SpinUntil(() =>
+            {
+                lock (session) return session.Agent.State == AgentState.Idle;
+            }, TimeSpan.FromSeconds(5));
+            wait = supervisor.WaitForTurnsToEndAsync(TimeSpan.FromSeconds(5));
+            returnedEarly = wait.IsCompleted;
+        }
+        await turn;
+        await wait;
+        Assert.True(reachedIdle);
+        Assert.False(returnedEarly);
+        Assert.False(session.Running);
+        Assert.Contains(_agentStore.LoadHistory(id.Value), message => message.Content == "first");
+    }
+
+    [Fact]
+    public async Task FailedHistoryWrite_ReleasesSessionForAnotherTurn()
+    {
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "Dev");
+        _llm.EnqueueText("first");
+        var history = _agentStore.ResolveAgentPath(id.Value, "history.jsonl");
+        using (File.Open(history, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            await Assert.ThrowsAnyAsync<IOException>(() => supervisor.RunTurnAsync(id));
+        }
+
+        Assert.False(supervisor.GetSession(id).Running);
+        _llm.EnqueueText("second");
+        Assert.Equal("second", (await supervisor.RunTurnAsync(id)).FinalText);
+    }
+
+    [Fact]
     public async Task Spawn_PersistsState()
     {
         var supervisor = CreateSupervisor();
