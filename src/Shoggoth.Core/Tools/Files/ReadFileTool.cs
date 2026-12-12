@@ -158,8 +158,12 @@ public sealed class ReadFileTool : ITool
         var tail = limits.DefaultLimit > 0 && lines > limits.DefaultLimit
             ? $", offset={lines - limits.DefaultLimit + 1} limit={limits.DefaultLimit} для хвоста"
             : string.Empty;
+        // Пример limit — положительный: DefaultLimit=-1 (кап выключен) — значение
+        // НАСТРОЙКИ, не параметр модели. limit=-1 диапазоном не считается
+        // (hasRange: limit > 0) — модель получила бы тот же совет повторно.
+        var exampleLimit = limits.DefaultLimit > 0 ? limits.DefaultLimit : 200;
         return $"{ToolPaths.Display(context, fullPath)} — {size / 1024} КБ, {lines} строк: " +
                "слишком большой, чтобы читать целиком. Ничего не прочитано — укажи offset/limit " +
-               $"(например offset=1 limit={limits.DefaultLimit} для начала{tail}).";
+               $"(например offset=1 limit={exampleLimit} для начала{tail}).";
     }
 }
