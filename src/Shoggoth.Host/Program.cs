@@ -383,6 +383,7 @@ ProjectContainer Factory(
         // D-15 (волна 4): сбой чтения — предупреждение, а не падение старта хоста.
         message => Console.Error.WriteLine($"[pinned] {message}"));
 
+    var guidance = new ProjectGuidance(projectDir);
     var supervisor = new AgentSupervisor(
         toolRegistry,
         events,
@@ -429,6 +430,7 @@ ProjectContainer Factory(
     var files = new AgentFileService(supervisor, agents);
 
     ManagementTools.RegisterAll(toolRegistry, kanban, supervisor, pinned, history);
+    toolRegistry.Register(new GuidanceTool(guidance, kanban));
     ShelfTools.RegisterAll(toolRegistry, supervisor);
     GitTools.RegisterAll(toolRegistry, gitService, gitWorkspace, kanban, supervisor);
     ReviewTools.RegisterAll(toolRegistry, review);
@@ -484,6 +486,7 @@ ProjectContainer Factory(
         Git = gitWorkspace,
         Review = review,
         Pinned = pinned,
+        Guidance = guidance,
         Todos = todos,
         Descriptions = descriptions,
         History = history,
@@ -501,6 +504,7 @@ ProjectContainer Factory(
             launches.CancelObsolete(project.Id, _ => true);
             store.Close();
             pinned.Close();
+            guidance.Close();
         },
     };
 

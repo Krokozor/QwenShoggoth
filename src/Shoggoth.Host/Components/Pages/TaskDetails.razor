@@ -153,6 +153,10 @@ else
     {
         <PreviewPanel Project="Proj" Card="card" @key="(Proj, card.Id, card.Assignee)" />
     }
+    @if (Proj.Guidance != null)
+    {
+        <GuidancePanel Project="Proj" Card="card" @key="(Proj, card.Id, card.Assignee, card.Repo)" />
+    }
     <h2>Правка</h2>
     <div class="panel">
         <div class="form-grid">

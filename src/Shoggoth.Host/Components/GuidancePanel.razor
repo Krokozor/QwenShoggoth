@@ -1,0 +1,93 @@
+@inject ProjectRegistry Projects
+
+<details class="panel">
+    <summary>Правила проекта и источники</summary>
+    <p>Проверка хеша показывает, менялся ли файл в рабочей копии исполнителя. Тест указан автором правила.</p>
+    <button class="btn" @onclick="Refresh">Сверить источники</button>
+    @foreach (var entry in entries)
+    {
+        var rule = entry.Rule;
+        <article>
+            <strong>@entry.State</strong> · @rule.Text
+            <p><code>@rule.File · @rule.Symbol</code> · тест @rule.Test</p>
+            <code>SHA256 @rule.Sha256</code>
+            <button class="btn" @onclick="() => Edit(rule)">Править</button>
+            <button class="btn" @onclick="() => Remove(rule)">Удалить правило</button>
+        </article>
+    }
+    <div class="form-grid">
+        <label>Правило <textarea maxlength="500" @bind="text"></textarea></label>
+        <label>Относительный путь <input @bind="file" maxlength="300" /></label>
+        <label>Символ <input @bind="symbol" maxlength="160" /></label>
+        <label>Тест-основание <input @bind="test" maxlength="300" /></label>
+    </div>
+    <button class="btn" @onclick="Save">@(editing == null ? "Запомнить правило" : "Сохранить с новым хешем")</button>
+    @if (editing != null) { <button class="btn" @onclick="() => Edit(null)">Отменить правку</button> }
+    @if (error != null) { <p role="alert">@error</p> }
+</details>
+
+@code {
+    [Parameter, EditorRequired] public ProjectContainer Project { get; set; } = default!;
+    [Parameter, EditorRequired] public TaskCard Card { get; set; } = default!;
+    private ProjectGuidance Rules => Project.Guidance!;
+    private List<(ProjectRule Rule, string State)> entries = [];
+    private ProjectRule? editing;
+    private string text = "", file = "", symbol = "", test = "";
+    private string? error;
+
+    protected override Task OnInitializedAsync() => Refresh();
+
+    private async Task<string?> Root()
+    {
+        if (Card.Assignee is not {} id || Project.Git.ResolveRepo(Card.Repo) is not {} repo) return null;
+        var check = await Project.Git.CheckAgentWorktreeAsync(repo, Card.Id, id.Value, CancellationToken.None);
+        return check.Success ? Project.Git.GetWorktreePath(Card.Id, id.Value) : null;
+    }
+
+    private async Task Refresh()
+    {
+        try
+        {
+            error = null;
+            var rules = Rules.List();
+            var root = rules.Count == 0 ? null : await Root();
+            entries = rules.Select(rule => (rule, root == null ? "Не сверено" :
+                ProjectGuidance.Current(rule, root) ? "Хеш совпал" : "Перепроверить")).ToList();
+        }
+        catch (Exception ex) { error = SecretRedactor.Redact(ex.Message); }
+    }
+
+    private void Edit(ProjectRule? rule)
+    {
+        editing = rule;
+        text = rule?.Text ?? "";
+        file = rule?.File ?? "";
+        symbol = rule?.Symbol ?? "";
+        test = rule?.Test ?? "";
+    }
+
+    private async Task Save()
+    {
+        try
+        {
+            var root = await Root() ?? throw new InvalidOperationException("Нужна рабочая копия назначенного агента.");
+            if (!ReferenceEquals(Project, Projects.Active) || Project.Kanban.Find(Card.Id)?.Assignee != Card.Assignee) return;
+            Rules.Save(editing, root, text, file, symbol, test);
+            Edit(null);
+            await Refresh();
+        }
+        catch (Exception ex) { error = SecretRedactor.Redact(ex.Message); }
+    }
+
+    private async Task Remove(ProjectRule rule)
+    {
+        if (!ReferenceEquals(Project, Projects.Active)) return;
+        try
+        {
+            Rules.Remove(rule);
+            if (editing == rule) Edit(null);
+            await Refresh();
+        }
+        catch (Exception ex) { error = SecretRedactor.Redact(ex.Message); }
+    }
+}
