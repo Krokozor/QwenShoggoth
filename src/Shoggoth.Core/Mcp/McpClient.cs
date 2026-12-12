@@ -64,6 +64,7 @@ public sealed class McpClient : IAsyncDisposable
     private int _skippedAnnounced;
     private volatile bool _disposing;
     private bool _initialized;
+    private bool _declaresTools;
 
     public string Name => _config.Name;
 
@@ -152,6 +153,7 @@ public sealed class McpClient : IAsyncDisposable
 
             if (response?["result"] is JsonObject result)
             {
+                _declaresTools = result["capabilities"]?["tools"] is JsonObject;
                 if (result["serverInfo"] is JsonObject info)
                 {
                     ServerInfo = new McpServerInfo(
@@ -304,8 +306,15 @@ public sealed class McpClient : IAsyncDisposable
             var response = await SendRequestAsync(request, cancellationToken);
             if (response?["error"] is JsonObject error)
             {
-                throw new McpException(error["code"]?.GetValue<int>() ?? -1,
-                    $"tools/list на '{Name}': {error["message"]}");
+                var code = error["code"]?.GetValue<int>() ?? -1;
+                // Некоторые серверы отвечают на tools/list без объявления tools.
+                // Только явный Method not found без этой capability означает пустой каталог.
+                if (code == -32601 && !_declaresTools && cursor is null && !_initialized)
+                {
+                    Tools = [];
+                    return;
+                }
+                throw new McpException(code, $"tools/list на '{Name}': {error["message"]}");
             }
 
             if (response?["result"] is not JsonObject result || result["tools"] is not JsonArray tools)
