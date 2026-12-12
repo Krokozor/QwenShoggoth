@@ -54,8 +54,11 @@ public class TrialMergeTests : IDisposable
         _review = new ReviewService(_kanban, workspace, _git, supervisor, events);
     }
 
-    private void Run(params string[] args) =>
-        _git.RunAsync(_repo, args).GetAwaiter().GetResult();
+    private void Run(params string[] args)
+    {
+        var result = _git.RunAsync(_repo, args).GetAwaiter().GetResult();
+        Assert.True(result.Success, result.Combined);
+    }
 
     private void CreateTaskBranch(string taskId, Action mutate)
     {
@@ -113,6 +116,103 @@ public class TrialMergeTests : IDisposable
         Assert.Contains("main-version", File.ReadAllText(Path.Combine(_repo, "file.txt")));
         var status = await _git.RunAsync(_repo, ["status", "--porcelain"]);
         Assert.Equal("", status.Output.Trim());
+    }
+
+    [Fact]
+    public async Task Conflict_ReportsExactPathsWithoutUnrelatedChanges()
+    {
+        Run("config", "core.quotePath", "true");
+        const string name = " отчёт 1.txt";
+        var card = _kanban.Create("путь с пробелами", repo: "main");
+        CreateTaskBranch(card.Id, () =>
+        {
+            File.WriteAllText(Path.Combine(_repo, name), "task");
+            File.WriteAllText(Path.Combine(_repo, "other.txt"), "added");
+        });
+        File.WriteAllText(Path.Combine(_repo, name), "base");
+        Run("add", ".");
+        Run("commit", "-m", "different file");
+
+        var result = await _review.TrialMergeAsync(card.Id);
+
+        Assert.False(result.Clean);
+        Assert.Equal(name, Assert.Single(result.Conflicts));
+    }
+
+    [Fact]
+    public async Task UnsignedMergeRejected_ShowsGitFailureInsteadOfZeroConflicts()
+    {
+        Run("config", "commit.gpgSign", "false");
+        var card = _kanban.Create("проверить подпись", repo: "main");
+        CreateTaskBranch(card.Id, () => File.WriteAllText(Path.Combine(_repo, "a.txt"), "new"));
+        Run("config", "merge.verifySignatures", "true");
+
+        var result = await _review.TrialMergeAsync(card.Id);
+
+        Assert.False(result.Clean);
+        Assert.Empty(result.Conflicts);
+        var rejected = await _git.RunAsync(_repo,
+            ["merge", "--verify-signatures", "--no-commit", "--no-ff", $"task/{card.Id}"]);
+        Assert.False(rejected.Success);
+        Assert.NotEmpty(rejected.Error.Trim());
+        Assert.Contains(rejected.Error.Trim(), result.Message);
+        Assert.DoesNotContain("Конфликты", result.Message);
+    }
+
+    [Fact]
+    public async Task CancelDuringCheckout_RemovesRegisteredWorktree()
+    {
+        var card = _kanban.Create("отмена", repo: "main");
+        CreateTaskBranch(card.Id, () => File.WriteAllText(Path.Combine(_repo, "a.txt"), "new"));
+        // Сигнал из Git после создания worktree, до выхода worktree add.
+        InstallCheckoutHook("""
+            hooks=$(dirname "$0")
+            touch "$hooks/started"
+            for i in 1 2 3 4 5 6 7 8 9 10; do
+                test -f "$hooks/resume" && exit 0
+                sleep 1
+            done
+            exit 1
+            """);
+        using var cancel = new CancellationTokenSource();
+        var pending = _review.TrialMergeAsync(card.Id, cancel.Token);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (!File.Exists(Path.Combine(_root, "started")) && !pending.IsCompleted)
+            await Task.Delay(20, timeout.Token);
+        cancel.Cancel();
+        File.WriteAllText(Path.Combine(_root, "resume"), "");
+        var result = await pending;
+
+        Assert.True(File.Exists(Path.Combine(_root, "started")), result.Message);
+        var trees = await _git.RunAsync(_repo, ["worktree", "list", "--porcelain"]);
+        Assert.True(trees.Success, trees.Error);
+        Assert.Single(trees.Output.Split('\n'), line => line.StartsWith("worktree ", StringComparison.Ordinal));
+        Assert.False(Directory.Exists(Path.Combine(_workspaceRoot, "_trial", card.Id)));
+        Assert.False(result.Clean);
+        Assert.Contains("отмен", result.Message);
+    }
+
+    [Fact]
+    public async Task RemovalRejected_DoesNotReportClean()
+    {
+        var card = _kanban.Create("сбой удаления", repo: "main");
+        CreateTaskBranch(card.Id, () => File.WriteAllText(Path.Combine(_repo, "a.txt"), "new"));
+        InstallCheckoutHook("git worktree lock .");
+
+        var result = await _review.TrialMergeAsync(card.Id);
+
+        Assert.False(result.Clean);
+        Assert.Contains("удалить", result.Message);
+        Assert.Contains(Path.Combine("_trial", card.Id), result.Message);
+    }
+
+    private void InstallCheckoutHook(string script)
+    {
+        Run("config", "core.hooksPath", _root.Replace('\\', '/'));
+        var path = Path.Combine(_root, "post-checkout");
+        File.WriteAllText(path, "#!/bin/sh\n" + script.ReplaceLineEndings("\n") + "\n");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserExecute);
     }
 
     [Fact]

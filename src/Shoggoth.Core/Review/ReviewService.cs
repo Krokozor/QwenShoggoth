@@ -342,8 +342,7 @@ public sealed class ReviewService
 
     /// <summary>
     /// Пробный мердж (UI_PLAN §C3): мердж ветки задачи в base во временном
-    /// worktree, не трогая основной репозиторий. Конфликты — список файлов и
-    /// abort; чисто — сообщение «можно мерджить».
+    /// worktree. Конфликты подтверждаются индексом Git. Успех требует уборки.
     /// </summary>
     public async Task<TrialMergeResult> TrialMergeAsync(
         string taskId,
@@ -362,76 +361,79 @@ public sealed class ReviewService
         }
 
         var taskBranch = GitWorkspace.GetTaskBranch(taskId);
-        if (!await _git.BranchExistsAsync(repo.Path, taskBranch, cancellationToken))
-        {
+        var cancelled = new TrialMergeResult(false, [], "Проверка отменена.");
+        if (cancellationToken.IsCancellationRequested)
+            return cancelled;
+
+        var exists = await _git.BranchExistsAsync(repo.Path, taskBranch, cancellationToken);
+        if (cancellationToken.IsCancellationRequested)
+            return cancelled;
+        if (!exists)
             return new TrialMergeResult(false, [], $"Ветки задачи {taskBranch} нет");
-        }
 
-        var tempWorktree = Path.Combine(
-            _workspace.WorkspaceRoot, "_trial", taskId, Guid.NewGuid().ToString("N")[..8]);
-
+        var parent = Path.Combine(_workspace.WorkspaceRoot, "_trial", taskId);
+        var tempWorktree = Path.Combine(parent, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(parent);
+        TrialMergeResult result;
+        GitResult? added = null;
+        GitResult? cleanup = null;
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(tempWorktree)!);
-            var added = await _git.RunAsync(
-                repo.Path,
-                ["worktree", "add", "--detach", tempWorktree, repo.BaseBranch],
-                cancellationToken);
+            // Отмена посреди checkout может оставить зарегистрированное дерево.
+            // Создание и удаление ограничены штатным тайм-аутом Git.
+            added = await _git.RunAsync(repo.Path,
+                ["worktree", "add", "--detach", tempWorktree, repo.BaseBranch], CancellationToken.None);
             if (!added.Success)
-            {
-                return new TrialMergeResult(
-                    false, [], $"Не удалось создать временный worktree:\n{added.Combined}");
-            }
-
-            var merge = await _git.RunAsync(
-                tempWorktree,
-                ["merge", "--no-commit", "--no-ff", taskBranch],
-                cancellationToken);
-
-            if (merge.Success)
-            {
-                return new TrialMergeResult(
-                    true, [], "Мердж чистый — конфликтов нет, можно мерджить.");
-            }
-
-            // Конфликты: собираем unmerged-файлы из porcelain-статуса.
-            var status = await _git.RunAsync(
-                tempWorktree, ["status", "--porcelain"], cancellationToken);
-            var conflicts = status.Output
-                .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                .Select(line => line.Trim())
-                .Where(line => line.Length >= 3 && line[0] != ' ' && line[1] != ' ')
-                .Select(line => line[2..].Trim())
-                .Where(path => !path.Contains("->"))
-                .Distinct()
-                .ToList();
-
-            await _git.RunAsync(tempWorktree, ["merge", "--abort"], cancellationToken);
-            return new TrialMergeResult(
-                false, conflicts,
-                $"Конфликты при мердже ветки задачи в base ({conflicts.Count} файлов)");
+                result = new(false, [], $"Не удалось создать временный worktree:\n{added.Combined}");
+            else if (cancellationToken.IsCancellationRequested)
+                result = cancelled;
+            else
+                result = await CheckTrialMergeAsync(tempWorktree, taskBranch, cancellationToken);
         }
         finally
         {
-            await _git.RunAsync(
-                repo.Path, ["worktree", "remove", "--force", tempWorktree], cancellationToken);
+            // post-checkout может вернуть ошибку уже после регистрации дерева.
+            if (added is { Success: true } || Directory.Exists(tempWorktree))
+                cleanup = await _git.WorktreeRemoveAsync(repo.Path, tempWorktree, CancellationToken.None);
 
-            // W3-15: убрать опустевший _trial/<taskId> (иначе пустые каталоги
-            // копятся с каждым пробным мерджем).
             try
             {
-                var parent = Path.GetDirectoryName(tempWorktree);
-                if (parent is not null && Directory.Exists(parent) &&
-                    !Directory.EnumerateFileSystemEntries(parent).Any())
-                {
-                    Directory.Delete(parent);
-                }
+                Directory.Delete(parent);
             }
             catch (IOException)
             {
-                // уборка best-effort
+                // У другого пробного слияния той же задачи может остаться свой каталог.
             }
         }
+
+        if (cleanup is { Success: false })
+            return new(false, result.Conflicts,
+                $"Не удалось удалить временный worktree {tempWorktree}.\n{cleanup.Combined}");
+        return cancellationToken.IsCancellationRequested ? cancelled : result;
+    }
+
+    private async Task<TrialMergeResult> CheckTrialMergeAsync(
+        string worktree, string taskBranch, CancellationToken cancellationToken)
+    {
+        var merge = await _git.RunAsync(worktree,
+            ["merge", "--no-commit", "--no-ff", taskBranch], cancellationToken);
+        if (merge.Success)
+            return new(true, [], "Мердж чистый — конфликтов нет, можно мерджить.");
+        if (cancellationToken.IsCancellationRequested)
+            return new(false, [], "Проверка отменена.");
+
+        // -z сохраняет пробелы, переводы строк и Unicode в именах без кавычек Git.
+        var paths = await _git.RunAsync(worktree,
+            ["diff", "--name-only", "--diff-filter=U", "-z"], cancellationToken);
+        if (!paths.Success || (paths.Output.Length > 0 && !paths.Output.EndsWith('\0')))
+            return new(false, [], $"Не удалось получить список конфликтов.\n{merge.Combined}\n{paths.Combined}");
+
+        var conflicts = paths.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        if (conflicts.Length == 0)
+            return new(false, [], $"Не удалось выполнить пробный мердж.\n{merge.Combined}");
+
+        return new(false, conflicts,
+            $"Конфликты при мердже ветки задачи в base ({conflicts.Length} файлов)");
     }
 
     public sealed record TrialMergeResult(
