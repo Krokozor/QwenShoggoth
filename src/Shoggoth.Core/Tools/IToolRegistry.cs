@@ -51,10 +51,18 @@ public sealed class InMemoryToolRegistry : IToolRegistry
 
     // Порядок регистрации — отдельно: обход ConcurrentDictionary НЕ сохраняет
     // порядок вставки, а Definitions обещает его тулзам без Order (стабильная
-    // сортировка + «хвост» в порядке регистрации). Лок только на этот список;
-    // гонки регистрации редки (бутстрап/reload), чтение Definitions — на запрос.
+    // сортировка + «хвост» в порядке регистрации). Лок также закрывает
+    // обновление MCP-каталога от читателей. Исполнение тулз идёт вне лока.
     private readonly List<ITool> _registrationOrder = [];
-    private readonly object _orderGate = new();
+    internal object RegistrationGate { get; } = new();
+
+    internal ITool? Find(string name)
+    {
+        lock (RegistrationGate)
+        {
+            return _tools.GetValueOrDefault(name);
+        }
+    }
 
     /// <summary>
     /// Runtime-порядок тулз (ROLE_TOOL_ACCESS §4): sparse-карта «имя → order»,
@@ -74,7 +82,7 @@ public sealed class InMemoryToolRegistry : IToolRegistry
                 $"duplicate tool name '{tool.Definition.Name}': уже зарегистрирован");
         }
 
-        lock (_orderGate)
+        lock (RegistrationGate)
         {
             _registrationOrder.Add(tool);
         }
@@ -87,7 +95,7 @@ public sealed class InMemoryToolRegistry : IToolRegistry
             return false;
         }
 
-        lock (_orderGate)
+        lock (RegistrationGate)
         {
             _registrationOrder.Add(tool);
         }
@@ -104,7 +112,7 @@ public sealed class InMemoryToolRegistry : IToolRegistry
                 && _tools.TryRemove(key, out _))
             {
                 removed++;
-                lock (_orderGate)
+                lock (RegistrationGate)
                 {
                     _registrationOrder.RemoveAll(candidate => ReferenceEquals(candidate, tool));
                 }
@@ -127,7 +135,7 @@ public sealed class InMemoryToolRegistry : IToolRegistry
         get
         {
             List<ITool> snapshot;
-            lock (_orderGate)
+            lock (RegistrationGate)
             {
                 snapshot = [.. _registrationOrder];
             }
@@ -148,7 +156,7 @@ public sealed class InMemoryToolRegistry : IToolRegistry
         ToolContext context,
         CancellationToken cancellationToken = default)
     {
-        if (!_tools.TryGetValue(name, out var tool))
+        if (Find(name) is not { } tool)
         {
             return context.Fail($"Error: unknown tool '{name}'");
         }

@@ -3,6 +3,7 @@ using System.Text;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Llm;
+using Shoggoth.Core.Mcp;
 using Shoggoth.Core.Tools;
 
 namespace Shoggoth.Core.Agents;
@@ -21,6 +22,7 @@ public sealed class AgentLoop
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var conversation = request.Conversation;
+        var mcpSearch = McpToolSearch.ForTurn(request);
         var toolCallsExecuted = 0;
         var emptyRerolls = 0; // волна 4: счётчик рероллов пустого ответа.
 
@@ -38,7 +40,7 @@ public sealed class AgentLoop
             {
                 Messages = conversation,
                 Model = request.Model,
-                Tools = request.Tools,
+                Tools = mcpSearch?.Tools ?? request.Tools,
                 Temperature = request.Temperature,
                 MaxTokens = request.MaxTokens,
                 TopP = request.TopP,
@@ -239,7 +241,8 @@ public sealed class AgentLoop
 
                 string result;
                 long? durationMs = null;
-                if (request.Profile is { } profile && !ToolPolicy.IsRegistryAllowed(profile, call.Name))
+                var gateway = mcpSearch?.Handles(call.Name) == true;
+                if (!gateway && request.Profile is { } profile && !ToolPolicy.IsRegistryAllowed(profile, call.Name))
                 {
                     // H-1: политика профиля применяется ПРИ ИСПОЛНЕНИИ — запрещённый
                     // тул не исполняется, даже если модель его «придумала»
@@ -253,10 +256,18 @@ public sealed class AgentLoop
                     var sw = System.Diagnostics.Stopwatch.StartNew();
                     try
                     {
-                        result = request.ToolRegistry is null
-                            ? $"Error: tool '{call.Name}' is not available"
-                            : await request.ToolRegistry.ExecuteAsync(
+                        if (gateway)
+                        {
+                            result = await mcpSearch!.ExecuteAsync(
                                 call.Name, call.ArgumentsJson, request.Context, cancellationToken);
+                        }
+                        else
+                        {
+                            result = request.ToolRegistry is null
+                                ? $"Error: tool '{call.Name}' is not available"
+                                : await request.ToolRegistry.ExecuteAsync(
+                                    call.Name, call.ArgumentsJson, request.Context, cancellationToken);
+                        }
                     }
                     catch (OperationCanceledException)
                     {

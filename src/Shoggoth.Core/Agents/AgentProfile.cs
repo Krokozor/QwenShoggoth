@@ -27,6 +27,12 @@ public sealed class AgentProfile
     /// </summary>
     public List<string> DeniedTools { get; set; } = [];
 
+    /// <summary>Минимум незакреплённых разрешённых MCP-тулз для поиска. 0 — все напрямую.</summary>
+    public int McpSearchThreshold { get; set; }
+
+    /// <summary>Имена server_tool, для которых схема всегда передаётся напрямую, если доступ разрешён.</summary>
+    public List<string> DirectMcpTools { get; set; } = [];
+
     /// <summary>
     /// Stance — дефолт для тулз без явного override (ROLE_TOOL_ACCESS §3):
     /// <see cref="ToolStance.Allow"/> — «чёрный список» (тулзы вне списков доступны),

@@ -395,6 +395,14 @@ else if (Tab == TabProfiles)
                     Запрещённые тулзы (через запятую)
                     <textarea rows="3" @bind="ProfileFormDenied"></textarea>
                 </label>
+                <label class="field" title="Поиск по схеме вместо прямой передачи всех определений. Минимум 2 незакреплённых операции.">
+                    Поиск MCP от числа тулз (0 — выключен)
+                    <input type="number" min="0" @bind="ProfileFormMcpThreshold" />
+                </label>
+                <label class="field">
+                    Всегда показывать схемы MCP (server_tool через запятую, доступ не меняется)
+                    <input @bind="ProfileFormDirectMcp" />
+                </label>
             </div>
             <div class="toolbar">
                 <button class="btn btn-primary" @onclick="SaveProfile">Сохранить</button>
@@ -1279,6 +1287,8 @@ else if (Tab == TabUi)
 
     private string ProfileFormAllowed = "";
     private string ProfileFormDenied = "";
+    private int ProfileFormMcpThreshold;
+    private string ProfileFormDirectMcp = "";
     private string ProfileFormServerId = "";
     private string ProfileFormColor = "";
     private int ProfileFormMaxTurns = 200;
@@ -1310,6 +1320,8 @@ else if (Tab == TabUi)
         ProfileFormResultContract = "";
         ProfileFormAllowed = "";
         ProfileFormDenied = "";
+        ProfileFormMcpThreshold = 0;
+        ProfileFormDirectMcp = "";
         ProfileFormServerId = "";
         ProfileFormColor = "";
         ProfileFormMaxTurns = 200;
@@ -1364,6 +1376,8 @@ else if (Tab == TabUi)
         ProfileFormResultContract = profile.ResultContract;
         ProfileFormAllowed = string.Join(", ", profile.AllowedTools);
         ProfileFormDenied = string.Join(", ", profile.DeniedTools);
+        ProfileFormMcpThreshold = profile.McpSearchThreshold;
+        ProfileFormDirectMcp = string.Join(", ", profile.DirectMcpTools);
         ProfileFormServerId = profile.ServerId ?? "";
         ProfileFormColor = profile.Color ?? "";
         ProfileFormMaxTurns = profile.Limits.MaxTurns;
@@ -1436,6 +1450,8 @@ else if (Tab == TabUi)
             ResultContract = ProfileFormResultContract,
             AllowedTools = ParseToolList(ProfileFormAllowed),
             DeniedTools = ParseToolList(ProfileFormDenied),
+            McpSearchThreshold = Math.Max(0, ProfileFormMcpThreshold),
+            DirectMcpTools = ParseToolList(ProfileFormDirectMcp),
             // ROLE_TOOL_ACCESS: форма не редактирует stance/baseline — при пересохранении
             // существующего профиля не теряем их (иначе «запретить всё» из /tools перевернётся).
             Stance = existing?.Stance,
