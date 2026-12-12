@@ -48,12 +48,15 @@ public sealed partial class ReviewService
         return new(card.Id, hashes[0], hashes[1], hashes[2], Convert.ToHexString(SHA256.HashData(context)));
     }
 
-    public async Task<bool> IsCurrentAsync(MergeCheckResult result, CancellationToken token = default)
+    public Task<bool> IsCurrentAsync(MergeCheckResult result, CancellationToken token = default)
+        => IsCurrentAsync(result.Inputs, token);
+
+    public async Task<bool> IsCurrentAsync(MergeInputs inputs, CancellationToken token = default)
     {
         try
         {
-            var (card, repo) = CheckTarget(result.Inputs.TaskId);
-            return result.Inputs == await InputsAsync(card, repo, token);
+            var (card, repo) = CheckTarget(inputs.TaskId);
+            return inputs == await InputsAsync(card, repo, token);
         }
         catch (InvalidOperationException)
         {
@@ -107,6 +110,17 @@ public sealed partial class ReviewService
         }
     }
 
+    private async Task<GitResult> MergeCandidateAsync(string dir, MergeInputs inputs, CancellationToken token)
+    {
+        var taskMerge = await _git.MergeAsync(dir, inputs.Agent, token);
+        if (!taskMerge.Success) return taskMerge;
+        var taskHead = await _git.RunAsync(dir, ["rev-parse", "HEAD"], token);
+        if (!taskHead.Success) return taskHead;
+        var checkout = await _git.RunAsync(dir, ["checkout", "--detach", inputs.Base], token);
+        if (!checkout.Success) return checkout;
+        return await _git.MergeAsync(dir, taskHead.Output.Trim(), token);
+    }
+
     private async Task<MergeCheckResult> RunCandidateAsync(
         RepoConfig repo, MergeInputs inputs, IShellService shell, CancellationToken token)
     {
@@ -151,13 +165,7 @@ public sealed partial class ReviewService
         {
             added = await _git.RunAsync(repo.Path, ["worktree", "add", "--detach", dir, inputs.Task]);
             if (!added.Success) return Result(MergeCheckStatus.MergeFailed, added.Combined);
-            var taskMerge = await _git.MergeAsync(dir, inputs.Agent, token);
-            if (!taskMerge.Success) return Result(MergeCheckStatus.MergeFailed, taskMerge.Combined);
-            var taskHead = await _git.RunAsync(dir, ["rev-parse", "HEAD"], token);
-            if (!taskHead.Success) return Result(MergeCheckStatus.MergeFailed, taskHead.Combined);
-            var checkout = await _git.RunAsync(dir, ["checkout", "--detach", inputs.Base], token);
-            if (!checkout.Success) return Result(MergeCheckStatus.MergeFailed, checkout.Combined);
-            var merged = await _git.MergeAsync(dir, taskHead.Output.Trim(), token);
+            var merged = await MergeCandidateAsync(dir, inputs, token);
             if (!merged.Success) return Result(MergeCheckStatus.MergeFailed, merged.Combined);
             var tree = await _git.RunAsync(dir, ["rev-parse", "HEAD^{tree}"], token);
             if (!tree.Success) return Result(MergeCheckStatus.MergeFailed, tree.Combined);

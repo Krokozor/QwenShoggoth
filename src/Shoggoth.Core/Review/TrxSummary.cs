@@ -12,7 +12,7 @@ internal sealed record TrxSummary(int Executed, bool Failed)
         "notRunnable", "disconnected", "inProgress", "pending",
     ];
 
-    public static TrxSummary? Read(string directory)
+    public static TrxSummary? Read(string directory, Dictionary<string, string>? outcomes = null)
     {
         try
         {
@@ -24,7 +24,7 @@ internal sealed record TrxSummary(int Executed, bool Failed)
             foreach (var file in files)
             {
                 if (File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint)) return null;
-                var report = ReadReport(file);
+                var report = ReadReport(file, outcomes);
                 if (report is null || report.Executed > int.MaxValue - total) return null;
                 total += report.Executed;
                 failed |= report.Failed;
@@ -37,7 +37,7 @@ internal sealed record TrxSummary(int Executed, bool Failed)
         }
     }
 
-    private static TrxSummary? ReadReport(string file)
+    private static TrxSummary? ReadReport(string file, Dictionary<string, string>? outcomes)
     {
         using var stream = File.OpenRead(file);
         using var xml = XmlReader.Create(stream, new XmlReaderSettings
@@ -45,6 +45,9 @@ internal sealed record TrxSummary(int Executed, bool Failed)
             DtdProcessing = DtdProcessing.Prohibit,
             MaxCharactersInDocument = 32 * 1024 * 1024,
         });
+        var summaryFailed = false;
+        var inResults = false;
+        int passedTests = 0, failedTests = 0;
         var seenSummary = false;
         var inSummary = false;
         var failed = false;
@@ -55,6 +58,7 @@ internal sealed record TrxSummary(int Executed, bool Failed)
             if (xml.Depth == 0 && xml.LocalName != "TestRun") return null;
             if (xml.Depth == 1)
             {
+                inResults = xml.LocalName == "Results";
                 inSummary = xml.LocalName == "ResultSummary";
                 if (!inSummary) continue;
                 if (seenSummary) return null;
@@ -62,6 +66,9 @@ internal sealed record TrxSummary(int Executed, bool Failed)
                 switch (xml.GetAttribute("outcome"))
                 {
                     case "Completed" or "Passed":
+                        break;
+                    case "Failed" when outcomes != null:
+                        summaryFailed = true;
                         break;
                     case "Failed" or "Aborted" or "Error" or "Timeout" or "NotRunnable" or "Disconnected":
                         failed = true;
@@ -71,6 +78,16 @@ internal sealed record TrxSummary(int Executed, bool Failed)
                 }
             }
 
+            if (outcomes != null && inResults && xml.Depth == 2 && xml.LocalName == "UnitTestResult")
+            {
+                var name = xml.GetAttribute("testName");
+                var outcome = xml.GetAttribute("outcome");
+                if (string.IsNullOrWhiteSpace(name) || outcome == null || !outcomes.TryAdd(name, outcome))
+                    return null;
+                if (outcome == "Passed") passedTests++;
+                else if (outcome == "Failed") failedTests++;
+                else if (outcome != "NotExecuted") return null;
+            }
             if (!inSummary || xml.Depth != 2 || xml.LocalName != "Counters") continue;
             if (report is not null) return null;
             int? Count(string name) =>
@@ -90,6 +107,8 @@ internal sealed record TrxSummary(int Executed, bool Failed)
                 if (Count(name) is not int count) return null;
                 failed |= count > 0;
             }
+            if (outcomes != null && (passedTests != passed || failedTests != failures ||
+                failed || summaryFailed != (failures > 0) || passed + failures != executed)) return null;
             report = new(executed, failed || failures > 0 || passed != executed);
             // Дочитываем XML, чтобы обрыв после Counters не засчитался как успех.
         }
