@@ -312,6 +312,59 @@ public class ManagementToolsTests : IDisposable
     }
 
     [Fact]
+    public async Task SpawnAgent_TaskNote_DeliversOneCompleteAssignment()
+    {
+        var card = _kanban.Create("Экспорт", description: "Данные за май", acceptanceCriteria: "Только ID");
+        var tool = new SpawnAgentTool(_supervisor);
+        var context = NewContext();
+
+        await tool.ExecuteAsync(
+            $$"""{"profile_id":"worker","task_id":"{{card.Id}}","task_note":"Проверь сортировку"}""",
+            context);
+
+        var session = Assert.Single(_supervisor.Sessions);
+        var message = Assert.Single(session.Inbox);
+        Assert.Equal(card.Id, session.Agent.CurrentTaskId);
+        Assert.Equal(context.Actor, message.From);
+        Assert.Contains("Данные за май", message.Text);
+        Assert.Contains("Только ID", message.Text);
+        Assert.EndsWith("Проверь сортировку", message.Text);
+    }
+
+    [Theory]
+    [InlineData("""{"profile_id":"worker","task_note":"Уточнение"}""")]
+    [InlineData("""{"profile_id":"worker","task_id":"T-1","first_message":"Замена","task_note":"Уточнение"}""")]
+    public async Task SpawnAgent_InvalidNote_DoesNotCreateAgent(string arguments)
+    {
+        var card = _kanban.Create("Экспорт");
+        var result = await new SpawnAgentTool(_supervisor).ExecuteAsync(arguments, NewContext());
+
+        Assert.StartsWith("Error:", result);
+        Assert.Empty(_supervisor.Sessions);
+        Assert.Null(_kanban.Find(card.Id)!.Assignee);
+    }
+
+    [Fact]
+    public async Task ListTasks_ById_ReadsCurrentCriteriaWithoutExpandingTheBoard()
+    {
+        var card = _kanban.Create("Экспорт", description: "Сводка", acceptanceCriteria: "До правки");
+        _kanban.Update(card.Id, null, "Новая сводка", null, "Только ID", "human");
+        _kanban.Create("Другая задача", description: "Посторонние данные");
+        var tool = new ListTasksTool(_kanban);
+
+        var brief = await tool.ExecuteAsync("{}", NewContext());
+        var details = await tool.ExecuteAsync($$"""{"task_id":"{{card.Id}}"}""", NewContext());
+        var missing = await tool.ExecuteAsync("""{"task_id":"T-999"}""", NewContext());
+
+        Assert.DoesNotContain("Только ID", brief);
+        Assert.Contains("Новая сводка", details);
+        Assert.Contains("Только ID", details);
+        Assert.DoesNotContain("До правки", details);
+        Assert.DoesNotContain("Другая задача", details);
+        Assert.StartsWith("Error:", missing);
+    }
+
+    [Fact]
     public async Task ListAgents_Tool_ShowsSessions()
     {
         _supervisor.Spawn("worker", "Worker-1");

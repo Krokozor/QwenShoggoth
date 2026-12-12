@@ -83,15 +83,30 @@ public sealed class ListTasksTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.ListTasks,
-        Description = "Список задач канбана. Опциональный фильтр по статусу: backlog/in_progress/review/done/blocked.",
+        Description = "Список задач канбана по статусу (backlog/in_progress/review/done/blocked) или одна актуальная карточка с описанием и критериями по task_id.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"status":{"type":"string","description":"Фильтр по статусу"}}}""",
+            """{"type":"object","properties":{"status":{"type":"string","description":"Фильтр по статусу"},"task_id":{"type":"string","description":"Детали одной задачи вместо списка. Без status."}}}""",
     };
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
     {
         using var document = ToolArguments.Parse(argumentsJson);
         var statusText = ToolArguments.GetString(document, "status");
+        var taskId = ToolArguments.GetString(document, "task_id");
+        if (!string.IsNullOrWhiteSpace(taskId))
+        {
+            if (!string.IsNullOrWhiteSpace(statusText))
+            {
+                return Task.FromResult("Error: укажите task_id или status по отдельности");
+            }
+
+            var card = _kanban.Find(taskId);
+            return Task.FromResult(card is null
+                ? $"Error: задача {taskId} не найдена"
+                : $"{card.Id} [{card.Status}] {card.Title}\nОписание:\n{card.Description}" +
+                  $"\nКритерии приёмки:\n{card.AcceptanceCriteria}");
+        }
+
         TaskStatus? status = null;
         if (!string.IsNullOrWhiteSpace(statusText))
         {
@@ -266,14 +281,11 @@ public sealed class SpawnAgentTool : ITool
         Name = ToolNames.SpawnAgent,
         Description =
             "Заспавнить агента по профилю. Возвращает id агента. " +
-            "Параметр first_message — первое сообщение агенту, его задание: агент " +
-            "начинает работать по нему сразу же. Как писать хорошее задание: " +
-            "(1) конкретно, что нужно сделать; (2) где — пути к файлам и папкам; " +
-            "(3) критерии приёмки (как проверить, что готово); (4) ограничения и " +
-            "контекст. Не отправляй агента в пустоту — всегда давай задание через " +
-            "first_message.",
+            "Передай task_id для работы по карточке и при необходимости task_note " +
+            "с уточнением. Агент получит описание, критерии и уточнение одним сообщением. " +
+            "Для самостоятельного задания используй first_message (заменяет текст карточки).",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"profile_id":{"type":"string"},"name":{"type":"string"},"persistent":{"type":"boolean","description":"Персистентный (живёт между задачами)"},"first_message":{"type":"string","description":"Задание агенту (первое сообщение). Опиши: что сделать, где (пути), критерии приёмки, ограничения."},"task_id":{"type":"string","description":"Опционально: карточка канбана, с которой связать агента"},"slot_priority":{"type":"integer","description":"Приоритет на серверные слоты: при нехватке слотов агенты с большим приоритетом обслуживаются раньше (0 — обычный)"}},"required":["profile_id"]}""",
+            """{"type":"object","properties":{"profile_id":{"type":"string"},"name":{"type":"string"},"persistent":{"type":"boolean","description":"Персистентный (живёт между задачами)"},"task_note":{"type":"string","description":"Уточнение к task_id. Несовместимо с first_message."},"first_message":{"type":"string","description":"Полное задание вместо текста карточки. Укажи цель, пути, критерии приёмки и ограничения."},"task_id":{"type":"string","description":"Опционально: карточка канбана, с которой связать агента"},"slot_priority":{"type":"integer","description":"Приоритет на серверные слоты: при нехватке слотов агенты с большим приоритетом обслуживаются раньше (0 — обычный)"}},"required":["profile_id"]}""",
     };
 
     public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -289,6 +301,13 @@ public sealed class SpawnAgentTool : ITool
         var persistent = ToolArguments.GetBool(document, "persistent");
         var taskId = ToolArguments.GetString(document, "task_id");
         var firstMessage = ToolArguments.GetString(document, "first_message");
+        var taskNote = ToolArguments.GetString(document, "task_note");
+        if (!string.IsNullOrWhiteSpace(taskNote)
+            && (string.IsNullOrWhiteSpace(taskId) || !string.IsNullOrWhiteSpace(firstMessage)))
+        {
+            return "Error: task_note требует task_id и не совмещается с first_message";
+        }
+
         var slotPriority = ToolArguments.GetInt(document, "slot_priority");
 
         // Spawn валидирует task_id по доске (D-19) — на несуществующую задачу
@@ -311,7 +330,7 @@ public sealed class SpawnAgentTool : ITool
             // задание агент уже получил через first_message ниже.
             await _supervisor.AssignTask(
                 id, taskId, context.Actor,
-                notify: string.IsNullOrWhiteSpace(firstMessage));
+                notify: string.IsNullOrWhiteSpace(firstMessage), taskNote: taskNote);
         }
 
         if (!string.IsNullOrWhiteSpace(firstMessage))
