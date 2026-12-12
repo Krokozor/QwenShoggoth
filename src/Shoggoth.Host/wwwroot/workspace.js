@@ -12,6 +12,9 @@
     const STORAGE_KEY = 'shoggoth.workspace-layout-v1';
     const PREV_KEY = 'shoggoth.workspace-layout-prev-v1'; // снапшот для «Отменить»
     const EDGE_STYLE_KEY = 'shoggoth.workspace-edge-style-v1';
+    const MIN_SCALE = 0.25;
+    const MAX_SCALE = 2.5;
+    const ZOOM_STEP = 1.12;
     const FRESH_WINDOW_MS = 10000; // свежесть рёбер-потоков («пульс щупальца»)
     const PULSE_DUR_MS = 1100;     // длительность бегущего импульса по щупальцу
 
@@ -118,10 +121,13 @@
 
     let container = null; // .ws-canvas (viewport)
     let world = null;     // .ws-world (трансформируемый слой)
+    let zoomControls = null;
+    let viewportObserver = null;
     let edgesSvg = null;  // svg для рёбер
 
     const state = {
         scale: 1,
+        overview: false, // вписывать при изменении размеров окна до ручного сдвига или зума
         ox: 0,
         oy: 0,
         saved: {},        // id -> {x, y, w, h} оверрайды из localStorage
@@ -143,14 +149,13 @@
         if (!container) return;
         world = container.querySelector('.ws-world');
         edgesSvg = container.querySelector('.ws-edges');
+        zoomControls = container.closest('.ws-main').querySelector('.ws-zoom');
         stopSquirm(); // audit: реинит после навигации — старая Map ссылается на мёртвый DOM
         hideToast(); // тост прошлой навигации висел в мёртвом DOM
-        // audit: авто-панорам спавна (animatePan) — гасим при реините, иначе
-        // хвост анимации спорил бы с вьюпортом новой страницы.
-        if (state.panAnim) {
-            cancelAnimationFrame(state.panAnim);
-            state.panAnim = null;
-        }
+        cancelPan();
+        state.dragging = state.panning = state.resizing = null;
+        state.scale = 1;
+        state.ox = state.oy = 0;
         loadSaved();
         loadEdgeStyle();
         applySaved();
@@ -158,7 +163,14 @@
         // только на реально новые ноды, а не на всё, что есть при загрузке.
         state.knownIds = new Set(nodes().map(n => n.dataset.agentId));
         drawEdges();
-        applyTransform();
+        fitView();
+        // На небольшом экране сразу показываем читаемый чат. Общий вид
+        // даже для большой команды остаётся доступен через «Вписать».
+        const firstAgent = world.querySelector('.ws-agent');
+        if (state.scale < 0.8 && firstAgent) {
+            state.overview = false;
+            centerNodes([firstAgent], 1);
+        }
         bind();
         observe();
         bindReducedMotion();
@@ -175,6 +187,7 @@
         }
         state.edgeTimer = setInterval(() => {
             if (!container || !container.isConnected) {
+                viewportObserver?.disconnect();
                 clearInterval(state.edgeTimer);
                 state.edgeTimer = null;
                 return;
@@ -201,7 +214,12 @@
     }
 
     function saveSaved() {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state.saved));
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(state.saved));
+        } catch {
+            // Отказ в хранилище не должен оставлять активный drag после pointerup.
+            showToast('Раскладка изменена только в этой вкладке');
+        }
     }
 
     function nodes() {
@@ -765,6 +783,31 @@
             world.style.transform =
                 `translate(${state.ox}px, ${state.oy}px) scale(${state.scale})`;
         }
+        if (zoomControls && zoomControls.dataset.scale !== String(state.scale)) {
+            zoomControls.dataset.scale = state.scale;
+            const readout = zoomControls.querySelector('[data-zoom="reset"]');
+            const value = state.scale < .01 ? '<1%' : Math.round(state.scale * 100) + '%';
+            if (readout.textContent !== value) readout.textContent = value;
+            zoomControls.querySelector('[data-zoom="in"]').disabled = state.scale >= MAX_SCALE;
+            zoomControls.querySelector('[data-zoom="out"]').disabled = state.scale <= MIN_SCALE;
+        }
+    }
+
+    function cancelPan() {
+        if (state.panAnim) cancelAnimationFrame(state.panAnim);
+        state.panAnim = null;
+    }
+
+    // Сохраняем точку под курсором (для кнопок — центр видимой области).
+    function zoomAt(scale, x, y) {
+        cancelPan();
+        state.overview = false;
+        const min = Math.min(state.scale, MIN_SCALE);
+        const next = Math.min(MAX_SCALE, Math.max(min, scale));
+        state.ox = x - (x - state.ox) * next / state.scale;
+        state.oy = y - (y - state.oy) * next / state.scale;
+        state.scale = next;
+        applyTransform();
     }
 
     // ── z-order (E) ─────────────────────────────────────────────────────────
@@ -873,7 +916,8 @@
 
     // Плавная панорама (easeOutCubic, ~280 мс). Ручной пан отменяет её.
     function animatePan(toX, toY) {
-        if (state.panAnim) cancelAnimationFrame(state.panAnim);
+        cancelPan();
+        state.overview = false;
         const fromX = state.ox;
         const fromY = state.oy;
         const start = performance.now();
@@ -1093,72 +1137,90 @@
         showToast('Раскладка восстановлена');
     }
 
-    // Вписать все ноды во вьюпорт (публичный workspace.fit; используется и
-    // внутри — после тидея/отката, чтобы всё было видно).
-    function fitView() {
-        const ns = nodes();
-        if (ns.length === 0 || !container) return;
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-        ns.forEach(n => {
-            const p = pos(n);
-            minX = Math.min(minX, p.x);
-            minY = Math.min(minY, p.y);
-            maxX = Math.max(maxX, p.x + n.offsetWidth);
-            maxY = Math.max(maxY, p.y + n.offsetHeight);
-        });
-        const rect = container.getBoundingClientRect();
-        const pad = 60;
-        const w = maxX - minX + pad * 2;
-        const h = maxY - minY + pad * 2;
-        const scale = Math.min(1.5, Math.min(rect.width / w, rect.height / h));
-        state.scale = Math.max(0.25, scale);
-        state.ox = pad - minX * state.scale + (rect.width - w * state.scale) / 2;
-        state.oy = pad - minY * state.scale + (rect.height - h * state.scale) / 2;
+    // Поля заданы в экранных пикселях. После изменения масштаба центр
+    // ограничивающего прямоугольника должен оставаться в центре обзора.
+    function centerNodes(ns, maxScale) {
+        cancelPan();
+        if (!ns.length) {
+            applyTransform();
+            return;
+        }
+        const rects = ns.map(rectOf);
+        const left = Math.min(...rects.map(r => r.x));
+        const top = Math.min(...rects.map(r => r.y));
+        const width = Math.max(...rects.map(r => r.x + r.w)) - left;
+        const height = Math.max(...rects.map(r => r.y + r.h)) - top;
+        const w = container.clientWidth;
+        const h = container.clientHeight;
+        // Даже если команда не помещается при ручном минимуме 25%,
+        // обзор должен показывать крайние узлы целиком.
+        state.scale = Math.min(maxScale, Math.max(1, w - 48) / width, Math.max(1, h - 48) / height);
+        state.ox = (w - width * state.scale) / 2 - left * state.scale;
+        state.oy = (h - height * state.scale) / 2 - top * state.scale;
         applyTransform();
     }
 
+    function fitView() {
+        if (!container) return;
+        state.overview = true;
+        centerNodes(nodes(), 1);
+    }
+
+    function focusNode(id) {
+        const node = nodes().find(n => n.dataset.agentId === id);
+        if (!node) return;
+        state.overview = false;
+        raise(node);
+        centerNodes([node], 1.25);
+        node.focus({ preventScroll: true });
+        drawEdges();
+    }
+
     function bind() {
-        // Зум колесом к курсору.
+        // Пишем локально при вводе. Общий таймер для всей команды терял
+        // последние символы и правки соседнего чата при перезагрузке.
+        container.addEventListener('input', e => {
+            const key = e.target.dataset.draftKey;
+            if (key) window.setItem(key, e.target.value);
+        });
+
+        zoomControls.addEventListener('click', e => {
+            const action = e.target.closest('button')?.dataset.zoom;
+            if (!action) return;
+            let scale = 1;
+            if (action === 'in') scale = state.scale * ZOOM_STEP;
+            if (action === 'out') scale = state.scale / ZOOM_STEP;
+            zoomAt(scale, container.clientWidth / 2, container.clientHeight / 2);
+        });
+
         container.addEventListener('wheel', (e) => {
-            // Колесо над телом ноды скроллит чат, а не зумит канву.
-            if (e.target.closest('.ws-node-body')) return;
-            // Колесо над системным доком скроллит сам док (SYSTEM_DOCK).
-            if (e.target.closest('.sysdock')) return;
-            // Зум отменяет авто-пан спавна (animatePan) — анимация не спорит.
-            if (state.panAnim) {
-                cancelAnimationFrame(state.panAnim);
-                state.panAnim = null;
-            }
+            // Вложенные чаты, меню и панели прокручиваются независимо от графа.
+            if (e.target.closest('.ws-node, .ws-toast') || !e.deltaY) return;
             e.preventDefault();
             const rect = container.getBoundingClientRect();
-            const mx = e.clientX - rect.left;
-            const my = e.clientY - rect.top;
-            const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-            const next = Math.min(2.5, Math.max(0.25, state.scale * factor));
-            state.ox = mx - (mx - state.ox) * (next / state.scale);
-            state.oy = my - (my - state.oy) * (next / state.scale);
-            state.scale = next;
-            applyTransform();
+            const scale = e.deltaY < 0 ? state.scale * ZOOM_STEP : state.scale / ZOOM_STEP;
+            zoomAt(scale, e.clientX - rect.left - container.clientLeft,
+                e.clientY - rect.top - container.clientTop);
         }, { passive: false });
 
         container.addEventListener('pointerdown', (e) => {
             // z-order (E): любое взаимодействие с нодой (включая кнопки внутри)
             // поднимает её наверх — до раннего выхода ниже.
             const nodeEl = e.target.closest('.ws-node');
+            if (e.button !== 0 || !e.isPrimary) return;
             if (nodeEl) raise(nodeEl);
 
             // Кнопки/ссылки внутри нод (свернуть, полный чат) не трогаем:
             // setPointerCapture + preventDefault выше съедают их клик,
             // и Blazor-обработчик (@onclick) никогда не срабатывает.
-            if (e.target.closest('button, a, input, select, textarea')) return;
-
-            // Системный док: свои клики и скролл, не панорама канвы (SYSTEM_DOCK).
-            if (e.target.closest('.sysdock')) return;
+            if (e.target.closest('button, a, input, select, textarea, .popup-menu')) return;
 
             // Правый нижний угол ноды — ресайз: тянем ширину/высоту,
             // размеры уезжают в оверрайды вместе с позицией.
             const handle = e.target.closest('.ws-resize');
             if (handle) {
+                cancelPan();
+                state.overview = false;
                 const node = handle.closest('.ws-node');
                 state.resizing = {
                     id: node.dataset.agentId,
@@ -1176,7 +1238,10 @@
             const header = e.target.closest('.ws-node-header');
             if (header) {
                 const node = header.closest('.ws-node');
-                const p = state.saved[node.dataset.agentId] || autoPos(node);
+                cancelPan();
+                state.overview = false;
+                // После одного ресайза запись может содержать только w и h.
+                const p = pos(node);
                 state.dragging = {
                     id: node.dataset.agentId,
                     node,
@@ -1192,11 +1257,8 @@
             }
 
             if (!e.target.closest('.ws-node')) {
-                // Ручная панорама отменяет авто-пан спавна (animatePan).
-                if (state.panAnim) {
-                    cancelAnimationFrame(state.panAnim);
-                    state.panAnim = null;
-                }
+                cancelPan();
+                state.overview = false;
                 state.panning = {
                     startX: e.clientX,
                     startY: e.clientY,
@@ -1209,10 +1271,12 @@
         });
 
         container.addEventListener('pointermove', (e) => {
+            if (!e.isPrimary) return;
             if (state.resizing) {
                 const r = state.resizing;
                 const w = Math.max(260, r.startW + (e.clientX - r.startX) / state.scale);
-                const h = Math.max(140, r.startH + (e.clientY - r.startY) / state.scale);
+                const minHeight = r.node.classList.contains('ws-agent') ? 300 : 140;
+                const h = Math.max(minHeight, r.startH + (e.clientY - r.startY) / state.scale);
                 r.w = w;
                 r.h = h;
                 r.node.style.width = w + 'px';
@@ -1240,7 +1304,8 @@
             }
         });
 
-        container.addEventListener('pointerup', () => {
+        function finishGesture(e) {
+            if (!e.isPrimary) return;
             if (state.dragging && state.dragging.moved) saveSaved();
             if (state.resizing) {
                 if (state.resizing.w) {
@@ -1256,7 +1321,9 @@
             }
             state.dragging = null;
             state.panning = null;
-        });
+        }
+        container.addEventListener('pointerup', finishGesture);
+        container.addEventListener('pointercancel', finishGesture);
 
         // TEAM_SETUP волна 2: drag-and-drop из палитры. dragover с
         // preventDefault делает канву валидной зоной сброса (иначе drop не
@@ -1268,6 +1335,28 @@
     }
 
     function observe() {
+        // При открытии палитры обзор пересчитываем, а при ручном масштабе
+        // оставляем тот же участок графа в центре.
+        viewportObserver?.disconnect();
+        let width = container.clientWidth;
+        let height = container.clientHeight;
+        viewportObserver = new ResizeObserver(() => {
+            const dx = container.clientWidth - width;
+            const dy = container.clientHeight - height;
+            if (!dx && !dy) return;
+            width += dx;
+            height += dy;
+            if (state.overview) {
+                fitView();
+            } else {
+                cancelPan();
+                state.ox += dx / 2;
+                state.oy += dy / 2;
+                applyTransform();
+            }
+        });
+        viewportObserver.observe(container);
+
         // После перерисовки .NET: вернуть оверрайды, разложить свежий спавн
         // (умное место + z-order + панорама) и перерисовать рёбра.
         const observer = new MutationObserver(() => {
@@ -1282,6 +1371,7 @@
 
     window.workspace = {
         init,
+        focusNode,
         // Пресет рёбер графа (CHAT_STYLE_EDGES волна 4): смена на ходу,
         // выбор переживает перезагрузку. Неизвестное имя — игнор.
         setEdgeStyle(name) {
@@ -1308,7 +1398,7 @@
                 // localStorage недоступен — откат не сохраним, не критично.
             }
             moveNodes(computeTidyPositions(), fitView);
-            showToast('Раскладка перестроена по фактическим размерам нод',
+            showToast('Узлы упорядочены',
                 'Отменить', restoreLayoutSnapshot);
         },
         // Откат раскладки к снапшоту (тост «Отменить» после resetLayout).
@@ -1317,9 +1407,11 @@
         },
         // Залипание скролла нод к концу: force — принудительно (первая
         // отрисовка/отправка), иначе — только если пользователь у конца.
-        pinBodies(force) {
+        pinBodies(force, agentId) {
             if (!world) return;
             world.querySelectorAll('.ws-node-body').forEach(el => {
+                // Отправка в один чат не сбивает чтение истории в соседних.
+                if (agentId && el.closest('.ws-node').dataset.agentId !== agentId) return;
                 if (force || el.scrollHeight - el.scrollTop - el.clientHeight < 40) {
                     el.scrollTop = el.scrollHeight;
                 }

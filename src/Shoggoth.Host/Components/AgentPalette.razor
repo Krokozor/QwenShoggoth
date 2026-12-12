@@ -6,27 +6,35 @@
 
 <div class="ws-palette @(Collapsed ? "collapsed" : "")">
     <div class="ws-palette-head">
-        @if (!Collapsed)
-        {
-            <span class="ws-palette-title">🧩 Типы агентов</span>
-        }
-        <button class="btn btn-icon" title="@(Collapsed ? "Развернуть палитру" : "Свернуть палитру")"
-                @onclick="Toggle">@(Collapsed ? "◂" : "▸")</button>
+        <span class="ws-palette-title">Команда</span>
+        <button class="btn btn-icon" title="@(Collapsed ? "Показать команду" : "Свернуть панель команды")"
+                aria-expanded="@(Collapsed ? "false" : "true")" @onclick="Toggle">
+            <svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24">
+                <rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/>
+            </svg>
+        </button>
     </div>
 
     @if (!Collapsed)
     {
+        <div class="ws-team" role="group" aria-label="Перейти к агенту">
+            @ChildContent
+        </div>
+        <div class="ws-palette-title">Добавить агента</div>
         <div class="ws-palette-hint muted">
-            Перетащи на канву — корневой агент (чатбот); на ноду — его ребёнок.
+            Перетащите роль на фон для отдельного чата или на агента, чтобы создать ему помощника.
         </div>
         <div class="ws-palette-list">
             @foreach (var profile in Profiles)
             {
                 var swatch = ChatStyle.SanitizeColor(profile.Color) ?? "var(--accent)";
                 <div class="ws-palette-item" draggable="true"
-                     title="Перетащить на канву"
+                     title="Перетащить на граф или на агента"
                      @ondragstart="_ => OnDragStart.InvokeAsync(profile.Id)"
                      @ondragend="_ => OnDragEnd.InvokeAsync()">
+                    <svg class="ws-icon ws-grip" aria-hidden="true" viewBox="0 0 24 24">
+                        <path d="M8 5h.1M8 12h.1M8 19h.1M16 5h.1M16 12h.1M16 19h.1"/>
+                    </svg>
                     <span class="ws-palette-swatch" style="background:@swatch;"></span>
                     <span class="ws-palette-item-body">
                         <span class="ws-palette-name">@profile.Name</span>
@@ -43,6 +51,9 @@
 </div>
 
 @code {
+    /// <summary>Переходы к уже созданным агентам на графе.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
     /// <summary>Профили для показа («типы» агентов).</summary>
     [Parameter] public IReadOnlyList<AgentProfile> Profiles { get; set; } = [];
 

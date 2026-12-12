@@ -33,28 +33,49 @@
 
 <div class="ws-layout">
 <div class="ws-main">
-<div class="ws-toolbar">
-    <button class="btn" @onclick="FitAsync">Вписать</button>
-    @* WS_TIDY (2026-12-11): тидай по фактическим размерам нод (workspace.js
-       computeTidyPositions) — плавный переезд, авто-вписка, тост «Отменить»
-       с снапшотом прошлой раскладки. *@
-    <button class="btn" @onclick="ResetLayoutAsync"
-            title="Перестроить раскладку по фактическим размерам нод: без перекрытий, плавно; прошлую раскладку можно вернуть кнопкой «Отменить» в уведомлении">Навести порядок</button>
-    <button class="btn" @onclick="() => _workflowsOpen = true"
-            title="Воркфлоу команды: сохранить текущий состав, применить/экспорт/импорт шаблон (config/workflows)">🧩 Воркфлоу</button>
-    @* CHAT_STYLE_EDGES (волна 4): реестр пресетов рёбер — выбор на ходу,
-       сохраняется в localStorage (workspace.js). *@
-    <select class="ws-edge-style-select" value="@EdgeStyle" @onchange="OnEdgeStyleChange"
-            title="Стиль линий связи в графе: прямая / щупальце (кривая Безье) / пульс (ползущее штрихование) / свечение / живое щупальце (физика: качается и тянется за узлами). Тонкие пунктирные линии — потоки сообщений (кто кому писал); свежие пульсируют.">
-        <option value="line">линии: прямые</option>
-        <option value="tentacle">щупальца</option>
-        <option value="pulse">пульс</option>
-        <option value="glow">свечение</option>
-        <option value="squirm">живое щупальце</option>
-    </select>
-    <span class="muted ws-hint">
-        колесо — зум, фон — панорама, заголовок ноды — перетащить, правый нижний угол — растянуть
-    </span>
+<div class="ws-toolbar" role="group" aria-label="Управление графом">
+    <div class="ws-zoom" role="group" aria-label="Масштаб">
+        <button type="button" data-zoom="out" title="Уменьшить" aria-label="Уменьшить">−</button>
+        <button type="button" data-zoom="reset" title="Вернуть масштаб 100 %">100%</button>
+        <button type="button" data-zoom="in" title="Увеличить" aria-label="Увеличить">+</button>
+    </div>
+    <button class="btn" @onclick="FitAsync" title="Показать весь граф" aria-label="Вписать граф">
+        <svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>
+        <span>Вписать</span>
+    </button>
+    <button class="btn" @onclick="ResetLayoutAsync" aria-label="Упорядочить граф"
+            title="Разместить узлы без пересечений. Раскладку можно вернуть кнопкой «Отменить»">
+        <svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="5" rx="1"/><path d="M12 8v4M5 16v-4h14v4"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/></svg>
+        <span>Упорядочить</span>
+    </button>
+    <label class="ws-edge-picker">
+        <span>Связи</span>
+        <select class="ws-edge-style-select" value="@EdgeStyle" @onchange="OnEdgeStyleChange"
+                aria-label="Стиль связей" title="Линии связывают агентов, пунктир показывает обмен сообщениями">
+            <option value="line">Прямые</option>
+            <option value="tentacle">Щупальца</option>
+            <option value="pulse">Пульс</option>
+            <option value="glow">Свечение</option>
+            <option value="squirm">Живое щупальце</option>
+        </select>
+    </label>
+    <button class="btn ws-workflows" @onclick="() => _workflowsOpen = true"
+            aria-label="Воркфлоу" title="Воркфлоу команды · сохранить, применить или перенести шаблон">
+        <svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><path d="M6.5 10v4.5a3 3 0 0 0 3 3H14m-4-11h4.5a3 3 0 0 1 3 3V14"/></svg>
+        <span>Воркфлоу</span>
+    </button>
+    <SystemDock />
+    <button class="btn ws-help-button" popovertarget="ws-help" aria-label="Как управлять графом" title="Как управлять графом">?</button>
+    <div id="ws-help" popover>
+        <strong>Управление графом</strong>
+        <dl>
+            <dt>Масштаб</dt><dd>Колесо над фоном или кнопки − и +. Нажмите на процент, чтобы вернуться к 100 %.</dd>
+            <dt>Перемещение</dt><dd>Тяните фон для обзора, заголовок для перемещения узла, угол справа внизу для изменения размера.</dd>
+            <dt>Команда</dt><dd>Выберите агента в списке, чтобы приблизить его чат. «Вписать» вернёт общий вид.</dd>
+            <dt>Сообщения</dt><dd>Enter отправляет сообщение, Shift + Enter добавляет строку. Колесо над чатом листает историю.</dd>
+        </dl>
+        <button class="btn" popovertarget="ws-help" popovertargetaction="hide">Закрыть</button>
+    </div>
 </div>
 
 <div class="ws-canvas" id="ws-canvas"
@@ -73,13 +94,13 @@
                      data-auto-x="@node.AutoX" data-auto-y="@node.AutoY"
                      style="left:@(node.AutoX)px; top:@(node.AutoY)px;">
                     <div class="ws-node-header">
-                        <span class="ws-node-title">📌 Закреплённые файлы</span>
+                        <span class="ws-node-title"><svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M15 3l6 6-4 1-4 5v4l-8-8h4l5-4zM9 15l-6 6"/></svg> Закреплённые файлы</span>
                     </div>
                     <div class="ws-node-body">
                         @if (Pinned.List().Count == 0)
                         {
                             <p class="muted ws-empty">
-                                Пусто. Директор пинит файлы тулзой pin_file — или закрепите сами.
+                                Закрепите документацию или отчёт, чтобы команда могла к ним вернуться.
                             </p>
                         }
                         @foreach (var pin in Pinned.List())
@@ -132,14 +153,15 @@
                 @* CHAT_STYLE_EDGES: цвет рамки ноды = цвет профиля (волна 3);
                    data-flow-in — рёбра-потоки «кто писал в эту ноду» (волна 4,
                    формат "fromId:epochMs,...", свежесть считает workspace.js). *@
-                <div class="ws-node @(Collapsed.Contains(node.Id) ? "collapsed" : "")"
+                <div @key="node.Id" tabindex="-1" aria-label="@node.Name" class="ws-node ws-agent @(Collapsed.Contains(node.Id) ? "collapsed" : "")"
                      data-agent-id="@node.Id"
                      data-parent="@node.ParentId"
                      data-flow-in="@node.FlowIn"
                      data-auto-x="@node.AutoX" data-auto-y="@node.AutoY"
                      style="left:@(node.AutoX)px; top:@(node.AutoY)px;@(NodeAccentStyle(node))">
-                    <div class="ws-node-header" @onclick:stopPropagation="true">
-                        <span class="ws-node-title">
+                    <div class="ws-node-header" @onclick:stopPropagation="true"
+                         @onkeydown="e => OnHeaderKeyDown(node.Id, e)">
+                        <span class="ws-node-title" title="@($"{node.Name} · {node.Id}")">
                             @if (node.IsHumanCreated)
                             {
                                 <span class="ws-human-marker"
@@ -153,7 +175,7 @@
                             @node.Name
                             <small class="muted">@node.Id</small>
                         </span>
-                        <span class="badge state-@node.State">@node.State</span>
+                        <span class="ws-state state-@node.State" title="@node.StateLabel">@node.StateLabel</span>
                         @* CHAT_SLOTS: чип серверного слота — «где этот агент
                            трудится сейчас». Живая аренда (агент держит слот) —
                            пульс; пин — точка Up/Down. Нет пина и аренды — чипа
@@ -161,7 +183,7 @@
                         @if (SlotChip(node) is { } chip)
                         {
                             <span class="badge ws-slot-chip" title="@chip.Title">
-                                <span class="ws-slot-dot @chip.DotClass"></span>🖥 @chip.ServerId @chip.Slot
+                                <span class="ws-slot-dot @chip.DotClass"></span><span>@chip.ServerId @chip.Slot</span>
                             </span>
                         }
                         <div class="ws-header-actions">
@@ -170,11 +192,12 @@
                                строка = сервер + ⏻ вкл/выкл маршрутизацию. workspace.js
                                игнорирует button в pointerdown — drag хедера не конфликтует. *@
                             <div class="popup-group">
-                                <button class="btn btn-xs ws-server-pin-btn"
+                                <button class="btn btn-xs ws-server-pin-btn" aria-expanded="@(ui.ServerMenuOpen ? "true" : "false")"
+                                        aria-label="@($"Сервер · {node.Session?.Agent.ServerId ?? "автоматически"}")"
                                         title="Сервер для ходов этого чата: — = сервер выбирает сам (по приоритету и свободным слотам); пиннутый сервер лёг или выключен — ходы уходят на доступный с предупреждением. Кнопка питания в списке — включить/выключить сервер. Переключение во время хода действует со следующего шага генерации — останавливать ход не нужно"
                                         @onclick="() => ToggleServerMenu(node.Id)">
-                                    🖥 @(node.Session?.Agent.ServerId ?? "авто")
-                                    <span class="caret">▾</span>
+                                    <svg class="ws-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h1M7 16.5h1"/></svg>
+                                    <span>@(node.Session?.Agent.ServerId ?? "Авто")</span>
                                 </button>
                                 @if (ui.ServerMenuOpen)
                                 {
@@ -187,7 +210,7 @@
                                             var isCurrent = node.Session?.Agent.ServerId == endpoint.Id;
                                             var isUp = Slots.GetState(endpoint.Id) == EndpointState.Up;
                                             <div class="server-menu-row @(endpoint.Enabled ? "" : "off")">
-                                                <button class="server-menu-pick"
+                                                <button class="server-menu-pick" @onclick="() => PinServer(node, endpoint.Id)"
                                                         disabled="@(!endpoint.Enabled)"
                                                         title="@(endpoint.Enabled
                                                             ? $"Запинить этот чат на сервер {endpoint.Id}"
@@ -213,7 +236,7 @@
                                         @onclick="() => CancelTurn(node.Id)">стоп</button>
                             }
                             <div class="popup-group">
-                                <button class="btn btn-icon" title="Операции над чатом: копирование, сохранение, панели, компакция, убить агента"
+                                <button class="btn btn-icon" aria-label="Меню агента" aria-expanded="@(ui.MenuOpen ? "true" : "false")" title="Операции над чатом: копирование, сохранение, панели, компакция, убить агента"
                                         @onclick="() => ToggleMenu(node.Id)">⋮</button>
                                 @if (ui.MenuOpen)
                                 {
@@ -253,12 +276,15 @@
                                     </div>
                                 }
                             </div>
-                            <button class="btn btn-icon" title="свернуть/развернуть"
+                            <button class="btn btn-icon" title="@(Collapsed.Contains(node.Id) ? "Развернуть чат" : "Свернуть чат")"
+                                    aria-expanded="@(Collapsed.Contains(node.Id) ? "false" : "true")"
                                     @onclick="() => ToggleCollapse(node.Id)">
                                 @(Collapsed.Contains(node.Id) ? "▸" : "▾")
                             </button>
-                            <a class="btn btn-icon" title="полный чат"
-                               href="@($"/agents/{node.Id}/chat")">⤢</a>
+                            <a class="btn btn-icon" title="Открыть полный чат" aria-label="Открыть полный чат"
+                               href="@($"/agents/{node.Id}/chat")">
+                                <svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-8 8m-2-7H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5"/></svg>
+                            </a>
                         </div>
                     </div>
 
@@ -422,9 +448,10 @@
                                     }
                                 </div>
                             }
-                            @if (node.Messages.Count == 0 && node.LiveTail is null && node.CurrentTool is null)
+                            @if (node.LiveTail is null && node.CurrentTool is null
+                                && node.Messages.All(message => message.Role == ChatRole.System))
                             {
-                                <p class="muted ws-empty">Пусто.</p>
+                                <p class="muted ws-empty ws-chat-empty">Сообщений пока нет. Напишите агенту, чтобы начать диалог.</p>
                             }
                         </div>
 
@@ -570,46 +597,49 @@
                         }
 
                         <div class="ws-node-footer" @onclick:stopPropagation="true">
+                            <textarea data-autogrow data-draft-key="@DraftKey(node.Id)"
+                                      value="@GetDraft(node.Id)"
+                                      @oninput="e => OnDraftInput(node.Id, e)"
+                                      @onkeydown="e => OnDraftKeyDown(node.Id, e)"
+                                      rows="1"
+                                      aria-label="@($"Сообщение агенту {node.Name}")"
+                                      title="Enter — отправить, Shift + Enter — новая строка"
+                                      placeholder="Сообщение агенту…" />
                             @* MULTIMODAL (волна 2, паритет с чатом агента): 📎 —
                                прикрепить картинку. Валидация (MIME/размер) — та
                                же, что у upload-эндпоинта; байты кладём в uploads/
                                через Store.SaveUpload. Файл попадает в модель
                                только после «Отправить». *@
-                            <label class="btn btn-attach" title="Прикрепить картинку (png/jpeg/gif/webp)"
-                                   style="display:inline-flex;align-items:center;cursor:pointer;">
-                                📎
+                            <label class="btn btn-attach" title="Прикрепить изображение (png/jpeg/gif/webp)">
+                                <svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11 11 20a5.7 5.7 0 0 1-8-8l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 0 1-3-3l8-8"/></svg>
                                 <InputFile OnChange="e => OnAttachmentSelected(node.Id, e)"
                                            accept="image/png,image/jpeg,image/gif,image/webp"
-                                           style="display:none;" />
+                                           aria-label="Прикрепить изображение" />
                             </label>
                             @if (node.Session is { } nodeSession)
                             {
-                                <select class="effort-select" value="@(nodeSession.ReasoningEffortOverride ?? "")"
+                                <select class="effort-select" aria-label="Усилие размышления" value="@(nodeSession.ReasoningEffortOverride ?? "")"
                                         @onchange="e => OnEffortChanged(node, e)"
                                         title="Усилие размышления для ходов этого агента: оверрайд значения профиля, действует со следующего хода. «профиль» — без оверрайда.">
-                                    <option value="">профиль@(nodeSession.Profile.Limits.ReasoningEffort is { } profileEffort ? $" ({profileEffort})" : "")</option>
+                                    <option value="">Профиль@(nodeSession.Profile.Limits.ReasoningEffort is { } profileEffort ? $" ({profileEffort})" : "")</option>
                                     <option value="low">low</option>
                                     <option value="medium">medium</option>
                                     <option value="high">high</option>
                                 </select>
-                                <select class="effort-select" value="@(nodeSession.FinalAnswerToUser ? "user" : "spawner")"
+                                <select class="effort-select" aria-label="Кому отправить итог" value="@(nodeSession.FinalAnswerToUser ? "user" : "spawner")"
                                         @onchange="e => OnFinalAnswerToUserChanged(node, e)"
-                                        title="Куда уходит конечный ответ агента на юзер-ходы (когда вы пишете агенту). «Юзер» — остаётся в чате (вы принимаете роль принимающего на свой риск); «Спавнер» — уходит директору/спавнеру. Автономные ходы (триггер — задача/директор) всегда уходят спавнеру — тогл на них не влияет.">
-                                    <option value="spawner">Спавнер</option>
-                                    <option value="user">Юзер</option>
+                                        title="Кому передать итог ответа на ваше сообщение. «Мне» оставляет его в этом чате. Ответы на автономные задачи всегда получает родитель.">
+                                    <option value="spawner">Родителю</option>
+                                    <option value="user">Мне</option>
                                 </select>
                             }
-                            <textarea data-autogrow
-                                      value="@GetDraft(node.Id)"
-                                      @oninput="e => OnDraftInput(node.Id, e)"
-                                      @onkeydown="e => OnDraftKeyDown(node.Id, e)"
-                                      rows="1"
-                                      placeholder="Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)" />
-                            <button class="btn btn-continue" title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход."
+                            <button class="btn btn-continue" aria-label="Продолжить" title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход."
                                     disabled="@(!CanContinue(node))"
                                     @onclick="() => ContinueAsync(node)">▶</button>
-                            <button class="btn btn-primary" title="Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе."
-                                    @onclick="() => SendAsync(node.Id)">➤</button>
+                            <button class="btn btn-primary" aria-label="Отправить сообщение" title="Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе."
+                                    @onclick="() => SendAsync(node.Id)">
+                                <svg class="ws-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+                            </button>
                         </div>
 
                         @if (node.Session is { } statusSession
@@ -636,16 +666,21 @@
             }
         }
     </div>
-
-    @* SYSTEM_DOCK: системная панель в правом верхнем углу канвы
-       (серверные слоты и прочее) — поверх графа, не ездит с панорамой. *@
-    <SystemDock />
 </div>
 </div>
 @* TEAM_SETUP волна 2: палитра «типов» агентов (драг на канву/ноду). *@
 <AgentPalette Profiles="@PaletteProfiles"
               OnDragStart="OnPaletteDragStart"
-              OnDragEnd="OnPaletteDragEnd" />
+              OnDragEnd="OnPaletteDragEnd">
+    @foreach (var agent in Nodes.Where(n => n.Kind == NodeKind.Agent))
+    {
+        <button class="ws-team-member" @key="agent.Id" @onclick="() => FocusAgent(agent.Id)"
+                title="@($"Показать на графе · {agent.Name} · {agent.Id}")">
+            <span class="ws-member-name">@agent.Name</span>
+            <span class="ws-state state-@agent.State">@agent.StateLabel</span>
+        </button>
+    }
+</AgentPalette>
 </div>
 
 @* TOOL_VISIBILITY волна 1: ридер — общий компонент ReaderOverlay
@@ -706,6 +741,14 @@
         public required string Name { get; init; }
         public NodeKind Kind { get; init; }
         public string State { get; init; } = "";
+        public string StateLabel => State switch
+        {
+            nameof(AgentState.Idle) => "Свободен",
+            nameof(AgentState.Running) => "Работает",
+            nameof(AgentState.Waiting) => "Ожидает",
+            nameof(AgentState.Dead) => "Завершён",
+            _ => State,
+        };
         public AgentSession? Session { get; init; }
         public List<ChatMessage> Messages { get; set; } = [];
         public bool Truncated { get; set; }
@@ -762,6 +805,19 @@
     private const int MaxMessages = 200;
 
     private readonly HashSet<string> Collapsed = [];
+    private string? _focusAfterRender;
+
+    private void FocusAgent(string id)
+    {
+        // Реальный размер чата известен только после раскрытия узла в DOM.
+        if (Collapsed.Remove(id))
+        {
+            _autoGrowPending = true;
+        }
+
+        _focusAfterRender = id;
+    }
+
     private readonly Dictionary<string, string> _drafts = [];
     private readonly Dictionary<string, NodeUi> _uis = [];
 
@@ -770,7 +826,6 @@
     /// отправленные) картинки по нодам. Ключ — id агента; чистятся отправкой.
     /// </summary>
     private readonly Dictionary<string, List<ChatAttachment>> _pendingAttachments = [];
-    private DateTime _lastDraftSave = DateTime.MinValue;
 
     /// <summary>
     /// Драфт загружен из localStorage и ждёт отрисовки — после следующего рендера
@@ -877,6 +932,12 @@
             }
         }
 
+        if (_focusAfterRender is { } id)
+        {
+            _focusAfterRender = null;
+            await JS.InvokeVoidAsync("workspace.focusNode", id);
+        }
+
         // Залипание скролла нод к концу: при первой отрисовке — принудительно,
         // дальше — только если пользователь не уехал читать историю.
         // Best-effort: если JS-модуль устарел/не загрузился (нет функции),
@@ -938,7 +999,10 @@
         // остальные корни (SpawnedBy=null) — созданы вручную («важные» ноды).
         var directorIdValue = Supervisor.DirectorId?.Value;
 
-        foreach (var session in Supervisor.Sessions)
+        // Первый чат открывается на небольшом экране. Порядок перечисления
+        // сессий в словаре меняется после рестарта, поэтому директор идёт первым.
+        var sessions = Supervisor.Sessions;
+        foreach (var session in sessions.OrderByDescending(s => s.Agent.Id.Value == directorIdValue))
         {
             var agent = session.Agent;
             var model = new NodeModel
@@ -977,7 +1041,7 @@
         // по data-parent. Превью и редкий ре-рендер — внутри BrowserNode.
         if (_browserHub is not null)
         {
-            foreach (var session in Supervisor.Sessions)
+            foreach (var session in sessions)
             {
                 if (_browserHub.HasPage(session.Agent.Id))
                 {
@@ -1075,12 +1139,27 @@
         }
     }
 
+    private void OnHeaderKeyDown(string id, KeyboardEventArgs e)
+    {
+        if (e.Key != "Escape")
+        {
+            return;
+        }
+
+        var ui = Ui(id);
+        ui.ServerMenuOpen = false;
+        ui.MenuOpen = false;
+    }
+
     private void ToggleCollapse(string id)
     {
-        if (!Collapsed.Remove(id))
+        if (Collapsed.Remove(id))
         {
-            Collapsed.Add(id);
+            _autoGrowPending = true;
+            return;
         }
+
+        Collapsed.Add(id);
     }
 
     // — Меню ноды «⋮» и панели (паритет с меню «Чат» на странице агента) —
@@ -1631,27 +1710,6 @@
     private void OnDraftInput(string agentId, ChangeEventArgs e)
     {
         _drafts[agentId] = e.Value?.ToString() ?? "";
-
-        var now = DateTime.UtcNow;
-        if (now - _lastDraftSave < TimeSpan.FromSeconds(2))
-        {
-            return;
-        }
-
-        _lastDraftSave = now;
-        _ = SaveDraftAsync(agentId, _drafts[agentId]);
-    }
-
-    private async Task SaveDraftAsync(string agentId, string value)
-    {
-        try
-        {
-            await JS.InvokeVoidAsync("setItem", DraftKey(agentId), value);
-        }
-        catch
-        {
-            // сейв драфта — best-effort
-        }
     }
 
     private async Task OnDraftKeyDown(string agentId, KeyboardEventArgs e)
@@ -1757,11 +1815,12 @@
             attachments: attachments.Count > 0 ? [.. attachments] : null);
         _drafts.Remove(agentId);
         _pendingAttachments.Remove(agentId);
+        _autoGrowPending = true;
 
         try
         {
             await JS.InvokeVoidAsync("removeItem", DraftKey(agentId));
-            await JS.InvokeVoidAsync("workspace.pinBodies", true);
+            await JS.InvokeVoidAsync("workspace.pinBodies", true, agentId);
         }
         catch
         {
