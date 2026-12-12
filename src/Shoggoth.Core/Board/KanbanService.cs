@@ -127,6 +127,7 @@ public sealed class KanbanService
             }
 
             found.Status = status;
+            found.Revision++;
             found.UpdatedAt = DateTimeOffset.UtcNow;
             _board.Save(found);
             _events.Append(new DomainEvent
@@ -180,6 +181,7 @@ public sealed class KanbanService
             }
 
             found.Assignee = agentId;
+            found.Revision++;
             found.UpdatedAt = DateTimeOffset.UtcNow;
             _board.Save(found);
             _events.Append(new DomainEvent
@@ -236,6 +238,7 @@ public sealed class KanbanService
                 found.AcceptanceCriteria = acceptanceCriteria;
             }
 
+            found.Revision++;
             found.UpdatedAt = DateTimeOffset.UtcNow;
             _board.Save(found);
             _events.Append(new DomainEvent
@@ -256,19 +259,21 @@ public sealed class KanbanService
     /// Событие task.updated; история версий (task.description_versioned) эмитит
     /// <c>TaskDescriptionService</c>.
     /// </summary>
-    public TaskCard? SetDescription(string taskId, string description, string? versionId, string actor)
+    public TaskCard? SetDescription(string taskId, string description, string? versionId, string actor,
+        long? expectedRevision = null)
     {
         TaskCard? card;
         lock (_gate)
         {
             var found = Find(taskId);
-            if (found is null)
+            if (found is null || (expectedRevision.HasValue && found.Revision != expectedRevision))
             {
                 return null;
             }
 
             found.Description = description;
             found.DescriptionVersionId = versionId;
+            found.Revision++;
             found.UpdatedAt = DateTimeOffset.UtcNow;
             _board.Save(found);
             _events.Append(new DomainEvent
@@ -313,7 +318,7 @@ public sealed class KanbanService
     }
 
     public TaskCard? Find(string taskId) =>
-        _board.Load().FirstOrDefault(card => card.Id == taskId);
+        _board.Load().FirstOrDefault(card => card.Id == taskId)?.Snapshot();
 
     /// <summary>
     /// Машинa состояний канбана (волна 2, P3-16, DESIGN §15): Done — терминальное

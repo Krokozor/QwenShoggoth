@@ -97,7 +97,9 @@ public sealed class TaskDescriptionService
         DescriptionVersionSource source,
         string? jobId,
         string actor,
-        string? author = null)
+        string? author = null,
+        long? expectedRevision = null,
+        string? sourceVersionId = null)
     {
         lock (_gate)
         {
@@ -125,12 +127,14 @@ public sealed class TaskDescriptionService
                 Text = text,
                 Source = source,
                 JobId = jobId,
-                ParentId = card.DescriptionVersionId,
+                ParentId = expectedRevision.HasValue ? sourceVersionId : card.DescriptionVersionId,
                 Author = author ?? actor,
             };
             _store.Save(version);
-            _kanban.SetDescription(taskId, text, version.Id, actor);
-            EmitVersioned(version);
+            // Сохраняем вариант даже при конфликте, но выбор версии и проверка
+            // ревизии выполняются вместе под блокировкой доски.
+            if (_kanban.SetDescription(taskId, text, version.Id, actor, expectedRevision) is not null)
+                EmitVersioned(version);
             return version;
         }
     }

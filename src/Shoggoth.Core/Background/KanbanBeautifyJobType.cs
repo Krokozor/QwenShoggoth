@@ -44,7 +44,14 @@ public sealed class KanbanBeautifyJobType : IBackgroundJobType
         // Шаг 0 — база: версия из baseVersionId (реролл «этого варианта»,
         // BACKGROUND_JOBS волна 2) или текущее описание карточки; шаги дальше —
         // выход предыдущего.
-        var baseText = stepIndex == 0 ? ResolveBaseText(payload, card) : previousOutput;
+        var baseText = previousOutput;
+        if (stepIndex == 0)
+        {
+            var source = payload.BaseVersionId is { } id ? _descriptions.Find(card.Id, id) : null;
+            job.DescriptionRevision = card.Revision;
+            job.DescriptionSourceId = source?.Id ?? card.DescriptionVersionId;
+            baseText = source?.Text ?? card.Description;
+        }
 
         var sb = new StringBuilder();
         var instruction = !string.IsNullOrWhiteSpace(step.Instruction)
@@ -91,27 +98,10 @@ public sealed class KanbanBeautifyJobType : IBackgroundJobType
             source,
             job.Id,
             Actors.Background,
-            author: endpointId);
+            author: endpointId,
+            expectedRevision: job.DescriptionRevision,
+            sourceVersionId: job.DescriptionSourceId);
         return Task.CompletedTask;
-    }
-
-    /// <summary>
-    /// База для шага 0: текст версии <c>baseVersionId</c> (реролл конкретного
-    /// варианта) либо текущее описание карточки. Если версия не найдена —
-    /// деградация к описанию карточки (джоба не падает ради базы).
-    /// </summary>
-    private string ResolveBaseText(BeautifyPayload payload, TaskCard card)
-    {
-        if (payload.BaseVersionId is { } versionId)
-        {
-            var version = _descriptions.Find(payload.TaskId, versionId);
-            if (version is not null)
-            {
-                return version.Text;
-            }
-        }
-
-        return card.Description;
     }
 
     private static BeautifyPayload Parse(string payloadJson)
