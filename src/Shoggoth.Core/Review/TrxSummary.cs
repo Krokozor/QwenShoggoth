@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Xml;
 
 namespace Shoggoth.Core.Review;
@@ -5,6 +6,12 @@ namespace Shoggoth.Core.Review;
 /// <summary>Нет полного набора валидных отчётов — нельзя подтверждать прохождение тестов.</summary>
 internal sealed record TrxSummary(int Executed, bool Failed)
 {
+    private static readonly string[] FailureCounters =
+    [
+        "error", "timeout", "aborted", "inconclusive", "passedButRunAborted",
+        "notRunnable", "disconnected", "inProgress", "pending",
+    ];
+
     public static TrxSummary? Read(string directory)
     {
         try
@@ -17,35 +24,10 @@ internal sealed record TrxSummary(int Executed, bool Failed)
             foreach (var file in files)
             {
                 if (File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint)) return null;
-                using var stream = File.OpenRead(file);
-                using var xml = XmlReader.Create(stream, new XmlReaderSettings
-                {
-                    DtdProcessing = DtdProcessing.Prohibit,
-                    MaxCharactersInDocument = 32 * 1024 * 1024,
-                });
-                var counters = false;
-                var inSummary = false;
-                while (xml.Read())
-                {
-                    if (xml.NodeType != XmlNodeType.Element) continue;
-                    if (xml.Depth == 0 && xml.LocalName != "TestRun") return null;
-                    if (xml.Depth == 1)
-                    {
-                        inSummary = xml.LocalName == "ResultSummary";
-                        if (inSummary && xml.GetAttribute("outcome") is "Failed" or "Aborted" or "Error")
-                            failed = true;
-                    }
-                    if (!inSummary || xml.Depth != 2 || xml.LocalName != "Counters") continue;
-                    if (counters || !int.TryParse(xml.GetAttribute("executed"), out var executed)
-                        || !int.TryParse(xml.GetAttribute("failed"), out var failures)
-                        || !int.TryParse(xml.GetAttribute("passed"), out var passed)
-                        || executed < 0 || failures < 0 || passed < 0 || executed > int.MaxValue - total)
-                        return null;
-                    counters = true;
-                    total += executed;
-                    failed |= failures > 0 || passed != executed;
-                }
-                if (!counters) return null;
+                var report = ReadReport(file);
+                if (report is null || report.Executed > int.MaxValue - total) return null;
+                total += report.Executed;
+                failed |= report.Failed;
             }
             return new(total, failed);
         }
@@ -53,5 +35,64 @@ internal sealed record TrxSummary(int Executed, bool Failed)
         {
             return null;
         }
+    }
+
+    private static TrxSummary? ReadReport(string file)
+    {
+        using var stream = File.OpenRead(file);
+        using var xml = XmlReader.Create(stream, new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            MaxCharactersInDocument = 32 * 1024 * 1024,
+        });
+        var seenSummary = false;
+        var inSummary = false;
+        var failed = false;
+        TrxSummary? report = null;
+        while (xml.Read())
+        {
+            if (xml.NodeType != XmlNodeType.Element) continue;
+            if (xml.Depth == 0 && xml.LocalName != "TestRun") return null;
+            if (xml.Depth == 1)
+            {
+                inSummary = xml.LocalName == "ResultSummary";
+                if (!inSummary) continue;
+                if (seenSummary) return null;
+                seenSummary = true;
+                switch (xml.GetAttribute("outcome"))
+                {
+                    case "Completed" or "Passed":
+                        break;
+                    case "Failed" or "Aborted" or "Error" or "Timeout" or "NotRunnable" or "Disconnected":
+                        failed = true;
+                        break;
+                    default:
+                        return null;
+                }
+            }
+
+            if (!inSummary || xml.Depth != 2 || xml.LocalName != "Counters") continue;
+            if (report is not null) return null;
+            int? Count(string name) =>
+                int.TryParse(xml.GetAttribute(name), NumberStyles.None, CultureInfo.InvariantCulture, out var n)
+                    ? n : null;
+
+            if (Count("executed") is not int executed || Count("failed") is not int failures
+                || Count("passed") is not int passed || passed > executed || failures > executed - passed)
+                return null;
+
+            // total может включать пропущенные тесты. Они не подтверждают выполнение.
+            if (xml.GetAttribute("total") is not null && (Count("total") is not int total || total < executed))
+                return null;
+            foreach (var name in FailureCounters)
+            {
+                if (xml.GetAttribute(name) is null) continue;
+                if (Count(name) is not int count) return null;
+                failed |= count > 0;
+            }
+            report = new(executed, failed || failures > 0 || passed != executed);
+            // Дочитываем XML, чтобы обрыв после Counters не засчитался как успех.
+        }
+        return report;
     }
 }

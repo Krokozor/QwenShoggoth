@@ -67,9 +67,10 @@ public class ReviewServiceTests : IDisposable
     private async Task<(TaskCard Card, AgentId Agent)> PrepareAsync(
         bool commitFeature = true,
         MergePolicy policy = MergePolicy.Director,
-        TaskStatus finalStatus = TaskStatus.Review)
+        TaskStatus finalStatus = TaskStatus.Review,
+        string? repo = null)
     {
-        var card = _kanban.Create("Задача", mergePolicy: policy);
+        var card = _kanban.Create("Задача", repo: repo, mergePolicy: policy);
         var agentId = _supervisor.Spawn("worker", "Worker-1");
         await _supervisor.AssignTask(agentId, card.Id);
 
@@ -93,6 +94,70 @@ public class ReviewServiceTests : IDisposable
     {
         Name = "main", Path = _repo, MergeCheckCommand = command, MergeCheckTimeoutSeconds = timeout,
     });
+
+    [Fact]
+    public async Task MergeCheck_AcceptsSameRepoNameInDifferentCase()
+    {
+        var (card, _) = await PrepareAsync(repo: "MAIN");
+        ConfigureCheck("echo checked");
+        var result = await _review.CheckMergeAsync(card.Id, new ShellService());
+
+        Assert.NotNull(result.Tree);
+        Assert.True(await _review.IsCurrentAsync(result));
+    }
+
+    [Fact]
+    public async Task MergeCheck_UnknownRepoCannotUseDefaultCommand()
+    {
+        var (card, _) = await PrepareAsync(repo: "missing");
+        ConfigureCheck("echo unexpected");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _review.CheckMergeAsync(card.Id, new ShellService()));
+        Assert.Null(_review.LastMergeCheck(card.Id));
+    }
+
+    [Fact]
+    public async Task MergeCheck_TimeoutInReportOverridesSuccessfulCommand()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var (card, _) = await PrepareAsync();
+        const string trx = """
+            <TestRun><ResultSummary outcome="Timeout">
+              <Counters executed="1" passed="1" failed="0"/>
+            </ResultSummary></TestRun>
+            """;
+        File.WriteAllText(Path.Combine(_repo, "run.xml"), trx);
+        Assert.True((await _git.CommitAsync(_repo, "timed out report")).Success);
+        ConfigureCheck("copy run.xml {results}\\sample.trx");
+
+        var result = await _review.CheckMergeAsync(card.Id, new ShellService());
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(MergeCheckStatus.Failed, result.Status);
+        Assert.Equal(result, _review.LastMergeCheck(card.Id));
+    }
+
+    [Fact]
+    public async Task MergeCheck_CheckoutHookFailed_RemovesPartiallyCreatedWorktree()
+    {
+        var (card, _) = await PrepareAsync();
+        ConfigureCheck("echo unexpected");
+        var path = Path.Combine(_root, "post-checkout");
+        File.WriteAllText(path, "#!/bin/sh\nexit 1\n");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        var config = await _git.RunAsync(_repo, ["config", "core.hooksPath", _root.Replace('\\', '/')]);
+        Assert.True(config.Success, config.Combined);
+
+        var result = await _review.CheckMergeAsync(card.Id, new ShellService());
+
+        Assert.Equal(MergeCheckStatus.MergeFailed, result.Status);
+        Assert.Null(result.ExitCode);
+        var trees = await _git.RunAsync(_repo, ["worktree", "list", "--porcelain"]);
+        Assert.True(trees.Success, trees.Error);
+        Assert.DoesNotContain("_checks", trees.Output);
+    }
 
     [Fact]
     public async Task MergeCheck_UsesBothBranchesBeforeApproval_AndDoesNotAdvanceAnyRef()
@@ -147,7 +212,7 @@ public class ReviewServiceTests : IDisposable
         var (card, _) = await PrepareAsync(policy: MergePolicy.Human);
         var approved = await _review.ReviewAsync(card.Id, ReviewVerdict.Approve, null, "human");
         Assert.True(approved.Success, approved.Message);
-        var trx = $"<TestRun><ResultSummary><Counters executed='{executed}' failed='{failed}' passed='{executed - failed}'/></ResultSummary></TestRun>";
+        var trx = $"<TestRun><ResultSummary outcome='Completed'><Counters executed='{executed}' failed='{failed}' passed='{executed - failed}'/></ResultSummary></TestRun>";
         File.WriteAllText(Path.Combine(_repo, "source.xml"), trx);
         Assert.True((await _git.CommitAsync(_repo, "test input")).Success);
         const string command = "copy source.xml {results}\\sample.trx";

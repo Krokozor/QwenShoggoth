@@ -25,7 +25,7 @@ public sealed partial class ReviewService
         if (card?.Status != TaskStatus.Review || card.Assignee is null)
             throw new InvalidOperationException("Нужна задача на ревью с назначенным исполнителем.");
         var repo = _workspace.ResolveRepo(card.Repo);
-        if (repo is null || (card.Repo is not null && card.Repo != repo.Name)
+        if (repo is null || (card.Repo is not null && !StringComparer.OrdinalIgnoreCase.Equals(card.Repo, repo.Name))
             || string.IsNullOrWhiteSpace(repo.MergeCheckCommand) || repo.MergeCheckTimeoutSeconds is < 1 or > 3600)
             throw new InvalidOperationException("Проверьте репозиторий, команду и тайм-аут (1–3600 с) в настройках.");
         return (card, repo);
@@ -128,10 +128,11 @@ public sealed partial class ReviewService
         Directory.CreateDirectory(parent);
         var dir = Path.Combine(parent, Guid.NewGuid().ToString("N"));
         // Создание и удаление worktree доводим до конца даже при отмене из UI.
-        var added = await _git.RunAsync(repo.Path, ["worktree", "add", "--detach", dir, inputs.Task]);
-        if (!added.Success) return Result(MergeCheckStatus.MergeFailed, added.Combined);
+        GitResult? added = null;
         try
         {
+            added = await _git.RunAsync(repo.Path, ["worktree", "add", "--detach", dir, inputs.Task]);
+            if (!added.Success) return Result(MergeCheckStatus.MergeFailed, added.Combined);
             var taskMerge = await _git.MergeAsync(dir, inputs.Agent, token);
             if (!taskMerge.Success) return Result(MergeCheckStatus.MergeFailed, taskMerge.Combined);
             var taskHead = await _git.RunAsync(dir, ["rev-parse", "HEAD"], token);
@@ -163,9 +164,13 @@ public sealed partial class ReviewService
         }
         finally
         {
-            var cleanup = await _git.WorktreeRemoveAsync(repo.Path, dir, CancellationToken.None);
-            if (!cleanup.Success)
-                throw new IOException($"Не удалось удалить временный worktree {dir}: {cleanup.Combined}");
+            // При отказе post-checkout Git уже мог зарегистрировать рабочую копию.
+            if (added is { Success: true } || Directory.Exists(dir))
+            {
+                var cleanup = await _git.WorktreeRemoveAsync(repo.Path, dir, CancellationToken.None);
+                if (!cleanup.Success)
+                    throw new IOException($"Не удалось удалить временный worktree {dir}: {cleanup.Combined}");
+            }
         }
     }
 }
