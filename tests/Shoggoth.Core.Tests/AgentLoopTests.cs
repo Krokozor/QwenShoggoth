@@ -200,6 +200,86 @@ public class AgentLoopTests
     }
 
     [Fact]
+    public async Task UnlimitedIterations_NegativeMaxIterations_NoCap()
+    {
+        // MaxIterations = -1 — без потолка итераций: 5 тулзов + финальный текст
+        // выполняются полностью, ошибки лимита нет.
+        var client = new ScriptedLlmClient();
+        for (var i = 0; i < 5; i++)
+        {
+            client.EnqueueToolCall("echo", $"{{\"n\":{i}}}");
+        }
+
+        client.EnqueueText("Готово.");
+        var registry = new InMemoryToolRegistry();
+        registry.Register(new EchoTool());
+
+        var events = await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = [],
+            Llm = client,
+            ToolRegistry = registry,
+            MaxIterations = -1,
+            Context = NewContext(),
+        });
+
+        Assert.DoesNotContain(events, e => e is AgentErrorEvent);
+        Assert.Contains(events, e => e is AgentDoneEvent { FinalText: "Готово." });
+        Assert.Equal(6, client.Requests.Count); // 5 тулзов + финал
+    }
+
+    [Fact]
+    public async Task UnlimitedToolCalls_NegativeMaxToolCalls_NoCap()
+    {
+        // MaxToolCalls = -1 — без потолка вызовов: оба вызова батча исполняются.
+        // Аргументы различны — одинаковые схлопывает LoopGuard (не наш лимит).
+        var conversation = new List<ChatMessage>();
+        var registry = new InMemoryToolRegistry();
+        registry.Register(new EchoTool());
+
+        var events = await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = conversation,
+            Llm = new TwoCallLlmClient(
+                (0, "a", "echo", """{"n":1}"""),
+                (1, "b", "echo", """{"n":2}""")),
+            ToolRegistry = registry,
+            MaxToolCalls = -1,
+            Context = NewContext(),
+        });
+
+        Assert.DoesNotContain(events, e => e is AgentErrorEvent);
+        Assert.Contains(events, e => e is AgentDoneEvent { FinalText: "Готово." });
+        Assert.Equal(2, conversation.Count(m => m.Role == ChatRole.Tool));
+        Assert.DoesNotContain(conversation,
+            m => m.Role == ChatRole.Tool && m.Content.Contains("лимит"));
+    }
+
+    [Fact]
+    public async Task EmptyResponse_UnlimitedRerolls_KeepsRolling()
+    {
+        // MaxEmptyRerolls = -1 — рероллы без лимита: три пустых ответа, четвёртый
+        // с текстом — ход завершился штатно (ошибки лимита нет).
+        var client = new ScriptedLlmClient();
+        client.EnqueueText("");
+        client.EnqueueText("");
+        client.EnqueueText("");
+        client.EnqueueText("Готово.");
+
+        var events = await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = [],
+            Llm = client,
+            Context = NewContext(),
+            MaxEmptyRerolls = -1,
+        });
+
+        Assert.DoesNotContain(events, e => e is AgentErrorEvent);
+        Assert.Contains(events, e => e is AgentDoneEvent { FinalText: "Готово." });
+        Assert.Equal(4, client.Requests.Count);
+    }
+
+    [Fact]
     public async Task UnknownTool_ErrorTextInConversation()
     {
         var client = new ScriptedLlmClient();

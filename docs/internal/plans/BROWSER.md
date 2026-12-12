@@ -181,7 +181,11 @@ data/projects/<pid>/archive/agents/<aid>/downloads/  # архив при уда�
 - **Chromium (Playwright)**: статус (bundled в `%LOCALAPPDATA%\ms-playwright` /
   системный Edge) + кнопка «Установить Chromium» — официальный инсталлер
   `playwright.ps1 install chromium` (скрипт копируется в bin лаунчера вместе
-  с Microsoft.Playwright.dll), вывод — в лог-бокс.
+  с Microsoft.Playwright.dll), вывод — в лог-бокс. Состояния кнопки:
+  «⬇ Установить Chromium» (активна) → «⏳ Устанавливается…» (выключена) →
+  «✔ Chromium установлен» (выключена, ставить нечего). Статус и кнопка
+  перепроверяются в poll-таймере (5 с) — ручная установка видна без
+  перезапуска лаунчера.
 - **git**: статус (`git --version`) + ссылка на инструкцию.
 - **ffmpeg/poppler** (будущее): конвенция `external/<tool>/` — бинарники
   gitignored, README.md коммитится (инструкция для агента). Заготовка:

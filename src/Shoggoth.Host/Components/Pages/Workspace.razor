@@ -1013,7 +1013,10 @@
     /// <summary>Аккуратное дерево: листья получают слоты, родители центрируются над детьми.</summary>
     private static void Layout(List<NodeModel> nodes)
     {
-        const double slotW = 380;
+        // Слот = дефолтная ширина ноды (--ws-node-min-w = 400px в app.css) +
+        // зазор 60; levelH — дефолтная высота (420) + тот же зазор. Слот уже
+        // ширины ноды — соседние листья наезжали бы друг на друга.
+        const double slotW = 460;
         const double levelH = 480;
 
         var byId = nodes.ToDictionary(n => n.Id);

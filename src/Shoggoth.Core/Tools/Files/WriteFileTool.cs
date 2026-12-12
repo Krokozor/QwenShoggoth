@@ -15,10 +15,10 @@ public sealed class WriteFileTool : ITool
     {
         Name = ToolNames.WriteFile,
         Description =
-            "Записать текст в файл (создаёт директории при необходимости; перезаписывает целиком). " +
-            "Для точечных правок существующего файла — edit_file.",
+            "Write text to a file, creating directories if needed. Overwrites the file completely. " +
+            "For targeted edits of an existing file use edit_file.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"path":{"type":"string","description":"Путь к файлу"},"content":{"type":"string","description":"Полное новое содержимое файла"}},"required":["path","content"]}""",
+            """{"type":"object","properties":{"path":{"type":"string","description":"File path"},"content":{"type":"string","description":"Full new content of the file"}},"required":["path","content"]}""",
     };
 
     public async Task<string> ExecuteAsync(
@@ -53,6 +53,7 @@ public sealed class WriteFileTool : ITool
         }
 
         AtomicFile.WriteAllText(fullPath, content);
+        context.MarkCsEdit(fullPath); // ROSLYN.md: диагностика один раз на батч (AgentLoop)
         return $"Записано {content.Length} симв. в {ToolPaths.Display(context, fullPath)}";
     }
 }

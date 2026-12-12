@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _pollTimer;
     private Process? _watchdog;
     private bool _rebuilding;
+    private bool _updatingFromGit;
 
     public MainWindow()
     {
@@ -78,6 +79,19 @@ public partial class MainWindow : Window
             RedirectStandardError = true,
         };
         startInfo.EnvironmentVariables["ASPNETCORE_URLS"] = HostUrl;
+        // Браузер агентов: если Chromium стоит в external/ms-playwright
+        // (кнопка «Установить Chromium»), хост найдёт его через эту
+        // переменную — watchdog наследует окружение и передаёт хосту.
+        // Условность важна: если браузер в стандартном месте, переменную
+        // не ставим, иначе Playwright смотрел бы только туда. Проверяем
+        // наличие самой сборки chromium-*, а не просто каталога: упавшая
+        // установка оставляет пустой external/ms-playwright, и переменная
+        // лишила бы хост браузера в стандартном месте.
+        if (Directory.Exists(ExternalBrowsersDir)
+            && Directory.EnumerateDirectories(ExternalBrowsersDir, "chromium-*").Any())
+        {
+            startInfo.EnvironmentVariables["PLAYWRIGHT_BROWSERS_PATH"] = ExternalBrowsersDir;
+        }
 
         try
         {
@@ -117,6 +131,12 @@ public partial class MainWindow : Window
 
     private async void Rebuild_Click(object sender, RoutedEventArgs e)
     {
+        await RunRebuildAsync("Пересборка (ручная, без квоты тишины)");
+    }
+
+    /// <summary>Общий конвейер пересборки: кнопка «Пересобрать» и «Скачать с гита».</summary>
+    private async Task RunRebuildAsync(string header)
+    {
         if (_rebuilding)
         {
             return;
@@ -126,7 +146,7 @@ public partial class MainWindow : Window
         RebuildButton.IsEnabled = false;
         try
         {
-            Log("=== Пересборка (ручная, без квоты тишины) ===");
+            Log($"=== {header} ===");
             var service = new RebuildService(_repoRoot, _runDir, new ProcessRunner(log: Log));
             var result = await service.RebuildAsync();
 
@@ -160,6 +180,97 @@ public partial class MainWindow : Window
             _rebuilding = false;
             RebuildButton.IsEnabled = true;
         }
+    }
+
+    /// <summary>
+    /// «Скачать с гита»: проект постоянно обновляется — тянем свежий код
+    /// (git pull --ff-only текущей ветки) и пересобираем харнесс. Локальные
+    /// правки в tracked-файлах блокируют pull — требуем чистое дерево.
+    /// Лаунчер/watchdog так не обновляются (run\launcher занят запущенным
+    /// exe) — для них bootstrap после остановки.
+    /// </summary>
+    private async void UpdateFromGit_Click(object sender, RoutedEventArgs e)
+    {
+        if (_updatingFromGit)
+        {
+            return;
+        }
+
+        _updatingFromGit = true;
+        UpdateGitButton.IsEnabled = false;
+        try
+        {
+            Log("=== Обновление с гита ===");
+
+            var (_, status) = await RunGitAsync("status --porcelain --untracked-files=no");
+            if (!string.IsNullOrWhiteSpace(status))
+            {
+                Log("Есть незакоммиченные изменения в tracked-файлах — закоммить или откати, потом повтори:");
+                foreach (var line in status.Split('\n').Take(10))
+                {
+                    Log("  " + line.TrimEnd());
+                }
+                return;
+            }
+
+            var (_, branch) = await RunGitAsync("rev-parse --abbrev-ref HEAD");
+            Log($"Ветка: {branch.Trim()}");
+
+            var (exitCode, output) = await RunGitAsync("pull --ff-only");
+            foreach (var line in output.Split('\n'))
+            {
+                if (!string.IsNullOrWhiteSpace(line))
+                {
+                    Log(line.TrimEnd());
+                }
+            }
+
+            if (exitCode != 0)
+            {
+                Log("=== Pull не удался (ветка разошлась с origin или нет сети?) — разберись вручную ===");
+                return;
+            }
+
+            Log("=== Код обновлён ===");
+            var answer = MessageBox.Show(this,
+                "Код обновлён. Пересобрать харнесс сейчас?\n" +
+                "(лаунчер и watchdog так не обновляются — для них bootstrap.ps1 после остановки)",
+                "Shoggoth", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer == MessageBoxResult.Yes)
+            {
+                await RunRebuildAsync("Пересборка после обновления с гита");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log($"=== Исключение обновления: {ex.Message} ===");
+        }
+        finally
+        {
+            _updatingFromGit = false;
+            UpdateGitButton.IsEnabled = true;
+        }
+    }
+
+    /// <summary>Запуск git в корне репозитория; возвращает (exitCode, stdout+stderr).</summary>
+    private async Task<(int ExitCode, string Output)> RunGitAsync(string arguments)
+    {
+        using var process = new Process
+        {
+            StartInfo = new ProcessStartInfo("git", arguments)
+            {
+                WorkingDirectory = _repoRoot,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            },
+        };
+        process.Start();
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        return (process.ExitCode, await stdout + await stderr);
     }
 
     private void Journal_Click(object sender, RoutedEventArgs e)
@@ -201,32 +312,80 @@ public partial class MainWindow : Window
 
     private bool _chromiumInstalling;
 
+    /// <summary>
+    /// Браузеры Playwright в external/ (конвенция репозитория: лаунчер
+    /// размещает внешние ресурсы здесь). На диске C: может не хватить места
+    /// под ~300 МБ дистрибутив + распаковку — тогда установка падает с ENOSPC.
+    /// </summary>
+    private string ExternalBrowsersDir => Path.Combine(_repoRoot, "external", "ms-playwright");
+
+    /// <summary>Каталоги поиска Chromium: сначала external/, потом стандартный.</summary>
+    private IEnumerable<string> BrowserDirs
+    {
+        get
+        {
+            yield return ExternalBrowsersDir;
+            yield return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "ms-playwright");
+        }
+    }
+
     private async Task RefreshResourcesAsync()
     {
-        ChromiumStatus.Text = DetectChromium();
+        RefreshChromium();
         GitStatus.Text = "проверяю…";
         GitStatus.Text = await DetectGitAsync();
     }
 
     /// <summary>
-    /// Статус Chromium для браузера агентов (BROWSER.md): bundled-браузеры
-    /// Playwright в стандартном месте (%LOCALAPPDATA%\ms-playwright) + наличие
-    /// системного Edge (фолбэк channel msedge — ноль скачиваний).
+    /// Статус + кнопка Chromium по факту: установленная сборка меняет
+    /// состояние кнопки («✔ Установлен», выключена — ставить нечего).
+    /// Вызывается при загрузке, после установки и в poll-таймере —
+    /// ручная установка (playwright install вручную) тоже видна.
     /// </summary>
-    private string DetectChromium()
+    private void RefreshChromium()
+    {
+        var (text, installed) = DetectChromium();
+        ChromiumStatus.Text = text;
+
+        if (_chromiumInstalling)
+        {
+            return; // идёт установка — кнопку не трогаем (её состояние задаёт InstallChromium_Click)
+        }
+
+        InstallChromiumButton.Content = installed
+            ? "✔ Chromium установлен"
+            : "⬇ Установить Chromium";
+        InstallChromiumButton.IsEnabled = !installed;
+    }
+
+    /// <summary>
+    /// Статус Chromium для браузера агентов (BROWSER.md): bundled-браузеры
+    /// Playwright — в external/ms-playwright (наш) или стандартном месте
+    /// (%LOCALAPPDATA%\ms-playwright) + наличие системного Edge
+    /// (фолбэк channel msedge — ноль скачиваний).
+    /// </summary>
+    private (string Text, bool Installed) DetectChromium()
     {
         string? chromium = null;
-        var msPlaywright = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "ms-playwright");
-        if (Directory.Exists(msPlaywright))
+        foreach (var msPlaywright in BrowserDirs)
         {
+            if (!Directory.Exists(msPlaywright))
+            {
+                continue;
+            }
+
             // По номеру сборки (chromium-1234), а не по строке: ordinal-сортировка
             // поставила бы chromium-999 выше chromium-1234.
             chromium = Directory.EnumerateDirectories(msPlaywright, "chromium-*")
                 .OrderByDescending(BuildNumber)
                 .ThenByDescending(candidate => candidate, StringComparer.Ordinal)
                 .FirstOrDefault();
+            if (chromium is not null)
+            {
+                break;
+            }
         }
 
         var parts = new List<string>
@@ -241,7 +400,7 @@ public partial class MainWindow : Window
             parts.Add("системный Edge есть — channel msedge работает без скачиваний");
         }
 
-        return string.Join("; ", parts);
+        return (string.Join("; ", parts), chromium is not null);
     }
 
     /// <summary>Номер сборки из имени каталога Playwright (chromium-1234 → 1234); 0 — не парсится.</summary>
@@ -313,6 +472,7 @@ public partial class MainWindow : Window
 
         _chromiumInstalling = true;
         InstallChromiumButton.IsEnabled = false;
+        InstallChromiumButton.Content = "⏳ Устанавливается…";
         try
         {
             var script = Path.Combine(AppContext.BaseDirectory, "playwright.ps1");
@@ -322,7 +482,7 @@ public partial class MainWindow : Window
                 return;
             }
 
-            Log("=== Установка Chromium (playwright install chromium, ~150 МБ) ===");
+            Log("=== Установка Chromium (playwright install chromium, ~300 МБ) ===");
             var psi = new ProcessStartInfo(
                 "powershell.exe",
                 $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\" install chromium")
@@ -332,6 +492,17 @@ public partial class MainWindow : Window
                 RedirectStandardError = true,
                 CreateNoWindow = true,
             };
+            // Браузеры — в external/ms-playwright: стандартное место на C:
+            // может быть забито (ENOSPC при скачке/распаковке). Хост найдёт
+            // браузер через PLAYWRIGHT_BROWSERS_PATH (прокидывается в Start_Click).
+            psi.EnvironmentVariables["PLAYWRIGHT_BROWSERS_PATH"] = ExternalBrowsersDir;
+            // Скачка идёт во временный каталог (os.tmpdir → playwright-download-*),
+            // и на забитом C: она умрёт с ENOSPC даже при куче места на V:.
+            // Гоним TMP/TEMP в external/.tmp (Node на Windows читает оба).
+            var downloadTmp = Path.Combine(_repoRoot, "external", ".tmp");
+            Directory.CreateDirectory(downloadTmp);
+            psi.EnvironmentVariables["TMP"] = downloadTmp;
+            psi.EnvironmentVariables["TEMP"] = downloadTmp;
 
             using var process = Process.Start(psi);
             if (process is null)
@@ -365,7 +536,6 @@ public partial class MainWindow : Window
             Log(process.ExitCode == 0
                 ? "=== Chromium установлен ==="
                 : $"=== Инсталлер завершился с кодом {process.ExitCode} ===");
-            ChromiumStatus.Text = DetectChromium();
         }
         catch (Exception ex)
         {
@@ -374,7 +544,7 @@ public partial class MainWindow : Window
         finally
         {
             _chromiumInstalling = false;
-            InstallChromiumButton.IsEnabled = true;
+            RefreshChromium(); // статус + состояние кнопки по факту (успех/провал/исключение)
         }
     }
 
@@ -441,6 +611,10 @@ public partial class MainWindow : Window
             $"Версия: {version ?? "—"}   |   Стабильная: {stable ?? "—"}   |   " +
             $"Watchdog: {(watchdogRunning ? "запущен" : "остановлен")}   |   " +
             $"Хост: {(hostRunning ? "запущен" : "остановлен")}   |   Health: {health}";
+
+        // Chromium ставится и не только кнопкой (playwright install вручную) —
+        // poll раз в 5 с держит статус и состояние кнопки в актуальном виде.
+        RefreshChromium();
     }
 
     // ── Утилиты ───────────────────────────────────────────────────────────

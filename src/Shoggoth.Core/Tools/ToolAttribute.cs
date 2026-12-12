@@ -6,6 +6,11 @@ namespace Shoggoth.Core.Tools;
 /// с <see cref="ToolParameterAttribute"/> — <see cref="ToolSchema.From{TTool}"/>
 /// строит из атрибутов <see cref="ToolDefinition"/> (схема — кодом, не ручная JSON-строка).
 /// </summary>
+/// <remarks>
+/// Конвенция (DESIGN.md §22): описание тулзы и описания её параметров пишутся
+/// НА АНГЛИЙСКОМ — большинство моделей лучше понимают tool-схемы на английском,
+/// и на нём же меньше токенов. Образец формулировок — builtins QwenPlayground.
+/// </remarks>
 [AttributeUsage(AttributeTargets.Class)]
 public sealed class ToolAttribute : Attribute
 {

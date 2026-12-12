@@ -181,7 +181,8 @@
 
     private static async Task<CheckResult> CheckEndpointAsync(ServerEndpoint endpoint)
     {
-        var ping = await LlmPing.PingAsync(endpoint.BaseUrl, endpoint.Model);
+        var ping = await LlmPing.PingAsync(
+            endpoint.BaseUrl, endpoint.Model, endpoint.ApiKey);
         return ping.Success
             ? new CheckResult($"Endpoint '{endpoint.Id}'", true,
                 $"{ping.LatencyMs} ms{(ping.Model is null ? "" : $", модель: {ping.Model}")}")

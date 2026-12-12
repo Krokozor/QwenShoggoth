@@ -123,11 +123,14 @@ public class ToolLimitsStoreTests : IDisposable
     [Fact]
     public void Load_NegativeValues_SanitizedToDefaults()
     {
-        // W5-10 (волна 5): ручная правка tools.json отрицательными значениями —
-        // тулзы не должны падать на line[..-5] и пустых превью.
+        // W5-10 (волна 5): ручная правка tools.json мусорными значениями —
+        // тулзы не должны падать на line[..-5] и пустых превью. Значения глубже
+        // -1 — мусор для любого поля; легальный -1 капов контекста проверяется
+        // в Load_UnlimitedMinusOne_KeptForContextCaps (у autoCap -1 тоже мусор —
+        // там выключатель Enabled).
         File.WriteAllText(FilePath, """
         {
-          "readFile": { "maxLineChars": -5, "maxOutputChars": 0, "defaultLimit": -1 },
+          "readFile": { "maxLineChars": -5, "maxOutputChars": 0, "defaultLimit": -5 },
           "grep": { "maxMatches": -100, "matchTimeoutSeconds": 0 },
           "shell": { "defaultTimeoutSeconds": -60, "maxTimeoutSeconds": 0 },
           "autoCap": { "thresholdChars": -1, "previewChars": 0 }
@@ -145,5 +148,53 @@ public class ToolLimitsStoreTests : IDisposable
         Assert.Equal(600, options.Shell.MaxTimeoutSeconds);
         Assert.Equal(8 * 1024, options.AutoCap.ThresholdChars);
         Assert.Equal(2 * 1024, options.AutoCap.PreviewChars);
+    }
+
+    [Fact]
+    public void Load_UnlimitedMinusOne_KeptForContextCaps()
+    {
+        // -1 = «без лимита» легален для капов контекста (read_file/grep/webfetch)
+        // и переживает round-trip через tools.json.
+        File.WriteAllText(FilePath, """
+        {
+          "readFile": { "maxLineChars": -1, "maxOutputChars": -1, "defaultLimit": -1, "maxWholeFileBytes": -1 },
+          "grep": { "maxMatches": -1, "maxOutputChars": -1, "maxLineChars": -1 },
+          "webFetch": { "defaultMaxBytes": -1, "timeoutSeconds": -1 }
+        }
+        """);
+
+        var options = ToolLimitsStore.Load(FilePath);
+
+        Assert.Equal(-1, options.ReadFile.MaxLineChars);
+        Assert.Equal(-1, options.ReadFile.MaxOutputChars);
+        Assert.Equal(-1, options.ReadFile.DefaultLimit);
+        Assert.Equal(-1, options.ReadFile.MaxWholeFileBytes);
+        Assert.Equal(-1, options.Grep.MaxMatches);
+        Assert.Equal(-1, options.Grep.MaxOutputChars);
+        Assert.Equal(-1, options.Grep.MaxLineChars);
+        Assert.Equal(-1, options.WebFetch.DefaultMaxBytes);
+        Assert.Equal(-1, options.WebFetch.TimeoutSeconds);
+    }
+
+    [Fact]
+    public void Load_MemoryGuardsMinusOne_SanitizedToDefaults()
+    {
+        // Memory-страховки (ReadAllLines держит файл в памяти), ReDoS-таймаут,
+        // потолок редиректов и длина URL: -1 — мусор → дефолты.
+        File.WriteAllText(FilePath, """
+        {
+          "readFile": { "maxFileBytes": -1 },
+          "grep": { "maxFileBytes": -1, "matchTimeoutSeconds": -1 },
+          "webFetch": { "maxRedirects": -1, "maxUrlLength": -1 }
+        }
+        """);
+
+        var options = ToolLimitsStore.Load(FilePath);
+
+        Assert.Equal(16 * 1024 * 1024, options.ReadFile.MaxFileBytes);
+        Assert.Equal(2 * 1024 * 1024, options.Grep.MaxFileBytes);
+        Assert.Equal(2, options.Grep.MatchTimeoutSeconds);
+        Assert.Equal(5, options.WebFetch.MaxRedirects);
+        Assert.Equal(2048, options.WebFetch.MaxUrlLength);
     }
 }

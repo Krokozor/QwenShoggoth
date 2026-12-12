@@ -84,13 +84,10 @@ public sealed partial class ReviewService
     public async Task<MergeCheckResult> CheckMergeAsync(string taskId, IShellService shell,
         CancellationToken token = default, RepoConfig? displayedRepo = null)
     {
-        token.ThrowIfCancellationRequested();
-        var gate = _reviewGates.Acquire(taskId);
-        // Не бросаем на WaitAsync до получения семафора: Release отдаёт захваченный слот.
-        await gate.WaitAsync();
+        // AcquireAsync снимает регистрацию при отмене ожидания — слот не «зависает».
+        var gate = await _reviewGates.AcquireAsync(taskId, token);
         try
         {
-            token.ThrowIfCancellationRequested();
             var (card, repo) = CheckTarget(taskId);
             if (displayedRepo is not null && !ReferenceEquals(displayedRepo, repo))
                 throw new InvalidOperationException("Настройки изменились. Обновите карточку и проверьте команду.");
@@ -129,7 +126,28 @@ public sealed partial class ReviewService
         var dir = Path.Combine(parent, Guid.NewGuid().ToString("N"));
         // Создание и удаление worktree доводим до конца даже при отмене из UI.
         GitResult? added = null;
+        MergeCheckResult? result = null;
         try
+        {
+            result = await BuildCandidateAsync();
+        }
+        finally
+        {
+            // При отказе post-checkout Git уже мог зарегистрировать рабочую копию.
+            if (added is { Success: true } || Directory.Exists(dir))
+            {
+                var cleanup = await _git.WorktreeRemoveAsync(repo.Path, dir, CancellationToken.None);
+                // Сбой уборки не глотает результат проверки — он добавляется в лог.
+                if (!cleanup.Success && result is not null)
+                    result = result with
+                    {
+                        Log = result.Log + $"\n\nНе удалось удалить временный worktree {dir}: {cleanup.Combined}",
+                    };
+            }
+        }
+        return result!;
+
+        async Task<MergeCheckResult> BuildCandidateAsync()
         {
             added = await _git.RunAsync(repo.Path, ["worktree", "add", "--detach", dir, inputs.Task]);
             if (!added.Success) return Result(MergeCheckStatus.MergeFailed, added.Combined);
@@ -161,16 +179,6 @@ public sealed partial class ReviewService
                 _ => MergeCheckStatus.Passed,
             };
             return Result(status, run.PartialOutput ?? run.Combined, tree.Output.Trim(), run.ExitCode, summary?.Executed);
-        }
-        finally
-        {
-            // При отказе post-checkout Git уже мог зарегистрировать рабочую копию.
-            if (added is { Success: true } || Directory.Exists(dir))
-            {
-                var cleanup = await _git.WorktreeRemoveAsync(repo.Path, dir, CancellationToken.None);
-                if (!cleanup.Success)
-                    throw new IOException($"Не удалось удалить временный worktree {dir}: {cleanup.Combined}");
-            }
         }
     }
 }

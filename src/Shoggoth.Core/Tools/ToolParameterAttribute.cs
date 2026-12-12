@@ -5,6 +5,7 @@ namespace Shoggoth.Core.Tools;
 /// для схемы, флаг обязательности и явное wire-имя (по умолчанию — snake_case
 /// от имени свойства; <see cref="ToolSchema.ToSnakeCase"/> — единая функция
 /// для схемы и биндера, чтобы имена не разъезжались).
+/// Описание — на английском (конвенция DESIGN.md §22).
 /// </summary>
 [AttributeUsage(AttributeTargets.Property)]
 public sealed class ToolParameterAttribute : Attribute

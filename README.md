@@ -126,6 +126,31 @@ dotnet run --project tools/Shoggoth.Harness -- agent-turn
 
 ## Production-режим (лаунчер + watchdog + самосборка)
 
+### Запуск: `bootstrap.bat`
+
+Двойной клик по **`bootstrap.bat`** в корне репозитория (или запуск из
+консоли). Он:
+
+1. проверяет окружение (.NET 10 SDK, git);
+2. собирает и деплоит watchdog, лаунчер и хост в `run\`
+   (`run\<version>` + pointer `run\current.txt` — то же, что
+   `tools\bootstrap.ps1`);
+3. создаёт ярлык `Shoggoth.lnk` → лаунчер.
+
+Дальше — `Shoggoth.lnk` (или `run\launcher\Shoggoth.Launcher.exe`) и кнопка
+**▶ Запустить**. Кнопки лаунчера: **▶ Запустить / ⏹ Остановить**,
+**🔨 Пересобрать** (тот же конвейер, что самосборка директора, но без квоты
+тишины), **⬇ Скачать с гита** (`git pull --ff-only` текущей ветки +
+пересборка харнесса; лаунчер/watchdog так не обновляются — для них
+bootstrap после остановки), **📜 Журнал**, **🌐 Браузер**, и панель
+«Внешние ресурсы» — статус Chromium/Edge/git и **⬇ Установить Chromium**
+(ставится в `external/ms-playwright`, см. `external/README.md`); если
+Chromium уже установлен, кнопка меняется на «✔ Chromium установлен» и
+выключается (статус перепроверяется каждые 5 с — ручная установка тоже
+видна).
+
+Вручную — то же самое, без bat-обёртки:
+
 ```powershell
 # 1. Собрать и задеплоить: run/<version> + pointer run/current.txt
 powershell -File tools\bootstrap.ps1

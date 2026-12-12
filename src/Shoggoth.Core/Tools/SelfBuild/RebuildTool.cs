@@ -28,10 +28,10 @@ public sealed class RebuildTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.RebuildHarness,
-        Description = "Пересобрать и задеплоить харнесс (самосборка, DESIGN.md §17). " +
-                      "Доступно только при квоте тишины: все агенты отчитались, задач " +
-                      "в работе нет. После успешной пересборки харнесс перезапуститься " +
-                      "на новой версии.",
+        Description = "Rebuild and redeploy the harness (self-build, DESIGN.md §17). " +
+                      "Available only when the quiet quota is met: all agents have reported " +
+                      "and no task is in progress. After a successful rebuild the harness " +
+                      "restarts on the new version.",
         ParametersJsonSchema = """{"type":"object","properties":{}}""",
     };
 

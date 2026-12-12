@@ -14,4 +14,5 @@ public sealed record ConfigPaths(
     string BackgroundFile,
     string SettingsFile,
     string McpFile,
-    string BrowserFile);
+    string BrowserFile,
+    string RoslynFile);

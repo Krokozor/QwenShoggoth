@@ -22,15 +22,15 @@ public static class ShelfTools
 }
 
 [Tool(ToolNames.ActivateShelf,
-    "Активировать полку инструментов (группу): её тулзы попадут в твой промпт со " +
-    "следующего хода. Полки — наборы способностей, спрятанные пока не нужны; " +
-    "деактивируй через deactivate_shelf, когда способность больше не нужна.")]
+    "Activate a tool shelf (group): its tools join your prompt from the next turn. " +
+    "Shelves are ability sets kept hidden until needed; deactivate with deactivate_shelf " +
+    "when the ability is no longer needed.")]
 public sealed class ActivateShelfTool : ITool
 {
     /// <summary>Параметры вызова.</summary>
     public sealed class Args
     {
-        [ToolParameter("Имя полки (регистронезависимо)", Required = true)]
+        [ToolParameter("Shelf name (case-insensitive)", Required = true)]
         public string Group { get; set; } = string.Empty;
     }
 
@@ -47,7 +47,7 @@ public sealed class ActivateShelfTool : ITool
         var schema = ToolSchema.From<ActivateShelfTool>();
         Definition = schema with
         {
-            Description = schema.Description + " Доступные полки: " + ShelfCatalog.RenderAvailable(),
+            Description = schema.Description + " Available shelves: " + ShelfCatalog.RenderAvailable(),
         };
     }
 
@@ -99,17 +99,16 @@ public sealed class ActivateShelfTool : ITool
 }
 
 [Tool(ToolNames.DeactivateShelf,
-    "Деактивировать полку инструментов (группу): её тулзы выйдут из промпта при " +
-    "ближайшей естественной смене промпта (компакция/смена сервера/рестарт), а не " +
-    "сразу — это бережёт KV-кеш. До этого момента тулзы остаются доступны. " +
-    "Используй, когда способность больше не нужна; activate_shelf отменит " +
-    "деактивацию.")]
+    "Deactivate a tool shelf (group): its tools leave the prompt at the next natural " +
+    "prompt change (compaction/server switch/restart), not immediately - this preserves " +
+    "the KV cache. Until then the tools stay available. Use when the ability is no " +
+    "longer needed; activate_shelf cancels the deactivation.")]
 public sealed class DeactivateShelfTool : ITool
 {
     /// <summary>Параметры вызова.</summary>
     public sealed class Args
     {
-        [ToolParameter("Имя полки (регистронезависимо)", Required = true)]
+        [ToolParameter("Shelf name (case-insensitive)", Required = true)]
         public string Group { get; set; } = string.Empty;
     }
 
@@ -124,7 +123,7 @@ public sealed class DeactivateShelfTool : ITool
         var schema = ToolSchema.From<DeactivateShelfTool>();
         Definition = schema with
         {
-            Description = schema.Description + " Доступные полки: " + ShelfCatalog.RenderAvailable(),
+            Description = schema.Description + " Available shelves: " + ShelfCatalog.RenderAvailable(),
         };
     }
 

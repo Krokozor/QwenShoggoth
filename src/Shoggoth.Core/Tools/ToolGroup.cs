@@ -34,9 +34,9 @@ public static class ShelfCatalog
         new Dictionary<ToolGroup, string>
         {
             [ToolGroup.Browser] =
-                "веб-страницы через Playwright: навигация, клики, ввод, скриншоты, " +
-                "извлечение текста. Активируй, когда нужно работать с сайтами как человек " +
-                "(логины, формы, «смотреть» страницы глазами).",
+                "web pages via Playwright: navigation, clicks, typing, screenshots, text " +
+                "extraction. Activate when you need to work with sites like a human " +
+                "(logins, forms, 'seeing' pages with your eyes).",
         };
 
     /// <summary>Группа — реальная полка (не Core и описана в каталоге)?</summary>
@@ -98,13 +98,13 @@ public static class ShelfCatalog
         definition.Group is null
         || activeShelves.Contains(definition.Group.Value.ToString(), StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Список полок для описаний тулз активации («available: browser — ...»).</summary>
+    /// <summary>Список полок для описаний тулз активации («available: browser - ...»).</summary>
     public static string RenderAvailable() =>
         Descriptions.Count == 0
-            ? "нет определённых полок"
+            ? "no shelves defined"
             : string.Join("; ", Descriptions
                 .OrderBy(pair => pair.Key)
-                .Select(pair => $"{char.ToLowerInvariant(pair.Key.ToString()[0])}{pair.Key.ToString()[1..]} — {pair.Value}"));
+                .Select(pair => $"{char.ToLowerInvariant(pair.Key.ToString()[0])}{pair.Key.ToString()[1..]} - {pair.Value}"));
 }
 
 /// <summary>

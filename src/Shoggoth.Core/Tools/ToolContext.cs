@@ -76,6 +76,26 @@ public sealed class ToolContext
     /// </summary>
     public List<ChatAttachment> StagedImages { get; } = [];
 
+    /// <summary>
+    /// .cs-правки текущего батча (ROSLYN.md волна 1): WriteFileTool/EditFileTool
+    /// помечают их через <see cref="MarkCsEdit"/> после успешной записи. AgentLoop
+    /// очищает список на старте каждой итерации и читает после батча — диагностика
+    /// гоняется один раз на батч и приклеивается к результату последнего .cs-эдитора.
+    /// Пути абсолютные. Скоуп («только домашний солюшен», ROSLYN.md) применяет
+    /// AgentLoop: правки вне солюшена (worktree внешнего проекта) в список
+    /// попадают, но диагностику не триггерят.
+    /// </summary>
+    public List<string> CsEditsInBatch { get; } = [];
+
+    /// <summary>Пометить .cs-правку (no-op для не-.cs файлов).</summary>
+    public void MarkCsEdit(string fullPath)
+    {
+        if (Path.GetExtension(fullPath).Equals(".cs", StringComparison.OrdinalIgnoreCase))
+        {
+            CsEditsInBatch.Add(fullPath);
+        }
+    }
+
     /// <summary>Актор для событий: "agent:&lt;id&gt;".</summary>
     public string Actor => Actors.Agent(AgentId.Value);
 }

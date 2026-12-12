@@ -1,5 +1,6 @@
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Llm;
+using Shoggoth.Core.Roslyn;
 using Shoggoth.Core.Tools;
 
 namespace Shoggoth.Core.Agents;
@@ -84,10 +85,29 @@ public sealed class AgentLoopRequest
     /// </summary>
     public AutoCapLimits? ToolOutputCaps { get; init; }
 
-    /// <summary>Жёсткий лимит итераций цикла за ход.</summary>
+    /// <summary>
+    /// Roslyn-диагностика (ROSLYN.md волна 1): снапшот на старте хода (как
+    /// ToolOutputCaps — смена настроек действует со следующего хода). Null или
+    /// Enabled=false — батчевая диагностика .cs-правок пропускается.
+    /// </summary>
+    public RoslynOptions? Roslyn { get; init; }
+
+    /// <summary>
+    /// Домашний RoslynService для диагностики (ROSLYN.md). Null — берётся
+    /// <see cref="RoslynService.Shared"/> (пиндант из Program.cs). Задаётся в
+    /// тестах, чтобы не зависеть от статического дома.
+    /// </summary>
+    public RoslynService? RoslynHome { get; init; }
+
+    /// <summary>
+    /// Лимит итераций цикла за ход. -1 — без лимита (профиль отвечает за то,
+    /// чем зацикливание ловят вместо потолка).
+    /// </summary>
     public int MaxIterations { get; init; } = 50;
 
-    /// <summary>Жёсткий лимит tool-вызовов за ход.</summary>
+    /// <summary>
+    /// Лимит tool-вызовов за ход. -1 — без лимита (см. <see cref="MaxIterations"/>).
+    /// </summary>
     public int MaxToolCalls { get; init; } = 50;
 
     /// <summary>
@@ -95,7 +115,7 @@ public sealed class AgentLoopRequest
     /// не дала ни текста, ни тулзов — пустое assistant-сообщение в разговор НЕ
     /// добавляется (засорение контекста, поломка well-formedness), запрос
     /// рероллится. По исчерпании лимита — ошибка (иначе сломанная модель зациклит
-    /// ход).
+    /// ход). -1 — рероллы без лимита.
     /// </summary>
     public int MaxEmptyRerolls { get; init; } = 2;
 

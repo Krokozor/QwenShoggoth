@@ -19,17 +19,17 @@ namespace Shoggoth.Core.Tools.Images;
 /// Args + ToolSchema.From/ToolBinding.Bind.
 /// </summary>
 [Tool(ToolNames.LoadImage,
-    "Загрузить изображения из файлов в свой контекст: пути (относительно рабочей " +
-    "директории или абсолютные) в параметре paths. Картинки появятся в следующем " +
-    "запросе (user-сообщение с вложениями) — вы их увидите. Используйте для отладки " +
-    "UI, просмотра скриншотов, проверки картинок. Если вы их не видите — у endpoint'а " +
-    "нет зрения (картинки деградируют в текстовую заглушку). png/jpeg/gif/webp.")]
+    "Load images from files into your context: pass paths (relative to the agent's working " +
+    "directory, or absolute) in the paths parameter. The images arrive with the next request " +
+    "(a user message with attachments) - you will SEE them. Use for debugging UI, inspecting " +
+    "screenshots, or reviewing known images. If you do not see them, the endpoint has no " +
+    "vision (images degrade to a text stub). png/jpeg/gif/webp.")]
 public sealed class LoadImageTool : ITool
 {
     /// <summary>Параметры вызова (wire-имена — snake_case от имён свойств).</summary>
     public sealed class Args
     {
-        [ToolParameter("Пути к изображениям (png/jpeg/gif/webp): относительно рабочей директории агента или абсолютные.", Required = true)]
+        [ToolParameter("Image paths (png/jpeg/gif/webp): relative to the agent's working directory, or absolute.", Required = true)]
         public List<string> Paths { get; set; } = [];
     }
 

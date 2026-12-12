@@ -22,10 +22,16 @@
   бонус, отсутствие — не катастрофа (упомянуть задачу только если она
   действительно требует инструмент).
 
-## Браузеры Playwright — НЕ здесь
+## Браузеры Playwright
 
-Bundled Chromium живёт в стандартном месте Playwright
-(`%LOCALAPPDATA%\ms-playwright`), ставится кнопкой лаунчера
-«Внешние ресурсы → Установить Chromium» (официальный инсталлер
-`playwright.ps1 install chromium`). На Windows есть фолбэк на системный
-Edge (`channel: msedge` в `config/browser.json`) — ноль скачиваний.
+Кнопка «Внешние ресурсы → Установить Chromium» ставит bundled Chromium в
+`external/ms-playwright` (официальный инсталлер `playwright.ps1 install
+chromium` + `PLAYWRIGHT_BROWSERS_PATH`) — на диске C: может не хватить
+места под ~300 МБ дистрибутив + распаковку (ENOSPC). Скачка архива идёт
+во временный каталог `external/.tmp` (TMP/TEMP прокидываются инсталлеру —
+Playwright сначала пишет архив в os.tmpdir()). Лаунчер прокидывает
+`PLAYWRIGHT_BROWSERS_PATH` в watchdog → хост, поэтому PlaywrightBrowserHub
+находит браузер сам. Ручная установка в стандартное место
+(`%LOCALAPPDATA%\ms-playwright`) тоже работает — лаунчер проверяет его
+вторым. На Windows есть фолбэк на системный Edge (`channel: msedge` в
+`config/browser.json`) — ноль скачиваний.
