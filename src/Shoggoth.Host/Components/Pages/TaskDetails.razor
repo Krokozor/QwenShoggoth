@@ -239,7 +239,8 @@ else
     @if (trialResult is not null)
     {
         <div class="message">
-            <strong>@(trialResult.Clean ? "✓ Мердж чистый" : "✗ Конфликты")</strong>
+            <strong>@(trialResult.Clean ? "✓ Мердж чистый"
+                : trialResult.Conflicts.Count > 0 ? "✗ Конфликты" : "Проверка не выполнена")</strong>
             — @trialResult.Message
             @if (trialResult.Conflicts.Count > 0)
             {
