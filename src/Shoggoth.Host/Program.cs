@@ -272,7 +272,7 @@ builder.Services.AddSingleton<IPtyService>(sp =>
     return new PtyService(msg => log.LogInformation("{Message}", msg));
 });
 builder.Services.AddSingleton<DetachedProcessManager>();
-var launches = new LaunchGateway(LaunchOptions.Load(Path.Combine(configDirectory, "launch.json")),
+var launches = new LaunchGateway(LaunchOptions.Load(Path.Combine(configDirectory, "launch.json"), message => Notice("launch", message)),
     Path.Combine(dataDirectory, "previews"));
 builder.Services.AddSingleton(launches);
 builder.Services.AddHostedService(_ => launches);

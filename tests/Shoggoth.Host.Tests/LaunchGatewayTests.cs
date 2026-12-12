@@ -88,6 +88,17 @@ public sealed class LaunchGatewayTests : IAsyncLifetime
     }
 
     [Fact]
+    public void InvalidLaunchFile_DisablesOnlyTheGateway()
+    {
+        var config = Path.Combine(_root.FullName, "launch.json");
+        File.WriteAllText(config, """{"mode":"Parallel","parallelism":0,"projects":{"p":{"repo":"x","command":["dotnet"]}}}""");
+        var warnings = new List<string>();
+        var loaded = LaunchOptions.Load(config, warnings.Add);
+        Assert.Empty(loaded.Projects);
+        Assert.Single(warnings);
+    }
+
+    [Fact]
     public async Task Serial_WaitsForExitAcrossProjectsAndSkipsCancelledEntries()
     {
         await Start(LaunchMode.Serial);

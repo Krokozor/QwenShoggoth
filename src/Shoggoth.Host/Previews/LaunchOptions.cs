@@ -26,9 +26,19 @@ public sealed class LaunchOptions
     public int PreferredPort { get; init; }
     public Dictionary<string, LaunchRecipe> Projects { get; init; } = [];
 
-    public static LaunchOptions Load(string path)
+    public static LaunchOptions Load(string path, Action<string>? warning = null)
     {
         if (!File.Exists(path)) return new();
+        try { return Read(path); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        {
+            warning?.Invoke($"Не удалось загрузить launch.json ({ex.GetType().Name}). Новые запуски отключены.");
+            return new();
+        }
+    }
+
+    private static LaunchOptions Read(string path)
+    {
         var options = JsonSerializer.Deserialize<LaunchOptions>(File.ReadAllText(path), new JsonSerializerOptions
         {
             PropertyNameCaseInsensitive = true,
@@ -36,7 +46,7 @@ public sealed class LaunchOptions
         }) ?? throw new InvalidDataException("Пустая конфигурация запуска");
         if (options.Parallelism is < 1 or > 32 || options.PreferredPort is < 0 or > 65535 ||
             options.Projects == null || options.Projects.Values.Any(recipe =>
-                recipe?.Command is not { Length: > 0 } || string.IsNullOrWhiteSpace(recipe.Command[0]) ||
+                recipe?.Command is not { Length: > 0 } || string.IsNullOrWhiteSpace(recipe.Command[0]) || recipe.Command.Any(arg => arg == null) ||
                 string.IsNullOrWhiteSpace(recipe.Repo) || recipe.StartupSeconds is < 1 or > 3600))
             throw new InvalidDataException("Проверьте параметры launch.json");
         return options;

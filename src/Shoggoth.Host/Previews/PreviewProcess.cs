@@ -105,8 +105,14 @@ internal sealed class PreviewProcess(string root, int preferredPort)
             if (!started) throw new InvalidOperationException("Не удалось запустить процесс.");
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
+            // A short build may already have exited. Only live processes need a recovery record.
+            if (process.HasExited && !recipe.Service)
+            {
+                if (process.ExitCode != 0) throw new InvalidOperationException($"Код завершения {process.ExitCode}.");
+                return;
+            }
             var lease = new Lease(id, key, process.Id, process.StartTime.ToUniversalTime().Ticks, port, recipe.Service);
-            File.WriteAllText(dir + ".json", JsonSerializer.Serialize(lease));
+            Shoggoth.Core.IO.AtomicFile.WriteAllText(dir + ".json", JsonSerializer.Serialize(lease));
             if (recipe.Service)
             {
                 var timer = Stopwatch.StartNew();

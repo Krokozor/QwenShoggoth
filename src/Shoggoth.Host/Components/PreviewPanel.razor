@@ -25,11 +25,11 @@
         }
         else if (status?.Active == true)
         {
-            <button class="btn" @onclick="Stop">@(status.Phase == LaunchPhase.Queued ? "Снять с очереди" : "Остановить")</button>
+            <button class="btn" @onclick="Stop">@(status.Phase == LaunchPhase.Queued ? "Снять с очереди" : "Остановить запуск")</button>
         }
         else if (Card.Status != TaskStatus.Done)
         {
-            <button class="btn" @onclick="Start">Поставить в очередь</button>
+            <button class="btn" @onclick="Start">Запустить через очередь</button>
         }
         @if (error != null) { <p role="alert">@error</p> }
     </section>

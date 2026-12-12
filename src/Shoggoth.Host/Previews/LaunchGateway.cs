@@ -18,7 +18,8 @@ public sealed class LaunchGateway(LaunchOptions options, string root) : IHostedS
 
     private readonly object _gate = new();
     private readonly Dictionary<LaunchKey, Job> _jobs = [];
-    private readonly Queue<Job> _waiting = [];
+    private readonly LinkedList<Job> _waiting = [];
+    private readonly Dictionary<LaunchKey, LaunchState> _finished = [];
     private bool _shutdown;
     private LaunchMode _mode = options.Mode;
     private int _occupied;
@@ -41,7 +42,7 @@ public sealed class LaunchGateway(LaunchOptions options, string root) : IHostedS
     {
         lock (_gate)
         {
-            if (!_jobs.TryGetValue(key, out var job)) return null;
+            if (!_jobs.TryGetValue(key, out var job)) return _finished.GetValueOrDefault(key);
             if (job.State.Phase != LaunchPhase.Queued) return job.State;
             var ahead = _waiting.TakeWhile(next => next != job).Count(next => next.State.Active);
             return job.State with { Detail = $"Место в очереди — {ahead + 1}" };
@@ -57,7 +58,8 @@ public sealed class LaunchGateway(LaunchOptions options, string root) : IHostedS
                 throw new InvalidOperationException("Эта рабочая копия уже запущена или ожидает.");
             var job = new Job(key, recipe, directory);
             _jobs[key] = job;
-            _waiting.Enqueue(job);
+            _finished.Remove(key);
+            _waiting.AddLast(job);
             Dispatch();
         }
     }
@@ -78,8 +80,8 @@ public sealed class LaunchGateway(LaunchOptions options, string root) : IHostedS
             if (job.State.Recovered && !_shutdown) return;
             if (job.Running == null)
             {
-                job.State = new(LaunchPhase.Stopped, "Снято с очереди");
-                job.Stop.Dispose();
+                _waiting.Remove(job);
+                Finish(job, new(LaunchPhase.Stopped, "Снято с очереди"));
                 return;
             }
             job.State = new(LaunchPhase.Stopping, "Остановка");
@@ -91,9 +93,10 @@ public sealed class LaunchGateway(LaunchOptions options, string root) : IHostedS
     private void Dispatch()
     {
         var limit = _mode == LaunchMode.Parallel ? options.Parallelism : 1;
-        while (!_shutdown && _occupied < limit && _waiting.TryDequeue(out var job))
+        while (!_shutdown && _occupied < limit && _waiting.First is {} next)
         {
-            if (!job.State.Active) continue;
+            var job = next.Value;
+            _waiting.RemoveFirst();
             job.State = new(LaunchPhase.Starting, "Проверка рабочей копии и запуск");
             job.HoldsSlot = true;
             _occupied++;
@@ -144,12 +147,17 @@ public sealed class LaunchGateway(LaunchOptions options, string root) : IHostedS
         {
             final = new(LaunchPhase.Failed, SecretRedactor.Redact(ex.Message));
         }
-        lock (_gate)
-        {
-            job.State = final;
-            job.Stop.Dispose();
-            Release(job);
-        }
+        lock (_gate) Finish(job, final);
+    }
+
+    // Retain a bounded status history only. Completed jobs capture the entire project through their callback.
+    private void Finish(Job job, LaunchState final)
+    {
+        _jobs.Remove(job.Key);
+        if (_finished.Count >= 100) _finished.Remove(_finished.Keys.First());
+        _finished[job.Key] = final;
+        job.Stop.Dispose();
+        Release(job);
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -177,7 +185,7 @@ public sealed class LaunchGateway(LaunchOptions options, string root) : IHostedS
         lock (_gate)
         {
             _shutdown = true;
-            foreach (var key in _jobs.Keys) Cancel(key);
+            foreach (var key in _jobs.Keys.ToArray()) Cancel(key);
             running = _jobs.Values.Select(j => j.Running).OfType<Task>().ToArray();
         }
         await Task.WhenAll(running).WaitAsync(cancellationToken);
