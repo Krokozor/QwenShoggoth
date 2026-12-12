@@ -1419,6 +1419,9 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
    «типов» агентов (справа). .ws-layout — flex-строка, заполняет content;
    .ws-main — колонка (тулбар + канва); .ws-palette — боковая панель. */
 .ws-layout {
+    color-scheme: dark;
+    scrollbar-color: #505a6c transparent;
+    scrollbar-width: thin;
     flex: 1;
     display: flex;
     gap: 12px;
@@ -1427,6 +1430,8 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 }
 
 .ws-main {
+    container: workspace / inline-size;
+    position: relative;
     flex: 1;
     display: flex;
     flex-direction: column;
@@ -1434,8 +1439,23 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     min-height: 0;
 }
 
+.ws-layout * { scrollbar-width: thin; }
+.ws-layout :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.ws-icon {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+    vertical-align: middle;
+}
+
 .ws-palette {
-    width: 232px;
+    width: 248px;
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
@@ -1443,20 +1463,22 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 8px;
-    padding: 10px;
-    overflow: hidden;
+    padding: 14px;
+    overflow: auto;
 }
 
-/* Свёрнутая палитра — компактный таб в правом верхнем углу: не занимает
-   место в раскладке (канва разворачивается на всю ширину), парит над графом. */
 .ws-palette.collapsed {
-    position: absolute;
-    top: 0;
-    right: 0;
     width: auto;
-    padding: 6px;
-    align-items: center;
-    z-index: 30;
+    border: 0;
+    background: none;
+    padding: 0;
+}
+.ws-palette.collapsed .ws-palette-title { display: none; }
+.ws-palette-head .btn {
+    color: var(--muted);
+    height: 34px;
+    width: 34px;
+    padding: 0;
 }
 
 .ws-palette-head {
@@ -1466,29 +1488,59 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     gap: 6px;
 }
 
-.ws-palette.collapsed .ws-palette-head {
-    flex-direction: row;
-    justify-content: center;
+.ws-palette-title { font-size: 15px; font-weight: 600; }
+.ws-palette-hint { font-size: 12px; line-height: 1.5; }
+.ws-team {
+    display: grid;
+    gap: 4px;
+    max-height: 40vh;
+    overflow-y: auto;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 12px;
+    margin-bottom: 8px;
+    flex: none;
 }
-
-.ws-palette-title {
+.ws-team:empty { display: none; }
+.ws-team-member {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    padding: 9px 6px;
+    font: inherit;
     font-size: 13px;
-    font-weight: 600;
+    color: var(--text);
+    background: none;
+    border: 0;
+    border-radius: 6px;
+    cursor: pointer;
+}
+.ws-team-member:hover { background: var(--panel-2); color: var(--accent); }
+.ws-team-member:focus-visible { outline-offset: -2px; }
+.ws-member-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    line-height: 1.4;
     white-space: nowrap;
 }
-
-.ws-palette-hint {
-    font-size: 11px;
-    line-height: 1.35;
+.ws-state::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
 }
+.ws-grip { color: var(--muted); stroke-width: 3; }
 
 .ws-palette-list {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
+    gap: 8px;
+    margin-top: 6px;
 }
 
 .ws-palette-item {
@@ -1515,6 +1567,7 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 
 .ws-palette-item-body {
     display: flex;
+    overflow-wrap: anywhere;
     flex-direction: column;
     min-width: 0;
 }
@@ -1530,24 +1583,130 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     font-size: 11px;
 }
 
-.ws-toolbar {
+.ws-toolbar, .ws-toolbar > .btn, .ws-zoom, .ws-edge-picker {
     display: flex;
     align-items: center;
-    gap: 8px;
-    margin-bottom: 8px;
+    gap: 7px;
+    font-size: 13px;
+    white-space: nowrap;
 }
+.ws-toolbar { flex-wrap: wrap; margin-bottom: 12px; }
+.ws-toolbar > .btn { height: 34px; padding: 0 10px; }
+.ws-toolbar .ws-icon { color: var(--accent); }
+.ws-zoom {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    gap: 0;
+}
+.ws-zoom button {
+    background: none;
+    color: var(--text);
+    font: inherit;
+    padding: 0;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 6px;
+    font-size: 18px;
+    cursor: pointer;
+}
+.ws-zoom [data-zoom="reset"] {
+    width: 50px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+.ws-zoom button:disabled { opacity: .4; cursor: default; }
+.ws-zoom button:enabled:hover { background: var(--panel-2); color: var(--accent); }
+.ws-edge-picker { padding-left: 6px; color: var(--muted); }
+.ws-edge-picker select { height: 34px; font-size: 13px; }
+.ws-workflows { margin-left: auto; }
+.ws-toolbar .ws-help-button {
+    width: 34px;
+    justify-content: center;
+    font-weight: 600;
+    color: var(--muted);
+}
+#ws-help {
+    max-width: min(390px, 90vw);
+    padding: 20px;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    white-space: normal;
+    box-shadow: 0 12px 40px #0006;
+}
+#ws-help::backdrop { background: #070a1080; }
+#ws-help strong { font-size: 16px; }
+#ws-help dt { margin-top: 10px; font-weight: 600; }
+#ws-help dd { margin: 3px 0 12px; color: var(--muted); }
 
-.ws-hint { font-size: 12px; }
+@container workspace (max-width: 905px) {
+    .ws-edge-picker > span, .ws-toolbar > .ws-workflows > span { display: none; }
+    .ws-toolbar .sysdock-chip { padding: 6px 9px; gap: 5px; }
+    .ws-toolbar .sysdock-chip-label { display: none; }
+}
+@container workspace (max-width: 720px) {
+    .ws-edge-picker > span, .ws-toolbar > .btn > span { display: none; }
+    .ws-toolbar > .btn { padding: 0 8px; }
+    .ws-edge-picker { padding-left: 0; }
+}
+@container workspace (max-width: 570px) {
+    /* Сохранённая на ПК ширина остаётся в раскладке. На телефоне текст
+       переносится, чтобы при переходе к агенту не уменьшать весь чат. */
+    .ws-agent { max-width: calc(100cqw - 40px); }
+    .ws-toolbar { gap: 4px; }
+    .ws-toolbar .sysdock-chip { padding: 5px 7px; font-size: 12px; }
+    .ws-zoom button { width: 26px; }
+    .ws-zoom [data-zoom="reset"] { width: 44px; }
+    .ws-toolbar > .btn { padding: 0 6px; }
+    .ws-edge-picker { order: 1; width: 100%; }
+    .ws-edge-picker > span { display: inline; }
+    .ws-edge-picker select { flex: 1; }
+}
+@media (max-width: 1100px) {
+    .ws-layout { flex-direction: column-reverse; gap: 8px; }
+    .ws-palette {
+        width: 100%;
+        padding: 8px;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-rows: auto auto;
+        gap: 6px 12px;
+    }
+    .ws-palette-head { grid-area: 1 / 1; }
+    .ws-team, .ws-palette-list {
+        max-height: 100px;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        overflow: auto;
+    }
+    .ws-team { grid-area: 2 / 1; }
+    .ws-palette-list { grid-area: 2 / 2; }
+    .ws-palette-hint { display: none; }
+    .ws-palette .ws-team-member { flex-wrap: wrap; gap: 2px; padding: 4px; }
+    .ws-palette .ws-member-name { max-width: 100%; }
+    .ws-palette .ws-palette-item { padding: 5px; gap: 4px; }
+    .ws-palette > .ws-palette-title { align-self: center; }
+    .ws-palette.collapsed { display: flex; align-self: flex-end; }
+}
+@media (max-width: 900px) {
+    .shell:has(.ws-layout) .sidebar { flex-direction: row; align-items: center; padding: 8px 12px; }
+    .shell:has(.ws-layout) .sidebar .logo { margin: 0 8px 0 0; width: auto; }
+    .shell:has(.ws-layout) .sidebar a { padding: 4px 6px; font-size: 12px; }
+}
 
 .ws-canvas {
     position: relative;
-    height: calc(100vh - 180px);
+    flex: 1;
     min-height: 420px;
-    overflow: hidden;
+    overflow: clip;
     border: 1px solid var(--border);
     border-radius: 8px;
     background:
-        radial-gradient(circle, var(--border) 1px, transparent 1px) 0 0 / 24px 24px,
+        radial-gradient(circle, #303541 1px, transparent 1px) 0 0 / 22px 22px,
         var(--bg);
     cursor: grab;
     touch-action: none;
@@ -1555,20 +1714,16 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 
 .ws-canvas:active { cursor: grabbing; }
 
-/* Workspace: канвас заполняет всё оставшееся место (низ страницы — фикс.
-   высота). Кап ширины снят глобально у .content, остаётся только флекс-колонка. */
+/* На низком экране граф сохраняет минимальную высоту. Длинные списки
+   команды и профилей получают свою прокрутку. */
 .content:has(.ws-canvas) {
     display: flex;
     flex-direction: column;
+    padding: 16px;
+    height: 100dvh;
 }
-
-/* Настройки, /agents и чат агента рассчитаны на растяжение (.data-table
-   width:100%, .form-grid/.agent-grid auto-fill) — кап ширины снят глобально,
-   отдельные оверрайды больше не нужны. */
-
-.content:has(.ws-canvas) .ws-canvas {
-    flex: 1;
-    height: auto;
+@media (max-width: 900px) {
+    .content:has(.ws-canvas) { height: auto; padding: 10px; }
 }
 
 .ws-world {
@@ -1598,15 +1753,80 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 
 .ws-node {
     position: absolute;
-    width: 320px;
+    width: 356px;
     height: 420px;
     display: flex;
     flex-direction: column;
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 8px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+    box-shadow: 0 6px 18px #0003;
     user-select: none;
+    cursor: default;
+}
+
+.ws-agent {
+    container: agent / inline-size;
+    min-width: 260px;
+    border-color: #393f4c;
+}
+.ws-agent:not(.collapsed) { min-height: 300px; }
+.ws-agent .ws-node-body { min-height: 36px; }
+.ws-agent:focus, .ws-agent:focus-within {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+.ws-agent .ws-node-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 2px 6px;
+    position: relative;
+}
+.ws-agent .ws-node-title { grid-area: 1 / 1; }
+.ws-agent .ws-state { grid-area: 2 / 1; }
+.ws-agent .ws-slot-chip { grid-area: 1 / 2 / 3; max-width: 135px; }
+.ws-agent .ws-slot-chip > span:last-child, .ws-server-pin-btn > span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.ws-header-actions {
+    display: flex;
+    grid-area: 1 / 3 / 3;
+    gap: 3px;
+    align-items: center;
+}
+.ws-header-actions .btn, .ws-node-footer .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 28px;
+    min-width: 28px;
+    padding: 0 5px;
+    text-decoration: none;
+}
+.ws-header-actions .btn-icon { border-color: transparent; background: none; font-size: 16px; }
+.ws-header-actions .btn-icon:hover { background: var(--panel-2); color: var(--accent); }
+.ws-header-actions .popup-group { position: static; }
+.ws-header-actions .popup-menu {
+    top: calc(100% - 3px);
+    right: 6px;
+    max-width: calc(100% - 12px);
+    min-width: min(260px, 100% - 12px);
+    max-height: 235px;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    cursor: default;
+}
+.ws-header-actions .ws-server-pin-btn { gap: 5px; max-width: 112px; }
+
+@container agent (max-width: 520px) {
+    .ws-node-title small { display: none; }
+    .ws-agent .ws-slot-chip { grid-area: 3 / 1 / 4 / -1; max-width: 100%; justify-self: start; }
+}
+@container agent (max-width: 400px) {
+    .ws-server-pin-btn > span { display: none; }
+    .ws-header-actions .btn { min-width: 26px; padding: 0 4px; }
 }
 
 .ws-node-header {
@@ -1645,10 +1865,11 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     opacity: 0.9;
 }
 
-.ws-header-actions { display: flex; gap: 4px; }
-
 .ws-node-body {
-    padding: 8px 10px;
+    padding: 8px;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+    user-select: text;
     flex: 1;
     min-height: 0;
     overflow-y: auto;
@@ -1657,6 +1878,28 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     gap: 6px;
 }
 
+/* Внешние отступы Markdown уже заданы тегами p, li. Сохраняем
+   форматирование в pre, не добавляя пустых строк между блоками. */
+.ws-node-body > * { flex-shrink: 0; min-width: 0; }
+.ws-node-body .markdown { white-space: normal; }
+.ws-node-body .markdown pre { white-space: pre; }
+.ws-node-body .chat-message { min-width: 0; padding: 8px 10px; }
+.ws-node-body .chat-message img { max-width: 100% !important; height: auto; }
+.ws-node-body .tool-call summary, .ws-node-body .tool-link { overflow-wrap: anywhere; white-space: normal; }
+.ws-node-body .tool-link { text-align: left; }
+.ws-node-body .btn-copy { padding: 3px 5px; color: var(--muted); opacity: 1; }
+.ws-node-body .btn-copy:hover { color: var(--text); }
+.ws-node-body .ws-chat-empty {
+    padding: 16px;
+    margin: auto;
+    font-size: 13px;
+    text-align: center;
+    text-wrap: balance;
+}
+.ws-node-files .ws-icon { color: var(--accent); margin-right: 5px; }
+.ws-node-files .ws-pin-picker .btn { padding: 7px; color: var(--accent); font-size: 13px; }
+.ws-node-files .ws-empty { padding: 4px; font-size: 13px; }
+.ws-node.collapsed .ws-node-meta, .ws-node.collapsed .ws-slot-chip { display: none; }
 .ws-node.collapsed { height: auto !important; }
 .ws-node.collapsed .ws-node-body { display: none; }
 .ws-node.collapsed .ws-node-footer { display: none; }
@@ -1758,7 +2001,7 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     border-bottom: 1px solid var(--border);
 }
 
-.ws-file-row .ws-file { flex: 1; border-bottom: none; }
+.ws-file-row .ws-file { flex: 1; min-width: 0; overflow-wrap: anywhere; border-bottom: none; }
 
 .ws-file-unpin {
     flex-shrink: 0;
@@ -1805,47 +2048,83 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 
 .ws-resize:hover::after { border-color: var(--accent); opacity: 1; }
 
+/* Поле всегда занимает отдельную строку. Сжимаются списки, а не ввод. */
 .ws-node-footer {
-    display: flex;
-    align-items: flex-end;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto auto;
+    align-items: center;
     gap: 6px;
-    padding: 6px 8px;
-    border-top: 1px solid var(--border);
-}
-
-.ws-node-footer input,
-.ws-node-footer textarea {
-    flex: 1;
-    min-width: 0;
+    margin: 0 9px 12px;
+    padding: 6px;
     background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    color: var(--text);
-    padding: 4px 8px;
-    font: inherit;
-    font-size: 12px;
-    user-select: text;
+    border: 1px solid #3a4150;
+    border-radius: 10px;
 }
-
-/* Многострочный ввод: текст переносится, высота растёт по контенту (до
-   потолка — дальше внутренний скролл). Растягивание вверх «съедает» область
-   сообщений (flex:1), т.е. поле визуально увеличивается вверх. */
+.ws-node-footer:focus-within { border-color: var(--accent); }
 .ws-node-footer textarea {
+    grid-column: 1 / -1;
+    width: 100%;
+    min-width: 0;
+    min-height: 34px;
+    max-height: 120px;
+    color: var(--text);
+    background: transparent;
+    border: none;
+    outline: none;
+    padding: 6px;
     resize: none;
+    user-select: text;
     overflow-y: auto;
-    max-height: 160px;
+    overscroll-behavior: contain;
     line-height: 1.45;
-    /* Поле у нижнего края ноды — якорим рост вверх. */
-    align-self: flex-end;
 }
-
-.ws-node-footer input:focus,
-.ws-node-footer textarea:focus { outline: none; border-color: var(--accent); }
-
+.ws-node-footer textarea::placeholder { color: var(--muted); }
+.ws-node-footer .effort-select {
+    min-width: 0;
+    width: 100%;
+    max-width: none;
+    height: 28px;
+    padding: 0 4px;
+    font-size: 12px;
+    text-overflow: ellipsis;
+}
+.ws-node-footer .btn-attach { position: relative; cursor: pointer; }
+.ws-node-footer .btn-attach input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    opacity: 0;
+    cursor: pointer;
+}
+.ws-node-footer .btn-attach:focus-within { outline: 2px solid var(--accent); }
+.ws-node-footer .btn-primary .ws-icon { stroke-width: 2.5; }
+@container agent (min-width: 480px) {
+    .ws-node-footer { grid-template-columns: auto 144px 120px 1fr auto auto; }
+    .ws-node-footer .btn-continue { grid-column: 5; }
+}
+@container agent (max-width: 325px) {
+    .ws-node-footer { gap: 3px; padding: 4px; margin: 0 6px 12px; }
+    .ws-node-footer .btn { padding: 0 3px; min-width: 24px; }
+    .ws-node-footer .effort-select {
+        appearance: none;
+        font-size: 11px;
+        padding: 0 12px 0 3px;
+        background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
+                          linear-gradient(135deg, currentColor 50%, transparent 50%);
+        background-size: 3px 3px;
+        background-repeat: no-repeat;
+        background-position: right 6px center, right 3px center;
+    }
+}
 /* MULTIMODAL (паритет с чатом агента): чипы прикреплённых (ещё не
    отправленных) картинок в ноде workspace — над футером ввода. */
 .ws-attach-chips {
     display: flex;
+    max-height: 20%;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
     flex-wrap: wrap;
     gap: 6px;
     padding: 4px 8px 0;
@@ -1853,6 +2132,7 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 
 .ws-attach-chips .attach-chip {
     display: inline-flex;
+    max-width: 100%;
     align-items: center;
     gap: 4px;
     padding: 2px 8px;
@@ -2098,6 +2378,8 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 
 /* Ряд бейджей под шапкой ноды: токены / inbox / задача / сжатие / процессы. */
 .ws-node-meta {
+    max-height: 20%;
+    overflow-y: auto;
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
@@ -2105,7 +2387,7 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     border-bottom: 1px solid var(--border);
 }
 
-.ws-node-meta .badge { font-size: 11px; }
+.ws-node-meta .badge { font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
 
 /* Кликабельный бейдж (☑ TODO-план — открывает/закрывает панель ноды):
    button-сброс шрифта/курсора поверх вида .badge. */
@@ -2246,6 +2528,9 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 
 /* Статусная строка ноды: ошибка хода + отчёты о действиях. */
 .ws-node-status {
+    overflow-wrap: anywhere;
+    overflow-y: auto;
+    max-height: 25%;
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -2253,15 +2538,6 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     font-size: 11px;
     border-top: 1px solid var(--border);
 }
-
-/* Компактный селектор усилия в футере ноды (узел 320px — тесно). */
-.ws-node-footer .effort-select {
-    max-width: 96px;
-    font-size: 11px;
-    padding: 4px;
-}
-
-.ws-node-footer .btn { padding: 4px 8px; }
 
 /* ── CHAT_STYLE_EDGES: цвета профилей, настройки, рёбра графа ────────────── */
 
@@ -2488,19 +2764,9 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 
 .btn-todo { font-size: 12px; }
 
-/* ── Системный док (SYSTEM_DOCK): плавающая панель в правом верхнем углу
-   рабочего пространства. Свёрнута — чип со сводкой слотов; развернута —
-   секции виджетов. Первый виджет: статус серверных слотов (§5.2/§16.2) —
-   занятость/ёмкость, очередь, держатели аренды. Позиционируется внутри
-   .ws-canvas: поверх графа, не панорамируется и не зумится вместе с ним
-   (workspace.js исключает .sysdock из pointerdown/wheel). */
-
-.sysdock {
-    position: absolute;
-    top: 12px;
-    right: 12px;
-    z-index: 40;
-}
+/* Сводка в тулбаре не перекрывает узлы. Полная панель открывается
+   поверх графа относительно .ws-main, вне слоя панорамирования. */
+.sysdock { white-space: normal; }
 
 /* Чип (свёрнутое состояние): статус-точка + занятость/ёмкость + очередь. */
 .sysdock-chip {
@@ -2549,6 +2815,10 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 
 /* Развёрнутая панель. */
 .sysdock-open {
+    position: absolute;
+    top: 0;
+    right: 0;
+    z-index: 40;
     width: 340px;
     max-width: calc(100% - 24px);
     max-height: calc(100% - 24px);
