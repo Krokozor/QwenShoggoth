@@ -142,6 +142,9 @@ public sealed class AgentLimits
 {
     public int MaxToolCallsPerTurn { get; set; } = 50;
 
+    /// <summary>Пропуск остатка одного ответа модели после ошибки записи, правки или shell.</summary>
+    public bool StopOnToolFailure { get; set; }
+
     /// <summary>
     /// Потолок итераций агентного цикла на ход (AgentLoop.MaxIterations): одна
     /// итерация = один вызов LLM + исполнение его тулз. Имя сохранено ради

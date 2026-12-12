@@ -31,7 +31,7 @@ public sealed class WriteFileTool : ITool
         var (fullPath, error) = ToolPaths.Resolve(context, path);
         if (fullPath is null)
         {
-            return error!;
+            return context.Fail(error!);
         }
 
         // content — обязательный параметр: отсутствие параметра — ошибка, а не
@@ -41,7 +41,7 @@ public sealed class WriteFileTool : ITool
             || !document.RootElement.TryGetProperty("content", out var contentValue)
             || contentValue.ValueKind != JsonValueKind.String)
         {
-            return "Error: обязателен параметр 'content' (пустая строка — легальная перезапись)";
+            return context.Fail("Error: обязателен параметр 'content' (пустая строка — легальная перезапись)");
         }
 
         var content = contentValue.GetString() ?? string.Empty;
