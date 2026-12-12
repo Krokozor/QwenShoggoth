@@ -2082,8 +2082,8 @@ public sealed class AgentSupervisor
         string taskId,
         string actor = Actors.Human,
         bool notify = true,
-        CancellationToken cancellationToken = default,
-        string? taskNote = null)
+        string? taskNote = null,
+        CancellationToken cancellationToken = default)
     {
         var session = GetSession(id);
         var card = _kanban.Find(taskId)
