@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Shoggoth.Core.Slots;
 
 namespace Shoggoth.Infrastructure.Llm;
 
@@ -16,10 +18,22 @@ public static class LlmPing
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
 
-    public static async Task<PingResult> PingAsync(
+    public static Task<PingResult> PingAsync(
+        ServerEndpoint endpoint,
+        CancellationToken cancellationToken = default) =>
+        SendPingAsync(endpoint.BaseUrl, endpoint.Model, endpoint.ApiKey, cancellationToken);
+
+    public static Task<PingResult> PingAsync(
         string baseUrl,
         string? model = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SendPingAsync(baseUrl, model, null, cancellationToken);
+
+    private static async Task<PingResult> SendPingAsync(
+        string baseUrl,
+        string? model,
+        string? apiKey,
+        CancellationToken cancellationToken)
     {
         var url = baseUrl.TrimEnd('/') + "/chat/completions";
 
@@ -37,9 +51,18 @@ public static class LlmPing
         var stopwatch = Stopwatch.StartNew();
         try
         {
-            using var content = new StringContent(
-                payload.ToJsonString(), Encoding.UTF8, "application/json");
-            using var response = await Http.PostAsync(url, content, cancellationToken);
+            using var request = new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json"),
+            };
+
+            // HttpClient общий для всех серверов. Ключ относится только к этому запросу.
+            if (!string.IsNullOrWhiteSpace(apiKey))
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
+            }
+
+            using var response = await Http.SendAsync(request, cancellationToken);
             stopwatch.Stop();
 
             var body = await response.Content.ReadAsStringAsync(cancellationToken);

@@ -965,7 +965,7 @@ else if (Tab == TabUi)
 
     private async Task PingAsync(ServerEndpoint endpoint)
     {
-        pingResults[endpoint.Id] = await LlmPing.PingAsync(endpoint.BaseUrl, endpoint.Model);
+        pingResults[endpoint.Id] = await LlmPing.PingAsync(endpoint);
     }
 
     private void StartEditServer(ServerEndpoint endpoint)
