@@ -15,27 +15,47 @@ namespace Shoggoth.Core.Mcp;
 public static class McpToolRegistrar
 {
     /// <summary>
-    /// Перерегистрировать MCP-тулзы: снять ВСЕ MCP-тулзы (включая сервера,
-    /// которые отключились/выключены из конфига — висящих тулз не оставляем),
-    /// затем зарегистрировать тулзы подключённых серверов. Builtin'ы не
-    /// трогаются (проверка типа). Идемпотентна: вызывается при создании
-    /// контейнера, на ServersChanged и после reload.
+    /// Обновить MCP-каталог в порядке имён. Неизменные операции сохраняют
+    /// идентичность для уже начатых ходов, даже если изменился соседний сервер.
     /// </summary>
     public static (int Registered, List<string> Warnings) RegisterAll(
         IToolRegistry registry,
         McpServerManager manager)
     {
+        if (registry is InMemoryToolRegistry memory)
+        {
+            // Снимок для запроса и поиск по имени не должны видеть частичную перерегистрацию.
+            lock (memory.RegistrationGate)
+            {
+                return Refresh(registry, manager);
+            }
+        }
+
+        return Refresh(registry, manager);
+    }
+
+    private static (int Registered, List<string> Warnings) Refresh(
+        IToolRegistry registry, McpServerManager manager)
+    {
         var warnings = new List<string>();
         var registered = 0;
-
-        registry.UnregisterWhere(tool => tool is McpTool);
-
-        // Порядок подключения серверов не должен менять префикс запроса.
-        // Реестр применит OrderOverrides поверх этого порядка регистрации.
-        foreach (var (namespacedName, tool, serverName) in manager.GetAllTools()
+        var tools = new List<(McpTool Tool, string Server)>();
+        foreach (var (name, info, server) in manager.GetAllTools()
                      .OrderBy(t => t.NamespacedName, StringComparer.Ordinal))
         {
-            var mcpTool = new McpTool(namespacedName, tool, serverName, manager);
+            var next = new McpTool(name, info, server, manager);
+            if (registry is InMemoryToolRegistry memory && memory.Find(name) is McpTool previous
+                && previous.SameOperation(next))
+            {
+                next = previous;
+            }
+
+            tools.Add((next, server));
+        }
+
+        registry.UnregisterWhere(tool => tool is McpTool);
+        foreach (var (mcpTool, serverName) in tools)
+        {
             if (registry.TryRegister(mcpTool))
             {
                 registered++;
@@ -43,7 +63,7 @@ public static class McpToolRegistrar
             else
             {
                 warnings.Add(
-                    $"MCP-тулз '{namespacedName}' (сервер '{serverName}') пропущен: имя " +
+                    $"MCP-тулз '{mcpTool.Definition.Name}' (сервер '{serverName}') пропущен: имя " +
                     "конфликтует с builtin-тулзой. Переименуйте MCP-сервер или тулзу на сервере.");
             }
         }
@@ -60,6 +80,7 @@ public static class McpToolRegistrar
 /// </summary>
 public sealed class McpTool : ITool
 {
+    private readonly McpToolInfo _source;
     private readonly McpServerManager _manager;
     private readonly string _serverName;
     private readonly string _toolName;
@@ -70,6 +91,7 @@ public sealed class McpTool : ITool
         string serverName,
         McpServerManager manager)
     {
+        _source = tool;
         _manager = manager;
         _serverName = serverName;
         _toolName = tool.Name;
@@ -83,6 +105,12 @@ public sealed class McpTool : ITool
     }
 
     public ToolDefinition Definition { get; }
+
+    // Один tools/list создаёт свой набор McpToolInfo. При реконнекте или
+    // обновлении списка даже одноимённая операция получает новый экземпляр.
+    internal bool SameOperation(McpTool other) =>
+        ReferenceEquals(_manager, other._manager) && ReferenceEquals(_source, other._source)
+        && _serverName == other._serverName && Definition == other.Definition;
 
     public async Task<string> ExecuteAsync(
         string argumentsJson,

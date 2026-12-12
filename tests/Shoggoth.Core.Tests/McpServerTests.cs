@@ -207,11 +207,62 @@ public class McpServerTests
     }
 
     [Theory]
+    [InlineData("connect")]
+    [InlineData("disconnect")]
+    [InlineData("refresh-projects")]
+    public async Task Search_UnrelatedRegistration_PreservesExistingCallsAndSearch(string change)
+    {
+        await using var manager = NewManager(ServerConfig("ci"));
+        var registry = new InMemoryToolRegistry();
+        manager.ServersChanged += () => McpToolRegistrar.RegisterAll(registry, manager);
+        await manager.ConnectAllAsync();
+        if (change == "disconnect") await manager.ConnectAsync(ServerConfig("aux"));
+
+        var original = manager.GetClient("ci");
+        Assert.NotNull(original);
+        var llm = new ScriptedLlmClient();
+        llm.EnqueueToolCall("mcp_tool_search", """{"query":"ci_add"}""");
+        llm.EnqueueToolCall("mcp_tool_use", """{"name":"ci_add","arguments":{"a":4,"b":7}}""");
+        llm.EnqueueToolCall("mcp_tool_search", """{"query":"ci_add"}""");
+        llm.EnqueueToolCall("mcp_tool_search", """{"query":"aux_add"}""");
+        llm.EnqueueText("готово");
+        var request = new AgentLoopRequest
+        {
+            Profile = new AgentProfile { Id = "tester", McpSearchThreshold = 2 },
+            ToolRegistry = registry, Llm = llm, Tools = registry.Definitions, Conversation = [], Context = NewContext(),
+        };
+
+        var changed = false;
+        await foreach (var ev in new AgentLoop().RunAsync(request))
+        {
+            if (changed || ev is not ToolCallFinishedEvent { Name: "mcp_tool_search" }) continue;
+            changed = true;
+            if (change == "connect")
+                Assert.NotNull(await manager.ConnectAsync(ServerConfig("aux")));
+            else if (change == "disconnect")
+                await manager.DisconnectAsync("aux");
+            else
+                McpToolRegistrar.RegisterAll(registry, manager);
+        }
+
+        Assert.Same(original, manager.GetClient("ci"));
+        var replies = request.Conversation.Where(m => m.Role == ChatRole.Tool).Select(m => m.Content).ToList();
+        Assert.Contains("ci_add", replies[0]);
+        Assert.Equal("sum: 11", replies[1]);
+        Assert.Equal(replies[0], replies[2]);
+        Assert.Equal("[]", replies[3]);
+        Assert.Equal(change == "connect", registry.Definitions.Any(d => d.Name == "aux_add"));
+        Assert.Equal(registry.Definitions.Select(d => d.Name).Order(StringComparer.Ordinal),
+            registry.Definitions.Select(d => d.Name));
+    }
+
+    [Theory]
     [InlineData(0, false)]
     [InlineData(3, false)]
     [InlineData(2, true)]
     [InlineData(2, true, "deny")]
     [InlineData(2, true, "reload")]
+    [InlineData(2, true, "refresh-schema")]
     public async Task Search_KeepsPinsDirectAndRejectsStaleTargets(
         int threshold, bool enabled, string change = "remove")
     {
@@ -237,8 +288,21 @@ public class McpServerTests
             {
                 if (change == "deny")
                     profile.DeniedTools.Add("ci_add");
-                else if (change == "reload")
+                else if (change is "reload" or "refresh-schema")
+                {
+                    var before = manager.GetClient("ci")!;
+                    if (change == "reload")
+                    {
+                        await manager.ReloadAsync();
+                        Assert.NotSame(before, manager.GetClient("ci"));
+                    }
+                    else
+                    {
+                        await before.RefreshToolsAsync();
+                    }
+
                     McpToolRegistrar.RegisterAll(registry, manager);
+                }
                 else
                     registry.UnregisterWhere(t => t is McpTool);
             }
