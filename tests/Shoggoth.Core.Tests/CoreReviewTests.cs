@@ -144,6 +144,14 @@ public sealed class CoreReviewTests : IDisposable
         var otherPath = b.Supervisor.GetSession(other).WorkDir!;
         Assert.False(File.Exists(Path.Combine(otherPath, "alpha-only.txt")),
             "The other project inherited the first project's unmerged file");
+        File.WriteAllText(Path.Combine(otherPath, "beta.txt"), "beta");
+        Assert.True((await _git.CommitAsync(otherPath, "beta")).Success);
+        b.Kanban.Move(second.Id, TaskStatus.Review, "human");
+        Assert.True((await b.Review.ReviewAsync(second.Id, ReviewVerdict.Approve, null, "human")).Success);
+        Assert.True(File.Exists(Path.Combine(repo, "beta.txt")));
+        Assert.False(File.Exists(Path.Combine(repo, "alpha-only.txt")));
+        Assert.True((await a.Review.MergeManuallyAsync(first.Id, "human")).Success);
+        Assert.True(File.Exists(Path.Combine(repo, "alpha-only.txt")));
     }
 
     [Fact]
@@ -165,6 +173,40 @@ public sealed class CoreReviewTests : IDisposable
         Assert.Equal(second.Id, session.Agent.CurrentTaskId);
         Assert.Contains(second.Id, Assert.Single(session.Inbox).Text);
         Assert.Equal(expected, session.WorkDir);
+    }
+
+    [Fact]
+    public async Task R02_RestoredWorktreeOnAnotherBranchMustBlockDispatch()
+    {
+        await InitRepo();
+        var p = Standalone();
+        var id = Worker(p);
+        var task = p.Kanban.Create("Existing checkout");
+        await p.Supervisor.AssignTask(id, task.Id);
+        var path = p.Supervisor.GetSession(id).WorkDir!;
+        Assert.True((await _git.RunAsync(path, ["checkout", "-b", "other"])).Success);
+        var after = Standalone();
+        after.Supervisor.RestoreSessions();
+        _first.EnqueueText("must not run");
+        var turn = await after.Supervisor.RunTurnAsync(id);
+        Assert.NotNull(turn.Error);
+        Assert.Single(after.Supervisor.GetSession(id).Inbox);
+    }
+
+    [Fact]
+    public async Task R03_RejectedReassignmentMustKeepPreviousBinding()
+    {
+        await InitRepo();
+        var p = Standalone();
+        var id = Worker(p);
+        var first = p.Kanban.Create("First");
+        var missing = p.Kanban.Create("Missing", repo: "not-configured");
+        await p.Supervisor.AssignTask(id, first.Id, notify: false);
+        var path = p.Supervisor.GetSession(id).WorkDir;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => p.Supervisor.AssignTask(id, missing.Id));
+        Assert.Equal(path, p.Supervisor.GetSession(id).WorkDir);
+        Assert.Equal(first.Id, p.Supervisor.GetSession(id).Agent.CurrentTaskId);
+        Assert.Empty(p.Supervisor.GetSession(id).Inbox);
     }
 
     private sealed class DirectoryProbe : ITool
@@ -214,6 +256,29 @@ public sealed class CoreReviewTests : IDisposable
         Assert.Equal("edited", File.ReadAllText(Path.Combine(path, "readme.txt")));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task R04_KillPreservesIgnoredAndStagedFiles(bool ignored)
+    {
+        await InitRepo();
+        var p = Standalone();
+        var id = Worker(p);
+        var task = p.Kanban.Create("Local work");
+        await p.Supervisor.AssignTask(id, task.Id, notify: false);
+        var path = p.Supervisor.GetSession(id).WorkDir!;
+        if (ignored)
+        {
+            File.WriteAllText(Path.Combine(path, ".gitignore"), "private.txt\n");
+            Assert.True((await _git.CommitAsync(path, "ignore local notes")).Success);
+        }
+        var file = Path.Combine(path, "private.txt");
+        File.WriteAllText(file, "only copy");
+        if (!ignored) Assert.True((await _git.RunAsync(path, ["add", "private.txt"])).Success);
+        Assert.True(await p.Supervisor.Kill(id));
+        Assert.Equal("only copy", File.ReadAllText(file));
+    }
+
     private async Task<AgentId> HoldOneSlot(ProjectContainer p)
     {
         var host = p.Supervisor;
@@ -254,6 +319,19 @@ public sealed class CoreReviewTests : IDisposable
         p.Supervisor.Send(id, "new request", wake: false);
         var next = await p.Supervisor.RunTurnAsync(id);
         Assert.Equal("current server", next.FinalText);
+    }
+
+    [Fact]
+    public async Task R06_DisablingAllServersReleasesTheLeaseAndReportsAnError()
+    {
+        var p = Standalone();
+        var id = await HoldOneSlot(p);
+        _slots.SetEnabled("a", false);
+        _slots.SetEnabled("b", false);
+        _first.EnqueueText("disabled");
+        p.Supervisor.Send(id, "again", wake: false);
+        Assert.NotNull((await p.Supervisor.RunTurnAsync(id)).Error);
+        Assert.Equal(0, _slots.GetGate("a")!.Active);
     }
 
     [Fact]
@@ -311,21 +389,28 @@ public sealed class CoreReviewTests : IDisposable
         var template = new WorkflowTemplate
         {
             Name = "Moved between machines",
-            Profiles = [new AgentProfile { Id = "alt" }],
-            Agents = [new WorkflowAgentSpec { Key = "one", ProfileId = "alt", ServerId = "unavailable" }],
+            Profiles = [new AgentProfile { Id = "alt", ServerId = "b" }],
+            Agents =
+            [
+                new WorkflowAgentSpec { Key = "one", ProfileId = "alt", ServerId = "unavailable" },
+                new WorkflowAgentSpec { Key = "two", ProfileId = "alt" },
+            ],
         };
+        _slots.SetEnabled("b", false);
         var service = new WorkflowService(p.Supervisor);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ApplyAsync(template));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.ApplyAsync(template));
+        Assert.Contains("unavailable", error.Message);
+        Assert.Contains("выключен", error.Message);
         Assert.True(p.Supervisor.IsAgentAlive(original), "The old team was removed before validating the server");
     }
 
-    private sealed class BrokenStream(string firstFrame) : HttpMessageHandler
+    private sealed class BrokenStream(string firstFrame, bool tool) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            const string error = """
-                {"error":{"code":429,"message":"busy"},"choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}
-                """;
+            var error = tool
+                ? """{"choices":[{"index":0,"delta":{},"finish_reason":"error"}]}"""
+                : """{"error":{"code":429,"message":"busy"}}""";
             var body = $"data: {firstFrame}\n\ndata: {error}\n\ndata: [DONE]\n\n";
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
@@ -343,7 +428,7 @@ public sealed class CoreReviewTests : IDisposable
         const string toolFrame = """
             {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"a","index":0,"type":"function","function":{"name":"send_message","arguments":"{}"}}]}}]}
             """;
-        using var handler = new BrokenStream(tool ? toolFrame : textFrame);
+        using var handler = new BrokenStream(tool ? toolFrame : textFrame, tool);
         using var client = new OpenAiLlmClient("http://mock.invalid/v1", handler);
         var request = new AgentLoopRequest
         {
@@ -391,6 +476,9 @@ public sealed class CoreReviewTests : IDisposable
             {
                 await client.InitializeAsync();
                 Assert.Equal(new[] { "one", "two" }, client.Tools.Select(t => t.Name));
+                var snapshot = client.Tools;
+                await Assert.ThrowsAsync<McpException>(() => client.RefreshToolsAsync());
+                Assert.Same(snapshot, client.Tools);
             }
         }
         finally
@@ -404,6 +492,7 @@ public sealed class CoreReviewTests : IDisposable
     {
         try
         {
+            var secondPageRequests = 0;
             while (!token.IsCancellationRequested)
             {
                 var ctx = await server.GetContextAsync().WaitAsync(token);
@@ -424,7 +513,9 @@ public sealed class CoreReviewTests : IDisposable
                 else if (method == "tools/list" && failList)
                     reply["error"] = new JsonObject { ["code"] = -32603, ["message"] = "catalog unavailable" };
                 else if (method == "tools/list" && request["params"]?["cursor"]?.GetValue<string>() == "page-2")
-                    reply["result"] = JsonNode.Parse("""{"tools":[{"name":"two","inputSchema":{"type":"object"}}]}""");
+                    reply["result"] = ++secondPageRequests == 1
+                        ? JsonNode.Parse("""{"tools":[{"name":"two","inputSchema":{"type":"object"}}]}""")
+                        : JsonNode.Parse("""{"tools":[],"nextCursor":"page-2"}""");
                 else if (method == "tools/list")
                     reply["result"] = JsonNode.Parse("""
                         {"tools":[{"name":"one","inputSchema":{"type":"object"}}],"nextCursor":"page-2"}
@@ -574,9 +665,17 @@ public sealed class CoreReviewTests : IDisposable
             request.ToJsonString(), new ToolContext { AgentId = director });
         Assert.Equal(TaskStatus.Review, p.Kanban.Find(card.Id)!.Status);
         Assert.StartsWith("Error:", result);
+        var invalid = await p.Review.ReviewAsync(card.Id, (ReviewVerdict)42, null, "human");
+        Assert.False(invalid.Success);
+        Assert.Equal(TaskStatus.Review, p.Kanban.Find(card.Id)!.Status);
+        Assert.False(ReviewService.TryParseVerdict("0", out _));
+        Assert.False(ReviewService.TryParseVerdict("Approve,Reject", out _));
+        Assert.True(ReviewService.TryParseVerdict("REJECT", out var verdict));
+        Assert.Equal(ReviewVerdict.Reject, verdict);
     }
 
     [Theory]
+    [InlineData("0")]
     [InlineData("InProgress,Review")]
     [InlineData("42")]
     public void R14_InvalidStatusMustNotBecomeBoardState(string value)
