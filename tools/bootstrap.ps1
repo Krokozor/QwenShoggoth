@@ -1,4 +1,4 @@
-# Bootstrap: сборка watchdog + хоста, деплой в run/, указатель current.txt.
+﻿# Bootstrap: сборка watchdog + хоста, деплой в run/, указатель current.txt.
 #
 # Usage:  powershell -File tools\bootstrap.ps1
 # После:  run\watchdog\Shoggoth.Watchdog.exe --run-dir run
