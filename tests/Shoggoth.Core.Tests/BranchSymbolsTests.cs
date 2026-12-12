@@ -27,6 +27,24 @@ public sealed partial class CoreReviewTests
     }
 
     [LspFact]
+    public async Task BranchSymbols_ReportsNewCompilerErrors()
+    {
+        File.WriteAllText(Path.Combine(_root, "Example.csproj"),
+            """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""");
+        var api = Path.Combine(_root, "Api.cs");
+        File.WriteAllText(api, "class Api { public int Get() => 5; }");
+        var tool = new BranchSymbolsTool(Environment.GetEnvironmentVariable("SHOGGOTH_AGENT_LSP")!,
+            Environment.GetEnvironmentVariable("SHOGGOTH_AGENT_LSP_CONFIG"));
+        var context = new ToolContext { AgentId = new("alice"), WorkDir = _root };
+        const string query = """{"action":"diagnostics","path":"Api.cs"}""";
+        var first = await tool.ExecuteAsync(query, context);
+        Assert.True(first.Contains("Исходная диагностика"), first);
+        File.WriteAllText(api, "class Api { public int Get() => false; }");
+        var second = await tool.ExecuteAsync(query, context);
+        Assert.True(second.Contains("Добавлены") && second.Contains("CS0029"), second);
+    }
+
+    [LspFact]
     public async Task BranchSymbols_IndexIsLocalToEachGitWorktree()
     {
         var repo = await InitRepo();
