@@ -30,7 +30,10 @@ public static class McpToolRegistrar
 
         registry.UnregisterWhere(tool => tool is McpTool);
 
-        foreach (var (namespacedName, tool, serverName) in manager.GetAllTools())
+        // Порядок подключения серверов не должен менять префикс запроса.
+        // Реестр применит OrderOverrides поверх этого порядка регистрации.
+        foreach (var (namespacedName, tool, serverName) in manager.GetAllTools()
+                     .OrderBy(t => t.NamespacedName, StringComparer.Ordinal))
         {
             var mcpTool = new McpTool(namespacedName, tool, serverName, manager);
             if (registry.TryRegister(mcpTool))

@@ -56,6 +56,8 @@ public sealed class InMemoryToolRegistry : IToolRegistry
     private readonly List<ITool> _registrationOrder = [];
     private readonly object _orderGate = new();
 
+    internal ITool? Find(string name) => _tools.GetValueOrDefault(name);
+
     /// <summary>
     /// Runtime-порядок тулз (ROLE_TOOL_ACCESS §4): sparse-карта «имя → order»,
     /// задаётся хостом из config/tools-order.json и перетирает compile-time
