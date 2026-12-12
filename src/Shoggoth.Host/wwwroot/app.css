@@ -676,6 +676,105 @@ h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); }
 .mark-ok { color: var(--ok); font-weight: 700; }
 .mark-no { color: var(--err); font-weight: 700; }
 
+/* ROLE_TOOL_ACCESS: кликабельная матрица доступов (/tools). */
+.access-cell {
+    text-align: center;
+    cursor: pointer;
+    user-select: none;
+}
+
+.access-cell:hover { background: rgba(110, 168, 254, 0.12); }
+
+/* ROLE_TOOL_ACCESS: редактор порядка тулз (Order-колонка /tools). */
+.order-cell { text-align: center; }
+
+.order-input {
+    width: 64px;
+    padding: 2px 6px;
+    font-size: 12px;
+    text-align: center;
+    color: var(--text);
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+}
+
+.order-input:focus { outline: none; border-color: var(--accent); }
+
+/* Override задан юзером — подсветка (иначе поле пустое = дефолт). */
+.order-input.overridden { border-color: var(--accent); color: var(--accent); }
+
+/* ROLE_TOOL_ACCESS §6: осиротевшие оверрайды (ручной flush). */
+.orphans-section { margin-top: 16px; }
+
+.orphans-toggle {
+    padding: 6px 12px;
+    font-size: 13px;
+    color: var(--muted);
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.orphans-toggle:hover { color: var(--text); }
+
+.orphans-body { margin-top: 8px; }
+
+.orphans-list {
+    margin: 0 0 8px;
+    padding-left: 20px;
+    font-size: 13px;
+}
+
+.orphans-list li { margin: 2px 0; }
+
+.orphans-kind { color: var(--muted); margin-left: 6px; }
+
+.orphans-profile { color: var(--muted); margin-left: 6px; font-style: italic; }
+
+.orphans-confirm {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--warn);
+}
+
+.role-col {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.role-bulk { display: inline-flex; gap: 4px; }
+
+.bulk-btn {
+    padding: 1px 7px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--muted);
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    cursor: pointer;
+}
+
+.bulk-btn:hover { color: var(--text); border-color: var(--muted); }
+
+/* ROLE_TOOL_ACCESS: бейдж «+N новых тулз» в шапке роли (с момента снапшота). */
+.new-tools-badge {
+    padding: 1px 6px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--bg);
+    background: var(--accent);
+    border-radius: 8px;
+    cursor: default;
+}
+
+.tools-status { margin: 8px 0; color: var(--warn); }
+
 .badge-cloud { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .attention-banner {

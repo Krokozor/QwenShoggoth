@@ -1,5 +1,6 @@
 @page "/tools"
 @inject ProjectRegistry Projects
+@inject ConfigPaths Paths
 
 @code {
     // PROJECTS (волна 2, PROJECTS.md): реестр тулз per-project (тулзы захватывают
@@ -14,19 +15,46 @@
 
 <h1>Инструменты</h1>
 <p class="muted">
-    Каталог всех тулз и эффективный доступ по профилям.
-    Терминальные тулзы (*) — примитивы коммуникации: AllowedTools их не фильтрует,
-    только DeniedTools. Клик по строке — схема параметров.
+    Каталог всех тулз и эффективный доступ по профилям. Клик по ✓/✗ — переключить доступ
+    тулзы для роли (сохраняется сразу); ✓/✗ в шапке роли — разрешить/запретить всё.
+    Терминальные тулзы (*) — примитивы коммуникации: AllowedTools и stance их не фильтруют,
+    только DeniedTools. Клик по строке (имя/описание) — схема параметров.
 </p>
+@if (status is not null)
+{
+    <p class="tools-status">@status</p>
+}
 
 <table class="data-table">
     <thead>
     <tr>
         <th>Тулза</th>
         <th>Описание</th>
+        <th title="Порядок тулзы в запросе модели (глобально, config/tools-order.json)">Order</th>
         @foreach (var profile in Profiles)
         {
-            <th>@profile.Id</th>
+            var newTools = NewToolsFor(profile);
+            <th>
+                <div class="role-col">
+                    <span>@profile.Id</span>
+                    @if (newTools.Count > 0)
+                    {
+                        <span class="new-tools-badge"
+                              title="Новые тулзы с момента снапшота роли: @string.Join(", ", newTools)">+@newTools.Count</span>
+                    }
+                    <span class="role-bulk">
+                        <button type="button" class="bulk-btn"
+                                title="Разрешить все тулзы роли «@profile.Id»"
+                                @onclick="() => AllowAll(profile)">✓</button>
+                        <button type="button" class="bulk-btn"
+                                title="Запретить все тулзы роли «@profile.Id»"
+                                @onclick="() => DenyAll(profile)">✗</button>
+                        <button type="button" class="bulk-btn"
+                                title="Сбросить tool-доступ роли «@profile.Id» к дефолтам"
+                                @onclick="() => ResetRole(profile)">↺</button>
+                    </span>
+                </div>
+            </th>
         }
     </tr>
     </thead>
@@ -38,19 +66,28 @@
             <td class="truncate" title="@tool.Definition.Description">
                 @Truncate(tool.Definition.Description, 70)
             </td>
+            <td class="order-cell" @onclick:stopPropagation>
+                <input type="number"
+                       class="order-input @(HasOrderOverride(tool.Definition) ? "overridden" : "")"
+                       value="@(EffectiveOrder(tool.Definition)?.ToString() ?? string.Empty)"
+                       title="Порядок тулзы в запросе модели. Пусто = дефолт (compile-time Order / порядок регистрации). Водится число с пробелами — зазор под будущие тулзы."
+                       @onchange="e => CommitOrder(tool.Definition, e)" />
+            </td>
             @foreach (var profile in Profiles)
             {
-                <td>
-                    <span class="@(IsAllowed(tool, profile) ? "mark-ok" : "mark-no")">
-                        @(IsAllowed(tool, profile) ? "✓" : "✗")
-                    </span>
+                var allowed = IsAllowed(tool, profile);
+                <td class="access-cell"
+                    title="@(allowed ? "Запретить" : "Разрешить") «@tool.Definition.Name» для роли «@profile.Id»"
+                    @onclick:stopPropagation
+                    @onclick="() => ToggleTool(tool, profile, allowed)">
+                    <span class="@(allowed ? "mark-ok" : "mark-no")">@(allowed ? "✓" : "✗")</span>
                 </td>
             }
         </tr>
         @if (expanded == tool.Definition.Name)
         {
             <tr>
-                <td colspan="@(2 + Profiles.Count)">
+                <td colspan="@(3 + Profiles.Count)">
                     <pre class="diff">@PrettySchema(tool.Definition.ParametersJsonSchema)</pre>
                 </td>
             </tr>
@@ -59,10 +96,62 @@
     </tbody>
 </table>
 
+@* ROLE_TOOL_ACCESS §6: осиротевшие оверрайды — ручной flush всего, что не попадает
+   в текущую модель настроек (order-оверрайды + устаревшие AllowedTools/DeniedTools
+   профилей). Свёрнуто по умолчанию, счётчик виден; чистка user-initiated. *@
+@{
+    var orphans = GetOrphanedOverrides();
+}
+<div class="orphans-section">
+    <button type="button" class="orphans-toggle" @onclick="() => orphansExpanded = !orphansExpanded">
+        Осиротевшие оверрайды (@orphans.Count) @(orphansExpanded ? "▾" : "▸")
+    </button>
+    @if (orphansExpanded)
+    {
+        <div class="orphans-body">
+            @if (orphans.Count == 0)
+            {
+                <p class="muted">Осиротевших оверрайдов нет — все записи соответствуют текущим тулзам.</p>
+            }
+            else
+            {
+                <ul class="orphans-list">
+                    @foreach (var o in orphans)
+                    {
+                        <li>
+                            <code>@o.ToolName</code>
+                            <span class="orphans-kind">@KindLabel(o.Kind)</span>
+                            @if (o.ProfileId is not null)
+                            {
+                                <span class="orphans-profile">профиль «@o.ProfileId»</span>
+                            }
+                        </li>
+                    }
+                </ul>
+                @if (confirmPurge)
+                {
+                    <div class="orphans-confirm">
+                        Удалить все осиротевшие оверрайды? Действие необратимо.
+                        <button type="button" class="btn btn-danger" @onclick="PurgeOrphans">Вычистить</button>
+                        <button type="button" class="btn" @onclick="() => confirmPurge = false">Отмена</button>
+                    </div>
+                }
+                else
+                {
+                    <button type="button" class="btn btn-danger" @onclick="() => confirmPurge = true">Вычистить</button>
+                }
+            }
+        </div>
+    }
+</div>
+
 @code {
     private sealed record ToolEntry(ToolDefinition Definition, bool IsTerminal);
 
     private string? expanded;
+    private string? status;
+    private bool orphansExpanded;
+    private bool confirmPurge;
 
     private IReadOnlyList<AgentProfile> Profiles =>
         Supervisor.Profiles.Values.OrderBy(p => p.Id, StringComparer.Ordinal).ToList();
@@ -72,6 +161,21 @@
             .Concat(TerminalTools.Definitions.Select(d => new ToolEntry(d, true)))
             .ToList();
 
+    /// <summary>
+    /// ROLE_TOOL_ACCESS: тулзы, появившиеся с момента снапшота роли (подсказка «N новых»).
+    /// Снапшот null (легаси-роль, ещё не сохранялась) → пусто, подсказка не показывается.
+    /// </summary>
+    private IReadOnlyList<string> NewToolsFor(AgentProfile profile)
+    {
+        if (profile.ToolSnapshot is null)
+        {
+            return [];
+        }
+
+        var snapshot = new HashSet<string>(profile.ToolSnapshot, StringComparer.OrdinalIgnoreCase);
+        return ValidToolNames().Where(name => !snapshot.Contains(name)).ToList();
+    }
+
     private void Toggle(string name) =>
         expanded = expanded == name ? null : name;
 
@@ -79,6 +183,191 @@
         tool.IsTerminal
             ? ToolPolicy.IsTerminalAllowed(profile, tool.Definition.Name)
             : ToolPolicy.IsRegistryAllowed(profile, tool.Definition.Name);
+
+    /// <summary>
+    /// Клик по ✓/✗: переключить эффективный доступ тулзы для роли (ROLE_TOOL_ACCESS §1).
+    /// Реестровые тулзы — через ToolPolicy.SetAllowed (stance+overrides); терминальные —
+    /// только DeniedTools (stance на них не действует).
+    /// </summary>
+    private void ToggleTool(ToolEntry tool, AgentProfile profile, bool currentlyAllowed)
+    {
+        if (tool.IsTerminal)
+        {
+            ToggleDenied(profile, tool.Definition.Name, currentlyAllowed);
+        }
+        else
+        {
+            ToolPolicy.SetAllowed(profile, tool.Definition.Name, !currentlyAllowed);
+        }
+
+        Persist(profile);
+    }
+
+    private static void ToggleDenied(AgentProfile profile, string toolName, bool currentlyAllowed)
+    {
+        // currentlyAllowed=true → запрещаем (добавляем в DeniedTools); иначе — снимаем запрет.
+        if (currentlyAllowed)
+        {
+            if (!profile.DeniedTools.Any(x =>
+                    string.Equals(x, toolName, StringComparison.OrdinalIgnoreCase)))
+            {
+                profile.DeniedTools.Add(toolName);
+            }
+        }
+        else
+        {
+            profile.DeniedTools.RemoveAll(
+                x => string.Equals(x, toolName, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    private void AllowAll(AgentProfile profile)
+    {
+        ToolPolicy.AllowAll(profile);
+        Persist(profile);
+    }
+
+    private void DenyAll(AgentProfile profile)
+    {
+        ToolPolicy.DenyAll(profile);
+        Persist(profile);
+    }
+
+    /// <summary>
+    /// ROLE_TOOL_ACCESS: сброс tool-доступа роли к baseline (фолбэк на директора, если
+    /// baseline нет). Та же операция, что и в редакторе роли (Настройки → Профили), —
+    /// один метод на два входа (решение владельца 2026-12-12): нажатие здесь не меняет
+    /// ничего, кроме tool-доступа этой роли.
+    /// </summary>
+    private void ResetRole(AgentProfile profile)
+    {
+        Supervisor.Profiles.TryGetValue(DefaultProfiles.Director, out var director);
+        ToolPolicy.ResetToBaseline(profile, director);
+        Persist(profile);
+    }
+
+    /// <summary>Персист профиля на диск (config/profiles/&lt;id&gt;.json); объект уже в
+    /// Supervisor.Profiles (мутируем in place). Blazor перерисует таблицу после хендлера.</summary>
+    private void Persist(AgentProfile profile)
+    {
+        try
+        {
+            ProfileStore.Save(Paths.ProfilesDirectory, profile);
+            status = null;
+        }
+        catch (Exception ex)
+        {
+            status = $"Не удалось сохранить профиль «{profile.Id}»: {ex.Message}";
+        }
+    }
+
+    // ── Order-редактор (ROLE_TOOL_ACCESS §4) ──────────────────────────────
+
+    /// <summary>Эффективный порядок: runtime-override, иначе compile-time Order (null = дефолт).</summary>
+    private int? EffectiveOrder(ToolDefinition def) =>
+        Registry.OrderOverrides.TryGetValue(def.Name, out var o) ? o : def.Order;
+
+    private bool HasOrderOverride(ToolDefinition def) => Registry.OrderOverrides.ContainsKey(def.Name);
+
+    /// <summary>
+    /// Коммит порядка по blur числа: пусто → снять override (вернуться к дефолту);
+    /// число → выставить override. Нечисловой ввод игнорируется (поле откатится
+    /// перерисовкой на прежнее значение). Пересортировка — через перерасчёт
+    /// AllTools (Registry.Definitions сортируется с учётом overrides).
+    /// </summary>
+    private void CommitOrder(ToolDefinition def, ChangeEventArgs e)
+    {
+        var raw = e.Value?.ToString()?.Trim();
+        if (string.IsNullOrEmpty(raw))
+        {
+            if (Registry.OrderOverrides.TryRemove(def.Name, out _))
+            {
+                SaveOrders();
+            }
+        }
+        else if (int.TryParse(raw, out var order))
+        {
+            Registry.OrderOverrides[def.Name] = order;
+            SaveOrders();
+        }
+    }
+
+    private void SaveOrders()
+    {
+        try
+        {
+            ToolOrderStore.Save(
+                Path.Combine(Paths.ConfigDirectory, "tools-order.json"),
+                Registry.OrderOverrides.ToDictionary(kv => kv.Key, kv => kv.Value));
+            status = null;
+        }
+        catch (Exception ex)
+        {
+            status = $"Не удалось сохранить порядок тулз: {ex.Message}";
+        }
+    }
+
+    // ── Осиротевшие оверрайды (ROLE_TOOL_ACCESS §6) ────────────────────────
+
+    /// <summary>Имена тулз, актуальные для текущей модели: реестр проекта + терминальные.</summary>
+    private HashSet<string> ValidToolNames() =>
+        new(
+            Registry.Definitions.Select(d => d.Name)
+                .Concat(TerminalTools.Definitions.Select(d => d.Name)),
+            StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Записи настроек, ссылающиеся на тулз, которых нет в текущей модели:
+    /// order-оверрайды (tools-order.json) + устаревшие AllowedTools/DeniedTools профилей.
+    /// Детекция — <see cref="ToolOrphans.Scan"/> (ядро, тестируемо); мутация — ниже.
+    /// </summary>
+    private IReadOnlyList<ToolOrphan> GetOrphanedOverrides() =>
+        ToolOrphans.Scan(Registry.OrderOverrides.Keys, Profiles, ValidToolNames());
+
+    private static string KindLabel(ToolOrphanKind kind) => kind switch
+    {
+        ToolOrphanKind.Order => "порядок",
+        ToolOrphanKind.Allowed => "разрешена",
+        ToolOrphanKind.Denied => "запрещена",
+        _ => kind.ToString(),
+    };
+
+    /// <summary>
+    /// Ручной flush всего, что не попадает в текущую модель настроек: order-оверрайды
+    /// тулз, которых нет в реестре, + устаревшие AllowedTools/DeniedTools в профилях.
+    /// Только user-initiated (автоочистки нет — переустановка модуля оживляет запись).
+    /// </summary>
+    private void PurgeOrphans()
+    {
+        var valid = ValidToolNames();
+        var purgedOrders = false;
+
+        foreach (var key in Registry.OrderOverrides.Keys.ToList())
+        {
+            if (!valid.Contains(key))
+            {
+                Registry.OrderOverrides.TryRemove(key, out _);
+                purgedOrders = true;
+            }
+        }
+
+        if (purgedOrders)
+        {
+            SaveOrders();
+        }
+
+        foreach (var profile in Profiles)
+        {
+            var removed = profile.AllowedTools.RemoveAll(t => !valid.Contains(t))
+                          + profile.DeniedTools.RemoveAll(t => !valid.Contains(t));
+            if (removed > 0)
+            {
+                Persist(profile);
+            }
+        }
+
+        confirmPurge = false;
+    }
 
     private static string Truncate(string text, int max) =>
         text.Length <= max ? text : text[..max] + "…";

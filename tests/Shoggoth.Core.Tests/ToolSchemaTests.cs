@@ -194,6 +194,46 @@ public class ToolSchemaTests : IDisposable
             names);
     }
 
+    // ── ROLE_TOOL_ACCESS §4: runtime-порядок (OrderOverrides) ──────────────
+
+    [Fact]
+    public void Registry_Definitions_OrderOverrides_TakePrecedenceOverCompileTime()
+    {
+        var registry = new InMemoryToolRegistry();
+        registry.Register(new FakeTool("alpha", order: 1));
+        registry.Register(new FakeTool("beta", order: 2));
+        // Override переворачивает: beta (override 0) раньше alpha (compile-time 1).
+        registry.OrderOverrides["beta"] = 0;
+
+        var names = registry.Definitions.Select(d => d.Name).ToList();
+
+        Assert.Equal(["beta", "alpha"], names);
+    }
+
+    [Fact]
+    public void Registry_Definitions_OrderOverrides_PlaceNullsByOverride()
+    {
+        var registry = new InMemoryToolRegistry();
+        registry.Register(new FakeTool("alpha")); // без Order → хвост
+        registry.Register(new FakeTool("beta"));  // без Order → хвост
+        registry.OrderOverrides["beta"] = 5;      // beta → раньше хвоста
+
+        var names = registry.Definitions.Select(d => d.Name).ToList();
+
+        Assert.Equal(["beta", "alpha"], names);
+    }
+
+    [Fact]
+    public void Registry_Definitions_NoOverrides_RegistrationOrderForNulls()
+    {
+        var registry = new InMemoryToolRegistry();
+        registry.Register(new FakeTool("alpha"));
+        registry.Register(new FakeTool("beta"));
+
+        // Пустые overrides — стабильный порядок регистрации (страховка регрессии).
+        Assert.Equal(["alpha", "beta"], registry.Definitions.Select(d => d.Name).ToList());
+    }
+
     private sealed class FakeTool : ITool
     {
         public FakeTool(string name, int? order = null) =>

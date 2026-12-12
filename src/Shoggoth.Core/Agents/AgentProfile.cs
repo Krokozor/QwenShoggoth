@@ -27,6 +27,39 @@ public sealed class AgentProfile
     /// </summary>
     public List<string> DeniedTools { get; set; } = [];
 
+    /// <summary>
+    /// Stance — дефолт для тулз без явного override (ROLE_TOOL_ACCESS §3):
+    /// <see cref="ToolStance.Allow"/> — «чёрный список» (тулзы вне списков доступны),
+    /// <see cref="ToolStance.Deny"/> — «белый список» (доступны только явно разрешённые).
+    /// null — не задан (legacy-профиль): выводится из <see cref="AllowedTools"/>
+    /// (пусто → Allow, непусто → Deny), поведение идентично старой модели — миграция
+    /// не требуется.
+    /// </summary>
+    public ToolStance? Stance { get; set; }
+
+    /// <summary>
+    /// Эффективный stance: явное значение либо вывод из <see cref="AllowedTools"/>
+    /// (legacy-профили без поля Stance).
+    /// </summary>
+    public ToolStance EffectiveStance =>
+        Stance ?? (AllowedTools.Count == 0 ? ToolStance.Allow : ToolStance.Deny);
+
+    /// <summary>
+    /// Baseline — снапшот tool-доступа (stance + AllowedTools/DeniedTools) для
+    /// «сброса к дефолтам» (ROLE_TOOL_ACCESS). Задаётся при создании роли (копия
+    /// шаблона), обновляется «сохранить как новые дефолты». null → сброс откатывается
+    /// к текущему доступу директора (легаси-профили, решение владельца 2026-12-12).
+    /// </summary>
+    public ToolAccessBaseline? ToolBaseline { get; set; }
+
+    /// <summary>
+    /// Снапшот имён тулз на момент последнего сохранения роли (ROLE_TOOL_ACCESS):
+    /// для подсказки «N новых тулз» — тулзы текущей модели, отсутствующие в снапшоте.
+    /// Обновляется при сохранении роли; null — снапшот не снимался (легаси-профиль,
+    /// подсказка не показывается).
+    /// </summary>
+    public List<string>? ToolSnapshot { get; set; }
+
     /// <summary>Пиннинг сервера (id endpoint'а из servers.json); null = любой доступный.</summary>
     public string? ServerId { get; set; }
 
@@ -56,6 +89,34 @@ public sealed class AgentProfile
         Role ?? (Id == DefaultProfiles.Director ? AgentRole.Director : AgentRole.Worker);
 
     public AgentLimits Limits { get; set; } = new();
+}
+
+/// <summary>
+/// Снапшот tool-доступа роли для «сброса к дефолтам» (ROLE_TOOL_ACCESS): stance +
+/// AllowedTools/DeniedTools. Создаётся при создании роли (копия шаблона), обновляется
+/// «сохранить как новые дефолты». Хранится внутри <see cref="AgentProfile.ToolBaseline"/>.
+/// </summary>
+public sealed class ToolAccessBaseline
+{
+    public ToolStance? Stance { get; set; }
+
+    public List<string> AllowedTools { get; set; } = [];
+
+    public List<string> DeniedTools { get; set; } = [];
+}
+
+/// <summary>
+/// Дефолтная политика доступа к тулзам без явного override (ROLE_TOOL_ACCESS §3).
+/// Один флаг закрывает два вопроса: «белый/чёрный список» (режим) и «куда автоматически
+/// попадают новые тулзы» (напр. подключённый MCP) — тулза без override получает stance.
+/// </summary>
+public enum ToolStance
+{
+    /// <summary>Тулзы вне списков доступны («чёрный список»: запрещены только DeniedTools).</summary>
+    Allow,
+
+    /// <summary>Доступны только явно разрешённые тулзы («белый список»: вне AllowedTools — запрещены).</summary>
+    Deny,
 }
 
 /// <summary>

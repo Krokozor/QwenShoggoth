@@ -81,6 +81,7 @@ var profilesDir = Path.Combine(configDirectory, "profiles");
 var serversFile = Path.Combine(configDirectory, "servers.json");
 var reposFile = Path.Combine(configDirectory, "repos.json");
 var toolsFile = Path.Combine(configDirectory, "tools.json");
+var toolsOrderFile = Path.Combine(configDirectory, "tools-order.json");
 var settingsFile = Path.Combine(configDirectory, "settings.json");
 var backgroundFile = Path.Combine(configDirectory, "background.json");
 var mcpFile = Path.Combine(configDirectory, "mcp.json");
@@ -125,6 +126,14 @@ ProjectStateMigration.Migrate(dataDirectory, reposFile, message => Notice("migra
 // дефолты. Мутабельный синглтон: правка из UI (Настройки → Инструменты)
 // действует немедленно — тулзы читают значения при каждом вызове.
 var toolLimits = ToolLimitsStore.Load(toolsFile, message => Notice("tools", message));
+
+// Runtime-порядок тулз (config/tools-order.json, ROLE_TOOL_ACCESS §4): sparse-карта
+// «имя → order», ГЛОБАЛЬНА (одна карта на все проекты). Хост сетит один экземпляр в
+// каждый реестр проекта; UI (/tools) правит его и сохраняет. Битый/отсутствующий файл
+// → пустая карта (все тулзы на дефолтах).
+var toolOrderOverrides = new System.Collections.Concurrent.ConcurrentDictionary<string, int>(
+    ToolOrderStore.Load(toolsOrderFile, message => Notice("tools-order", message)),
+    StringComparer.OrdinalIgnoreCase);
 
 // Настройки рантайма (config/settings.json, волна 3): сохранение промптов —
 // ВЫКЛ по умолчанию (QP-паттерн SaveGenerationPrompts: промпт жжёт память).
@@ -329,7 +338,12 @@ ProjectContainer Factory(
     // Реестр тулз проекта: менеджмент/git/ревью/todo-тулзы захватывают сервисы
     // контейнера; глобальные тулзы (файлы/shell/PTY/ребилд) делят экземпляры —
     // они от проекта не зависят (WorkDir приходит из ToolContext).
-    var toolRegistry = new InMemoryToolRegistry();
+    var toolRegistry = new InMemoryToolRegistry
+    {
+        // Глобальный runtime-порядок (ROLE_TOOL_ACCESS §4): один экземпляр карты на все
+        // проекты — правка из /tools действует везде сразу.
+        OrderOverrides = toolOrderOverrides,
+    };
 
     // Закреплённые файлы — ДО супервайзера: список уходит первому сообщению
     // каждого агента (AgentInbox), тулзы pin_file/unpin_file — после.

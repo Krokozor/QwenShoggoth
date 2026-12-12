@@ -227,6 +227,8 @@ else if (Tab == TabProfiles)
                 <td class="muted">@profile.Limits.MaxTurns ходов / @profile.Limits.MaxToolCallsPerTurn тулз</td>
                 <td>
                     <button class="btn" @onclick="() => StartEditProfile(profile)">править</button>
+                    <button class="btn" @onclick="() => StartCopyProfile(profile)"
+                            title="Создать новую роль как копию этой (шаблон)">копировать</button>
                     <button class="btn btn-danger" @onclick="() => DeleteProfile(profile.Id)">удалить</button>
                 </td>
             </tr>
@@ -360,6 +362,17 @@ else if (Tab == TabProfiles)
             </div>
             <div class="toolbar">
                 <button class="btn btn-primary" @onclick="SaveProfile">Сохранить</button>
+                @if (OriginalProfileId is not null)
+                {
+                    <button class="btn" @onclick="SaveProfileAsDefaults"
+                            title="Сделать текущий tool-доступ новым baseline для «сброса к дефолтам»">
+                        сохранить как дефолты
+                    </button>
+                    <button class="btn" @onclick="ResetToDefaults"
+                            title="Сбросить tool-доступ роли к baseline">
+                        сбросить к дефолтам
+                    </button>
+                }
                 <button class="btn" @onclick="CancelProfileEdit">Отмена</button>
             </div>
         </div>
@@ -1205,6 +1218,12 @@ else if (Tab == TabUi)
 
     private bool EditingProfile;
     private string? OriginalProfileId;
+
+    /// <summary>
+    /// ROLE_TOOL_ACCESS: источник для «создать роль как копию» (StartCopyProfile).
+    /// При сохранении новой роли stance берётся отсюда, baseline = доступ на момент создания.
+    /// </summary>
+    private AgentProfile? copySource;
     private string ProfileFormId = "";
     private string ProfileFormName = "";
     private string ProfileFormRole = "";
@@ -1233,6 +1252,7 @@ else if (Tab == TabUi)
     {
         EditingProfile = true;
         OriginalProfileId = null;
+        copySource = null;
         ProfileFormId = "";
         ProfileFormName = "";
         ProfileFormRole = "";
@@ -1262,8 +1282,31 @@ else if (Tab == TabUi)
     {
         EditingProfile = true;
         OriginalProfileId = profile.Id;
+        copySource = null;
         ProfileFormId = profile.Id;
         ProfileFormName = profile.Name;
+        FillProfileFormFields(profile);
+    }
+
+    /// <summary>
+    /// ROLE_TOOL_ACCESS: создать новую роль как копию существующей (шаблон). Форма
+    /// предзаполняется от источника, но Id/Name пустые (юзер задаёт новые); при сохранении
+    /// создаётся новый профиль со stance от источника и baseline = доступ на момент создания.
+    /// Три базовые роли (директор/менеджер/воркер) — основные источники-шаблоны.
+    /// </summary>
+    private void StartCopyProfile(AgentProfile source)
+    {
+        EditingProfile = true;
+        OriginalProfileId = null;
+        copySource = source;
+        ProfileFormId = "";
+        ProfileFormName = "";
+        FillProfileFormFields(source);
+    }
+
+    /// <summary>Заполняет поля формы профиля (кроме Id/Name) от профиля-источника.</summary>
+    private void FillProfileFormFields(AgentProfile profile)
+    {
         ProfileFormRole = profile.Role?.ToString() ?? "";
         ProfileFormSystemPrompt = profile.SystemPrompt;
         ProfileFormResultContract = profile.ResultContract;
@@ -1293,7 +1336,12 @@ else if (Tab == TabUi)
 
     private void CancelProfileEdit() => EditingProfile = false;
 
-    private void SaveProfile()
+    private void SaveProfile() => SaveProfileCore(setBaselineAsDefault: false);
+
+    /// <summary>ROLE_TOOL_ACCESS: «сохранить как новые дефолты» — baseline ← текущий доступ.</summary>
+    private void SaveProfileAsDefaults() => SaveProfileCore(setBaselineAsDefault: true);
+
+    private void SaveProfileCore(bool setBaselineAsDefault)
     {
         var id = (OriginalProfileId ?? ProfileFormId).Trim();
         if (id.Length == 0 || id.Any(char.IsWhiteSpace))
@@ -1323,6 +1371,9 @@ else if (Tab == TabUi)
             return;
         }
 
+        // Существующий профиль (null для нового): при пересохранении не теряем stance/baseline.
+        Supervisor.Profiles.TryGetValue(OriginalProfileId ?? "", out var existing);
+
         var profile = new AgentProfile
         {
             Id = id,
@@ -1332,6 +1383,10 @@ else if (Tab == TabUi)
             ResultContract = ProfileFormResultContract,
             AllowedTools = ParseToolList(ProfileFormAllowed),
             DeniedTools = ParseToolList(ProfileFormDenied),
+            // ROLE_TOOL_ACCESS: форма не редактирует stance/baseline — при пересохранении
+            // существующего профиля не теряем их (иначе «запретить всё» из /tools перевернётся).
+            Stance = existing?.Stance,
+            ToolBaseline = existing?.ToolBaseline,
             ServerId = string.IsNullOrWhiteSpace(ProfileFormServerId) ? null : ProfileFormServerId.Trim(),
             Color = ChatStyle.SanitizeColor(ProfileFormColor),
             Limits = new AgentLimits
@@ -1355,11 +1410,63 @@ else if (Tab == TabUi)
             },
         };
 
+        // ROLE_TOOL_ACCESS: новая роль — baseline = доступ на момент создания (чтобы
+        // «сброс к дефолтам» работал с рождения); при копировании stance — от источника.
+        if (OriginalProfileId is null)
+        {
+            if (copySource is not null)
+            {
+                profile.Stance = copySource.Stance;
+            }
+
+            profile.ToolBaseline = ToolPolicy.CaptureBaseline(profile);
+        }
+        else if (setBaselineAsDefault)
+        {
+            // «Сохранить как новые дефолты»: baseline ← текущий доступ (правки формы включены).
+            profile.ToolBaseline = ToolPolicy.CaptureBaseline(profile);
+        }
+
+        // ROLE_TOOL_ACCESS: снапшот текущих тулз для подсказки «N новых тулз»
+        // (обновляется при каждом сохранении — «сохранение = подтвердил текущее состояние»).
+        profile.ToolSnapshot = CurrentToolNames();
+
         ProfileStore.Save(Paths.ProfilesDirectory, profile);
         Supervisor.RegisterProfile(profile);
-        status = $"Профиль '{id}' сохранён.";
+        status = setBaselineAsDefault
+            ? $"Профиль '{id}' сохранён; текущий доступ — новые дефолты."
+            : $"Профиль '{id}' сохранён.";
         EditingProfile = false;
+        copySource = null;
     }
+
+    /// <summary>
+    /// ROLE_TOOL_ACCESS: сброс tool-доступа роли к baseline (фолбэк на директора, если
+    /// baseline нет). Мутирует живой профиль в Supervisor.Profiles + персистит; форму
+    /// перезаполняем от сброшенного профиля.
+    /// </summary>
+    private void ResetToDefaults()
+    {
+        if (OriginalProfileId is null
+            || !Supervisor.Profiles.TryGetValue(OriginalProfileId, out var profile))
+        {
+            return;
+        }
+
+        Supervisor.Profiles.TryGetValue(DefaultProfiles.Director, out var director);
+        ToolPolicy.ResetToBaseline(profile, director);
+        ProfileStore.Save(Paths.ProfilesDirectory, profile);
+        StartEditProfile(profile);
+        status = $"Профиль '{profile.Id}': tool-доступ сброшен к дефолтам.";
+    }
+
+    /// <summary>
+    /// Имена тулз текущей модели (реестр активного проекта + терминальные) — для
+    /// снапшота роли (ROLE_TOOL_ACCESS «N новых тулз»).
+    /// </summary>
+    private List<string> CurrentToolNames() =>
+        [.. Proj.ToolRegistry.Definitions.Select(d => d.Name)
+            .Concat(TerminalTools.Definitions.Select(d => d.Name))];
 
     private void DeleteProfile(string id)
     {

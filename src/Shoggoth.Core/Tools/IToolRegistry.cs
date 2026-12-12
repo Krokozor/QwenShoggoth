@@ -14,6 +14,14 @@ public interface IToolRegistry
 {
     IReadOnlyList<ToolDefinition> Definitions { get; }
 
+    /// <summary>
+    /// Runtime-порядок тулз (ROLE_TOOL_ACCESS §4): sparse-карта «имя → order»,
+    /// перетирает compile-time <see cref="ToolDefinition.Order"/> при сортировке
+    /// <see cref="Definitions"/>. Глобальна (одна карта на все проекты — хост сетит
+    /// один экземпляр в каждый реестр). Пустая = все тулзы на дефолтах.
+    /// </summary>
+    ConcurrentDictionary<string, int> OrderOverrides { get; set; }
+
     /// <summary>Регистрация с гарантией: дубликат имени → исключение (builtin-тулзы).</summary>
     void Register(ITool tool);
 
@@ -47,6 +55,16 @@ public sealed class InMemoryToolRegistry : IToolRegistry
     // гонки регистрации редки (бутстрап/reload), чтение Definitions — на запрос.
     private readonly List<ITool> _registrationOrder = [];
     private readonly object _orderGate = new();
+
+    /// <summary>
+    /// Runtime-порядок тулз (ROLE_TOOL_ACCESS §4): sparse-карта «имя → order»,
+    /// задаётся хостом из config/tools-order.json и перетирает compile-time
+    /// <see cref="ToolDefinition.Order"/>. Глобальна (одна карта на все проекты —
+    /// хост сетит один экземпляр в каждый реестр). ConcurrentDictionary: UI правит
+    /// из Blazor-потока, реестр читает на каждом запросе модели. Пустая = все тулзы
+    /// на дефолтах.
+    /// </summary>
+    public ConcurrentDictionary<string, int> OrderOverrides { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public void Register(ITool tool)
     {
@@ -98,9 +116,11 @@ public sealed class InMemoryToolRegistry : IToolRegistry
 
     /// <summary>
     /// Определения тулз в порядке для запроса модели (порт QP ToolRegistry:
-    /// стабильная сортировка по [Tool(Order=N)]). Order=null — «хвост»:
-    /// OrderBy стабилен, поэтому тулзы без порядка сохраняют порядок
-    /// регистрации (RegisterAll группирует их по категориям).
+    /// стабильная сортировка по [Tool(Order=N)]). Приоритет ключа: runtime-override
+    /// (<see cref="OrderOverrides"/>, ROLE_TOOL_ACCESS §4) → compile-time
+    /// <see cref="ToolDefinition.Order"/> → «хвост» (int.MaxValue). OrderBy стабилен,
+    /// поэтому тулзы без ключа сохраняют порядок регистрации (RegisterAll группирует
+    /// их по категориям).
     /// </summary>
     public IReadOnlyList<ToolDefinition> Definitions
     {
@@ -112,9 +132,12 @@ public sealed class InMemoryToolRegistry : IToolRegistry
                 snapshot = [.. _registrationOrder];
             }
 
+            var overrides = OrderOverrides;
             return snapshot
                 .Select(tool => tool.Definition)
-                .OrderBy(definition => definition.Order ?? int.MaxValue)
+                .OrderBy(definition => overrides.TryGetValue(definition.Name, out var overrideOrder)
+                    ? overrideOrder
+                    : definition.Order ?? int.MaxValue)
                 .ToList();
         }
     }
