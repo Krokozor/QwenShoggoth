@@ -33,8 +33,8 @@ public sealed partial class ReviewService
 
     private async Task<MergeInputs> InputsAsync(TaskCard card, RepoConfig repo, CancellationToken token)
     {
-        var task = GitWorkspace.GetTaskBranch(card.Id);
-        var agent = GitWorkspace.GetAgentBranch(card.Id, card.Assignee!.Value.Value);
+        var task = GitWorkspace.GetTaskBranch(card.Id, _workspace.ProjectId);
+        var agent = GitWorkspace.GetAgentBranch(card.Id, card.Assignee!.Value.Value, _workspace.ProjectId);
         var refs = await _git.RunAsync(repo.Path, ["rev-parse", "--revs-only", "--end-of-options",
             $"refs/heads/{repo.BaseBranch}", $"refs/heads/{task}", $"refs/heads/{agent}"], token);
         var hashes = refs.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

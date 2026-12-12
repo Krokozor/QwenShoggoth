@@ -588,6 +588,8 @@ public sealed class McpClient : IAsyncDisposable
             UseShellExecute = false,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
+            // MCP stdio frames are UTF-8 even when Windows uses an OEM console code page.
+            StandardOutputEncoding = Encoding.UTF8,
             RedirectStandardError = true,
             CreateNoWindow = true,
         };
