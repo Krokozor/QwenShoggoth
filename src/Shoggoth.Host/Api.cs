@@ -183,7 +183,7 @@ public static class Api
                 return NoProject();
             }
 
-            if (!Enum.TryParse(request.Verdict, ignoreCase: true, out ReviewVerdict verdict))
+            if (!ReviewService.TryParseVerdict(request.Verdict, out var verdict))
             {
                 return Results.BadRequest($"Неизвестный verdict: {request.Verdict} (approve/reject)");
             }

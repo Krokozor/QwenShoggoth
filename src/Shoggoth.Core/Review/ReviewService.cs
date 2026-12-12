@@ -53,6 +53,18 @@ public sealed class ReviewService
         _events = events;
     }
 
+    public static bool TryParseVerdict(string? text, out ReviewVerdict verdict)
+    {
+        verdict = ReviewVerdict.Approve;
+        if (string.Equals(text?.Trim(), "reject", StringComparison.OrdinalIgnoreCase))
+        {
+            verdict = ReviewVerdict.Reject;
+            return true;
+        }
+
+        return string.Equals(text?.Trim(), "approve", StringComparison.OrdinalIgnoreCase);
+    }
+
     public async Task<ReviewResult> ReviewAsync(
         string taskId,
         ReviewVerdict verdict,
@@ -60,6 +72,11 @@ public sealed class ReviewService
         string actor,
         CancellationToken cancellationToken = default)
     {
+        if (!Enum.IsDefined(verdict))
+        {
+            return new ReviewResult(false, "Допустимы только approve и reject");
+        }
+
         // Гейт на задачу (волна 2, P2-9): второй конкурент после получения
         // гейта увидит уже изменённый статус и получит корректный отказ.
         var gate = _reviewGates.Acquire(taskId);

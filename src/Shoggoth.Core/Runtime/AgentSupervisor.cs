@@ -477,6 +477,25 @@ public sealed class AgentSupervisor
         _ => false,
     };
 
+    internal void ValidateServerPin(string? serverId)
+    {
+        if (!string.IsNullOrWhiteSpace(serverId))
+        {
+            var endpoint = _slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
+            if (endpoint is null)
+            {
+                throw new InvalidOperationException(
+                    $"Endpoint '{serverId}' не найден в конфигурации серверов");
+            }
+
+            if (!endpoint.Enabled)
+            {
+                throw new InvalidOperationException(
+                    $"Endpoint '{serverId}' выключен — включите его в настройках серверов");
+            }
+        }
+    }
+
     public AgentId Spawn(
         string profileId,
         string name,
@@ -531,26 +550,7 @@ public sealed class AgentSupervisor
             throw new InvalidOperationException($"Задача {taskId} не найдена на доске");
         }
 
-        // CHAT_SLOTS (волна 1): пиннинг сервера валидируется по конфигу —
-        // иначе агент получает ServerId на удалённый endpoint и молча
-        // фолбэчится на весь ход (образ D-19: отказ до мутации памяти).
-        // SERVER_TOGGLE: выключенный endpoint тоже отвергаем — пин на него
-        // превратился бы в постоянный тихий фолбэк.
-        if (!string.IsNullOrWhiteSpace(serverId))
-        {
-            var endpoint = _slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
-            if (endpoint is null)
-            {
-                throw new InvalidOperationException(
-                    $"Endpoint '{serverId}' не найден в конфигурации серверов");
-            }
-
-            if (!endpoint.Enabled)
-            {
-                throw new InvalidOperationException(
-                    $"Endpoint '{serverId}' выключен — включите его в настройках серверов");
-            }
-        }
+        ValidateServerPin(serverId);
 
         // AgentId — 32 бита: коллизия маловероятна, но молча перезаписать
         // сессию дороже, чем перепроверить. Зарезервированные id (записи, не
@@ -2492,23 +2492,7 @@ public sealed class AgentSupervisor
             return false;
         }
 
-        if (!string.IsNullOrWhiteSpace(serverId))
-        {
-            var endpoint = _slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
-            if (endpoint is null)
-            {
-                throw new InvalidOperationException(
-                    $"Endpoint '{serverId}' не найден в конфигурации серверов");
-            }
-
-            // SERVER_TOGGLE: пин на выключенный сервер запрещён — включите его
-            // в настройках, если он снова нужен для этого чата.
-            if (!endpoint.Enabled)
-            {
-                throw new InvalidOperationException(
-                    $"Endpoint '{serverId}' выключен — включите его в настройках серверов");
-            }
-        }
+        ValidateServerPin(serverId);
 
         session.Agent.ServerId = string.IsNullOrWhiteSpace(serverId) ? null : serverId;
         _store?.SaveState(ToRecord(session));

@@ -31,6 +31,13 @@ public sealed class WorkflowService
                 "Шаблон воркфлоу невалиден: " + string.Join("; ", errors));
         }
 
+        // Проверяем привязки всего шаблона до регистрации профилей и удаления команды.
+        cancellationToken.ThrowIfCancellationRequested();
+        foreach (var spec in template.Agents)
+        {
+            _supervisor.ValidateServerPin(spec.ServerId);
+        }
+
         // Гейт «сборка команды до работы»: под идущую генерацию команду не трогаем.
         _supervisor.EnsureNoTurnsRunning("Применение воркфлоу");
 
