@@ -24,7 +24,7 @@ public sealed record ReviewResult(bool Success, string Message);
 /// approve → цепочка мерджей агент→задача→base (policy human — ждём мерджа человеком);
 /// reject → задача возвращается в работу + комментарии агенту (петля переделки).
 /// </summary>
-public sealed class ReviewService
+public sealed partial class ReviewService
 {
     private readonly KanbanService _kanban;
     private readonly GitWorkspace _workspace;
