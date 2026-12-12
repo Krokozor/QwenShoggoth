@@ -9,6 +9,10 @@
     <PackageReference Include="Markdig" Version="1.6.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Update="TaskSkills/**/SKILL.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>

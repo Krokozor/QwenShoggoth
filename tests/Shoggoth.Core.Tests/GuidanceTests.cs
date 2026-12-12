@@ -12,6 +12,36 @@ public sealed class GuidanceTests : IDisposable
     public void Dispose() => _root.Delete(true);
 
     [Fact]
+    public async Task Assignment_OnlyAdvertisesOneSkillAndRechecksTheBindingOnDemand()
+    {
+        foreach (var name in new[] { "mcp", "ui" })
+            File.WriteAllText(Path.Combine(_root.CreateSubdirectory(name).FullName, "SKILL.md"),
+                $"# {name}\nShort {name}\n\nOwner and example\nFull {name} " + new string('x', 3000));
+        var skills = new TaskSkills(_root.FullName);
+        var store = new JsonFileStore(_root.FullName);
+        using var events = new FileEventLog(store);
+        var board = new KanbanService(new JsonTaskBoard(store), events);
+        var id = board.Create("check").Id;
+        board.Assign(id, new("worker"), "human");
+        var card = board.Update(id, null, null, null, null, "human", skillId: "mcp")!;
+        var hint = skills.Hint(card.SkillId);
+        Assert.Contains("Short mcp", hint);
+        Assert.DoesNotContain("Full", hint);
+        Assert.DoesNotContain("Short ui", hint);
+        Assert.True(hint.Length < 200);
+        var tool = new GuidanceTool(new ProjectGuidance(_root.FullName), board, skills);
+        var context = new ToolContext { AgentId = new("worker"), TaskId = id };
+        Task<string> Read() => tool.ExecuteAsync("""{"action":"skill"}""", context);
+        var mcp = await Read();
+        Assert.Contains("Full mcp", mcp);
+        Assert.DoesNotContain("Full ui", mcp);
+        board.Update(id, null, null, null, null, "human", skillId: "ui");
+        Assert.Contains("Full ui", await Read());
+        board.Assign(id, new("other"), "human");
+        Assert.StartsWith("Error:", await Read());
+    }
+
+    [Fact]
     public async Task Rule_IsRecheckedAgainstEachReaderAndCanBeUpdatedOrRemoved()
     {
         var a = _root.CreateSubdirectory("branch-a").FullName;

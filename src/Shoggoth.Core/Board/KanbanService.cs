@@ -260,7 +260,8 @@ public sealed partial class KanbanService
         string? acceptanceCriteria,
         string actor,
         long? expectedRevision = null,
-        IReadOnlyList<string>? dependencies = null)
+        IReadOnlyList<string>? dependencies = null,
+        string? skillId = null)
     {
         TaskCard? card;
         lock (_gate)
@@ -274,6 +275,7 @@ public sealed partial class KanbanService
             if (expectedRevision.HasValue && found.Revision != expectedRevision)
                 throw new InvalidOperationException("Карточка изменилась. Обновите её перед сохранением.");
 
+            if (skillId != null) found.SkillId = string.IsNullOrWhiteSpace(skillId) ? null : skillId;
             if (dependencies != null)
                 found.DependsOn = TaskDependencies.Validate(taskId, dependencies, _board.Load());
             if (title is not null)

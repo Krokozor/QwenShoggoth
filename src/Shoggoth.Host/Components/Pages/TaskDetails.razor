@@ -170,6 +170,19 @@ else
         <label class="field">Описание
             <textarea rows="3" @bind="editDescription"></textarea>
         </label>
+        @if (Supervisor.TaskSkills is {} catalog)
+        {
+            <label class="field">Инструкция исполнителю
+                <select @bind="editSkill">
+                    <option value="">Без инструкции</option>
+                    @foreach (var entry in catalog.Entries)
+                    {
+                        <option value="@entry.Id">@entry.Title</option>
+                    }
+                </select>
+            </label>
+            <p class="muted">@catalog.Entries.FirstOrDefault(e => e.Id == editSkill)?.Summary</p>
+        }
         <label class="field">Зависит от задач проекта (ID через запятую)
             <input @bind="editDependencies" placeholder="T-1, T-2" />
         </label>
@@ -369,6 +382,7 @@ else
     private int editPriority;
     private string editAcceptance = "";
     private string editDependencies = "";
+    private string editSkill = "";
 
     protected override void OnInitialized()
     {
@@ -416,6 +430,7 @@ else
         editPriority = card.Priority;
         editAcceptance = card.AcceptanceCriteria;
         editDependencies = string.Join(", ", card.DependsOn);
+        editSkill = card.SkillId ?? "";
     }
 
     // ── Версии описания (BACKGROUND_JOBS.md волна 2) ──────────────────────
@@ -544,7 +559,7 @@ else
 
         // Заголовок/приоритет/критерии — через доску (описание не трогаем).
         var saved = Board.Update(card.Id, editTitle, null, editPriority, editAcceptance, "human", editRevision,
-            editDependencies == string.Join(", ", card.DependsOn) ? null : editDependencies.Split(','))
+            editDependencies == string.Join(", ", card.DependsOn) ? null : editDependencies.Split(','), editSkill)
             ?? throw new InvalidOperationException("Карточка удалена.");
 
         // Описание — новой Manual-версией (если изменилось), с фиксацией оригинала.
@@ -576,6 +591,7 @@ else
         var previous = card;
         var unchanged = previous is not null && previous.Title == editTitle
             && previous.Description == editDescription && previous.Priority == editPriority
+            && (previous.SkillId ?? "") == editSkill
             && string.Join(", ", previous.DependsOn) == editDependencies
             && previous.AcceptanceCriteria == editAcceptance;
         card = Board.Find(TaskId);

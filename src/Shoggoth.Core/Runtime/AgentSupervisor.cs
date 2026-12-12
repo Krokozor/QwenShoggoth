@@ -2294,6 +2294,8 @@ public sealed class AgentSupervisor
         if (notify)
         {
             var message = BuildAssignmentMessage(taskId, card);
+            if (TaskSkills != null && ToolPolicy.IsRegistryAllowed(session.Profile, "project_guidance"))
+                message += TaskSkills.Hint(card.SkillId);
             if (!string.IsNullOrWhiteSpace(taskNote))
             {
                 message += $"\n\nУточнение к заданию:\n{taskNote}";
@@ -2309,6 +2311,8 @@ public sealed class AgentSupervisor
     /// то исполнитель и видит (принцип DESIGN.md §4.3: харнесс туп, текст
     /// маршрутизирует как есть). Пустые секции опускаются.
     /// </summary>
+    public TaskSkills? TaskSkills { get; init; }
+
     private static string BuildAssignmentMessage(string taskId, TaskCard card)
     {
         var message =

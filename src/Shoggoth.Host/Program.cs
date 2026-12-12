@@ -337,6 +337,7 @@ builder.Services.AddSingleton(sp =>
 // регистрируются фабрикой в каждый контейнер.
 
 // Загруженные профили (mutable: фабрика регистрирует их в новых контейнерах).
+var taskSkills = new TaskSkills(Path.Combine(AppContext.BaseDirectory, "TaskSkills"));
 List<AgentProfile> loadedProfiles = [];
 
 // Реестр для late-bound резолва в джобе project-name (фабрика контейнеров
@@ -397,7 +398,7 @@ ProjectContainer Factory(
         multimodal: multimodal,
         defaultWorkDir: repoRoot,
         pinnedFiles: pinned,
-        browserHub: browserHub);
+        browserHub: browserHub) { TaskSkills = taskSkills };
 
     // BROWSER.md §4.4: архивация скачиваний при удалении агента — директор мог
     // забыть, что агент что-то скачал; файлы переезжают в archive/agents/<id>/
@@ -430,7 +431,7 @@ ProjectContainer Factory(
     var files = new AgentFileService(supervisor, agents);
 
     ManagementTools.RegisterAll(toolRegistry, kanban, supervisor, pinned, history);
-    toolRegistry.Register(new GuidanceTool(guidance, kanban));
+    toolRegistry.Register(new GuidanceTool(guidance, kanban, taskSkills));
     ShelfTools.RegisterAll(toolRegistry, supervisor);
     GitTools.RegisterAll(toolRegistry, gitService, gitWorkspace, kanban, supervisor);
     ReviewTools.RegisterAll(toolRegistry, review);
