@@ -428,6 +428,8 @@ ProjectContainer Factory(
     GitTools.RegisterAll(toolRegistry, gitService, gitWorkspace, kanban, supervisor);
     ReviewTools.RegisterAll(toolRegistry, review);
     FileTools.RegisterAll(toolRegistry, toolLimits);
+    if (Environment.GetEnvironmentVariable("SHOGGOTH_AGENT_LSP") is { Length: > 0 } lsp)
+        toolRegistry.Register(new BranchSymbolsTool(lsp, Environment.GetEnvironmentVariable("SHOGGOTH_AGENT_LSP_CONFIG")));
     LoadImageTools.RegisterAll(toolRegistry, multimodal);
     WebFetchTools.RegisterAll(toolRegistry, toolLimits);
 

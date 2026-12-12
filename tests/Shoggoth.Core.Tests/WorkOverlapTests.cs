@@ -1,5 +1,4 @@
 using Shoggoth.Core.Git;
-using Shoggoth.Core.Board;
 
 namespace Shoggoth.Core.Tests;
 
