@@ -323,6 +323,13 @@ public sealed class AgentLoop
                     }
                 }
 
+                if (request.FailureObserver is {} observer)
+                {
+                    var warning = await observer.ObserveAsync(call.Name, call.ArgumentsJson, result,
+                        request.Context, request.Workspace, cancellationToken);
+                    if (warning != null) request.RepeatedFailure?.Invoke(warning);
+                }
+
                 result = ApplyOutputCap(request, call.Name, result);
 
                 AddToolResponse(request, call.Id, result, durationMs);

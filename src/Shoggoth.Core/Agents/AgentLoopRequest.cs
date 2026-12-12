@@ -10,6 +10,10 @@ namespace Shoggoth.Core.Agents;
 /// </summary>
 public sealed class AgentLoopRequest
 {
+    public RepeatedFailureObserver? FailureObserver { get; init; }
+    public Git.GitWorkspace? Workspace { get; init; }
+    public Action<string>? RepeatedFailure { get; init; }
+
     /// <summary>Разговор; цикл мутирует его (добавляет assistant- и tool-сообщения).</summary>
     public required List<ChatMessage> Conversation { get; init; }
 
