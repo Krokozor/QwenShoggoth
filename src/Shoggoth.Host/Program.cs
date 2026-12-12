@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Background;
+using Shoggoth.Core.Browser;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Compaction;
 using Shoggoth.Core.Events;
@@ -15,21 +16,25 @@ using Shoggoth.Core.Review;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Security;
 using Shoggoth.Core.SelfBuild;
+using Shoggoth.Core.Serialization;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Storage;
 using Shoggoth.Core.Todo;
 using Shoggoth.Core.Tools;
+using Shoggoth.Core.Tools.Browser;
 using Shoggoth.Core.Tools.Files;
 using Shoggoth.Core.Tools.Git;
 using Shoggoth.Core.Tools.Images;
 using Shoggoth.Core.Tools.Management;
 using Shoggoth.Core.Tools.SelfBuild;
+using Shoggoth.Core.Tools.Shelf;
 using Shoggoth.Core.Tools.Shell;
 using Shoggoth.Core.Tools.Todo;
 using Shoggoth.Core.Tools.Web;
 using Shoggoth.Host;
 using Shoggoth.Host.Components;
 using Shoggoth.Infrastructure.Config;
+using Shoggoth.Infrastructure.Browser;
 using Shoggoth.Infrastructure.Git;
 using Shoggoth.Infrastructure.Llm;
 using Shoggoth.Infrastructure.Migration;
@@ -85,6 +90,7 @@ var toolsOrderFile = Path.Combine(configDirectory, "tools-order.json");
 var settingsFile = Path.Combine(configDirectory, "settings.json");
 var backgroundFile = Path.Combine(configDirectory, "background.json");
 var mcpFile = Path.Combine(configDirectory, "mcp.json");
+var browserFile = Path.Combine(configDirectory, "browser.json");
 
 // D-18 (волна 4): предупреждения загрузки конфигов/профилей видны в UI
 // (баннер MainLayout), а не только в консоли — битый director.json раньше
@@ -241,7 +247,7 @@ builder.Services.AddSingleton<SlotManager>(services => new SlotManager(
     }));
 builder.Services.AddSingleton(new ConfigPaths(
     configDirectory, profilesDir, serversFile, reposFile, toolsFile, dataDirectory, backgroundFile,
-    settingsFile, mcpFile));
+    settingsFile, mcpFile, browserFile));
 builder.Services.AddSingleton<IGitService>(_ => new GitService());
 builder.Services.AddSingleton<IProcessRunner>(sp =>
 {
@@ -288,6 +294,26 @@ builder.Services.AddSingleton(backgroundOptions);
 // tree-kill, сироты не остаются).
 var mcpConfig = McpConfigStore.Load(mcpFile, message => Notice("mcp", message));
 mcpConfig.Options.StderrLogDirectory = Path.Combine(repoRoot, "logs", "mcp");
+
+// BROWSER (волна 1): глобальный профиль на всё приложение (решение владельца
+// 2026-12-12, BROWSER.md §1.2) — один хаб на хост, куки общие для всех агентов
+// всех проектов. Enabled=false — тулзы не регистрируются, браузер не стартует.
+var browserConfig = BrowserConfigStore.Load(browserFile, message => Notice("browser", message));
+PlaywrightBrowserHub? browserHub = null;
+if (browserConfig.Enabled)
+{
+    var browserUserDataDir = Path.IsPathRooted(browserConfig.UserDataDir)
+        ? browserConfig.UserDataDir
+        : Path.Combine(dataDirectory, browserConfig.UserDataDir);
+    browserHub = new PlaywrightBrowserHub(
+        browserConfig,
+        browserUserDataDir,
+        message => Console.Error.WriteLine($"[browser] {message}"));
+
+    // BROWSER.md волна 3: хаб в DI — эндпоинты API/WS и workspace-нода 🌐
+    // резолвят его через сервис-провайдер.
+    builder.Services.AddSingleton<Shoggoth.Core.Browser.IBrowserHub>(browserHub);
+}
 builder.Services.AddSingleton(sp =>
 {
     var manager = new McpServerManager(
@@ -364,7 +390,32 @@ ProjectContainer Factory(
         hostOptions: hostOptions,
         multimodal: multimodal,
         defaultWorkDir: repoRoot,
-        pinnedFiles: pinned);
+        pinnedFiles: pinned,
+        browserHub: browserHub);
+
+    // BROWSER.md §4.4: архивация скачиваний при удалении агента — директор мог
+    // забыть, что агент что-то скачал; файлы переезжают в archive/agents/<id>/
+    // проекта под айдишником (перемещение, не копирование) + событие в журнал.
+    supervisor.AgentKilled += agentId =>
+    {
+        try
+        {
+            var downloadsDir = agents.ResolveAgentPath(
+                agentId.Value, AgentArchive.DownloadsDirName);
+            var archiveDir = Path.Combine(
+                projectDir,
+                AgentArchive.ArchiveRootName,
+                "agents",
+                agentId.Value,
+                AgentArchive.DownloadsDirName);
+            AgentArchive.ArchiveDownloads(downloadsDir, archiveDir, events, agentId);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(
+                $"[browser] сбой архивации скачиваний агента {agentId.Value}: {ex.Message}");
+        }
+    };
 
     var review = new ReviewService(kanban, gitWorkspace, gitService, supervisor, events);
     var todos = new TodoService(agents, events);
@@ -373,11 +424,20 @@ ProjectContainer Factory(
     var files = new AgentFileService(supervisor, agents);
 
     ManagementTools.RegisterAll(toolRegistry, kanban, supervisor, pinned, history);
+    ShelfTools.RegisterAll(toolRegistry, supervisor);
     GitTools.RegisterAll(toolRegistry, gitService, gitWorkspace, kanban, supervisor);
     ReviewTools.RegisterAll(toolRegistry, review);
     FileTools.RegisterAll(toolRegistry, toolLimits);
     LoadImageTools.RegisterAll(toolRegistry, multimodal);
     WebFetchTools.RegisterAll(toolRegistry, toolLimits);
+
+    // BROWSER.md волна 1: браузерные тулзы (полка ToolGroup.Browser —
+    // TOOL_SHELVES волна 2; без активной полки не рекламируются). Хаб глобален
+    // на хост (профиль общий), тулзы — per-project реестр.
+    if (browserHub is not null)
+    {
+        BrowserTools.RegisterAll(toolRegistry, browserHub);
+    }
     ShellTools.RegisterAll(toolRegistry, toolLimits, shellService, detachedManager);
     if (OperatingSystem.IsWindows())
     {
@@ -438,6 +498,35 @@ ProjectContainer Factory(
         },
     };
 
+    // BROWSER.md §4.3: пауза проекта — закрыть вкладки браузеров его агентов
+    // (глобальный профиль жив, куки не теряются; при повторном заходе вкладки
+    // всплывут лениво). Fire-and-forget: Pause вызывается под локом.
+    container.OnPaused = () =>
+    {
+        if (browserHub is null)
+        {
+            return;
+        }
+
+        var agentIds = supervisor.Sessions.Select(session => session.Agent.Id).ToList();
+        if (agentIds.Count == 0)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await browserHub.ClosePagesAsync(agentIds);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[browser] сбой закрытия вкладок на паузе проекта: {ex.Message}");
+            }
+        });
+    };
+
     // Авто-именование (PROJECTS.md «Именование», волна 4): триггер подписан
     // на ходы директора; экземпляр жив через подписку на событие супервайзера.
     _ = new ProjectNameTrigger(container, backgroundRunner, backgroundOptions);
@@ -467,8 +556,27 @@ builder.Services.AddSingleton(sp => new LiveHub(sp.GetRequiredService<ProjectReg
 builder.Services.AddHostedService<BackgroundJobRunnerService>();
 builder.Services.AddHostedService<ProjectWakeService>();
 builder.Services.AddHostedService<DetachedProcessWatcher>();
+builder.Services.AddHostedService<BrowserWatcherService>();
 
 var app = builder.Build();
+
+// BROWSER.md §4.3: остановка браузера на shutdown — закрыть вкладки, остановить
+// Chromium (профиль персистентен: куки переживают рестарт).
+if (browserHub is not null)
+{
+    var hub = browserHub;
+    app.Lifetime.ApplicationStopping.Register(() =>
+    {
+        try
+        {
+            hub.ShutdownAsync().GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[browser] сбой остановки: {ex.Message}");
+        }
+    });
+}
 
 // D-9 (волна 4): graceful restart — вместо Environment.Exit(42) из потока
 // запроса (тулза директора / кнопка UI) хост останавливается штатно:
@@ -572,6 +680,20 @@ loadedProfiles.AddRange(profiles);
 var projects = app.Services.GetRequiredService<ProjectRegistry>();
 projectsRef = projects;
 projectsHolder = projects;
+
+// BROWSER.md §4.4: резолв «помойки» агента (downloads/) для перехвата
+// скачиваний — через реестр (паттерн detachedManager.ResolveRecordsPath ниже).
+if (browserHub is not null)
+{
+    browserHub.DownloadsDirResolver = agentId =>
+    {
+        var container = projects.FindByAgent(agentId);
+        return container is null || container.Agents.IsClosed
+            ? null
+            : container.Agents.ResolveAgentPath(agentId.Value, AgentArchive.DownloadsDirName);
+    };
+}
+
 projects.LoadAll();
 app.Logger.LogInformation("Загружено проектов: {Count}", projects.Containers.Count);
 
@@ -584,6 +706,44 @@ foreach (var container in projects.Containers)
 app.Logger.LogInformation("Восстановлено сессий агентов: {Restored}", restoredSessions);
 
 projects.EnsureDirectors();
+
+// BROWSER.md §7.3: жизненный цикл вкладок → журнал домена (events.jsonl
+// проекта-владельца агента) + перерисовка UI (LiveHub → нода 🌐).
+// Резолв «агент → проект» — через реестр (паттерн detachedManager.ResolveRecordsPath).
+if (browserHub is not null)
+{
+    var liveHub = app.Services.GetRequiredService<LiveHub>();
+    browserHub.Changed += hubEvent =>
+    {
+        try
+        {
+            var container = projects.FindByAgent(hubEvent.AgentId);
+            if (container is not null && !container.Agents.IsClosed)
+            {
+                var type = hubEvent.Kind switch
+                {
+                    BrowserHubEventKind.Spawned => DomainEventTypes.BrowserSpawned,
+                    BrowserHubEventKind.Closed => DomainEventTypes.BrowserClosed,
+                    _ => DomainEventTypes.BrowserNavigated,
+                };
+                container.Events.Append(new DomainEvent
+                {
+                    Type = type,
+                    PayloadJson = JsonSerializer.Serialize(
+                        new { agent = hubEvent.AgentId.Value, url = hubEvent.Url, title = hubEvent.Title },
+                        DomainJson.Options),
+                    Actor = Actors.System,
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[browser] сбой записи журнала: {ex.Message}");
+        }
+
+        liveHub.NotifyBrowserChanged();
+    };
+}
 
 // MCP (волна 2): тулзы подключённых серверов → во все живые реестры проектов.
 // Перерегистрация: ServersChanged (подключение/отключение/reload/ленивый
@@ -695,6 +855,7 @@ app.MapGet("/health", () => Results.Ok(new
     projects = projects.Containers.Count,
     activeProject = projects.Active?.Project.Id,
 }));
+app.UseWebSockets(); // BROWSER.md волна 3: /ws/browser/{agentId} (takeover-стрим)
 app.MapShoggothApi();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();

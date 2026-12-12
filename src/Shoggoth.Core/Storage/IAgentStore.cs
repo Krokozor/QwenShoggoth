@@ -68,6 +68,21 @@ public sealed class AgentStateRecord
     /// </summary>
     public bool Locked { get; set; }
 
+    /// <summary>
+    /// Активные полки инструментов (TOOL_SHELVES): имена групп, тулзы которых
+    /// рекламируются агенту. Write-through в state.json (паттерн WorkDir).
+    /// При восстановлении неизвестные имена игнорируются (ShelfCatalog.Normalize).
+    /// </summary>
+    public List<string> ActiveShelves { get; set; } = [];
+
+    /// <summary>
+    /// Полки, помеченные на staged-деактивацию (TOOL_SHELVES §3.6): остаются в
+    /// ActiveShelves до ближайшей ЕСТЕСТВЕННОЙ смены промпта (компакция/смена
+    /// сервера/реставр), тогда снимаются батчем (FlushPendingShelves). Пере-
+    /// активация отменяет пометку. Write-through в state.json.
+    /// </summary>
+    public List<string> PendingShelves { get; set; } = [];
+
     public AgentState State { get; set; } = AgentState.Idle;
 
     /// <summary>

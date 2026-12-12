@@ -23,6 +23,12 @@ public sealed class ToolAttribute : Attribute
     /// </summary>
     public int Order { get; set; } = int.MaxValue;
 
+    /// <summary>
+    /// Группа (полка) тулзы (TOOL_SHELVES): по умолчанию Core — тулза рекламируется
+    /// всегда. Сгруппированная тулза видна агенту только при активной полке.
+    /// </summary>
+    public ToolGroup Group { get; set; } = ToolGroup.Core;
+
     public ToolAttribute(string name, string description)
     {
         Name = name;

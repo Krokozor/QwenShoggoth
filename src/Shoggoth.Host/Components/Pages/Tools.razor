@@ -36,6 +36,7 @@
         <th>Тулза</th>
         <th>Описание</th>
         <th title="Порядок тулзы в запросе модели (глобально, config/tools-order.json)">Order</th>
+        <th title="Полка тулзы (TOOL_SHELVES): — = core (всегда в промпте); именованная = видна агенту только при активной полке">Полка</th>
         @foreach (var profile in Profiles)
         {
             var newTools = NewToolsFor(profile);
@@ -85,6 +86,11 @@
                        title="Порядок тулзы в запросе модели. Пусто = дефолт (compile-time Order / порядок регистрации). Водится число с пробелами — зазор под будущие тулзы."
                        @onchange="e => CommitOrder(tool.Definition, e)" />
             </td>
+            <td title="@(tool.Definition.Group is { } shelfGroup
+                ? $"Полка '{shelfGroup.ToString().ToLowerInvariant()}': рекламируется только при активной полке у агента"
+                : "Core: рекламируется всегда")">
+                @(tool.Definition.Group?.ToString().ToLowerInvariant() ?? "—")
+            </td>
             @foreach (var profile in Profiles)
             {
                 var allowed = IsAllowed(tool, profile);
@@ -99,7 +105,7 @@
         @if (expanded == tool.Definition.Name)
         {
             <tr>
-                <td colspan="@(3 + Profiles.Count)">
+                <td colspan="@(4 + Profiles.Count)">
                     <pre class="diff">@PrettySchema(tool.Definition.ParametersJsonSchema)</pre>
                 </td>
             </tr>

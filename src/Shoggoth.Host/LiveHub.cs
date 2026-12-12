@@ -455,6 +455,13 @@ public sealed class LiveHub : IDisposable
 
     private void RaiseChanged() => Changed?.Invoke();
 
+    /// <summary>
+    /// Событие браузера (BROWSER.md §7.3): нода 🌐 появилась/исчезла/навигация —
+    /// страницы перерисовываются. Вызывается из проводки Program.cs
+    /// (browserHub.Changed → журнал + этот хук).
+    /// </summary>
+    public void NotifyBrowserChanged() => RaiseChanged();
+
     public void Dispose()
     {
         if (_projects is not null)

@@ -89,6 +89,26 @@ public static class DomainEventTypes
     // ── todo.* (TODO-план агента, DESIGN.md §19) ─────────────────────────────
     public const string TodoUpdated = "todo.updated";
 
+    // ── browser.* (вкладки агентов, BROWSER.md §7.3) ─────────────────────────
+    /// <summary>Вкладка создана (ленивый спавн при первом browser-вызове).</summary>
+    public const string BrowserSpawned = "browser.spawned";
+
+    /// <summary>Вкладка закрыта (kill агента / пауза проекта / shutdown).</summary>
+    public const string BrowserClosed = "browser.closed";
+
+    /// <summary>Навигация вкладки (url/title изменились).</summary>
+    public const string BrowserNavigated = "browser.navigated";
+
+    /// <summary>Не удалось закрыть вкладку при kill агента (best-effort, не фатально).</summary>
+    public const string BrowserCloseFailed = "browser.close_failed";
+
+    /// <summary>
+    /// Скачивания агента заархивированы при его удалении (BROWSER.md §4.4):
+    /// директор мог забыть, что агент что-то скачал — файлы переезжают в
+    /// archive/agents/&lt;id&gt;/downloads/ проекта под айдишником агента.
+    /// </summary>
+    public const string AgentDownloadsArchived = "agent.downloads_archived";
+
     // ── system.* (служебные) ─────────────────────────────────────────────────
     public const string SystemEventError = "system.event_error";
 }

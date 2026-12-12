@@ -40,6 +40,9 @@
     <button class="btn @(Tab == TabMcp ? "btn-primary" : "")" @onclick="OpenMcpTab">
         MCP
     </button>
+    <button class="btn @(Tab == TabBrowser ? "btn-primary" : "")" @onclick="OpenBrowserTab">
+        Браузер
+    </button>
     <button class="btn @(Tab == TabBackground ? "btn-primary" : "")" @onclick="() => Tab = TabBackground">
         Фоновые задачи
     </button>
@@ -807,6 +810,86 @@ else if (Tab == TabBackground)
         <button class="btn btn-primary" @onclick="SaveBackground">Сохранить</button>
     </div>
 }
+else if (Tab == TabBrowser)
+{
+    @* BROWSER.md волна 4: config/browser.json из UI. *@
+    <p class="muted">
+        Браузеры агентов (config/browser.json, BROWSER.md). Один Chromium на всё
+        приложение, глобальный профиль (куки общие): «залогинься один раз —
+        пользуются все». Тулзы browser_* живут на полке Browser (TOOL_SHELVES):
+        агент активирует полку сам или профиль выдаёт её при спавне.
+        Правки применяются при следующем запуске браузера (рестарт хоста);
+        watch-интервал детектора изменений читается воркером на каждом тике.
+    </p>
+
+    <div class="panel">
+        <h2>Основное</h2>
+        <div class="form-grid">
+            <label title="Выключить браузерную подсистему: тулзы browser_* не регистрируются, браузер не стартует.">
+                <input type="checkbox" @bind="BrowserEnabled" /> Включено
+            </label>
+            <label title="Headed по умолчанию: отпечаток настоящего браузера (антиботы, «притворяться человеком»). Headless — для серверов без десктопа.">
+                <input type="checkbox" @bind="BrowserHeadless" /> Headless
+            </label>
+            <label title="Канал браузера: пусто — bundled Chromium (нужен playwright install); msedge/chrome — системный браузер (ноль скачиваний).">
+                Канал (msedge/chrome/пусто)
+                <input @bind="BrowserChannel" placeholder="msedge" />
+            </label>
+            <label title="Путь к исполняемому файлу браузера (переопределяет канал). Пусто — стандартный.">
+                Executable path
+                <input @bind="BrowserExecutablePath" />
+            </label>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2>Окно и ресурсы</h2>
+        <div class="form-grid">
+            <label title="Ширина вьюпорта браузера, px.">
+                Viewport width
+                <input type="number" min="320" max="3840" @bind="BrowserViewportWidth" />
+            </label>
+            <label title="Высота вьюпорта браузера, px.">
+                Viewport height
+                <input type="number" min="240" max="2160" @bind="BrowserViewportHeight" />
+            </label>
+            <label title="Максимум одновременных вкладок агентов; сверх лимита вытесняется самая давняя (LRU).">
+                Максимум вкладок
+                <input type="number" min="1" max="64" @bind="BrowserMaxPages" />
+            </label>
+            <label title="Таймаут одной браузерной операции, сек.">
+                Таймаут операции, с
+                <input type="number" min="5" max="300" @bind="BrowserOperationTimeout" />
+            </label>
+            <label title="Закрывать вкладки агентов, не используемые дольше N минут. 0 — выключено (решение владельца 2026-12-12).">
+                Idle-таймаут вкладок, мин (0 — выкл)
+                <input type="number" min="0" @bind="BrowserIdleTimeoutMinutes" />
+            </label>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2>Детект изменений страницы (BROWSER.md §7.4)</h2>
+        <p class="muted">
+            Воркер снимает кадр живой вкладки, сверяет хеш с прошлым; при изменении
+            и свободном агенте кладёт заметку в inbox («страница изменилась — гляни»).
+        </p>
+        <div class="form-grid">
+            <label title="Как часто проверять вкладки (0 — выключить детект).">
+                Интервал проверки, с (0 — выкл)
+                <input type="number" min="0" max="3600" @bind="BrowserWatchInterval" />
+            </label>
+            <label title="Не чаще одной заметки на агента за этот промежуток — защита от «страница с часом/анимацией дёргает агента каждый тик».">
+                Кулдаун заметки, с
+                <input type="number" min="0" max="86400" @bind="BrowserWatchCooldown" />
+            </label>
+        </div>
+    </div>
+
+    <div class="toolbar">
+        <button class="btn btn-primary" @onclick="SaveBrowser">Сохранить</button>
+    </div>
+}
 else if (Tab == TabUi)
 {
     @* CHAT_STYLE_EDGES (волна 3): личные настройки отображения. Сознательно
@@ -854,6 +937,7 @@ else if (Tab == TabUi)
     private const int TabBackground = 4;
     private const int TabUi = 5;
     private const int TabMcp = 6;
+    private const int TabBrowser = 7;
 
     private int Tab = TabServers;
     private string? status;
@@ -1848,5 +1932,60 @@ else if (Tab == TabUi)
 
         BackgroundConfigStore.Save(Paths.BackgroundFile, BackgroundOptions);
         status = "Настройки фоновых задач сохранены (config/background.json) — действуют немедленно.";
+    }
+
+    // ── Браузер (BROWSER.md волна 4) ────────────────────────────────────────
+
+    private bool BrowserEnabled;
+    private bool BrowserHeadless;
+    private string BrowserChannel = "";
+    private string BrowserExecutablePath = "";
+    private int BrowserViewportWidth = 1280;
+    private int BrowserViewportHeight = 800;
+    private int BrowserMaxPages = 16;
+    private int BrowserOperationTimeout = 30;
+    private int BrowserIdleTimeoutMinutes;
+    private int BrowserWatchInterval = 60;
+    private int BrowserWatchCooldown = 300;
+
+    private void OpenBrowserTab()
+    {
+        var config = BrowserConfigStore.Load(Paths.BrowserFile);
+        BrowserEnabled = config.Enabled;
+        BrowserHeadless = config.Headless;
+        BrowserChannel = config.Channel ?? "";
+        BrowserExecutablePath = config.ExecutablePath ?? "";
+        BrowserViewportWidth = config.ViewportWidth;
+        BrowserViewportHeight = config.ViewportHeight;
+        BrowserMaxPages = config.MaxPages;
+        BrowserOperationTimeout = config.OperationTimeoutSeconds;
+        BrowserIdleTimeoutMinutes = config.PageIdleTimeoutMinutes;
+        BrowserWatchInterval = config.WatchIntervalSeconds;
+        BrowserWatchCooldown = config.WatchCooldownSeconds;
+        Tab = TabBrowser;
+    }
+
+    private void SaveBrowser()
+    {
+        // Загружаем существующий конфиг (не затираем UserDataDir и прочее,
+        // чего нет в форме), применяем поля формы, клампим и сохраняем.
+        var config = BrowserConfigStore.Load(Paths.BrowserFile);
+        config.Enabled = BrowserEnabled;
+        config.Headless = BrowserHeadless;
+        config.Channel = string.IsNullOrWhiteSpace(BrowserChannel) ? null : BrowserChannel.Trim();
+        config.ExecutablePath = string.IsNullOrWhiteSpace(BrowserExecutablePath)
+            ? null
+            : BrowserExecutablePath.Trim();
+        config.ViewportWidth = BrowserViewportWidth;
+        config.ViewportHeight = BrowserViewportHeight;
+        config.MaxPages = BrowserMaxPages;
+        config.OperationTimeoutSeconds = BrowserOperationTimeout;
+        config.PageIdleTimeoutMinutes = BrowserIdleTimeoutMinutes;
+        config.WatchIntervalSeconds = BrowserWatchInterval;
+        config.WatchCooldownSeconds = BrowserWatchCooldown;
+        config.Sanitize();
+        BrowserConfigStore.Save(Paths.BrowserFile, config);
+        status = "Сохранено (config/browser.json). Применяется при следующем запуске браузера " +
+                 "(рестарт хоста); watch-интервал детектора изменений — на каждом тике воркера.";
     }
 }

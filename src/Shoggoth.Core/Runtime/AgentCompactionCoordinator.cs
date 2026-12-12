@@ -38,6 +38,13 @@ public sealed class AgentCompactionCoordinator
     private readonly Func<AgentId, AgentSession?> _findSession;
     private readonly Func<AgentSession, (ServerEndpoint Endpoint, ILlmClient Client)> _resolveLlm;
     private readonly Action<AgentId> _onCompactionChanged;
+
+    /// <summary>
+    /// TOOL_SHELVES: хук успешной компакции — естественная смена промпта, с которой
+    /// батчатся staged-деактивации полок и снимаются неиспользуемые (бесплатно:
+    /// rebuild и так неизбежен). Вызывается ПОСЛЕ замены разговора и его сейва.
+    /// </summary>
+    private readonly Action<AgentSession>? _onCompacted;
     private readonly ContextCompactor _compactor = new();
 
     public AgentCompactionCoordinator(
@@ -47,7 +54,8 @@ public sealed class AgentCompactionCoordinator
         IEventLog events,
         Func<AgentId, AgentSession?> findSession,
         Func<AgentSession, (ServerEndpoint Endpoint, ILlmClient Client)> resolveLlm,
-        Action<AgentId> onCompactionChanged)
+        Action<AgentId> onCompactionChanged,
+        Action<AgentSession>? onCompacted = null)
     {
         _store = store;
         _compaction = compaction;
@@ -56,6 +64,7 @@ public sealed class AgentCompactionCoordinator
         _findSession = findSession;
         _resolveLlm = resolveLlm;
         _onCompactionChanged = onCompactionChanged;
+        _onCompacted = onCompacted;
     }
 
     /// <summary>
@@ -333,6 +342,11 @@ public sealed class AgentCompactionCoordinator
                 PayloadJson = JsonSerializer.Serialize(new { agent = agentId }, DomainJson.Options),
                 Actor = Actors.System,
             });
+
+            // TOOL_SHELVES: компакция = естественная смена промпта — батчим staged-
+            // деактивации полок и снимаем неиспользуемые (бесплатно: rebuild уже
+            // случился). Разговор заменён и записан — хук видит итоговое состояние.
+            _onCompacted?.Invoke(session);
             return CompactionOutcome.Compacted;
         }
         catch (OperationCanceledException)

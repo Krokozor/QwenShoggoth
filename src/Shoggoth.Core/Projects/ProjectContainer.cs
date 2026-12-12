@@ -85,6 +85,16 @@ public sealed class ProjectContainer
     /// </summary>
     public Action? ClosePersistence { get; init; }
 
+    /// <summary>
+    /// Хук паузы (BROWSER.md §4.3, решение владельца 2026-12-12 §1.10):
+    /// вызывается из <see cref="Pause"/> — например, закрыть вкладки браузеров
+    /// агентов проекта (глобальный профиль жив, куки не теряются; при повторном
+    /// заходе в браузер вкладки откроются заново). Вызывается под локом wake-цикла,
+    /// поэтому тяжёлую работу делает fire-and-forget. Исключения глотаются:
+    /// пауза не может упасть из-за побочного хука. Null — хук не нужен.
+    /// </summary>
+    public Action? OnPaused { get; set; }
+
     private volatile bool _deleted;
 
     /// <summary>
@@ -145,6 +155,18 @@ public sealed class ProjectContainer
         lock (_wakeGate)
         {
             Supervisor.CancelAllTurns();
+
+            // BROWSER.md §4.3: закрыть вкладки браузеров агентов проекта
+            // (профиль жив — куки не теряются). Best-effort, под локом —
+            // только fire-and-forget.
+            try
+            {
+                OnPaused?.Invoke();
+            }
+            catch
+            {
+                // Хук побочный: его сбой не роняет паузу.
+            }
 
             var cts = _wakeCts;
             var loop = _wakeLoop;

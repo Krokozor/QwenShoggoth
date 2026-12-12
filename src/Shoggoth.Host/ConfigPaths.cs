@@ -13,4 +13,5 @@ public sealed record ConfigPaths(
     string DataDirectory,
     string BackgroundFile,
     string SettingsFile,
-    string McpFile);
+    string McpFile,
+    string BrowserFile);

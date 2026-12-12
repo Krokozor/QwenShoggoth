@@ -64,6 +64,31 @@ public static class ToolNames
     public const string McpStatus = "mcp_status";
     public const string McpReload = "mcp_reload";
 
+    // ── Полки (TOOL_SHELVES) ─────────────────────────────────────────────────
+    public const string ActivateShelf = "activate_shelf";
+    public const string DeactivateShelf = "deactivate_shelf";
+
+    // ── Браузер (BROWSER.md волна 1; полка ToolGroup.Browser) ────────────────
+    public const string BrowserNavigate = "browser_navigate";
+    public const string BrowserScreenshot = "browser_screenshot";
+    public const string BrowserExtract = "browser_extract";
+    public const string BrowserClick = "browser_click";
+    public const string BrowserType = "browser_type";
+    public const string BrowserWait = "browser_wait";
+
+    // ── Браузер (BROWSER.md волна 2) ─────────────────────────────────────────
+    public const string BrowserKey = "browser_key";
+    public const string BrowserSelect = "browser_select";
+    public const string BrowserScroll = "browser_scroll";
+    public const string BrowserFind = "browser_find";
+    public const string BrowserEvaluate = "browser_evaluate";
+    public const string BrowserFetch = "browser_fetch";
+    public const string BrowserDownload = "browser_download";
+    public const string BrowserUpload = "browser_upload";
+    public const string BrowserTabs = "browser_tabs";
+    public const string BrowserConsole = "browser_console";
+    public const string BrowserNetwork = "browser_network";
+
     // ── Терминальные (завершают ход, DESIGN.md §4.3) ─────────────────────────
     // report_done/ask_director удалены (DIRECTOR_PROTOCOL, волна 1): чистовой
     // текст хода маршрутизирует начальству RouteFinalText.

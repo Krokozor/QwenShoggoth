@@ -1,4 +1,5 @@
 using Shoggoth.Core.Chat;
+using Shoggoth.Core.Tools;
 
 namespace Shoggoth.Core.Llm;
 
@@ -71,6 +72,14 @@ public sealed record ToolDefinition
     /// стоит на своём месте в порядке регистрации (стабильная сортировка).
     /// </summary>
     public int? Order { get; init; }
+
+    /// <summary>
+    /// Группа (полка) тулзы (TOOL_SHELVES): null = Core — всегда рекламируется.
+    /// Сгруппированная тулза рекламируется только при активной полке агента
+    /// (гейт рекламы — BuildToolDefinitions, исполнения — AgentLoop; инвариант
+    /// «рекламируется = разрешено»). HARNESS-поле: на wire не уходит.
+    /// </summary>
+    public ToolGroup? Group { get; init; }
 }
 
 public enum LlmChunkKind

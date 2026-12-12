@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Threading.Channels;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
+using Shoggoth.Core.Browser;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Compaction;
 using Shoggoth.Core.Concurrency;
@@ -106,6 +107,21 @@ public sealed class AgentSession
     /// Null — берётся из профиля. Персистится в state.json.
     /// </summary>
     public string? ReasoningEffortOverride { get; set; }
+
+    /// <summary>
+    /// Активные полки (TOOL_SHELVES): имена групп, тулзы которых рекламируются
+    /// агенту в этом ходу. Инициализируются из profile.DefaultShelves при спавне;
+    /// персистятся в state.json (write-through). Мутации — только через
+    /// супервайзер (ActivateShelf/DeactivateShelf/flush-хуки).
+    /// </summary>
+    public List<string> ActiveShelves { get; set; } = [];
+
+    /// <summary>
+    /// Полки, помеченные на staged-деактивацию (TOOL_SHELVES §3.6): остаются в
+    /// ActiveShelves до ближайшей естественной смены промпта (компакция/смена
+    /// сервера/реставр), тогда снимаются батчем. Пере-активация отменяет пометку.
+    /// </summary>
+    public List<string> PendingShelves { get; set; } = [];
 
     /// <summary>
     /// Тогл «кому уходит конечный ответ» (DIRECTOR_PROTOCOL, волна 2): true —
@@ -292,6 +308,12 @@ public sealed class AgentSupervisor
     private readonly MultimodalOptions? _multimodal;
 
     /// <summary>
+    /// Хаб браузеров агентов (BROWSER.md §4.3): вкладка закрывается при kill
+    /// агента. Null — фича выключена (тесты/прямой запуск).
+    /// </summary>
+    private readonly IBrowserHub? _browserHub;
+
+    /// <summary>
     /// Дефолтная рабочая директория агентов (корень репозитория харнесса).
     /// Если у сессии нет WorkDir (нет repo/worktree и директор не пинил),
     /// shell/git-тулзы работают отсюда, а не падают с «нет рабочей директории».
@@ -336,7 +358,8 @@ public sealed class AgentSupervisor
         HostRuntimeOptions? hostOptions = null,
         MultimodalOptions? multimodal = null,
         string? defaultWorkDir = null,
-        PinnedFilesService? pinnedFiles = null)
+        PinnedFilesService? pinnedFiles = null,
+        IBrowserHub? browserHub = null)
     {
         _tools = tools;
         _events = events;
@@ -349,6 +372,7 @@ public sealed class AgentSupervisor
         _hostOptions = hostOptions;
         _multimodal = multimodal;
         _defaultWorkDir = defaultWorkDir;
+        _browserHub = browserHub;
 
         // Хирургия истории: сессию ищет через FindSession, ход проводит
         // колбэком супервайзера (ContinueTurnAsync → RunTurnAsync); об изменении
@@ -358,9 +382,11 @@ public sealed class AgentSupervisor
 
         // Компакция: тот же резолв LLM, что и у хода (слот/фолбэк/подпись),
         // оповещение UI — безопасным raise'ом события CompactionChanged.
+        // onCompacted — TOOL_SHELVES: компакция есть естественная смена промпта,
+        // батчим с ней staged-деактивации полок и снимаем неиспользуемые.
         _compactionCoordinator = new AgentCompactionCoordinator(
             store, compactionOptions, multimodal, events,
-            FindSession, ResolveLlm, RaiseCompactionChanged);
+            FindSession, ResolveLlm, RaiseCompactionChanged, OnCompacted);
 
         // Inbox: общая коллекция сессий (FindAgent/Enqueue перебирают её),
         // wake-канал и raise SessionsChanged — собственность супервайзера.
@@ -388,6 +414,14 @@ public sealed class AgentSupervisor
 
     /// <summary>Состав сессий изменился (spawn/kill/send/assign/конец хода) — для live-UI.</summary>
     public event Action? SessionsChanged;
+
+    /// <summary>
+    /// Агент убит (kill_agent/UI). Хук для пост-уборки, привязанной к личности
+    /// агента, а не к его вкладке: архивация скачиваний (BROWSER.md §4.4 —
+    /// директор мог забыть, что агент что-то скачал). Срабатывает после удаления
+    /// сессии и закрытия браузерной вкладки.
+    /// </summary>
+    public event Action<AgentId>? AgentKilled;
 
     /// <summary>
     /// Ход агента завершился ЛЮБЫМ исходом (успех/ошибка/отмена) — для очистки
@@ -584,6 +618,10 @@ public sealed class AgentSupervisor
         };
         session.SpawnOrder = Interlocked.Increment(ref _spawnCounter);
 
+        // TOOL_SHELVES: полки, активные с спавна (дефолты профиля; «у тебя он
+        // активен всегда»). Неизвестные имена игнорируются (ShelfCatalog.Normalize).
+        session.ActiveShelves = ShelfCatalog.Normalize(profile.DefaultShelves);
+
         // Системный промпт: оверрайд ноды (TEAM_SETUP) приоритетнее профиля —
         // «сетап» уникального агента без плодящего профиля в config/profiles.
         var systemPrompt = session.Agent.SystemPromptOverride ?? profile.SystemPrompt;
@@ -729,6 +767,32 @@ public sealed class AgentSupervisor
                 new { id = id.Value, name = session.Agent.Name }, DomainJson.Options),
             Actor = Actors.System,
         });
+
+        // BROWSER.md §4.3: вкладка агента закрывается при его смерти (глобальный
+        // профиль жив — куки не теряются). Best-effort: сбой браузера не роняет
+        // kill и не отменяет уже совершённые шаги (состояние Dead персистнуто).
+        if (_browserHub is not null)
+        {
+            try
+            {
+                await _browserHub.ClosePageAsync(id);
+            }
+            catch (Exception ex)
+            {
+                _events.Append(new DomainEvent
+                {
+                    Type = DomainEventTypes.BrowserCloseFailed,
+                    PayloadJson = JsonSerializer.Serialize(
+                        new { id = id.Value, error = ex.Message }, DomainJson.Options),
+                    Actor = Actors.System,
+                });
+            }
+        }
+
+        // Пост-уборка, привязанная к личности агента (архивация скачиваний,
+        // BROWSER.md §4.4) — подписчики в композиционном корне (Program.cs).
+        SafeEvents.Invoke(AgentKilled, id, OnEventError);
+
         return true;
     }
 
@@ -2253,6 +2317,9 @@ public sealed class AgentSupervisor
                 HistoryPersistedCount = persistedCount,
                 ReasoningEffortOverride = record.ReasoningEffortOverride,
                 FinalAnswerToUser = record.FinalAnswerToUser,
+                // TOOL_SHELVES: восстановление полок; неизвестные имена отбрасываются.
+                ActiveShelves = ShelfCatalog.Normalize(record.ActiveShelves),
+                PendingShelves = ShelfCatalog.Normalize(record.PendingShelves),
                 MessageIds = new MessageIdState
                 {
                     Next = Math.Max(
@@ -2286,6 +2353,17 @@ public sealed class AgentSupervisor
             // рестарта у всех сессий SpawnOrder == 0 и переизбрание директора
             // (ReelectDirector) становится недетерминированным.
             session.SpawnOrder = record.SpawnOrder;
+
+            // TOOL_SHELVES: отложенные деактивации применяем при реставре (QP:
+            // «flush pending при первом запросе после рестарта»). После рестарта
+            // кеш холодный — снятие бесплатно. _store не ?. — он под guard'ом
+            // начала метода и readonly; ?. внутри цикла вернул бы «maybe null»
+            // в состояние итерации (CS8602 на LoadHistory ниже).
+            if (FlushPendingShelves(session))
+            {
+                _store.SaveState(ToRecord(session));
+            }
+
             _sessions[session.Agent.Id] = session;
 
             // D-6 (волна 4): восстановленный inbox должен быть обработан, а не
@@ -2421,6 +2499,17 @@ public sealed class AgentSupervisor
     {
         var previous = session.LastServerId;
         session.LastServerId = actualServerId;
+
+        // TOOL_SHELVES: смена сервера = естественная смена промпта (на новом
+        // сервере нет KV-кеша разговора — префилл в любом случае полный).
+        // Батчим с ней staged-деактивации полок бесплатно.
+        if (previous is not null
+            && !string.Equals(previous, actualServerId, StringComparison.Ordinal)
+            && FlushPendingShelves(session))
+        {
+            _store?.SaveState(ToRecord(session));
+        }
+
         if (pinned is not null && actualServerId != pinned && previous != actualServerId)
         {
             _events.Append(new DomainEvent
@@ -2626,6 +2715,9 @@ public sealed class AgentSupervisor
             AllowImages = llmVision,
             Tools = BuildToolDefinitions(session),
             ToolRegistry = _tools,
+            // TOOL_SHELVES: снапшот полок на старте хода — как Profile/Tools
+            // (мутации в середине хода подействуют со следующего).
+            ActiveShelves = [.. session.ActiveShelves],
             // Политика профиля применяется при исполнении тулз (H-1), а не
             // только при их рекламировании в промпте.
             Profile = session.Profile,
@@ -2758,10 +2850,20 @@ public sealed class AgentSupervisor
         var definitions = new List<ToolDefinition>();
         foreach (var definition in _tools.Definitions)
         {
-            if (ToolPolicy.IsRegistryAllowed(profile, definition.Name))
+            if (!ToolPolicy.IsRegistryAllowed(profile, definition.Name))
             {
-                definitions.Add(definition);
+                continue;
             }
+
+            // TOOL_SHELVES: сгруппированные тулзы рекламируются только при
+            // активной полке (инвариант «рекламируется = разрешено» — гейт
+            // исполнения в AgentLoop проверяет то же самое).
+            if (!ShelfCatalog.IsAdvertised(definition, session.ActiveShelves))
+            {
+                continue;
+            }
+
+            definitions.Add(definition);
         }
 
         // Терминальные тулзы — примитивы коммуникации: рекламируются всегда,
@@ -2823,6 +2925,162 @@ public sealed class AgentSupervisor
     /// </summary>
     public void SetReasoningEffort(AgentId agentId, string? effort) =>
         _history.SetReasoningEffort(agentId, effort);
+
+    // — Полки инструментов (TOOL_SHELVES): единая точка мутации ActiveShelves/
+    //   PendingShelves. Staged-деактивация (волна 3): Deactivate помечает полку
+    //   в pending; снятие — при ближайшей ЕСТЕСТВЕННОЙ смене промпта (компакция/
+    //   смена сервера/реставр), батчем с неизбежным KV-rebuild. Write-through
+    //   в state.json.
+
+    /// <summary>
+    /// Активировать полку (QP-семантика): тулзы группы попадут в промпт со
+    /// следующего хода. Пере-активация отменяет отложенную деактивацию
+    /// (Reactivated — rebuild не происходит, группа и так в промпте).
+    /// Идемпотентно: активная без pending — AlreadyActive. Null — сессия не найдена.
+    /// </summary>
+    public ShelfResult? ActivateShelf(AgentId agentId, ToolGroup group)
+    {
+        if (!_sessions.TryGetValue(agentId, out var session))
+        {
+            return null;
+        }
+
+        var name = group.ToString();
+        var wasPending = session.PendingShelves.Contains(name, StringComparer.OrdinalIgnoreCase);
+        if (session.ActiveShelves.Contains(name, StringComparer.OrdinalIgnoreCase) && !wasPending)
+        {
+            return ShelfResult.AlreadyActive;
+        }
+
+        // Пере-активация откатывает решение на выключение: группа понадобилась
+        // снова → pending снимается, active не меняется (реbuild не нужен).
+        session.PendingShelves.RemoveAll(
+            existing => string.Equals(existing, name, StringComparison.OrdinalIgnoreCase));
+        if (!session.ActiveShelves.Contains(name, StringComparer.OrdinalIgnoreCase))
+        {
+            session.ActiveShelves.Add(name);
+        }
+
+        _store?.SaveState(ToRecord(session));
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
+        return wasPending ? ShelfResult.Reactivated : ShelfResult.Activated;
+    }
+
+    /// <summary>
+    /// Деактивировать полку (staged): пометить к снятию при ближайшей естественной
+    /// смене промпта. Группа остаётся в промпте до того момента, тулзы по-прежнему
+    /// доступны. Идемпотентно. Null — сессия не найдена.
+    /// </summary>
+    public ShelfResult? DeactivateShelf(AgentId agentId, ToolGroup group)
+    {
+        if (!_sessions.TryGetValue(agentId, out var session))
+        {
+            return null;
+        }
+
+        var name = group.ToString();
+        if (!session.ActiveShelves.Contains(name, StringComparer.OrdinalIgnoreCase))
+        {
+            return ShelfResult.NotActive;
+        }
+
+        if (!session.PendingShelves.Contains(name, StringComparer.OrdinalIgnoreCase))
+        {
+            session.PendingShelves.Add(name);
+            _store?.SaveState(ToRecord(session));
+            SafeEvents.Invoke(SessionsChanged, OnEventError);
+        }
+
+        return ShelfResult.Deactivated;
+    }
+
+    /// <summary>
+    /// Применить отложенные деактивации: снять помеченные полки из активных.
+    /// Вызывается ТОЛЬКО при естественной смене промпта (компакция/смена сервера/
+    /// реставр) — деактивация не создаёт собственного rebuild, а батчится с
+    /// неизбежным. Возвращает true, если были изменения (вызывающий персистит).
+    /// </summary>
+    internal bool FlushPendingShelves(AgentSession session)
+    {
+        if (session.PendingShelves.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var pending in session.PendingShelves)
+        {
+            session.ActiveShelves.RemoveAll(
+                name => string.Equals(name, pending, StringComparison.OrdinalIgnoreCase));
+        }
+
+        session.PendingShelves.Clear();
+        return true;
+    }
+
+    /// <summary>
+    /// QP-паттерн (FindUnused): снять полки, тулзы которых не вызывались ни разу в
+    /// оставшемся разговоре. Вызывается после компакции — сжатый сегмент (с его
+    /// tool_call'ами) уже не в контексте; снятие бесплатно (компакция и так
+    /// пересобирает промпт). Возвращает true, если были изменения.
+    /// </summary>
+    internal bool FindUnusedShelves(AgentSession session)
+    {
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var message in session.ConversationSnapshot())
+        {
+            if (message.Role == ChatRole.Assistant && message.ToolCalls.Count > 0)
+            {
+                foreach (var call in message.ToolCalls)
+                {
+                    used.Add(call.Name);
+                }
+            }
+        }
+
+        var definitions = _tools.Definitions;
+        var removed = false;
+        foreach (var name in session.ActiveShelves.ToList())
+        {
+            if (!ShelfCatalog.TryParse(name, out var group))
+            {
+                continue; // не должно случаться (нормализация) — не трогаем
+            }
+
+            var inUse = false;
+            foreach (var definition in definitions)
+            {
+                if (definition.Group == group && used.Contains(definition.Name))
+                {
+                    inUse = true;
+                    break;
+                }
+            }
+
+            if (!inUse)
+            {
+                session.ActiveShelves.Remove(name);
+                removed = true;
+            }
+        }
+
+        return removed;
+    }
+
+    /// <summary>
+    /// Компакция — естественная смена промпта (TOOL_SHELVES §3.6): батчим с ней
+    /// staged-деактивации и снимаем неиспользуемые полки (бесплатно — rebuild
+    /// и так неизбежен). Вызывается координатором компакции после успешного
+    /// сжатия.
+    /// </summary>
+    private void OnCompacted(AgentSession session)
+    {
+        var changed = FlushPendingShelves(session);
+        changed |= FindUnusedShelves(session);
+        if (changed)
+        {
+            _store?.SaveState(ToRecord(session));
+        }
+    }
 
     /// <summary>Правка сообщения (QP EditMessageWindow) — см. <see cref="AgentHistorySurgery"/>.</summary>
     public bool EditMessage(AgentId agentId, int messageId, string content, string? reasoning) =>

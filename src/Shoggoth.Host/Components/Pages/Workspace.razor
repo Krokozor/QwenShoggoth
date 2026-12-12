@@ -8,6 +8,7 @@
 @inject DiskFileBrowser Disk
 @inject MultimodalOptions Multimodal
 @inject IJSRuntime JS
+@inject IServiceProvider Services
 @implements IDisposable
 
 @code {
@@ -112,6 +113,18 @@
                     </div>
                     <div class="ws-resize" title="потянуть — изменить размер"></div>
                 </div>
+            }
+            else if (node.Kind == NodeKind.Browser)
+            {
+                @* BROWSER.md §7.1: нода 🌐 рядом с агентом (появляется при
+                   ленивом спавне вкладки). Превью + редкий ре-рендер — внутри
+                   компонента; клик → оверлей (§7.2). *@
+                <BrowserNode NodeId="@node.Id"
+                             ParentId="@node.ParentId"
+                             AgentId="@node.ParentId"
+                             AutoX="@node.AutoX"
+                             AutoY="@node.AutoY"
+                             OnOpen="() => OpenBrowserOverlay(node.ParentId)" />
             }
             else
             {
@@ -675,8 +688,16 @@
                   OnConfirm="ConfirmKillLocked"
                   OnCancel="() => _confirmKillId = null" />
 
+@* BROWSER.md §7.2: оверлей браузера агента (просмотр + takeover). *@
+@if (_browserOverlayAgentId is not null)
+{
+    <BrowserOverlay AgentId="@_browserOverlayAgentId"
+                    AgentName="@_browserOverlayAgentName"
+                    OnClose="CloseBrowserOverlay" />
+}
+
 @code {
-    private enum NodeKind { Agent, Files }
+    private enum NodeKind { Agent, Files, Browser }
 
     private sealed class NodeModel
     {
@@ -761,6 +782,13 @@
     private List<NodeModel> Nodes = [];
     private DateTime lastStreamRender = DateTime.MinValue;
 
+    /// <summary>Хаб браузеров (BROWSER.md волна 3): null — фича выключена.</summary>
+    private IBrowserHub? _browserHub;
+
+    /// <summary>Оверлей браузера (BROWSER.md §7.2): id агента, либо null.</summary>
+    private string? _browserOverlayAgentId;
+    private string? _browserOverlayAgentName;
+
     // CHAT_STYLE_EDGES (волна 3): личные настройки отображения (localStorage,
     // UiPrefs — тот же ключ, что у страницы чата и Settings). Волна 4: стиль
     // рёбер графа (реестр в workspace.js, выбор переживает перезагрузку).
@@ -769,6 +797,7 @@
 
     protected override void OnInitialized()
     {
+        _browserHub = Services.GetService<IBrowserHub>();
         Hub.Changed += OnChanged;
         Hub.StreamChanged += OnStreamChanged;
         Rebuild();
@@ -868,6 +897,21 @@
         StateHasChanged();
     });
 
+    // BROWSER.md §7.2: оверлей браузера агента.
+    private void OpenBrowserOverlay(string? agentId)
+    {
+        if (agentId is null)
+        {
+            return;
+        }
+
+        _browserOverlayAgentId = agentId;
+        _browserOverlayAgentName = Supervisor.Sessions
+            .FirstOrDefault(s => s.Agent.Id.Value == agentId)?.Agent.Name ?? agentId;
+    }
+
+    private void CloseBrowserOverlay() => _browserOverlayAgentId = null;
+
     private void OnStreamChanged(AgentId agentId) => InvokeAsync(() =>
     {
         var now = DateTime.UtcNow;
@@ -926,6 +970,26 @@
             }
 
             nodes.Add(model);
+        }
+
+        // BROWSER.md §7.1: нода 🌐 — рядом с агентом, только когда вкладка
+        // заспавнена (ленивый спавн). Рёбра агент→браузер рисует workspace.js
+        // по data-parent. Превью и редкий ре-рендер — внутри BrowserNode.
+        if (_browserHub is not null)
+        {
+            foreach (var session in Supervisor.Sessions)
+            {
+                if (_browserHub.HasPage(session.Agent.Id))
+                {
+                    nodes.Add(new NodeModel
+                    {
+                        Id = "browser-" + session.Agent.Id.Value,
+                        ParentId = session.Agent.Id.Value,
+                        Name = "Браузер",
+                        Kind = NodeKind.Browser,
+                    });
+                }
+            }
         }
 
         // Нода закреплённых файлов — привязана к директору (или корню).

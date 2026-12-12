@@ -34,6 +34,15 @@ public sealed class AgentProfile
     public List<string> DirectMcpTools { get; set; } = [];
 
     /// <summary>
+    /// Полки, активные с спавна (TOOL_SHELVES §1.8): «у тебя он активен всегда» —
+    /// профиль не платит ритуал активации. Spawn инициализирует
+    /// AgentSession.ActiveShelves из этого списка (неизвестные имена игнорируются).
+    /// Директор может спавнить агентов с заранее включёнными полками, но в
+    /// процессе чужими полками не управляет — агент сам по себе.
+    /// </summary>
+    public List<string> DefaultShelves { get; set; } = [];
+
+    /// <summary>
     /// Stance — дефолт для тулз без явного override (ROLE_TOOL_ACCESS §3):
     /// <see cref="ToolStance.Allow"/> — «чёрный список» (тулзы вне списков доступны),
     /// <see cref="ToolStance.Deny"/> — «белый список» (доступны только явно разрешённые).

@@ -64,6 +64,16 @@ public sealed class AgentLoopRequest
     /// </summary>
     public AgentProfile? Profile { get; init; }
 
+    /// <summary>
+    /// Активные полки этого хода (TOOL_SHELVES): снапшот на старте хода — как
+    /// Profile/Tools (конфигурация действует со следующего хода). Гейт сгруппированных
+    /// тулз при исполнении: тулза, чья полка не в списке, не исполняется, даже если
+    /// зарегистрирована (инвариант «рекламируется = разрешено», DESIGN.md §16.6).
+    /// Пусто — все полки неактивны (сгруппированные тулзы закрыты; у существующих
+    /// тулз групп нет — поведение не меняется).
+    /// </summary>
+    public IReadOnlyCollection<string> ActiveShelves { get; init; } = [];
+
     /// <summary>Контекст исполнения тулз (агент, рабочая директория, задача).</summary>
     public required ToolContext Context { get; init; }
 

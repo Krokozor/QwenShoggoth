@@ -107,6 +107,15 @@ else
                     {
                         <span class="badge" title="текущая задача">задача @task</span>
                     }
+                    @* TOOL_SHELVES: активные полки инструментов — бейдж в шапке
+                       карточки; тумблеры — в меню «⋮» («Полки»). *@
+                    @if (session.ActiveShelves.Count > 0)
+                    {
+                        <span class="badge badge-agent"
+                              title="Активные полки инструментов: их тулзы рекламируются агенту. Переключение — меню «⋮» → Полки.">
+                            📚 @ShelfBadge(session)
+                        </span>
+                    }
                     @* TODO-план агента (AGENT_TODO.md): pill-бейдж — счётчик
                        выполненных + текущий пункт «в работе» (видимость
                        мультиагентки: чем занят воркер, не открывая чат). *@
@@ -229,6 +238,22 @@ else
                                         title="@CompactTitle(session)">Сжать контекст</button>
                                 <button @onclick="() => CompactAllNowAsync(session)" disabled="@(!CanCompact(session))"
                                         title="@CompactAllTitle(session)">Сжать весь контекст</button>
+                                <hr />
+                                <div class="muted" style="padding: 2px 10px; font-size: 0.85em;">Полки инструментов</div>
+                                @foreach (var (group, description) in ShelfCatalog.Descriptions.OrderBy(pair => pair.Key))
+                                {
+                                    var name = group.ToString();
+                                    var isActive = session.ActiveShelves.Contains(name, StringComparer.OrdinalIgnoreCase);
+                                    var isPending = session.PendingShelves.Contains(name, StringComparer.OrdinalIgnoreCase);
+                                    <button @onclick="() => ToggleShelf(session, group)"
+                                            title="@(description + (isActive
+                                                ? (isPending
+                                                    ? " — помечена на деактивацию (тулзы выйдут при ближайшей естественной смене промпта); клик вернёт"
+                                                    : " — активна; клик деактивирует (staged: тулзы выйдут при ближайшей естественной смене промпта)")
+                                                : " — неактивна; клик активирует (тулзы войдут в промпт со следующего хода)"))">
+                                        @(isActive ? "✓" : "✗") @name.ToLowerInvariant()@(isPending ? " (→off)" : "")
+                                    </button>
+                                }
                                 <hr />
                                 <button @onclick="() => ToggleFiles(id)"
                                         title="Показать/скрыть файлы рабочего каталога агента">Файлы агента</button>
@@ -949,6 +974,36 @@ else
 
         Slots.SetEnabled(serverId, !endpoint.Enabled);
         ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
+    }
+
+    // — Полки инструментов (TOOL_SHELVES): бейдж карточки + тумблеры меню «⋮» —
+
+    /// <summary>Имена активных полок для бейджа; помеченные на staged-деактивацию — «→off».</summary>
+    private static string ShelfBadge(AgentSession session) => string.Join(", ",
+        session.ActiveShelves.Select(name =>
+            session.PendingShelves.Contains(name, StringComparer.OrdinalIgnoreCase)
+                ? $"{name.ToLowerInvariant()}→off"
+                : name.ToLowerInvariant()));
+
+    /// <summary>
+    /// Тумблер полки: активна и не помечена — деактивировать (staged); помечена
+    /// (пере-активация отменяет отложенную деактивацию) или неактивна — активировать.
+    /// </summary>
+    private void ToggleShelf(AgentSession session, ToolGroup group)
+    {
+        var name = group.ToString();
+        var isPending = session.PendingShelves.Contains(name, StringComparer.OrdinalIgnoreCase);
+        var isActive = session.ActiveShelves.Contains(name, StringComparer.OrdinalIgnoreCase);
+        if (isActive && !isPending)
+        {
+            Supervisor.DeactivateShelf(session.Agent.Id, group);
+        }
+        else
+        {
+            Supervisor.ActivateShelf(session.Agent.Id, group);
+        }
+
+        StateHasChanged();
     }
 
     // — Настройки ноды (паритет с /workspace) —

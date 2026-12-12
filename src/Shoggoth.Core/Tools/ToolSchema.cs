@@ -67,6 +67,8 @@ public static class ToolSchema
             ParametersJsonSchema = parameters.ToJsonString(),
             // Сентинел атрибута (int.MaxValue = «не задан») → null в определении.
             Order = tool.Order == int.MaxValue ? null : tool.Order,
+            // Core → null (экономия места в определениях; null = всегда рекламируется).
+            Group = tool.Group == ToolGroup.Core ? null : tool.Group,
         };
     }
 

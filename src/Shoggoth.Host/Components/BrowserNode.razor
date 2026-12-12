@@ -1,0 +1,74 @@
+@implements IDisposable
+
+@* 🌐 Нода браузера агента (BROWSER.md §7.1): появляется рядом с агентом,
+   когда вкладка заспавнена (ленивый спавн, первое browser-действие). Внутри —
+   превью-скриншот (эндпоинт thumb с кэшем 5 с) и редкий ре-рендер (таймер
+   20 с — «видно, что поменялось», решение владельца). Клик → BrowserOverlay. *@
+<div class="ws-node ws-node-browser"
+     data-agent-id="@NodeId"
+     data-parent="@ParentId"
+     data-auto-x="@AutoX" data-auto-y="@AutoY"
+     style="left:@(AutoX)px; top:@(AutoY)px;">
+    <div class="ws-node-header">
+        <span class="ws-node-title">🌐 Браузер</span>
+    </div>
+    <div class="ws-node-body">
+        <img class="ws-browser-thumb"
+             src="/api/agents/@AgentId/browser/thumb?t=@_epoch"
+             alt="превью браузера"
+             @onclick="OpenClicked" />
+        <button class="btn btn-xs ws-browser-open" @onclick="OpenClicked">Открыть</button>
+    </div>
+</div>
+
+@code {
+    [Parameter] public required string NodeId { get; init; }
+    [Parameter] public string? ParentId { get; init; }
+    [Parameter] public required string AgentId { get; init; }
+    [Parameter] public double AutoX { get; init; }
+    [Parameter] public double AutoY { get; init; }
+    [Parameter] public EventCallback OnOpen { get; set; }
+
+    private int _epoch;
+    private Timer? _timer;
+    private bool _disposed;
+
+    protected override void OnInitialized()
+    {
+        // Редкий ре-рендер (BROWSER.md §7.1): превью обновляется раз в 20 с —
+        // дёшево и «видно, что там происходит».
+        _timer = new Timer(_ =>
+        {
+            if (_disposed)
+            {
+                return; // компонент размонтирован — тик догонял
+            }
+
+            try
+            {
+                _ = InvokeAsync(() =>
+                {
+                    if (_disposed)
+                    {
+                        return; // размонтировали между проверкой и выполнением
+                    }
+
+                    _epoch++;
+                    StateHasChanged();
+                });
+            }
+            catch (ObjectDisposedException)
+            {
+                // Рендерер уже мёртв — тик догонял.
+            }
+        }, null, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(20));
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _timer?.Dispose();
+    }
+
+    private Task OpenClicked() => OnOpen.InvokeAsync();
+}

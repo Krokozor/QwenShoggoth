@@ -26,6 +26,17 @@ public sealed class AgentLoop
         var toolCallsExecuted = 0;
         var emptyRerolls = 0; // волна 4: счётчик рероллов пустого ответа.
 
+        // TOOL_SHELVES: имя → группа тулз для гейта исполнения (снапшот реестра
+        // на старте хода; тулзы без группы — Core, гейт их не касается).
+        var toolGroups = new Dictionary<string, ToolGroup?>(StringComparer.OrdinalIgnoreCase);
+        if (request.ToolRegistry is { } groupRegistry)
+        {
+            foreach (var definition in groupRegistry.Definitions)
+            {
+                toolGroups[definition.Name] = definition.Group;
+            }
+        }
+
         for (var iteration = 0; iteration < request.MaxIterations; iteration++)
         {
             // Снапшот промпта этой итерации (настройка SavePrompts, дефолт выкл —
@@ -248,6 +259,19 @@ public sealed class AgentLoop
                     // тул не исполняется, даже если модель его «придумала»
                     // (галлюцинация/prompt-инъекция). Разговор остаётся well-formed.
                     result = $"Error: tool '{call.Name}' не разрешена профилем '{profile.Id}'";
+                    request.Context.Failure = ToolFailure.Denied;
+                }
+                else if (!gateway
+                         && toolGroups.TryGetValue(call.Name, out var callGroup)
+                         && callGroup is { } shelf && shelf != ToolGroup.Core
+                         && !request.ActiveShelves.Contains(shelf.ToString(), StringComparer.OrdinalIgnoreCase))
+                {
+                    // TOOL_SHELVES: сгруппированная тулза с неактивной полкой не
+                    // исполняется (инвариант «рекламируется = разрешено»): модель
+                    // могла вызвать её по памяти/галлюцинации. Агент подсказан путь.
+                    var shelfName = shelf.ToString().ToLowerInvariant();
+                    result = $"Error: tool '{call.Name}' — полка '{shelfName}' не активна. " +
+                             $"Активируй: activate_shelf(group='{shelfName}').";
                     request.Context.Failure = ToolFailure.Denied;
                 }
                 else

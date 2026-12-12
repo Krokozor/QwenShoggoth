@@ -1,0 +1,138 @@
+using Shoggoth.Core.Browser;
+using Shoggoth.Infrastructure.Config;
+using Xunit;
+
+namespace Shoggoth.Core.Tests;
+
+/// <summary>
+/// config/browser.json (BROWSER.md §4.5): политика McpConfigStore — отсутствующий
+/// или битый файл не роняет хост, дефолты + предупреждение; round-trip Save/Load.
+/// </summary>
+public class BrowserConfigStoreTests : IDisposable
+{
+    private readonly string _root =
+        Path.Combine(Path.GetTempPath(), "shoggoth_browsercfg_" + Guid.NewGuid().ToString("N")[..8]);
+
+    private string ConfigFile => Path.Combine(_root, "browser.json");
+
+    public BrowserConfigStoreTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root))
+        {
+            Directory.Delete(_root, true);
+        }
+    }
+
+    [Fact]
+    public void Load_MissingFile_Defaults()
+    {
+        var config = BrowserConfigStore.Load(ConfigFile);
+
+        Assert.True(config.Enabled);
+        Assert.False(config.Headless); // headed по умолчанию (решение §1.9)
+        Assert.Equal("browser-profile", config.UserDataDir);
+        Assert.Equal(1280, config.ViewportWidth);
+        Assert.Equal(800, config.ViewportHeight);
+        Assert.Equal(0, config.PageIdleTimeoutMinutes);
+    }
+
+    [Fact]
+    public void Load_BrokenJson_DefaultsWithWarning()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(ConfigFile, "{ это не json");
+        var warnings = new List<string>();
+
+        var config = BrowserConfigStore.Load(ConfigFile, warnings.Add);
+
+        Assert.True(config.Enabled);
+        var warning = Assert.Single(warnings);
+        Assert.Contains("browser.json", warning);
+        Assert.Contains("битый JSON", warning);
+    }
+
+    [Fact]
+    public void SaveLoad_RoundTrip()
+    {
+        var config = new BrowserConfig
+        {
+            Enabled = true,
+            Headless = true,
+            Channel = "msedge",
+            UserDataDir = "my-profile",
+            ViewportWidth = 1920,
+            ViewportHeight = 1080,
+            PageIdleTimeoutMinutes = 15,
+            MaxPages = 8,
+            OperationTimeoutSeconds = 45,
+            WatchIntervalSeconds = 120,
+            WatchCooldownSeconds = 600,
+        };
+        BrowserConfigStore.Save(ConfigFile, config);
+
+        var loaded = BrowserConfigStore.Load(ConfigFile);
+
+        Assert.True(loaded.Headless);
+        Assert.Equal("msedge", loaded.Channel);
+        Assert.Equal("my-profile", loaded.UserDataDir);
+        Assert.Equal(1920, loaded.ViewportWidth);
+        Assert.Equal(1080, loaded.ViewportHeight);
+        Assert.Equal(15, loaded.PageIdleTimeoutMinutes);
+        Assert.Equal(8, loaded.MaxPages);
+        Assert.Equal(45, loaded.OperationTimeoutSeconds);
+        Assert.Equal(120, loaded.WatchIntervalSeconds);
+        Assert.Equal(600, loaded.WatchCooldownSeconds);
+    }
+
+    [Fact]
+    public void Load_Defaults_WatchEnabled()
+    {
+        // Детект изменений включён по умолчанию (60 с) — фичи волны 4 должны
+        // работать сразу, без настройки.
+        var config = BrowserConfigStore.Load(ConfigFile);
+
+        Assert.Equal(60, config.WatchIntervalSeconds);
+        Assert.Equal(300, config.WatchCooldownSeconds);
+    }
+
+    [Fact]
+    public void Load_SanitizesJunk()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(ConfigFile, """
+        {
+          "viewportWidth": 10,
+          "viewportHeight": -5,
+          "maxPages": 0,
+          "operationTimeoutSeconds": 99999,
+          "pageIdleTimeoutMinutes": -3,
+          "watchIntervalSeconds": -1,
+          "watchCooldownSeconds": 999999
+        }
+        """);
+
+        var config = BrowserConfigStore.Load(ConfigFile);
+
+        Assert.Equal(320, config.ViewportWidth);
+        Assert.Equal(240, config.ViewportHeight);
+        Assert.Equal(1, config.MaxPages);
+        Assert.Equal(300, config.OperationTimeoutSeconds);
+        Assert.Equal(0, config.PageIdleTimeoutMinutes);
+        Assert.Equal(0, config.WatchIntervalSeconds);
+        Assert.Equal(86400, config.WatchCooldownSeconds);
+    }
+
+    [Fact]
+    public void Load_EmptyUserDataDir_Defaults()
+    {
+        // Пустой путь — профиль Chromium оказался бы в корне data-каталога.
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(ConfigFile, """{ "userDataDir": "   " }""");
+
+        var config = BrowserConfigStore.Load(ConfigFile);
+
+        Assert.Equal("browser-profile", config.UserDataDir);
+    }
+}

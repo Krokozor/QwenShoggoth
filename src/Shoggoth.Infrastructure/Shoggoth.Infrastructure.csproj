@@ -4,6 +4,14 @@
     <ProjectReference Include="..\Shoggoth.Core\Shoggoth.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Браузерная подсистема агентов (BROWSER.md): Playwright-хаб живёт в
+         Infrastructure — Core знает только IBrowserHub (guard-тесты слоёв).
+         Bundled Chromium ставится один раз (playwright install) либо
+         используется системный браузер через channel (msedge/chrome). -->
+    <PackageReference Include="Microsoft.Playwright" Version="1.66.0" />
+  </ItemGroup>
+
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>

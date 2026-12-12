@@ -1,6 +1,7 @@
 @page "/dashboard"
 @inject ProjectRegistry Projects
 @inject SlotManager Slots
+@inject IServiceProvider Services
 
 @code {
     // PROJECTS (волна 2, PROJECTS.md): дашборд — активный проект + глобальные слоты.
@@ -14,6 +15,10 @@
     private IEventLog Events => Proj.Events;
 
     private BackgroundJobQueue Jobs => Proj.Background;
+
+    // BROWSER.md волна 4: статистика браузеров (null — фича выключена).
+    private Shoggoth.Core.Browser.IBrowserHub? BrowserHub
+        => Services.GetService<Shoggoth.Core.Browser.IBrowserHub>();
 }
 
 <h1>Дашборд</h1>
@@ -52,6 +57,13 @@
         </div>
         <div class="stat-label">эндпоинтов Up</div>
     </div>
+    @if (BrowserHub is not null)
+    {
+        <div class="stat-card" title="Живые вкладки браузеров агентов (ноды 🌐 в workspace); скачиваний перехвачено с запуска хоста">
+            <div class="stat-value">@BrowserHub.GetLiveAgents().Count</div>
+            <div class="stat-label">браузеров · @BrowserHub.DownloadsCaptured скачиваний</div>
+        </div>
+    }
 </div>
 
 @{

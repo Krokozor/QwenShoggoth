@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
@@ -41,7 +42,11 @@ public partial class MainWindow : Window
         _pollTimer.Tick += async (_, _) => await PollStatusAsync();
         _pollTimer.Start();
 
-        Loaded += async (_, _) => await PollStatusAsync();
+        Loaded += async (_, _) =>
+        {
+            await PollStatusAsync();
+            await RefreshResourcesAsync();
+        };
         Closing += (_, _) => _pollTimer.Stop();
 
         Log($"Репозиторий: {_repoRoot}");
@@ -189,6 +194,202 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Log($"Не удалось открыть браузер: {ex.Message} (адрес: {HostUrl})");
+        }
+    }
+
+    // ── Внешние ресурсы (QP-паттерн external/: юзер качает сам или кнопкой) ──
+
+    private bool _chromiumInstalling;
+
+    private async Task RefreshResourcesAsync()
+    {
+        ChromiumStatus.Text = DetectChromium();
+        GitStatus.Text = "проверяю…";
+        GitStatus.Text = await DetectGitAsync();
+    }
+
+    /// <summary>
+    /// Статус Chromium для браузера агентов (BROWSER.md): bundled-браузеры
+    /// Playwright в стандартном месте (%LOCALAPPDATA%\ms-playwright) + наличие
+    /// системного Edge (фолбэк channel msedge — ноль скачиваний).
+    /// </summary>
+    private string DetectChromium()
+    {
+        string? chromium = null;
+        var msPlaywright = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "ms-playwright");
+        if (Directory.Exists(msPlaywright))
+        {
+            // По номеру сборки (chromium-1234), а не по строке: ordinal-сортировка
+            // поставила бы chromium-999 выше chromium-1234.
+            chromium = Directory.EnumerateDirectories(msPlaywright, "chromium-*")
+                .OrderByDescending(BuildNumber)
+                .ThenByDescending(candidate => candidate, StringComparer.Ordinal)
+                .FirstOrDefault();
+        }
+
+        var parts = new List<string>
+        {
+            chromium is null
+                ? "не установлен"
+                : $"установен ({Path.GetFileName(chromium)})",
+        };
+
+        if (FindEdge() is not null)
+        {
+            parts.Add("системный Edge есть — channel msedge работает без скачиваний");
+        }
+
+        return string.Join("; ", parts);
+    }
+
+    /// <summary>Номер сборки из имени каталога Playwright (chromium-1234 → 1234); 0 — не парсится.</summary>
+    private static long BuildNumber(string directory)
+    {
+        var name = Path.GetFileName(directory);
+        const string prefix = "chromium-";
+        return name.Length > prefix.Length
+            && long.TryParse(name[prefix.Length..], out var build)
+                ? build
+                : 0;
+    }
+
+    private static string? FindEdge()
+    {
+        foreach (var programFiles in new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+        })
+        {
+            var candidate = Path.Combine(programFiles, @"Microsoft\Edge\Application\msedge.exe");
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task<string> DetectGitAsync()
+    {
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo("git", "--version")
+            {
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
+            if (process is null)
+            {
+                return "не найден";
+            }
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
+            await process.WaitForExitAsync(timeout.Token);
+            return process.ExitCode == 0 ? output.Trim() : "не найден";
+        }
+        catch (Exception ex) when (ex is Win32Exception or OperationCanceledException or InvalidOperationException)
+        {
+            return "не найден";
+        }
+    }
+
+    /// <summary>
+    /// Установка bundled Chromium официальным инсталлером Playwright
+    /// (playwright.ps1 install chromium — скрипт копируется в bin лаунчера
+    /// вместе с Microsoft.Playwright.dll). Вывод инсталлера — в лог-бокс.
+    /// </summary>
+    private async void InstallChromium_Click(object sender, RoutedEventArgs e)
+    {
+        if (_chromiumInstalling)
+        {
+            return;
+        }
+
+        _chromiumInstalling = true;
+        InstallChromiumButton.IsEnabled = false;
+        try
+        {
+            var script = Path.Combine(AppContext.BaseDirectory, "playwright.ps1");
+            if (!File.Exists(script))
+            {
+                Log("playwright.ps1 не найден в каталоге лаунчера — пересобери решение");
+                return;
+            }
+
+            Log("=== Установка Chromium (playwright install chromium, ~150 МБ) ===");
+            var psi = new ProcessStartInfo(
+                "powershell.exe",
+                $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\" install chromium")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+
+            using var process = Process.Start(psi);
+            if (process is null)
+            {
+                Log("Не удалось запустить инсталлер");
+                return;
+            }
+
+            process.OutputDataReceived += (_, args) =>
+            {
+                if (args.Data is not null)
+                {
+                    Log(args.Data);
+                }
+            };
+            process.ErrorDataReceived += (_, args) =>
+            {
+                if (args.Data is not null)
+                {
+                    Log(args.Data);
+                }
+            };
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            await process.WaitForExitAsync();
+            // Ограниченный перегруз ждёт drain асинхронных читателей —
+            // последние строки лога инсталлера попадают в LogBox (перегруз
+            // без параметров flush не гарантирует).
+            process.WaitForExit(5000);
+
+            Log(process.ExitCode == 0
+                ? "=== Chromium установлен ==="
+                : $"=== Инсталлер завершился с кодом {process.ExitCode} ===");
+            ChromiumStatus.Text = DetectChromium();
+        }
+        catch (Exception ex)
+        {
+            Log($"=== Исключение установки Chromium: {ex.Message} ===");
+        }
+        finally
+        {
+            _chromiumInstalling = false;
+            InstallChromiumButton.IsEnabled = true;
+        }
+    }
+
+    private void GitDocs_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("https://git-scm.com/downloads")
+            {
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            Log($"Не удалось открыть ссылку: {ex.Message}");
         }
     }
 

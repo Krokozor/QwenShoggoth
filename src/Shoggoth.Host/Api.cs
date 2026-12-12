@@ -1,7 +1,11 @@
 using System.Text.Json;
+using System.Collections.Concurrent;
+using System.Net.WebSockets;
+using System.Text;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Background;
 using Shoggoth.Core.Board;
+using Shoggoth.Core.Browser;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Git;
@@ -352,6 +356,184 @@ public static class Api
                 : Results.BadRequest(new { error });
         });
 
+        // ── Браузер (BROWSER.md волна 3) ─────────────────────────────────────
+        // Наблюдение и управление вкладкой агента из UI: state (url/title),
+        // thumb (скриншот-превью, кэш 5 с), navigate (owner-навигация мимо
+        // гарда — гард проверяют тулзы, не хаб), WS /ws/browser/{agentId}
+        // (takeover: стрим кадров + форвард ввода, гард на время сессии).
+
+        app.MapGet("/api/agents/{id}/browser/state", async (string id, HttpContext ctx) =>
+        {
+            var hub = ctx.RequestServices.GetService<IBrowserHub>();
+            if (hub is null)
+            {
+                return Results.NotFound(new { error = "браузер выключен (config/browser.json)" });
+            }
+
+            var info = await hub.GetPageInfoAsync(new AgentId(id));
+            return info is null
+                ? Results.Ok(new { alive = false, url = (string?)null, title = (string?)null })
+                : Results.Ok(new { alive = true, url = info.Value.Url, title = info.Value.Title });
+        });
+
+        app.MapGet("/api/agents/{id}/browser/thumb", async (string id, HttpContext ctx, CancellationToken ct) =>
+        {
+            var hub = ctx.RequestServices.GetService<IBrowserHub>();
+            if (hub is null)
+            {
+                return Results.NotFound(new { error = "браузер выключен (config/browser.json)" });
+            }
+
+            var agentId = new AgentId(id);
+            if (!hub.HasPage(agentId))
+            {
+                return Results.NotFound(new { error = "вкладки нет" });
+            }
+
+            // Кэш 5 с: превью ноды и оверлей опрашивают эндпоинт часто,
+            // переснимать каждый раз незачем.
+            var now = DateTime.UtcNow;
+            if (BrowserThumbCache.TryGetValue(id, out var cached)
+                && now - cached.At < TimeSpan.FromSeconds(5))
+            {
+                return Results.File(cached.Png, "image/png");
+            }
+
+            var shot = await hub.ScreenshotAsync(agentId, fullPage: false, ct);
+            if (!shot.Ok)
+            {
+                return Results.NotFound(new { error = shot.Error });
+            }
+
+            // Чистка при записи: записи мёртвых агентов не переиспользуются,
+            // а PNG не крошечные — статик не должен расти бесконечно.
+            foreach (var stale in BrowserThumbCache
+                         .Where(pair => now - pair.Value.At > TimeSpan.FromMinutes(1))
+                         .Select(pair => pair.Key)
+                         .ToList())
+            {
+                BrowserThumbCache.TryRemove(stale, out _);
+            }
+
+            BrowserThumbCache[id] = (now, shot.Value!);
+            return Results.File(shot.Value!, "image/png");
+        });
+
+        app.MapPost("/api/agents/{id}/browser/navigate", async (
+            string id, BrowserNavigateRequest request, HttpContext ctx, CancellationToken ct) =>
+        {
+            var hub = ctx.RequestServices.GetService<IBrowserHub>();
+            if (hub is null)
+            {
+                return Results.NotFound(new { error = "браузер выключен (config/browser.json)" });
+            }
+
+            var agentId = new AgentId(id);
+            if (!hub.HasPage(agentId))
+            {
+                return Results.NotFound(new { error = "вкладки нет" });
+            }
+
+            var action = (request.Action ?? "goto").Trim().ToLowerInvariant() switch
+            {
+                "back" => BrowserNavAction.Back,
+                "forward" => BrowserNavAction.Forward,
+                "reload" => BrowserNavAction.Reload,
+                _ => BrowserNavAction.Goto,
+            };
+
+            var outcome = await hub.NavigateAsync(agentId, request.Url, action, ct);
+            return outcome.Ok
+                ? Results.Ok(new { url = outcome.Value!.Url, title = outcome.Value.Title })
+                : Results.BadRequest(new { error = outcome.Error });
+        });
+
+        app.Map("/ws/browser/{agentId}", async (HttpContext http, string agentId, CancellationToken ct) =>
+        {
+            var hub = http.RequestServices.GetService<IBrowserHub>();
+            if (hub is null || !http.WebSockets.IsWebSocketRequest)
+            {
+                http.Response.StatusCode = StatusCodes.Status400BadRequest;
+                return;
+            }
+
+            var id = new AgentId(agentId);
+
+            // Takeover — только живой вкладки: иначе WS-подключение могло бы
+            // спавнить браузер для несуществующего/мёртвого агента.
+            if (!hub.HasPage(id))
+            {
+                http.Response.StatusCode = StatusCodes.Status404NotFound;
+                await http.Response.WriteAsync("у агента нет открытой вкладки браузера");
+                return;
+            }
+
+            // Один владелец на вкладку (BROWSER.md §6): повторный takeover —
+            // вежливый отказ и закрытие.
+            if (!hub.TryBeginTakeover(id))
+            {
+                using var reject = await http.WebSockets.AcceptWebSocketAsync();
+                try
+                {
+                    await SendTextAsync(
+                        reject,
+                        """{"type":"error","message":"владелец уже управляет браузером"}""",
+                        ct);
+                }
+                catch (Exception ex) when (ex is WebSocketException or OperationCanceledException)
+                {
+                    // Клиент отвалился, не дождавшись отказа — не беда.
+                }
+
+                return;
+            }
+
+            WebSocket ws;
+            try
+            {
+                ws = await http.WebSockets.AcceptWebSocketAsync();
+            }
+            catch
+            {
+                // Клиент отвалился до accept — гард не оставляем висеть,
+                // иначе мутящие тулзы агента отклоняются вечно.
+                hub.EndTakeover(id);
+                throw;
+            }
+
+            using (ws)
+            {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                try
+                {
+                    var frames = FramePumpAsync(hub, id, ws, linked.Token);
+                    var input = InputPumpAsync(hub, id, ws, linked.Token);
+                    await Task.WhenAny(frames, input);
+                    linked.Cancel(); // второй пампинг останавливаем
+                    try
+                    {
+                        await Task.WhenAll(frames, input);
+                    }
+                    catch (Exception ex) when (ex is OperationCanceledException or WebSocketException)
+                    {
+                        // штатное завершение
+                    }
+                }
+                catch (WebSocketException)
+                {
+                    // клиент отвалился
+                }
+                catch (OperationCanceledException)
+                {
+                    // shutdown
+                }
+                finally
+                {
+                    hub.EndTakeover(id);
+                }
+            }
+        });
+
         // ── Агенты ────────────────────────────────────────────────────────
 
         app.MapGet("/api/agents", () =>
@@ -613,6 +795,135 @@ public static class Api
     private static IResult NoProject() =>
         Results.Conflict(new { error = "Проект не выбран (проектов нет)" });
 
+    // ── Браузер: WS-пампинг takeover'а (BROWSER.md §6) ──────────────────────
+
+    /// <summary>Кэш превью-скриншотов (эндпоинт thumb): ключ — id агента.</summary>
+    private static readonly ConcurrentDictionary<string, (DateTime At, byte[] Png)>
+        BrowserThumbCache = new(StringComparer.Ordinal);
+
+    private static readonly JsonSerializerOptions BrowserWsJsonOptions =
+        new(JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// Поток кадров: JPEG-скриншоты вьюпорта (~5 fps) бинарными WS-фреймами.
+    /// Завершается при закрытии вкладки/браузера (ошибка кадра) или отмене.
+    /// </summary>
+    private static async Task FramePumpAsync(
+        IBrowserHub hub, AgentId id, WebSocket ws, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
+        {
+            // Вкладка пропала (агента убили, вкладку закрыли, браузер упал) —
+            // стрим окончен. Без проверки ScreenshotFrameAsync воскресил бы
+            // вкладку ленивым спавном (RunAsync) — зомби-вкладка на стриме.
+            if (!hub.HasPage(id))
+            {
+                return;
+            }
+
+            var frame = await hub.ScreenshotFrameAsync(id, quality: 70, ct);
+            if (!frame.Ok)
+            {
+                return; // вкладка/браузер исчезли — стрим окончен
+            }
+
+            await ws.SendAsync(frame.Value!, WebSocketMessageType.Binary, true, ct);
+            await Task.Delay(200, ct);
+        }
+    }
+
+    /// <summary>
+    /// Поток ввода: JSON-сообщения клиента → события Playwright (mouse/wheel/key).
+    /// Ошибки отдельных событий (пропала вкладка, незнакомый ключ) не рвут стрим.
+    /// </summary>
+    private static async Task InputPumpAsync(
+        IBrowserHub hub, AgentId id, WebSocket ws, CancellationToken ct)
+    {
+        var buffer = new byte[16 * 1024];
+        while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
+        {
+            using var ms = new MemoryStream();
+            WebSocketReceiveResult result;
+            do
+            {
+                result = await ws.ReceiveAsync(buffer, ct);
+                if (result.MessageType == WebSocketMessageType.Close)
+                {
+                    await ws.CloseAsync(
+                        WebSocketCloseStatus.NormalClosure, string.Empty, CancellationToken.None);
+                    return;
+                }
+
+                ms.Write(buffer, 0, result.Count);
+            }
+            while (!result.EndOfMessage);
+
+            BrowserInputMessage? message;
+            try
+            {
+                message = JsonSerializer.Deserialize<BrowserInputMessage>(
+                    ms.ToArray(), BrowserWsJsonOptions);
+            }
+            catch (JsonException)
+            {
+                continue; // мусор — игнор
+            }
+
+            if (message is null)
+            {
+                continue;
+            }
+
+            // Вкладка пропала — сессия takeover'а окончена: без проверки
+            // события воскресили бы вкладку ленивым спавном (RunAsync).
+            if (!hub.HasPage(id))
+            {
+                return;
+            }
+
+            try
+            {
+                switch (message.Kind)
+                {
+                    case "mouse":
+                        await hub.SendMouseAsync(
+                            id, message.Event ?? "move",
+                            message.X ?? 0, message.Y ?? 0,
+                            message.Button ?? "left", ct);
+                        break;
+                    case "wheel":
+                        await hub.ScrollAsync(id, message.DeltaX ?? 0, message.DeltaY ?? 0, ct);
+                        break;
+                    case "key":
+                        if (!string.IsNullOrEmpty(message.Key))
+                        {
+                            await hub.SendKeyAsync(id, message.Event ?? "down", message.Key, ct);
+                        }
+
+                        break;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Console.Error.WriteLine($"[browser] takeover-ввод: {ex.Message}");
+            }
+        }
+    }
+
+    private static async Task SendTextAsync(WebSocket ws, string text, CancellationToken ct) =>
+        await ws.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, true, ct);
+
+    /// <summary>Сообщение ввода takeover'а (клиент → сервер, JSON).</summary>
+    private sealed record BrowserInputMessage(
+        string? Kind,
+        string? Event,
+        double? X,
+        double? Y,
+        string? Button,
+        double? DeltaX,
+        double? DeltaY,
+        string? Key);
+
     /// <summary>
     /// MULTIMODAL (волна 2): путь вложения обязан лежать внутри
     /// agents/&lt;id&gt;/uploads/ этого агента (data-root-относительный). Клиенту
@@ -719,6 +1030,9 @@ public sealed record BeautifyRequest(
     string? BaseVersionId = null);
 
 public sealed record EditDescriptionRequest(string? Text);
+
+/// <summary>Навигация вкладки браузера агента из UI (owner-навигация, BROWSER.md §6).</summary>
+public sealed record BrowserNavigateRequest(string? Action, string? Url);
 
 /// <summary>Плоское представление сессии агента для API (без разговора).</summary>
 public sealed record AgentView(

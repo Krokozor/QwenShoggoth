@@ -13,6 +13,37 @@
         </StackPanel>
         <TextBlock x:Name="StatusText" DockPanel.Dock="Top" Margin="0,0,0,8"
                    FontFamily="Consolas" FontSize="13"/>
+        <Border DockPanel.Dock="Top" Background="#23262c" CornerRadius="4"
+                Padding="10,8" Margin="0,0,0,8">
+            <StackPanel>
+                <TextBlock Text="Внешние ресурсы" FontWeight="Bold" Margin="0,0,0,6"/>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="180"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Chromium (Playwright)"
+                               VerticalAlignment="Center"/>
+                    <TextBlock x:Name="ChromiumStatus" Grid.Row="0" Grid.Column="1"
+                               VerticalAlignment="Center" Foreground="#9aa0a8"
+                               TextWrapping="Wrap"/>
+                    <Button x:Name="InstallChromiumButton" Grid.Row="0" Grid.Column="2"
+                            Content="⬇ Установить Chromium" Padding="10,3" Margin="8,2,0,2"
+                            Click="InstallChromium_Click"/>
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="git"
+                               VerticalAlignment="Center"/>
+                    <TextBlock x:Name="GitStatus" Grid.Row="1" Grid.Column="1"
+                               VerticalAlignment="Center" Foreground="#9aa0a8"/>
+                    <Button Grid.Row="1" Grid.Column="2" Content="Инструкция"
+                            Padding="10,3" Margin="8,2,0,2" Click="GitDocs_Click"/>
+                </Grid>
+            </StackPanel>
+        </Border>
         <TextBox x:Name="LogBox" IsReadOnly="True"
                  Background="#14161a" Foreground="#c9ced6"
                  FontFamily="Consolas" FontSize="12"

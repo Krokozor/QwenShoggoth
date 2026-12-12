@@ -22,6 +22,8 @@ internal static class SessionRecordMapper
         SlotPriority = session.Agent.SlotPriority,
         ReasoningEffortOverride = session.ReasoningEffortOverride,
         FinalAnswerToUser = session.FinalAnswerToUser,
+        ActiveShelves = [.. session.ActiveShelves],
+        PendingShelves = [.. session.PendingShelves],
         SpawnedBy = session.Agent.SpawnedBy?.Value,
         SystemPromptOverride = session.Agent.SystemPromptOverride,
         Locked = session.Agent.Locked,

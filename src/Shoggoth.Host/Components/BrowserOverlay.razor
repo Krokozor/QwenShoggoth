@@ -1,0 +1,261 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject IServiceProvider Services
+
+@* Оверлей браузера агента (BROWSER.md §7.2): крупный вид вкладки, URL-бар,
+   навигация (owner-навигация мимо гарда — гард проверяют тулзы, не хаб),
+   «Вмешаться» — takeover: WS-стрим кадров + форвард ввода (browser-overlay.js),
+   на время управления мутящие тулзы агента отклоняются (§6). «Вернуть агенту»
+   — снять гард; юзер сам рассказывает агенту, что сделал (§1.12). *@
+<div class="browser-overlay" @onclick="CloseRequested">
+    <div class="browser-overlay-panel" @onclick:stopPropagation="true">
+        <div class="browser-overlay-head">
+            <strong>🌐 @AgentName</strong>
+            <code class="browser-overlay-url" title="@_url">@_url</code>
+            <button class="btn" @onclick="CloseRequested">✕</button>
+        </div>
+        <div class="browser-overlay-nav">
+            <button class="btn btn-xs" title="Назад" @onclick='() => NavigateAsync(BrowserNavAction.Back)'>←</button>
+            <button class="btn btn-xs" title="Вперёд" @onclick='() => NavigateAsync(BrowserNavAction.Forward)'>→</button>
+            <button class="btn btn-xs" title="Перезагрузить" @onclick='() => NavigateAsync(BrowserNavAction.Reload)'>⟳</button>
+            <input class="browser-goto" value="@_gotoUrl" @oninput="OnGotoInput"
+                   @onkeydown="OnGotoKeydown" placeholder="https://…" />
+            <button class="btn btn-xs" @onclick="GotoAsync">Открыть</button>
+            @if (!_takeover)
+            {
+                <button class="btn btn-xs" title="Взять управление браузером (капча, логин — пароль не уходит модели)"
+                        @onclick="StartTakeoverAsync">✋ Вмешаться</button>
+            }
+            else
+            {
+                <button class="btn btn-xs browser-return" @onclick="StopTakeoverAsync">Вернуть агенту</button>
+            }
+        </div>
+        <div class="browser-overlay-view">
+            @if (_takeover)
+            {
+                <div class="browser-frame-wrap" tabindex="0" @ref="FrameWrap">
+                    <img class="browser-frame" alt="живой кадр" />
+                </div>
+                <div class="browser-takeover-banner">
+                    Вы управляете браузером — агент ждёт (гард). Когда закончите:
+                    «Вернуть агенту» и расскажите агенту, что сделали.
+                </div>
+            }
+            else
+            {
+                <img class="browser-frame" src="@ThumbSrc" alt="превью браузера" />
+            }
+        </div>
+        @if (_error is not null)
+        {
+            <div class="browser-error">@_error</div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public required string AgentId { get; init; }
+    [Parameter] public string AgentName { get; init; } = "";
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private ElementReference FrameWrap;
+    private string _url = "";
+    private string _gotoUrl = "";
+
+    /// <summary>Юзер печатает в URL-бар — поллинг не затирает его ввод
+    /// (сбрасывается после успешной навигации).</summary>
+    private bool _gotoDirty;
+    private bool _takeover;
+    private bool _takeoverPending;
+    private string? _error;
+    private int _epoch;
+    private Timer? _timer;
+    private IBrowserHub? _hub;
+    private DotNetObjectReference<BrowserOverlay>? _selfRef;
+
+    private string ThumbSrc => $"/api/agents/{AgentId}/browser/thumb?t={_epoch}";
+
+    protected override void OnInitialized()
+    {
+        _hub = Services.GetService<IBrowserHub>();
+        _selfRef = DotNetObjectReference.Create(this);
+
+        // Режим просмотра: поллинг превью (1.5 с) + состояние (url) — BROWSER.md §7.2.
+        _timer = new Timer(_ => _ = TickAsync(), null,
+            TimeSpan.FromSeconds(1.5), TimeSpan.FromSeconds(1.5));
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Takeover-стрим стартует ПОСЛЕ рендера контейнера кадров (xref уже
+        // назначен) — иначе JS не на что повесить слушатели.
+        if (_takeoverPending)
+        {
+            _takeoverPending = false;
+            try
+            {
+                await JS.InvokeVoidAsync("browserOverlay.start", AgentId, FrameWrap, _selfRef);
+            }
+            catch (Exception ex)
+            {
+                _takeover = false;
+                _error = $"Не удалось начать стрим: {ex.Message}";
+            }
+        }
+    }
+
+    private async Task TickAsync()
+    {
+        try
+        {
+            await InvokeAsync(async () =>
+            {
+                if (_takeover)
+                {
+                    return; // кадры идут через WS, поллинг не нужен
+                }
+
+                _epoch++;
+                if (_hub is not null)
+                {
+                    var info = await _hub.GetPageInfoAsync(new AgentId(AgentId));
+                    if (info is not null)
+                    {
+                        _url = info.Value.Url;
+                        if (!_gotoDirty)
+                        {
+                            _gotoUrl = _url;
+                        }
+                    }
+                }
+
+                StateHasChanged();
+            });
+        }
+        catch
+        {
+            // поллинг — best-effort
+        }
+    }
+
+    private Task NavigateAsync(BrowserNavAction action) => NavigateAsync(null, action);
+
+    private async Task NavigateAsync(string? url, BrowserNavAction action)
+    {
+        if (_hub is null)
+        {
+            return;
+        }
+
+        _error = null;
+        var outcome = await _hub.NavigateAsync(new AgentId(AgentId), url, action);
+        if (outcome.Ok)
+        {
+            _url = outcome.Value!.Url;
+            _gotoUrl = _url;
+            _gotoDirty = false; // своя навигация — URL-бар снова синхронен
+            _epoch++;
+        }
+        else
+        {
+            _error = outcome.Error;
+        }
+    }
+
+    private void OnGotoInput(ChangeEventArgs e)
+    {
+        _gotoUrl = e.Value?.ToString() ?? string.Empty;
+        _gotoDirty = true;
+    }
+
+    private Task GotoAsync()
+    {
+        var url = _gotoUrl.Trim();
+        if (url.Length == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (!url.Contains("://", StringComparison.Ordinal))
+        {
+            url = "https://" + url;
+        }
+
+        return NavigateAsync(url, BrowserNavAction.Goto);
+    }
+
+    private void OnGotoKeydown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            _ = GotoAsync();
+        }
+    }
+
+    private async Task StartTakeoverAsync()
+    {
+        _error = null;
+        _takeover = true;
+        _takeoverPending = true;
+        StateHasChanged(); // рендер контейнера кадров; JS-старт — в OnAfterRenderAsync
+    }
+
+    private async Task StopTakeoverAsync()
+    {
+        try
+        {
+            await JS.InvokeAsync<object>("browserOverlay.stop");
+        }
+        catch
+        {
+            // JS-модуль уже не жив — серверный гард снимется закрытием WS.
+        }
+
+        _takeover = false;
+        _epoch++;
+    }
+
+    /// <summary>WS закрыт сервером (вкладка пропала/хост остановлен) — из JS.</summary>
+    [JSInvokable]
+    public void OnOverlayClosed(string? message)
+    {
+        _takeover = false;
+        _error = message;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private async Task CloseRequested()
+    {
+        if (_takeover)
+        {
+            try
+            {
+                await JS.InvokeAsync<object>("browserOverlay.stop");
+            }
+            catch
+            {
+                // best-effort
+            }
+        }
+
+        await OnClose.InvokeAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _timer?.Dispose();
+        _selfRef?.Dispose();
+        if (_takeover)
+        {
+            try
+            {
+                await JS.InvokeAsync<object>("browserOverlay.stop");
+            }
+            catch
+            {
+                // circuit разваливается — best-effort
+            }
+        }
+    }
+}
