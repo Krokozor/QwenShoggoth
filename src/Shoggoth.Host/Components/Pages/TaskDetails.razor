@@ -130,11 +130,11 @@ else
 
         @if (Workspace.ResolveRepo(card.Repo) is { } repo)
         {
-            @if (ReviewDiff.ForAgent(card) is { } agentDiff)
+            @if (ReviewDiff.ForAgent(card, Workspace.ProjectId) is { } agentDiff)
             {
                 <button class="btn" @onclick="() => ShowDiff(repo, agentDiff)">Diff исполнителя → задача</button>
             }
-            <button class="btn" @onclick="() => ShowDiff(repo, ReviewDiff.ForTask(card, repo.BaseBranch))">
+            <button class="btn" @onclick="() => ShowDiff(repo, ReviewDiff.ForTask(card, repo.BaseBranch, Workspace.ProjectId))">
                 Diff задачи → @repo.BaseBranch
             </button>
         }
@@ -297,7 +297,7 @@ else
             return;
         }
 
-        var branch = GitWorkspace.GetTaskBranch(card.Id);
+        var branch = GitWorkspace.GetTaskBranch(card.Id, Workspace.ProjectId);
         var log = await Git.RunAsync(
             repo.Path, ["log", $"{repo.BaseBranch}..{branch}", "--oneline", "-20"]);
         var commits = log.Success

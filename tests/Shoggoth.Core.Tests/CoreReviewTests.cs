@@ -56,7 +56,7 @@ public sealed class CoreReviewTests : IDisposable
         var kanban = new KanbanService(board, events);
         var agents = new FileAgentStore(store);
         var slots = _slots;
-        var git = new GitWorkspace(_git, _repos, workspaceDir);
+        var git = new GitWorkspace(_git, _repos, workspaceDir, project.Id);
         var tools = new InMemoryToolRegistry();
         var supervisor = new AgentSupervisor(tools, events, kanban, slots, agents,
             gitWorkspace: git, defaultWorkDir: _root);

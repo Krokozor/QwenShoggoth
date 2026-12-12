@@ -159,6 +159,9 @@ public sealed class ReviewService
         var repo = _workspace.ResolveRepo(card.Repo);
         if (repo is null)
         {
+            if (!string.IsNullOrWhiteSpace(card.Repo))
+                return new ReviewResult(false, $"Репозиторий '{card.Repo}' не настроен");
+
             // Нет git-репозитория: мердж-цепочка невозможна и не нужна — агент
             // работал напрямую в рабочей папке, мерджить некуда. Вердикт
             // ревью фиксируем, задачу закрываем (Review → Done допустим).
@@ -356,7 +359,7 @@ public sealed class ReviewService
         }
 
         return await _git.MergeAsync(
-            repo.Path, GitWorkspace.GetTaskBranch(taskId), cancellationToken);
+            repo.Path, GitWorkspace.GetTaskBranch(taskId, _workspace.ProjectId), cancellationToken);
     }
 
     /// <summary>
@@ -380,7 +383,7 @@ public sealed class ReviewService
             return new TrialMergeResult(false, [], "Репозиторий не настроен (config/repos.json)");
         }
 
-        var taskBranch = GitWorkspace.GetTaskBranch(taskId);
+        var taskBranch = GitWorkspace.GetTaskBranch(taskId, _workspace.ProjectId);
         if (!await _git.BranchExistsAsync(repo.Path, taskBranch, cancellationToken))
         {
             return new TrialMergeResult(false, [], $"Ветки задачи {taskBranch} нет");

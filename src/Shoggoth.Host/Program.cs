@@ -333,7 +333,7 @@ ProjectContainer Factory(
     // D-2 культура: битые строки history/inbox видны в логе и UI, а не
     // исчезают молча (тихий пропуск = тихая потеря сообщений).
     agents.CorruptLine = message => Notice("agents", message);
-    var gitWorkspace = new GitWorkspace(gitService, repos, workspaceDir);
+    var gitWorkspace = new GitWorkspace(gitService, repos, workspaceDir, project.Id);
 
     // Реестр тулз проекта: менеджмент/git/ревью/todo-тулзы захватывают сервисы
     // контейнера; глобальные тулзы (файлы/shell/PTY/ребилд) делят экземпляры —
