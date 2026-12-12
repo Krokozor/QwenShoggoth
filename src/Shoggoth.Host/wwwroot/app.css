@@ -673,6 +673,13 @@ h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); }
 
 .error { color: var(--err); }
 
+/* Некорректный ввод в формах настроек: красная рамка + подложка.
+   Класс вешается живьём из правил валидации полей (Settings.razor). */
+.input-invalid {
+    border-color: var(--err);
+    background: color-mix(in srgb, var(--err) 12%, var(--panel-2));
+}
+
 .mark-ok { color: var(--ok); font-weight: 700; }
 .mark-no { color: var(--err); font-weight: 700; }
 

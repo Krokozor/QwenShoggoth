@@ -61,7 +61,8 @@ public sealed class ReadFileTool : ITool
         var limit = ToolArguments.GetInt(document, "limit", 0);
         var hasRange = offset > 0 || limit > 0;
 
-        if (!hasRange && size > limits.MaxWholeFileBytes)
+        // MaxWholeFileBytes < 0 — файл читается целиком при любом размере.
+        if (limits.MaxWholeFileBytes >= 0 && !hasRange && size > limits.MaxWholeFileBytes)
         {
             return TooLargeToReadWhole(context, fullPath, size, limits);
         }
@@ -96,8 +97,11 @@ public sealed class ReadFileTool : ITool
                    $"({lines.Length} строк); читать нечего.";
         }
 
-        var count = Math.Max(limit > 0 ? limit : limits.DefaultLimit, 1);
-        var end = Math.Min(start + count - 1, lines.Length);
+        // DefaultLimit < 0 — читать все строки до конца файла (кап выключен).
+        var requested = limit > 0 ? limit : limits.DefaultLimit;
+        var end = requested < 0
+            ? lines.Length
+            : Math.Min(start + Math.Max(requested, 1) - 1, lines.Length);
 
         var builder = new StringBuilder();
         builder.Append(ToolPaths.Display(context, fullPath))
@@ -109,10 +113,12 @@ public sealed class ReadFileTool : ITool
         for (var i = start - 1; i < end; i++)
         {
             var line = lines[i];
-            var rendered = line.Length > limits.MaxLineChars
+            // MaxLineChars/MaxOutputChars < 0 — капы выключены (-1 = без лимита).
+            var rendered = limits.MaxLineChars >= 0 && line.Length > limits.MaxLineChars
                 ? line[..limits.MaxLineChars] + $"… [+{line.Length - limits.MaxLineChars} симв.]"
                 : line;
-            if (i > start - 1 && builder.Length + rendered.Length > limits.MaxOutputChars)
+            if (limits.MaxOutputChars >= 0
+                && i > start - 1 && builder.Length + rendered.Length > limits.MaxOutputChars)
             {
                 truncated = true;
                 nextOffset = i + 1;
@@ -146,7 +152,7 @@ public sealed class ReadFileTool : ITool
             // Не удалось посчитать строки — не критично, ответ ниже без них.
         }
 
-        var tail = lines > limits.DefaultLimit
+        var tail = limits.DefaultLimit > 0 && lines > limits.DefaultLimit
             ? $", offset={lines - limits.DefaultLimit + 1} limit={limits.DefaultLimit} для хвоста"
             : string.Empty;
         return $"{ToolPaths.Display(context, fullPath)} — {size / 1024} КБ, {lines} строк: " +

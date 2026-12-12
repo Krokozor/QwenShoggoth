@@ -37,7 +37,10 @@ public sealed class AgentLoop
             }
         }
 
-        for (var iteration = 0; iteration < request.MaxIterations; iteration++)
+        // MaxIterations < 0 — без потолка итераций: профиль отвечает за то,
+        // чем зацикливание ловят вместо потолка (sanity-check, отмена,
+        // idle-таймаут стрима).
+        for (var iteration = 0; request.MaxIterations < 0 || iteration < request.MaxIterations; iteration++)
         {
             // Снапшот промпта этой итерации (настройка SavePrompts, дефолт выкл —
             // промпт жжёт память). Рендерим ДО вызова: разговор — растущий список,
@@ -147,7 +150,9 @@ public sealed class AgentLoop
             // MaxEmptyRerolls раз, потом ошибка (иначе сломанная модель зациклит ход).
             if (toolCalls.Count == 0 && string.IsNullOrWhiteSpace(content.ToString()))
             {
-                if (emptyRerolls >= request.MaxEmptyRerolls)
+                // MaxEmptyRerolls < 0 — рероллы без лимита (профиль отвечает за то,
+                // чем зацикливание сломанной модели ловят вместо потолка).
+                if (request.MaxEmptyRerolls >= 0 && emptyRerolls >= request.MaxEmptyRerolls)
                 {
                     yield return new AgentErrorEvent(
                         $"модель вернула пустой ответ ({emptyRerolls + 1} раз подряд)");
@@ -224,7 +229,8 @@ public sealed class AgentLoop
                     yield break;
                 }
 
-                if (toolCallsExecuted >= request.MaxToolCalls)
+                // MaxToolCalls < 0 — без потолка вызовов (см. MaxIterations).
+                if (request.MaxToolCalls >= 0 && toolCallsExecuted >= request.MaxToolCalls)
                 {
                     // Остальные вызовы получают ответ-заглушку: assistant-сообщение
                     // с tool_calls уже в разговоре, и без ответов на все вызовы

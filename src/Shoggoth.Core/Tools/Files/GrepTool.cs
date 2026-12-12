@@ -129,7 +129,9 @@ public sealed class GrepTool : ITool
                     }
                 }
 
-                if (previewCount < limits.MaxMatches && builder.Length < limits.MaxOutputChars)
+                // -1 = соответствующий кап выключен (все совпадения / неограниченный вывод).
+                if ((limits.MaxMatches < 0 || previewCount < limits.MaxMatches)
+                    && (limits.MaxOutputChars < 0 || builder.Length < limits.MaxOutputChars))
                 {
                     previewCount++;
                     if (builder.Length > 0)
@@ -211,6 +213,9 @@ public sealed class GrepTool : ITool
     private static string TrimLine(string line, int maxChars)
     {
         var trimmed = line.Trim();
-        return trimmed.Length <= maxChars ? trimmed : trimmed[..maxChars] + "…";
+        // maxChars < 0 — строки не режем (-1 = без лимита).
+        return maxChars >= 0 && trimmed.Length > maxChars
+            ? trimmed[..maxChars] + "…"
+            : trimmed;
     }
 }

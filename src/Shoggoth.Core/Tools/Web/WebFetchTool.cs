@@ -137,7 +137,12 @@ public sealed class WebFetchTool : ITool
 
         // --- HTTP-запрос с обработкой редиректов ---
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        cts.CancelAfter(TimeSpan.FromSeconds(Math.Max(limits.TimeoutSeconds, 1)));
+        // TimeoutSeconds < 0 — без таймаута (ждать сколько нужно; отмена хода
+        // всё равно убивает запрос — linked token).
+        if (limits.TimeoutSeconds >= 0)
+        {
+            cts.CancelAfter(TimeSpan.FromSeconds(Math.Max(limits.TimeoutSeconds, 1)));
+        }
 
         string finalUrl = args.Url;
         var redirectsFollowed = 0;

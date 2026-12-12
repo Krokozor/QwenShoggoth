@@ -155,6 +155,9 @@ public enum AgentRole
 /// <summary>Лимиты генерации и цикла (аналог SamplerProfile, DESIGN.md §16.15).</summary>
 public sealed class AgentLimits
 {
+    /// <summary>
+    /// Потолок tool-вызовов за ход (AgentLoop.MaxToolCalls). -1 — без лимита.
+    /// </summary>
     public int MaxToolCallsPerTurn { get; set; } = 50;
 
     /// <summary>Пропуск остатка одного ответа модели после ошибки записи, правки или shell.</summary>
@@ -162,10 +165,10 @@ public sealed class AgentLimits
 
     /// <summary>
     /// Потолок итераций агентного цикла на ход (AgentLoop.MaxIterations): одна
-    /// итерация = один вызов LLM + исполнение его тулз. Имя сохранено ради
-    /// совместимости wire-формата профилей (<c>maxTurns</c> в config/*.json);
-    /// семантически это «итерации цикла», а не «ходы диалога» (аудит: путаница
-    /// имён — переименование сломало бы существующие конфиги).
+    /// итерация = один вызов LLM + исполнение его тулз. -1 — без лимита. Имя
+    /// сохранено ради совместимости wire-формата профилей (<c>maxTurns</c> в
+    /// config/*.json); семантически это «итерации цикла», а не «ходы диалога»
+    /// (аудит: путаница имён — переименование сломало бы существующие конфиги).
     /// </summary>
     public int MaxTurns { get; set; } = 200;
 
