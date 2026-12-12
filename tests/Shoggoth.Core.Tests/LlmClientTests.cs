@@ -15,6 +15,37 @@ namespace Shoggoth.Core.Tests;
 /// </summary>
 public class LlmClientTests
 {
+    [Theory]
+    [InlineData("900", 900)]
+    [InlineData("0", 0)]
+    [InlineData("null", null)]
+    [InlineData("-1", null)]
+    [InlineData("1001", null)]
+    [InlineData("\"unknown\"", null)]
+    public async Task Usage_KeepsReportedCacheHitsAndWireSize(string cached, int? expected)
+    {
+        var handler = new SseHandler($$$"""
+            data: {"choices":[],"usage":{"prompt_tokens":1000,"prompt_tokens_details":{"cached_tokens":{{{cached}}}},"completion_tokens":12}}
+            data: [DONE]
+            """);
+        using var client = new OpenAiLlmClient("http://x/v1", handler);
+        var tool = new ToolDefinition { Name = "find", Description = "Поиск \"по коду\"" };
+        var request = new LlmRequest { Messages = [], Tools = [tool, tool with { Name = "second" }] };
+        LlmUsage? usage = null;
+        await foreach (var chunk in client.StreamAsync(request))
+        {
+            usage = chunk.Usage ?? usage;
+        }
+
+        Assert.NotNull(usage);
+        Assert.Equal(1000, usage.PromptTokens);
+        using var body = JsonDocument.Parse(handler.LastBody!);
+        var tools = body.RootElement.GetProperty("tools").GetRawText();
+        var stored = JsonSerializer.SerializeToNode(usage)!;
+        Assert.Equal(Encoding.UTF8.GetByteCount(tools), stored["ToolBytes"]?.GetValue<int>());
+        Assert.Equal(expected, stored["CachedTokens"]?.GetValue<int>());
+    }
+
     [Fact]
     public async Task ReasoningContent_ParsedAsReasoningDelta()
     {

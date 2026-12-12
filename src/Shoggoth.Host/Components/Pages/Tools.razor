@@ -19,12 +19,17 @@
     тулзы для роли (сохраняется сразу); ✓/✗ в шапке роли — разрешить/запретить всё.
     Терминальные тулзы (*) — примитивы коммуникации: AllowedTools и stance их не фильтруют,
     только DeniedTools. Клик по строке (имя/описание) — схема параметров.
+    Размер в байтах — JSON определений при прямой отправке через OpenAI API.
+    Фактический размер для конкретного запроса виден в чате при наличии статистики.
 </p>
 @if (status is not null)
 {
     <p class="tools-status">@status</p>
 }
 
+@{
+    var catalog = AllTools;
+}
 <table class="data-table">
     <thead>
     <tr>
@@ -34,9 +39,13 @@
         @foreach (var profile in Profiles)
         {
             var newTools = NewToolsFor(profile);
+            var allowedTools = catalog.Where(t => IsAllowed(t, profile)).Select(t => t.Definition).ToList();
             <th>
                 <div class="role-col">
                     <span>@profile.Id</span>
+                    <small class="muted" title="Количество и размер всех разрешённых определений">
+                        @allowedTools.Count шт. · @Budget(allowedTools)
+                    </small>
                     @if (newTools.Count > 0)
                     {
                         <span class="new-tools-badge"
@@ -59,10 +68,13 @@
     </tr>
     </thead>
     <tbody>
-    @foreach (var tool in AllTools)
+    @foreach (var tool in catalog)
     {
         <tr @onclick="() => Toggle(tool.Definition.Name)" style="cursor: pointer;">
-            <td><code>@tool.Definition.Name</code>@(tool.IsTerminal ? " *" : "")</td>
+            <td>
+                <code>@tool.Definition.Name</code>@(tool.IsTerminal ? " *" : "")
+                <small class="muted">@Budget([tool.Definition], single: true)</small>
+            </td>
             <td class="truncate" title="@tool.Definition.Description">
                 @Truncate(tool.Definition.Description, 70)
             </td>
@@ -147,6 +159,21 @@
 
 @code {
     private sealed record ToolEntry(ToolDefinition Definition, bool IsTerminal);
+
+    private static string Budget(IReadOnlyList<ToolDefinition> tools, bool single = false)
+    {
+        try
+        {
+            var bytes = single
+                ? OpenAiLlmClient.ToolBytes(tools[0])
+                : OpenAiLlmClient.ToolArrayBytes(tools);
+            return $"{bytes:N0} Б";
+        }
+        catch (JsonException)
+        {
+            return "ошибка схемы";
+        }
+    }
 
     private string? expanded;
     private string? status;
