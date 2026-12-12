@@ -72,7 +72,20 @@ public class AttentionCaseTests
         Assert.Equal(example.Expected, example.Run()?.Kind);
     }
 
+    [Fact]
+    public void Parse_HonorsTheSameByteLimitAsFileUpload()
+    {
+        const string valid = """{"Version":1,"Status":"Review","Policy":"Human","Expected":null,"Steps":[]}""";
+        var atLimit = valid.PadRight(AttentionCase.MaxBytes);
+        Assert.Equal(TaskStatus.Review, AttentionCase.Parse(atLimit).Status);
+        Assert.Throws<JsonException>(() => AttentionCase.Parse(atLimit + " "));
+    }
+
     [Theory]
+    [InlineData("""{"Version":1,"Status":"InProgress,Review","Policy":"Human","Expected":null,"Steps":[]}""")]
+    [InlineData("""{"Version":1,"Status":"Review","Policy":"Director,Human","Expected":null,"Steps":[]}""")]
+    [InlineData("""{"Version":1,"Status":"Review","Policy":"Human","Expected":"Blocked,Failure","Steps":[]}""")]
+    [InlineData("""{"Version":1,"Status":"Review","Status":"Done","Policy":"Human","Expected":null,"Steps":[]}""")]
     [InlineData("{}")]
     [InlineData("null")]
     [InlineData("""{"Version":2,"Status":"Blocked","Steps":[]}""")]

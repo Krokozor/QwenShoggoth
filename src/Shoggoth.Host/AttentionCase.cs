@@ -22,8 +22,31 @@ public sealed record AttentionCase(
     {
         WriteIndented = true,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-        Converters = { new JsonStringEnumConverter(allowIntegerValues: false) },
+        AllowDuplicateProperties = false,
+        Converters =
+        {
+            new SingleNameConverter<TaskStatus>(),
+            new SingleNameConverter<MergePolicy>(),
+            new SingleNameConverter<AttentionKind>(),
+        },
     };
+
+    // JsonStringEnumConverter объединяет имена через запятую даже без [Flags].
+    // В примере "InProgress,Review" иначе превращается в Done.
+    private sealed class SingleNameConverter<T> : JsonConverter<T> where T : struct, Enum
+    {
+        public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            if (reader.TokenType == JsonTokenType.String && reader.GetString() is { } name
+                && Enum.TryParse<T>(name, ignoreCase: true, out var value)
+                && name.Equals(Enum.GetName(value), StringComparison.OrdinalIgnoreCase))
+                return value;
+            throw new JsonException($"Ожидалось одно имя {typeof(T).Name}.");
+        }
+
+        public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(value.ToString());
+    }
 
     public static AttentionCase Capture(TaskCard card, AgentSession? session,
         IReadOnlyList<DomainEvent> history, AttentionKind? expected)
@@ -102,6 +125,8 @@ public sealed record AttentionCase(
 
     public static AttentionCase Parse(string json)
     {
+        if (System.Text.Encoding.UTF8.GetByteCount(json) > MaxBytes)
+            throw new JsonException("Размер примера превышает 512 КиБ.");
         var sample = JsonSerializer.Deserialize<AttentionCase>(json, Options);
         if (sample is not { Version: 1, Steps.Length: <= MaxSteps } || sample.CreatedAt < 1 || sample.ErrorAt is < 1
             || sample.UpdatedAt is < 1 || sample.Steps.Any(s => s is null || !Supported(s.Type) || s.At < 1))
