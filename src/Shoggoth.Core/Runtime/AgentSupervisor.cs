@@ -2030,8 +2030,7 @@ public sealed class AgentSupervisor
         // D-11 (волна 4): рефнкаунтерный гейт — запись убирается из словаря,
         // когда последний пользователь агента вышел (словарь не растёт с числом
         // спавнов, включая dry-run'ы Diagnostics).
-        var gate = _turnGates.Acquire(id.Value);
-        await gate.WaitAsync(cancellationToken);
+        var gate = await _turnGates.AcquireAsync(id.Value, cancellationToken);
         try
         {
             while (true)
