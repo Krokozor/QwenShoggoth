@@ -6,9 +6,8 @@
 @implements IDisposable
 
 @code {
-    // PROJECTS (волна 2, PROJECTS.md): сервисы задачи — из контейнера активного проекта.
-    private ProjectContainer Proj => Projects.Active
-        ?? throw new InvalidOperationException("Проект не выбран");
+    // События от старой формы всегда относятся к её исходному проекту.
+    [CascadingParameter] private ProjectContainer Proj { get; set; } = default!;
 
     private KanbanService Board => Proj.Kanban;
 
@@ -347,11 +346,24 @@ else
 
     protected override void OnInitialized()
     {
+        Hub.Changed += OnChanged;
+    }
+
+    private string? loadedTaskId;
+
+    protected override void OnParametersSet()
+    {
+        if (loadedTaskId == TaskId) return;
+        loadedTaskId = TaskId;
+        ClearDiff();
+        gitInfo = null;
+        trialResult = null;
+        historyCache = null;
+        actionMessage = null;
         card = Board.Find(TaskId);
         statusChoice = card?.Status.ToString() ?? "";
         LoadEditFields();
         RefreshVersions();
-        Hub.Changed += OnChanged;
     }
 
     private void LoadEditFields()
@@ -486,7 +498,7 @@ else
 
     private void SaveEdits()
     {
-        if (card is null)
+        if (card is null || !ReferenceEquals(Projects.Active, Proj))
         {
             return;
         }
@@ -518,6 +530,7 @@ else
 
     private void OnChanged() => InvokeAsync(() =>
     {
+        if (!ReferenceEquals(Projects.Active, Proj)) return;
         var previous = card;
         card = Board.Find(TaskId);
         if (previous?.Assignee != card?.Assignee || previous?.Status != card?.Status || previous?.Repo != card?.Repo)
@@ -533,7 +546,7 @@ else
 
     private void MoveStatus()
     {
-        if (card is null || !Enum.TryParse<TaskStatus>(statusChoice, out var status)
+        if (card is null || !TaskStatusParser.TryParse(statusChoice, out var status)
             || card.Status == status)
         {
             return;

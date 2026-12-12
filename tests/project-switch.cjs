@@ -99,6 +99,7 @@ async function check() {
   console.log(JSON.stringify({after:after.title, description:after.description}))
   assert.equal(after.title, 'Beta-title', 'A draft from Alpha overwrote Beta')
   assert.equal(after.description, 'Beta-description')
+  assert.equal(draft, 'Beta-title', 'The form did not switch projects')
 }
 
 check().catch(error => {
