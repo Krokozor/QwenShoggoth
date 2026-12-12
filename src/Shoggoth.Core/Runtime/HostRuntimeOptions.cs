@@ -17,4 +17,17 @@ public sealed class HostRuntimeOptions
     /// реально видела»). Дефолт — false.
     /// </summary>
     public bool SavePrompts { get; set; }
+
+    public const int DefaultRepeatThreshold = 3;
+    public const int MinRepeatThreshold = 2;
+    public const int MaxRepeatThreshold = 50;
+    private volatile int _repeatThreshold = DefaultRepeatThreshold;
+
+    /// <summary>Number of identical failures or complete A/B cycles before one warning.</summary>
+    public int RepeatWarningThreshold
+    {
+        get => _repeatThreshold;
+        set => _repeatThreshold = value is >= MinRepeatThreshold and <= MaxRepeatThreshold
+            ? value : DefaultRepeatThreshold;
+    }
 }

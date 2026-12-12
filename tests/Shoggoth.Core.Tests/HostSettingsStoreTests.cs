@@ -20,6 +20,7 @@ public class HostSettingsStoreTests : IDisposable
 
         // QP-урок: промпт жжёт память — сохранение промптов по умолчанию ВЫКЛ.
         Assert.False(options.SavePrompts);
+        Assert.Equal(3, options.RepeatWarningThreshold);
     }
 
     [Fact]
@@ -47,6 +48,25 @@ public class HostSettingsStoreTests : IDisposable
         Assert.False(options.SavePrompts);
         Assert.Single(warnings);
         Assert.Contains("settings.json", warnings[0]);
+    }
+
+    [Theory]
+    [InlineData(2, 2)]
+    [InlineData(50, 50)]
+    [InlineData(-1, 3)]
+    [InlineData(1, 3)]
+    [InlineData(51, 3)]
+    public void Load_RepeatThreshold_PreservesExistingSettings(int threshold, int expected)
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "settings.json");
+        var json = System.Text.Json.JsonSerializer.Serialize(new { savePrompts = true, repeatWarningThreshold = threshold });
+        File.WriteAllText(path, json);
+        var loaded = HostSettingsStore.Load(path);
+        Assert.Equal(expected, loaded.RepeatWarningThreshold);
+        Assert.True(loaded.SavePrompts);
+        HostSettingsStore.Save(path, loaded);
+        Assert.Equal(expected, HostSettingsStore.Load(path).RepeatWarningThreshold);
     }
 
     [Fact]

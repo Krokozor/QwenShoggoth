@@ -49,6 +49,8 @@ public sealed class AgentLoop
 
             var llmRequest = new LlmRequest
             {
+                Diagnostics = request.Diagnostics,
+                ServerId = request.ServerId,
                 Messages = conversation,
                 Model = request.Model,
                 Tools = mcpSearch?.Tools ?? request.Tools,
@@ -321,6 +323,13 @@ public sealed class AgentLoop
                     {
                         durationMs = sw.ElapsedMilliseconds;
                     }
+                }
+
+                if (request.FailureObserver is {} observer)
+                {
+                    var warning = await observer.ObserveAsync(call.Name, call.ArgumentsJson, result,
+                        request.Context, request.Workspace, cancellationToken);
+                    if (warning != null) request.RepeatedFailure?.Invoke(warning);
                 }
 
                 result = ApplyOutputCap(request, call.Name, result);

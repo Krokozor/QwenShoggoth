@@ -1,0 +1,86 @@
+@using Shoggoth.Host.Previews
+@inject LaunchGateway Gateway
+@inject ProjectRegistry Projects
+@implements IDisposable
+
+@if (Gateway.Recipe(Project.Project.Id) is {} recipe && Project.Git.ResolveRepo(Card.Repo)?.Name == recipe.Repo)
+{
+    var status = Gateway.Get(Key);
+    <section class="panel">
+        <h3>Сборка и предпросмотр</h3>
+        <p>Режим всего хоста до перезапуска. Меняется, когда очередь и рабочие копии свободны.</p>
+        <select @key="selectorVersion" aria-label="Режим запуска" value="@Gateway.Mode" @onchange="ModeChanged">
+            <option value="Serial">По очереди до завершения процесса</option>
+            <option value="SerialBuilds">Сборки по очереди, приложения вместе</option>
+            <option value="Parallel">Параллельно (до @Gateway.Parallelism)</option>
+        </select>
+        <p>@status?.Detail</p>
+        @if (status?.Url is {} url)
+        {
+            <a href="@url" target="_blank" rel="noopener noreferrer">Открыть @url</a>
+        }
+        @if (status?.Recovered == true)
+        {
+            <p>После рестарта доступно наблюдение. Завершите исходный процесс на хосте.</p>
+        }
+        else if (status?.Active == true)
+        {
+            <button class="btn" @onclick="Stop">@(status.Phase == LaunchPhase.Queued ? "Снять с очереди" : "Остановить запуск")</button>
+        }
+        else if (Card.Status != TaskStatus.Done)
+        {
+            <button class="btn" @onclick="Start">Запустить через очередь</button>
+        }
+        @if (error != null) { <p role="alert">@error</p> }
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public ProjectContainer Project { get; set; } = default!;
+    [Parameter, EditorRequired] public TaskCard Card { get; set; } = default!;
+    private LaunchKey Key => new(Project.Project.Id, Card.Id, Card.Assignee!.Value.Value);
+    private string? error;
+    private int selectorVersion;
+    private PeriodicTimer? timer;
+
+    protected override void OnInitialized()
+    {
+        if (Gateway.Recipe(Project.Project.Id) != null)
+            _ = Watch(new PeriodicTimer(TimeSpan.FromSeconds(1)));
+    }
+
+    private async Task Watch(PeriodicTimer clock)
+    {
+        timer = clock;
+        var last = Gateway.Get(Key);
+        var mode = Gateway.Mode;
+        while (await clock.WaitForNextTickAsync())
+        {
+            var current = Gateway.Get(Key);
+            if (last == current && mode == Gateway.Mode) continue;
+            last = current;
+            mode = Gateway.Mode;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void ModeChanged(ChangeEventArgs args)
+    {
+        if (!ReferenceEquals(Project, Projects.Active)) return;
+        selectorVersion++;
+        if (!Enum.TryParse<LaunchMode>(args.Value?.ToString(), out var mode) || !Enum.IsDefined(mode)) return;
+        try { Gateway.SetMode(mode); error = null; }
+        catch (InvalidOperationException ex) { error = ex.Message; }
+    }
+
+    private void Start() => Apply("start");
+    private void Stop() => Apply("stop");
+    private void Apply(string action)
+    {
+        if (!ReferenceEquals(Project, Projects.Active)) return;
+        try { new PreviewTool(Gateway, Project.Git, Project.Kanban).Apply(Key, action); error = null; }
+        catch (InvalidOperationException ex) { error = ex.Message; }
+    }
+
+    public void Dispose() => timer?.Dispose();
+}

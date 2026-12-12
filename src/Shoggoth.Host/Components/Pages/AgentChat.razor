@@ -36,6 +36,19 @@
 else
 {
     <h1>@session.Agent.Name <small>@session.Agent.Id.Value</small></h1>
+    <details class="panel">
+        <summary>Сравнение запросов к модели</summary>
+        <label><input type="checkbox" @bind="session.Diagnostics.Enabled" /> Сравнивать запросы этой сессии</label>
+        @if (session.Diagnostics.Last is {} comparison)
+        {
+            <p>Запрос @comparison.Number · @comparison.Difference
+                @if (comparison.ServerChanged) { <strong> · Сменился сервер</strong> }
+            </p>
+            <p>Токенов из кеша — @(comparison.CachedTokens?.ToString() ?? "нет данных")</p>
+        }
+        <p class="muted">Сравниваются отправленные данные. Сервер может менять шаблон или вытеснять кеш.
+            Выключение очищает сравнение.</p>
+    </details>
 
     <div class="toolbar">
         <span class="badge state-@session.Agent.State"
@@ -331,6 +344,10 @@ else
 
     @* Статусная строка (паттерн QP ChatView.xaml:676): честная видимость
        ошибок хода и отчётов о действиях (скопировано/сохранено). *@
+    @if (session.FailureObserver.Warning is {} warning)
+    {
+        <pre class="message" role="status">@warning</pre>
+    }
     @if (session.LastError is not null || !string.IsNullOrEmpty(statusText))
     {
         <div class="chat-status">

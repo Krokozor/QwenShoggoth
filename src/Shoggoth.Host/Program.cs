@@ -33,6 +33,7 @@ using Shoggoth.Core.Tools.Todo;
 using Shoggoth.Core.Tools.Web;
 using Shoggoth.Host;
 using Shoggoth.Host.Components;
+using Shoggoth.Host.Previews;
 using Shoggoth.Infrastructure.Config;
 using Shoggoth.Infrastructure.Browser;
 using Shoggoth.Infrastructure.Git;
@@ -271,6 +272,10 @@ builder.Services.AddSingleton<IPtyService>(sp =>
     return new PtyService(msg => log.LogInformation("{Message}", msg));
 });
 builder.Services.AddSingleton<DetachedProcessManager>();
+var launches = new LaunchGateway(LaunchOptions.Load(Path.Combine(configDirectory, "launch.json"), message => Notice("launch", message)),
+    Path.Combine(dataDirectory, "previews"));
+builder.Services.AddSingleton(launches);
+builder.Services.AddHostedService(_ => launches);
 
 // Обзор диска для пикера закреплённых файлов (WORKSPACE_V2): stateless —
 // один экземпляр на хост (PinFileModal/Workspace читают через DI).
@@ -332,6 +337,7 @@ builder.Services.AddSingleton(sp =>
 // регистрируются фабрикой в каждый контейнер.
 
 // Загруженные профили (mutable: фабрика регистрирует их в новых контейнерах).
+var taskSkills = new TaskSkills(Path.Combine(AppContext.BaseDirectory, "TaskSkills"));
 List<AgentProfile> loadedProfiles = [];
 
 // Реестр для late-bound резолва в джобе project-name (фабрика контейнеров
@@ -378,6 +384,7 @@ ProjectContainer Factory(
         // D-15 (волна 4): сбой чтения — предупреждение, а не падение старта хоста.
         message => Console.Error.WriteLine($"[pinned] {message}"));
 
+    var guidance = new ProjectGuidance(projectDir);
     var supervisor = new AgentSupervisor(
         toolRegistry,
         events,
@@ -391,7 +398,7 @@ ProjectContainer Factory(
         multimodal: multimodal,
         defaultWorkDir: repoRoot,
         pinnedFiles: pinned,
-        browserHub: browserHub);
+        browserHub: browserHub) { TaskSkills = taskSkills };
 
     // BROWSER.md §4.4: архивация скачиваний при удалении агента — директор мог
     // забыть, что агент что-то скачал; файлы переезжают в archive/agents/<id>/
@@ -424,6 +431,7 @@ ProjectContainer Factory(
     var files = new AgentFileService(supervisor, agents);
 
     ManagementTools.RegisterAll(toolRegistry, kanban, supervisor, pinned, history);
+    toolRegistry.Register(new GuidanceTool(guidance, kanban, taskSkills));
     ShelfTools.RegisterAll(toolRegistry, supervisor);
     GitTools.RegisterAll(toolRegistry, gitService, gitWorkspace, kanban, supervisor);
     ReviewTools.RegisterAll(toolRegistry, review);
@@ -479,6 +487,7 @@ ProjectContainer Factory(
         Git = gitWorkspace,
         Review = review,
         Pinned = pinned,
+        Guidance = guidance,
         Todos = todos,
         Descriptions = descriptions,
         History = history,
@@ -493,14 +502,27 @@ ProjectContainer Factory(
         // JsonFileStore (свой путь), глушатся тем же хуком.
         ClosePersistence = () =>
         {
+            launches.CancelObsolete(project.Id, _ => true);
             store.Close();
             pinned.Close();
+            guidance.Close();
         },
     };
 
     // BROWSER.md §4.3: пауза проекта — закрыть вкладки браузеров его агентов
     // (глобальный профиль жив, куки не теряются; при повторном заходе вкладки
     // всплывут лениво). Fire-and-forget: Pause вызывается под локом.
+    if (launches.Recipe(project.Id) != null)
+    {
+        toolRegistry.Register(new PreviewTool(launches, gitWorkspace, kanban));
+        supervisor.AgentKilled += id => launches.CancelObsolete(project.Id, key => key.Agent == id.Value);
+        kanban.Changed += () => launches.CancelObsolete(project.Id, key =>
+        {
+            var card = kanban.Find(key.TaskId);
+            return card?.Assignee?.Value != key.Agent || card.Status == Shoggoth.Core.Board.TaskStatus.Done;
+        });
+    }
+
     container.OnPaused = () =>
     {
         if (browserHub is null)
@@ -849,6 +871,7 @@ foreach (var container in projects.Containers)
 app.MapGet("/health", () => Results.Ok(new
 {
     status = "ok",
+    previewId = Environment.GetEnvironmentVariable("SHOGGOTH_PREVIEW_ID"),
     dataDirectory,
     restoredSessions,
     agents = projects.Containers.Sum(c => c.Supervisor.Sessions.Count),

@@ -924,6 +924,19 @@ else if (Tab == TabUi)
 
     <div class="panel">
         <h2>Рантайм (серверно, config/settings.json)</h2>
+        <div class="toolbar">
+            <label>Порог предупреждения о повторах
+                <input type="number" min="@HostRuntimeOptions.MinRepeatThreshold" max="@HostRuntimeOptions.MaxRepeatThreshold"
+                       @bind="repeatThreshold" />
+            </label>
+            <button class="btn" @onclick="PersistRepeatThreshold">Сохранить порог</button>
+        </div>
+        <p class="muted">
+            От @HostRuntimeOptions.MinRepeatThreshold до @HostRuntimeOptions.MaxRepeatThreshold, по умолчанию @HostRuntimeOptions.DefaultRepeatThreshold.
+            Считаются одинаковые ошибки или полные циклы из двух ошибок (A → B).
+            Изменение начинает новую серию со следующей попытки для всех агентов этого хоста.
+            Предупреждение не останавливает агента.
+        </p>
         <label class="checkbox-row" title="Записывать в history.jsonl полный промпт-снапшот на каждую итерацию.">
             <input type="checkbox" @bind="SavePrompts" @bind:after="PersistSavePrompts" />
             Сохранять снапшоты промптов (кнопка «промпт» в чате)
@@ -1782,6 +1795,7 @@ else if (Tab == TabUi)
         LoadBackground();
         // Серверная настройка рантайма (мутабельный синглтон HostRuntimeOptions).
         SavePrompts = HostOptions.SavePrompts;
+        repeatThreshold = HostOptions.RepeatWarningThreshold;
     }
 
     // ── Интерфейс (CHAT_STYLE_EDGES волна 3) ──────────────────────────────
@@ -1825,12 +1839,42 @@ else if (Tab == TabUi)
         }
     }
 
+    private int? repeatThreshold;
+
+    private void PersistRepeatThreshold()
+    {
+        if (repeatThreshold is not int value || value is < HostRuntimeOptions.MinRepeatThreshold or > HostRuntimeOptions.MaxRepeatThreshold)
+        {
+            status = $"Введите целое число от {HostRuntimeOptions.MinRepeatThreshold} до {HostRuntimeOptions.MaxRepeatThreshold}.";
+            return;
+        }
+        try
+        {
+            lock (HostOptions)
+            {
+                HostSettingsStore.Save(Paths.SettingsFile, new HostRuntimeOptions
+                {
+                    SavePrompts = HostOptions.SavePrompts, RepeatWarningThreshold = value
+                });
+                HostOptions.RepeatWarningThreshold = value;
+            }
+            status = $"Порог предупреждения сохранён — {value}.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            status = "Не удалось записать settings.json. Порог не изменён.";
+        }
+    }
+
     private void PersistSavePrompts()
     {
         // Write-through: мутабельный синглтон + файл. Супервайзер читает
         // значение при каждом ходе — действует немедленно, без рестарта.
-        HostOptions.SavePrompts = SavePrompts;
-        HostSettingsStore.Save(Paths.SettingsFile, HostOptions);
+        lock (HostOptions)
+        {
+            HostOptions.SavePrompts = SavePrompts;
+            HostSettingsStore.Save(Paths.SettingsFile, HostOptions);
+        }
         status = SavePrompts
             ? "Сохранение промптов включено (действует на новые сообщения)."
             : "Сохранение промптов выключено.";

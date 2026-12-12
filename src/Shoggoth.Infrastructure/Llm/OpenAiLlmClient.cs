@@ -62,16 +62,18 @@ public sealed class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
         LlmRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        var wireBody = JsonSerializer.Serialize(BuildPayload(request));
         using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "chat/completions")
         {
             Content = new StringContent(
-                JsonSerializer.Serialize(BuildPayload(request)),
+                wireBody,
                 Encoding.UTF8,
                 "application/json"),
         };
 
         using var response = await _http.SendAsync(
             httpRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        var sequence = request.Diagnostics?.Sent(request.ServerId ?? _http.BaseAddress?.AbsoluteUri, wireBody);
         if (!response.IsSuccessStatusCode)
         {
             // Тело ошибки сервера — ценная диагностика (400 с описанием проблемы
@@ -133,6 +135,8 @@ public sealed class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
                     sawFinishReason = true;
                 }
 
+                if (sequence is {} number && chunk.Usage is {} reported)
+                    request.Diagnostics!.Usage(number, reported.CachedTokens);
                 yield return chunk.Usage is { } usage
                     ? chunk with { Usage = usage with { ToolBytes = ToolArrayBytes(request.Tools) } }
                     : chunk;
