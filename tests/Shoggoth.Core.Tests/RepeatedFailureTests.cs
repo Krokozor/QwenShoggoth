@@ -54,6 +54,33 @@ public sealed class RepeatedFailureTests
         finally { dir.Delete(true); }
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(5)]
+    [InlineData(50)]
+    public void Threshold_ChangesOnAnExistingObserverAndCountsWholeCycles(int threshold)
+    {
+        var settings = new Runtime.HostRuntimeOptions();
+        var observer = new RepeatedFailureObserver(settings);
+        string? Attempt(string error) => observer.Record("T", "edit_file", "{}", error, "same");
+        Assert.Null(Attempt("A"));
+        settings.RepeatWarningThreshold = threshold;
+        for (var i = 1; i < threshold; i++) Assert.Null(Attempt("A"));
+        Assert.Contains(threshold.ToString(), Attempt("A"));
+        Assert.Null(Attempt("A"));
+        observer.Reset();
+        for (var i = 1; i < threshold; i++)
+        {
+            Assert.Null(Attempt("A"));
+            Assert.Null(Attempt("B"));
+        }
+        Assert.Null(Attempt("A"));
+        Assert.Contains(threshold.ToString(), Attempt("B"));
+        settings.RepeatWarningThreshold = 3;
+        Assert.Null(observer.Warning);
+        Assert.Null(Attempt("B"));
+    }
+
     [Fact]
     public void AlternatingErrors_IgnorePollsRestartsAndResetAfterProgress()
     {

@@ -4,18 +4,21 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Shoggoth.Core.Git;
 using Shoggoth.Core.Security;
+using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Tools;
 
 namespace Shoggoth.Core.Agents;
 
 /// <summary>One writer per agent session. Unlike LoopGuard, this never changes the tool call sequence.</summary>
-public sealed class RepeatedFailureObserver
+public sealed class RepeatedFailureObserver(HostRuntimeOptions? options = null)
 {
     private sealed record Attempt(string Fingerprint, string Sample);
     private readonly List<Attempt> _last = [];
     private string? _scope;
     private volatile string? _warning;
-    public string? Warning => _warning;
+    private int Threshold => options?.RepeatWarningThreshold ?? HostRuntimeOptions.DefaultRepeatThreshold;
+    private volatile int _seriesThreshold;
+    public string? Warning => _seriesThreshold == Threshold ? _warning : null;
     private static readonly Regex Poll = new(@"(?:^|[\s_/-])(poll|status|wait|watch|sleep|start-sleep|get-process|restart|restart-service|tasklist|ping|tail|ps|pty_read)(?:$|[\s_-])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
@@ -63,7 +66,9 @@ public sealed class RepeatedFailureObserver
     internal string? Record(string task, string tool, string args, string result, string files)
     {
         var scope = task + "\n" + files;
-        if (_scope != scope) Reset();
+        var threshold = Threshold;
+        if (_scope != scope || _seriesThreshold != threshold) Reset();
+        _seriesThreshold = threshold;
         _scope = scope;
         if (_warning != null) return null;
         using var document = ToolArguments.Parse(args);
@@ -73,15 +78,17 @@ public sealed class RepeatedFailureObserver
         var bytes = Encoding.UTF8.GetBytes(tool + "\n" + Encoding.UTF8.GetString(buffer.ToArray()) + "\n" + clean);
         var fingerprint = Convert.ToHexString(SHA256.HashData(bytes));
         _last.Add(new(fingerprint, $"{tool} — {clean[..Math.Min(180, clean.Length)]}"));
-        if (_last.Count > 6) _last.RemoveAt(0);
+        var cycleWindow = threshold * 2;
+        if (_last.Count > cycleWindow) _last.RemoveAt(0);
 
-        var same = _last.Count >= 3 && _last.TakeLast(3).All(a => a.Fingerprint == fingerprint);
-        var alternating = _last.Count == 6 && Enumerable.Range(2, 4)
+        var same = _last.Count >= threshold && _last.TakeLast(threshold).All(a => a.Fingerprint == fingerprint);
+        var alternating = _last.Count == cycleWindow && Enumerable.Range(2, cycleWindow - 2)
             .All(i => _last[i].Fingerprint == _last[i - 2].Fingerprint);
         if (!same && !alternating) return null;
 
         var samples = string.Join("\n", _last.TakeLast(same ? 1 : 2).Select(a => a.Sample));
-        _warning = $"Три повтора без видимых изменений файлов. Проверьте подход.\n{samples}";
+        var pattern = same ? "Одинаковых ошибок" : "Циклов из двух ошибок";
+        _warning = $"{pattern} без видимых изменений файлов — {threshold}. Проверьте подход.\n{samples}";
         return _warning;
     }
 

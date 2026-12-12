@@ -144,7 +144,7 @@ public sealed class AgentSession
     /// <summary>
     /// Серия неудачных действий отслеживается между ходами в этой сессии.
     /// </summary>
-    public RepeatedFailureObserver FailureObserver { get; } = new();
+    public RepeatedFailureObserver FailureObserver { get; init; } = new();
     public RequestDiagnostics Diagnostics { get; } = new();
 
     /// <summary>
@@ -639,6 +639,7 @@ public sealed class AgentSupervisor
 
         var session = new AgentSession
         {
+            FailureObserver = new RepeatedFailureObserver(_hostOptions),
             Agent = new Agent
             {
                 Id = id,
@@ -2430,6 +2431,7 @@ public sealed class AgentSupervisor
 
             var session = new AgentSession
             {
+                FailureObserver = new RepeatedFailureObserver(_hostOptions),
                 Agent = new Agent
                 {
                     Id = new AgentId(record.Id),
