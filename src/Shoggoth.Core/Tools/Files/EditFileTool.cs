@@ -35,11 +35,11 @@ public sealed class EditFileTool : ITool
     {
         Name = ToolNames.EditFile,
         Description =
-            "Заменить точный текст в файле. old_string должен совпасть с содержимым файла ровно " +
-            "один раз (иначе — ошибка с числом совпадений: расширь контекст). Окончания строк " +
-            "толерантны (CRLF/LF). Для создания нового файла — write_file.",
+            "Replace exact text in a file. old_string must match the file content exactly once " +
+            "(otherwise the error reports the match count - extend the context to make it unique). " +
+            "Line endings are tolerated: CRLF/LF/mixed all work. To create a new file use write_file.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"path":{"type":"string","description":"Путь к файлу"},"old_string":{"type":"string","description":"Точный текст для замены (ровно одно совпадение)"},"new_string":{"type":"string","description":"Замена"}},"required":["path","old_string","new_string"]}""",
+            """{"type":"object","properties":{"path":{"type":"string","description":"File path"},"old_string":{"type":"string","description":"Exact text to replace (must match exactly once)"},"new_string":{"type":"string","description":"Replacement text"}},"required":["path","old_string","new_string"]}""",
     };
 
     public async Task<string> ExecuteAsync(
@@ -87,6 +87,7 @@ public sealed class EditFileTool : ITool
         {
             AtomicFile.WriteAllText(
                 fullPath, content.Replace(oldString, newString, StringComparison.Ordinal), encoding);
+            context.MarkCsEdit(fullPath); // ROSLYN.md: диагностика один раз на батч (AgentLoop)
             return $"Отредактировано {display}";
         }
 
@@ -122,6 +123,7 @@ public sealed class EditFileTool : ITool
         }
 
         AtomicFile.WriteAllText(fullPath, replaced, encoding);
+        context.MarkCsEdit(fullPath); // ROSLYN.md: диагностика один раз на батч (AgentLoop)
         return $"Отредактировано {display} (нормализация окончаний строк)";
     }
 

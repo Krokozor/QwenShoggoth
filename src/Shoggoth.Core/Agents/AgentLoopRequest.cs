@@ -1,5 +1,6 @@
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Llm;
+using Shoggoth.Core.Roslyn;
 using Shoggoth.Core.Tools;
 
 namespace Shoggoth.Core.Agents;
@@ -83,6 +84,20 @@ public sealed class AgentLoopRequest
     /// Null — каппинг выключен (тесты/прямой запуск цикла).
     /// </summary>
     public AutoCapLimits? ToolOutputCaps { get; init; }
+
+    /// <summary>
+    /// Roslyn-диагностика (ROSLYN.md волна 1): снапшот на старте хода (как
+    /// ToolOutputCaps — смена настроек действует со следующего хода). Null или
+    /// Enabled=false — батчевая диагностика .cs-правок пропускается.
+    /// </summary>
+    public RoslynOptions? Roslyn { get; init; }
+
+    /// <summary>
+    /// Домашний RoslynService для диагностики (ROSLYN.md). Null — берётся
+    /// <see cref="RoslynService.Shared"/> (пиндант из Program.cs). Задаётся в
+    /// тестах, чтобы не зависеть от статического дома.
+    /// </summary>
+    public RoslynService? RoslynHome { get; init; }
 
     /// <summary>
     /// Лимит итераций цикла за ход. -1 — без лимита (профиль отвечает за то,

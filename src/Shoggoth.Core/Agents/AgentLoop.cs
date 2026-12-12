@@ -4,6 +4,7 @@ using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Mcp;
+using Shoggoth.Core.Roslyn;
 using Shoggoth.Core.Tools;
 
 namespace Shoggoth.Core.Agents;
@@ -193,6 +194,31 @@ public sealed class AgentLoop
                 yield break;
             }
 
+            // ROSLYN.md волна 1: батчевая диагностика. Результаты буферизуются (не
+            // добавляются по одному), чтобы диагностику можно было приклеить к
+            // результату ПОСЛЕДНЕГО .cs-эдитора до AddToolResponse (AutoCap
+            // применяется к объединению «правка + диагностика»). CsEditsInBatch
+            // очищается на старте батча — тулзы помечают .cs-правки там.
+            request.Context.CsEditsInBatch.Clear();
+            var batch = new List<BatchResult>();
+            var lastCsEditorIndex = -1;
+
+            // Сервис диагностики — один раз на батч. Дом не инициализирован
+            // (прямой запуск цикла без InitializeHome) — диагностика недоступна,
+            // ход не роняем (best-effort, ROSLYN.md «Отказоустойчивость»).
+            RoslynService? roslyn = null;
+            if (request.Roslyn is { Enabled: true })
+            {
+                try
+                {
+                    roslyn = request.RoslynHome ?? RoslynService.Shared;
+                }
+                catch (InvalidOperationException)
+                {
+                    // RoslynService.Shared не инициализирован.
+                }
+            }
+
             for (var i = 0; i < toolCalls.Count; i++)
             {
                 var call = toolCalls[i];
@@ -204,8 +230,12 @@ public sealed class AgentLoop
                     if (request.Profile is { } deniedProfile
                         && !ToolPolicy.IsTerminalAllowed(deniedProfile, call.Name))
                     {
-                        AddToolResponse(request, call.Id,
-                            $"Error: tool '{call.Name}' не разрешена профилем '{deniedProfile.Id}'");
+                        batch.Add(new BatchResult
+                        {
+                            CallId = call.Id,
+                            CallName = call.Name,
+                            Result = $"Error: tool '{call.Name}' не разрешена профилем '{deniedProfile.Id}'",
+                        });
                         continue;
                     }
 
@@ -216,6 +246,15 @@ public sealed class AgentLoop
                     // на все сервер отклонит следующий запрос (400). Терминальная
                     // тулза может быть не последней — Qwen-модели батчат вызовы
                     // в произвольном порядке.
+                    // Терминальная тулза: ход намеренно завершён — батчевая диагностика
+                    // пропускается (ROSLYN.md). Но буферизованные результаты (вызовы до
+                    // терминальной) обязаны утекти flush'ом, иначе разговор malformatted
+                    // (нет ответов на tool_calls).
+                    foreach (var e in FlushBatch(request, batch))
+                    {
+                        yield return e;
+                    }
+
                     AddToolResponse(request, call.Id, $"(call routed: {call.Name})");
                     for (var j = i + 1; j < toolCalls.Count; j++)
                     {
@@ -235,6 +274,11 @@ public sealed class AgentLoop
                     // Остальные вызовы получают ответ-заглушку: assistant-сообщение
                     // с tool_calls уже в разговоре, и без ответов на все вызовы
                     // сервер отклонит следующий запрос (400).
+                    foreach (var e in FlushBatch(request, batch))
+                    {
+                        yield return e;
+                    }
+
                     for (var j = i; j < toolCalls.Count; j++)
                     {
                         AddToolResponse(
@@ -260,6 +304,10 @@ public sealed class AgentLoop
                 request.Context.ReportOutput = request.ToolOutputSink is { } sink
                     ? chunk => sink(call.Id, chunk)
                     : null;
+
+                // ROSLYN.md: счётчик .cs-меток до вызова — если после вызова вырос,
+                // этот вызов правил .cs (кандидат на «последний .cs-эдитор»).
+                var editsBefore = request.Context.CsEditsInBatch.Count;
 
                 string result;
                 long? durationMs = null;
@@ -308,6 +356,14 @@ public sealed class AgentLoop
                     {
                         // Ход отменён (кнопка «отменить»): заглушки на текущий вызов
                         // и оставшиеся — разговор остаётся well-formed для следующего хода.
+                        // Буферизованные результаты сливаем без событий (в catch нельзя
+                        // yield, а бросок всё равно завершает ход).
+                        foreach (var b in batch)
+                        {
+                            AddToolResponse(
+                                request, b.CallId,
+                                ApplyOutputCap(request, b.CallName, b.Result), b.DurationMs);
+                        }
                         AddToolResponse(request, call.Id, "(отменено)");
                         for (var j = i + 1; j < toolCalls.Count; j++)
                         {
@@ -329,11 +385,26 @@ public sealed class AgentLoop
                     }
                 }
 
-                result = ApplyOutputCap(request, call.Name, result);
-
-                AddToolResponse(request, call.Id, result, durationMs);
+                // ROSLYN.md: результат буферизуется — диагностика приклеится к
+                // последнему .cs-эдитору до flush (AutoCap применяется к объединению
+                // на flush'е). Кандидат — только правка ВНУТРИ домашнего солюшена
+                // («Скоуп: только домашний солюшен»): .cs во worktree внешнего
+                // проекта домашний солюшен не трогает — чужие ошибки солюшена к
+                // такой правке прилипать не должны, и workspace зря не грузится.
+                if (roslyn is not null
+                    && request.Context.CsEditsInBatch.Count > editsBefore
+                    && roslyn.ContainsSourceFile(request.Context.CsEditsInBatch[^1]))
+                {
+                    lastCsEditorIndex = batch.Count;
+                }
+                batch.Add(new BatchResult
+                {
+                    CallId = call.Id,
+                    CallName = call.Name,
+                    Result = result,
+                    DurationMs = durationMs,
+                });
                 toolCallsExecuted++;
-                yield return new ToolCallFinishedEvent(call.Name, result, durationMs);
 
                 // У модели нет графа зависимостей между вызовами. После сбоя
                 // возвращаем ей решение о повторе всей оставшейся части ответа.
@@ -342,12 +413,58 @@ public sealed class AgentLoop
                 {
                     for (var j = i + 1; j < toolCalls.Count; j++)
                     {
-                        AddToolResponse(request, toolCalls[j].Id,
-                            $"(пропущено: ошибка {call.Name}, tool_call_id={call.Id})");
+                        batch.Add(new BatchResult
+                        {
+                            CallId = toolCalls[j].Id,
+                            CallName = toolCalls[j].Name,
+                            Result = $"(пропущено: ошибка {call.Name}, tool_call_id={call.Id})",
+                        });
                     }
 
                     break;
                 }
+            }
+
+            // ROSLYN.md волна 1: батчевая диагностика — один раз на батч, приклеивается
+            // к результату последнего .cs-эдитора (если были .cs-правки в домашнем
+            // солюшене и диагностика включена). Затем flush буферизованных результатов
+            // (AutoCap — к объединению).
+            if (roslyn is not null && lastCsEditorIndex >= 0)
+            {
+                try
+                {
+                    // request.Roslyn не null: roslyn проставляется только при Enabled=true.
+                    var errors = await RoslynDiagnostics.CollectErrorsAsync(
+                        roslyn, request.Roslyn!.TimeoutSeconds, cancellationToken);
+                    if (errors is not null)
+                    {
+                        batch[lastCsEditorIndex].Result += "\n\n[roslyn errors]\n" + errors;
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // Отмена во время диагностики: буферизованные результаты обязаны
+                    // утечь в разговор (тот же путь, что у отмены внутри тулзы), иначе
+                    // assistant(tool_calls) останется без tool-ответов → сервер
+                    // отклонит следующий ход (400). События не эмитим — ход и так
+                    // завершается броском.
+                    foreach (var b in batch)
+                    {
+                        AddToolResponse(
+                            request, b.CallId,
+                            ApplyOutputCap(request, b.CallName, b.Result), b.DurationMs);
+                    }
+                    throw;
+                }
+                catch
+                {
+                    // Диагностика недоступна — батч завершается штатно (best-effort, ROSLYN.md).
+                }
+            }
+
+            foreach (var e in FlushBatch(request, batch))
+            {
+                yield return e;
             }
 
             // «Глаза модели» (TOOL_EXPANSION волна E, MULTIMODAL волна 3): картинки,
@@ -431,6 +548,34 @@ public sealed class AgentLoop
             // Сбой каппинга не ломает ход: вывод остаётся как есть (урок QP).
             return result;
         }
+    }
+
+    /// <summary>
+    /// ROSLYN.md волна 1: flush буферизованных результатов батча — ApplyOutputCap
+    /// (к объединению «правка + диагностика»), AddToolResponse, ToolCallFinishedEvent.
+    /// Вызывается при нормальном завершении батча и на ранних выходах (терминальная
+    /// тулза / лимит вызовов), чтобы разговор не остался malformatted (нет ответов
+    /// на tool_calls).
+    /// </summary>
+    private static IEnumerable<AgentEvent> FlushBatch(
+        AgentLoopRequest request, List<BatchResult> batch)
+    {
+        foreach (var b in batch)
+        {
+            var capped = ApplyOutputCap(request, b.CallName, b.Result);
+            AddToolResponse(request, b.CallId, capped, b.DurationMs);
+            yield return new ToolCallFinishedEvent(b.CallName, capped, b.DurationMs);
+        }
+    }
+
+    /// <summary>Буферизованный результат батча (ROSLYN.md волна 1): вызов + результат,
+    /// сливается после приклейки диагностики.</summary>
+    private sealed class BatchResult
+    {
+        public required string CallId { get; init; }
+        public required string CallName { get; init; }
+        public required string Result { get; set; }
+        public long? DurationMs { get; init; }
     }
 
     private static void AddToolResponse(
