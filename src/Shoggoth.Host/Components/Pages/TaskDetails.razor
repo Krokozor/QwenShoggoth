@@ -166,6 +166,15 @@ else
         <label class="field">Описание
             <textarea rows="3" @bind="editDescription"></textarea>
         </label>
+        <label class="field">Зависит от задач проекта (ID через запятую)
+            <input @bind="editDependencies" placeholder="T-1, T-2" />
+        </label>
+        @if (card.DependsOn.Length > 0)
+        {
+            <p>@(TaskDependencies.Evaluate(Board.List()).GetValueOrDefault(card.Id)?.Reason)
+                @foreach (var id in card.DependsOn) { <a href="/tasks/@id">@id</a> }
+            </p>
+        }
         <label class="field">Acceptance criteria
             <textarea rows="3" @bind="editAcceptance"></textarea>
         </label>
@@ -355,6 +364,7 @@ else
     private string editDescription = "";
     private int editPriority;
     private string editAcceptance = "";
+    private string editDependencies = "";
 
     protected override void OnInitialized()
     {
@@ -401,6 +411,7 @@ else
         editDescription = card.Description;
         editPriority = card.Priority;
         editAcceptance = card.AcceptanceCriteria;
+        editDependencies = string.Join(", ", card.DependsOn);
     }
 
     // ── Версии описания (BACKGROUND_JOBS.md волна 2) ──────────────────────
@@ -528,7 +539,8 @@ else
         }
 
         // Заголовок/приоритет/критерии — через доску (описание не трогаем).
-        var saved = Board.Update(card.Id, editTitle, null, editPriority, editAcceptance, "human", editRevision)
+        var saved = Board.Update(card.Id, editTitle, null, editPriority, editAcceptance, "human", editRevision,
+            editDependencies == string.Join(", ", card.DependsOn) ? null : editDependencies.Split(','))
             ?? throw new InvalidOperationException("Карточка удалена.");
 
         // Описание — новой Manual-версией (если изменилось), с фиксацией оригинала.
@@ -560,6 +572,7 @@ else
         var previous = card;
         var unchanged = previous is not null && previous.Title == editTitle
             && previous.Description == editDescription && previous.Priority == editPriority
+            && string.Join(", ", previous.DependsOn) == editDependencies
             && previous.AcceptanceCriteria == editAcceptance;
         card = Board.Find(TaskId);
         if (unchanged) LoadEditFields();

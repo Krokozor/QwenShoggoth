@@ -53,6 +53,7 @@ public sealed class TaskCard
     public string? Repo { get; set; }
 
     public int Priority { get; set; }
+    public System.Collections.Immutable.ImmutableArray<string> DependsOn { get; set; } = [];
 
     /// <summary>"human" | "director" | "agent:&lt;id&gt;" — кто создал (канон — <see cref="Actors"/>).</summary>
     public string CreatedBy { get; set; } = Actors.Human;

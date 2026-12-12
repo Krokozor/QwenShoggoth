@@ -102,7 +102,8 @@ public sealed partial class KanbanService
         string? repo = null,
         int priority = 0,
         string acceptanceCriteria = "",
-        MergePolicy mergePolicy = MergePolicy.Director)
+        MergePolicy mergePolicy = MergePolicy.Director,
+        IReadOnlyList<string>? dependencies = null)
     {
         // Мелочь (волна 4): title триммим и не даём создать карточку из пробелов
         // (агент мог передать «   » — пустая карточка молча попадала в бэклог).
@@ -115,9 +116,14 @@ public sealed partial class KanbanService
         TaskCard card;
         lock (_gate)
         {
+            var id = $"T-{_taskCounter + 1}";
+            var links = dependencies is { Count: > 0 }
+                ? TaskDependencies.Validate(id, dependencies, _board.Load()) : [];
+            _taskCounter++;
             card = new TaskCard
             {
-                Id = $"T-{++_taskCounter}",
+                Id = id,
+                DependsOn = links,
                 Title = title,
                 Description = description,
                 Status = TaskStatus.Backlog,
@@ -253,7 +259,8 @@ public sealed partial class KanbanService
         int? priority,
         string? acceptanceCriteria,
         string actor,
-        long? expectedRevision = null)
+        long? expectedRevision = null,
+        IReadOnlyList<string>? dependencies = null)
     {
         TaskCard? card;
         lock (_gate)
@@ -267,6 +274,8 @@ public sealed partial class KanbanService
             if (expectedRevision.HasValue && found.Revision != expectedRevision)
                 throw new InvalidOperationException("Карточка изменилась. Обновите её перед сохранением.");
 
+            if (dependencies != null)
+                found.DependsOn = TaskDependencies.Validate(taskId, dependencies, _board.Load());
             if (title is not null)
             {
                 found.Title = title;
