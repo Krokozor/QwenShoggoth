@@ -11,7 +11,7 @@ namespace Shoggoth.Core.Board;
 /// tasks.json — материализованный кэш. Актор — "human", "director", "agent:&lt;id&gt;".
 /// Счётчик id задач восстанавливается с доски (устойчив к рестарту, §8.3).
 /// </summary>
-public sealed class KanbanService
+public sealed partial class KanbanService
 {
     private readonly ITaskBoard _board;
     private readonly IEventLog _events;

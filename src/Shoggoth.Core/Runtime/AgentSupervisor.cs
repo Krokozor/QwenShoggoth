@@ -371,10 +371,7 @@ public sealed class AgentSupervisor
             () => SafeEvents.Invoke(SessionsChanged, OnEventError),
             pinnedFiles);
 
-        // Маршрутизация терминалов: inbox — через AgentInbox. report_done/
-        // ask_director удалены (DIRECTOR_PROTOCOL, волна 1) — TerminalRouter
-        // маршрутизирует только send_message; чистовой текст ведёт RouteFinalText.
-        _router = new TerminalRouter(_inbox, events);
+        _router = new TerminalRouter(_inbox, events, kanban);
     }
 
     /// <summary>
@@ -1163,6 +1160,33 @@ public sealed class AgentSupervisor
 
     /// <summary>Поставить агента в очередь пробуждения (wake-цикл крутит ходы).</summary>
     public void Wake(AgentId id) => _wakeQueue.Writer.TryWrite(id);
+
+    /// <summary>Null — явный отказ. Пробельная строка не считается ответом.</summary>
+    public bool AnswerDecision(Guid id, string? answer)
+    {
+        if (answer is not null && (string.IsNullOrWhiteSpace(answer) || answer.Length > 4000)) return false;
+        var pending = HumanDecision.Pending(_events.Read()).FirstOrDefault(q => q.Id == id);
+        if (pending is null || !_sessions.TryGetValue(new AgentId(pending.Agent), out var session)) return false;
+        lock (session.InboxGate)
+        lock (session)
+        {
+            if (session.Killed || session.Profile.EffectiveRole != AgentRole.Director) return false;
+            if (!_kanban.AnswerDecision(id, item =>
+            {
+                // Повтор после ошибки подтверждения уже сохранённого сообщения.
+                if (session.Inbox.Any(message => message.DecisionId == id)) return;
+                var response = answer is null ? "Отказ. Согласие не получено." : answer.Trim();
+                var text = $"[Решение {id} · {item.Request.Task}] {item.Request.Question}\n{response}";
+                var message = new InboxMessage(text, Actors.Human, DateTimeOffset.UtcNow) { DecisionId = id };
+                _store?.SaveInbox(session.Agent.Id.Value, [.. session.Inbox, message]);
+                session.Inbox.Enqueue(message);
+            })) return false;
+        }
+
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
+        Wake(session.Agent.Id);
+        return true;
+    }
 
     /// <summary>
     /// Wake-цикл: потребляет очередь пробуждений, крутит агентов до простоя.
@@ -2264,6 +2288,9 @@ public sealed class AgentSupervisor
 
             foreach (var message in _store.LoadInbox(record.Id))
             {
+                // Сбой между SaveInbox и подтверждением. Не предлагать второй ответ.
+                if (message.DecisionId is { } id && HumanDecision.Pending(_events.Read()).Any(q => q.Id == id))
+                    _kanban.ConfirmDecision(id);
                 session.Inbox.Enqueue(message);
             }
 

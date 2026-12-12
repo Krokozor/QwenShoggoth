@@ -1,0 +1,108 @@
+@implements IDisposable
+@inject ProjectRegistry Projects
+
+@if (open.Count != 0)
+{
+    <h2>Ждут вашего решения (@open.Count)</h2>
+    @foreach (var item in open)
+    {
+        var request = item.Request;
+        <section class="panel" @key="item.Id">
+            <a href="@($"/tasks/{Uri.EscapeDataString(request.Task)}")">@request.Task</a>
+            <strong>@request.Question</strong>
+            <p>Рекомендация — @request.Recommendation</p>
+            <p>Последствия — @request.Impact</p>
+            @foreach (var option in request.Options)
+            {
+                <button class="btn" @onclick="() => drafts[item.Id] = option">@option</button>
+            }
+            <div class="form-grid">
+                <label>Выберите вариант выше или введите свой ответ
+                    <textarea maxlength="4000" @bind="drafts[item.Id]" @bind:event="oninput"></textarea>
+                </label>
+            </div>
+            <button class="btn btn-primary" disabled="@string.IsNullOrWhiteSpace(drafts[item.Id])"
+                    @onclick="() => Answer(item, drafts[item.Id])">Ответить директору</button>
+            <button class="btn" @onclick="() => Answer(item, null)">Отказать</button>
+        </section>
+    }
+}
+@if (inactive.Count > 0)
+{
+    <details class="panel">
+        <summary>Устаревшие вопросы (@inactive.Count)</summary>
+        @foreach (var item in inactive)
+        {
+            <p>@item.Request.Task · @item.Request.Question — @(item.Stale ? "задача изменилась" : "автор недоступен")</p>
+        }
+    </details>
+}
+@if (notice is not null)
+{
+    <p role="status">@notice</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public ProjectContainer Project { get; set; } = default!;
+
+    private readonly Dictionary<Guid, string> drafts = [];
+    private readonly List<HumanDecision> open = [];
+    private readonly List<HumanDecision> inactive = [];
+    private string? notice;
+    private bool disposed;
+
+    protected override void OnInitialized()
+    {
+        Project.Kanban.Changed += Changed;
+        Project.Supervisor.SessionsChanged += Changed;
+        Refresh();
+    }
+
+    private void Refresh()
+    {
+        open.Clear();
+        inactive.Clear();
+        foreach (var item in HumanDecision.Pending(Project.Events.Read()))
+        {
+            var author = Project.Supervisor.FindSession(new AgentId(item.Agent));
+            if (item.Stale || author?.Profile.EffectiveRole != AgentRole.Director)
+                inactive.Add(item);
+            else
+            {
+                open.Add(item);
+                drafts.TryAdd(item.Id, "");
+            }
+        }
+        foreach (var key in drafts.Keys.Where(id => open.All(q => q.Id != id)).ToList())
+            drafts.Remove(key);
+    }
+
+    private void Changed() => InvokeAsync(() =>
+    {
+        if (disposed) return;
+        Refresh();
+        StateHasChanged();
+    });
+
+    private void Answer(HumanDecision item, string? answer)
+    {
+        try
+        {
+            notice = ReferenceEquals(Project, Projects.Active) && Project.Supervisor.AnswerDecision(item.Id, answer)
+                ? "Ответ передан директору."
+                : "Вопрос уже закрыт или потерял актуальность. Ответ не отправлен.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            notice = "Не удалось подтвердить запись ответа. Проверьте очередь и журнал проекта.";
+        }
+        Refresh();
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        Project.Kanban.Changed -= Changed;
+        Project.Supervisor.SessionsChanged -= Changed;
+    }
+}
