@@ -119,6 +119,7 @@ public sealed class ProjectContainer
                 return;
             }
 
+            Supervisor.Resume();
             _wakeCts = CancellationTokenSource.CreateLinkedTokenSource(hostToken);
             var token = _wakeCts.Token;
             _wakeLoop = Task.Run(async () =>
@@ -144,7 +145,7 @@ public sealed class ProjectContainer
     {
         lock (_wakeGate)
         {
-            Supervisor.CancelAllTurns();
+            Supervisor.Pause();
 
             var cts = _wakeCts;
             var loop = _wakeLoop;

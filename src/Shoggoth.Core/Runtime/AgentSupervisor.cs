@@ -148,7 +148,17 @@ public sealed class AgentSession
     /// новой. Освобождается: ходом, отчитавшимся наверх / директору после ответа
     /// человеку / Kill. Не персистится (слот — in-memory ресурс gate'а).
     /// </summary>
-    public SlotManager.TurnSlotLease? HeldSlotLease { get; set; }
+    public SlotManager.TurnSlotLease? HeldSlotLease { get; internal set; }
+
+    internal SlotManager.TurnSlotLease? TakeHeldSlot()
+    {
+        lock (this)
+        {
+            var lease = HeldSlotLease;
+            HeldSlotLease = null;
+            return lease;
+        }
+    }
 
     /// <summary>
     /// Накопленный расход токенов (статистика сессии; сбрасывается при рестарте).
@@ -308,6 +318,7 @@ public sealed class AgentSupervisor
     private readonly Channel<AgentId> _wakeQueue = Channel.CreateUnbounded<AgentId>();
     private readonly RefCountedGates _turnGates = new();
     private readonly ConcurrentDictionary<AgentId, CancellationTokenSource> _turnCts = new();
+    private volatile bool _paused;
 
     // Сессии и профили читаются из UI-потоков, wake-задач и тулз одновременно —
     // только конкурентные коллекции (иначе гонки и «collection was modified»).
@@ -681,8 +692,7 @@ public sealed class AgentSupervisor
         // аренду, удерживаемую МЕЖДУ ходами (ответ человеку в прошлом ходе). Иначе
         // мёртвый агент вечно занял бы слот endpoint'а. Идемпотентно: если ход только
         // что освободил её сам — no-op.
-        session.HeldSlotLease?.Release();
-        session.HeldSlotLease = null;
+        session.TakeHeldSlot()?.Release();
 
         // Персист Dead ДО удаления из памяти (волна 3, W3-6): IO-сбой не должен
         // оставлять state.json со старым состоянием — иначе убитый агент
@@ -1306,7 +1316,7 @@ public sealed class AgentSupervisor
         // CancelTurn catches зарегистрированный CTS, либо мы здесь видим Killed.
         lock (session)
         {
-            if (session.Killed)
+            if (session.Killed || _paused)
             {
                 _turnCts.TryRemove(id, out _);
                 session.EndTurn();
@@ -1518,28 +1528,14 @@ public sealed class AgentSupervisor
             var lease = migrator?.CurrentLease ?? turnLease;
             if (lease is not null)
             {
-                // Убитый агент слот не держит: Kill освобождает HeldSlotLease до
-                // того, как отработает finally хода (ход мог не уложиться в его
-                // 5-секундный таймаут ожидания) — удержать аренду здесь значило
-                // бы прибить слот мёртвой сессии навсегда. Killed читаем под тем
-                // же локом, что и Kill.
+                // Пауза/остановка либо заберёт удержанную аренду, либо не даст
+                // её сохранить. Проверка и передача должны быть под одним локом.
                 lock (session)
                 {
-                    holdLease &= !session.Killed;
+                    holdLease &= !session.Killed && !_paused && !linkedCts.IsCancellationRequested;
+                    if (holdLease) session.HeldSlotLease = lease;
                 }
-
-                if (holdLease)
-                {
-                    session.HeldSlotLease = lease;
-                }
-                else
-                {
-                    lease.Release();
-                    if (ReferenceEquals(session.HeldSlotLease, lease))
-                    {
-                        session.HeldSlotLease = null;
-                    }
-                }
+                if (!holdLease) lease.Release();
             }
 
             // W3-1: чистим live-буфер UI ДО EndTurn — пока ход ещё помечен
@@ -1988,6 +1984,16 @@ public sealed class AgentSupervisor
         }
     }
 
+    internal void Pause()
+    {
+        _paused = true;
+        CancelAllTurns();
+        foreach (var session in _sessions.Values)
+            session.TakeHeldSlot()?.Release();
+    }
+
+    internal void Resume() => _paused = false;
+
     /// <summary>
     /// Отменить ВСЕ идущие ходы (пауза проекта, PROJECTS.md): семантика
     /// <see cref="CancelTurn"/> для каждого зарегистрированного CTS. Ходы,
@@ -2408,12 +2414,11 @@ public sealed class AgentSupervisor
     /// </summary>
     private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(AgentSession session)
     {
-        var held = session.HeldSlotLease;
-        session.HeldSlotLease = null; // ход теперь владеет арендой
+        var held = session.TakeHeldSlot();
         if (held is { IsHeld: true })
         {
             var effectivePin = session.Agent.ServerId ?? session.Profile.ServerId;
-            if (effectivePin is null || IsOnPinnedOrFallback(held, effectivePin))
+            if (held.CanReuse() && (effectivePin is null || IsOnPinnedOrFallback(held, effectivePin)))
             {
                 return held;
             }
