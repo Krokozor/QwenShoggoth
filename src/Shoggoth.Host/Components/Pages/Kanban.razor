@@ -6,8 +6,7 @@
 
 @code {
     // PROJECTS (волна 2, PROJECTS.md): канбан — из контейнера активного проекта.
-    private ProjectContainer Proj => Projects.Active
-        ?? throw new InvalidOperationException("Проект не выбран");
+    [CascadingParameter] private ProjectContainer Proj { get; set; } = default!;
 
     private KanbanService Board => Proj.Kanban;
 
@@ -156,7 +155,7 @@
                                 <textarea class="card-edit" rows="4" @bind="st.EditDescription"></textarea>
                                 <div class="card-detail-actions">
                                     <button class="btn btn-primary"
-                                            @onclick="@(() => SaveDescription(card.Id))">Сохранить</button>
+                                            @onclick="@(() => EditCard(card.Id, () => SaveDescription(card.Id)))">Сохранить</button>
                                     <button class="btn"
                                             @onclick="@(() => CancelEdit(card.Id))">Отмена</button>
                                 </div>
@@ -183,17 +182,17 @@
                                                 disabled="@(st.ViewIndex >= st.Visible.Count - 1)"
                                                 @onclick="@(() => NextVersion(card.Id))"
                                                 title="следующая версия">→</button>
-                                        <button class="btn btn-xs" @onclick="@(() => Beautify(card.Id, true))"
+                                        <button class="btn btn-xs" @onclick="@(() => EditCard(card.Id, () => Beautify(card.Id, true)))"
                                                 title="Реролл: перегенерировать этот вариант">↻</button>
                                         @if (CanHide(st))
                                         {
                                             <button class="btn btn-xs btn-danger"
-                                                    @onclick="@(() => HideVersion(card.Id))"
+                                                    @onclick="@(() => EditCard(card.Id, () => HideVersion(card.Id)))"
                                                     title="скрыть версию (оригинал не удаляется)">✕</button>
                                         }
                                         @if (!IsViewingCurrent(card.Id))
                                         {
-                                            <button class="btn btn-xs" @onclick="@(() => MakeCurrent(card.Id))"
+                                            <button class="btn btn-xs" @onclick="@(() => EditCard(card.Id, () => MakeCurrent(card.Id)))"
                                                     title="Сделать эту версию текстом карточки">
                                                 сделать текущей
                                             </button>
@@ -208,7 +207,7 @@
                                 <textarea rows="2" @bind="st.BeautifyInstruction"
                                           placeholder="Инструкция для бьютифая…"></textarea>
                                 <div class="card-beautify-row">
-                                    <button class="btn" @onclick="@(() => Beautify(card.Id, false))">
+                                    <button class="btn" @onclick="@(() => EditCard(card.Id, () => Beautify(card.Id, false)))">
                                         ✨ Бьютифай
                                     </button>
                                     @if (job is not null)
@@ -391,7 +390,7 @@
 
     private void DropCard(TaskStatus status)
     {
-        if (dragging is { } card && card.Status != status)
+        if (ReferenceEquals(Projects.Active, Proj) && dragging is { } card && card.Status != status)
         {
             try
             {
@@ -501,6 +500,16 @@
         if (expanded.TryGetValue(cardId, out var st) && st.ViewIndex < st.Visible.Count - 1)
         {
             st.ViewIndex++;
+        }
+    }
+
+    private void EditCard(string cardId, Action edit)
+    {
+        if (!ReferenceEquals(Projects.Active, Proj)) return;
+        try { edit(); }
+        catch (InvalidOperationException ex)
+        {
+            if (expanded.TryGetValue(cardId, out var state)) state.BeautifyMessage = ex.Message;
         }
     }
 

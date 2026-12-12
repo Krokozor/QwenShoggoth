@@ -461,10 +461,34 @@ public sealed class CoreReviewTests : IDisposable
         var current = p.Kanban.Find(task.Id)!;
         Assert.Equal("manual-v2", current.Description);
         Assert.Equal(manual.Id, current.DescriptionVersionId);
+        var versions = p.Descriptions.List(task.Id);
+        var draft = Assert.Single(versions, v => v.JobId == job.Id);
+        Assert.Equal(versions[0].Id, draft.ParentId);
     }
 
     [Fact]
-    public async Task R13_WithdrawnReviewMustNotMergeToBase()
+    public async Task R12_ReselectingTheOriginalMustNotReviveAnObsoleteJob()
+    {
+        var p = Standalone();
+        var task = p.Kanban.Create("Export", description: "original");
+        var original = p.Descriptions.EnsureOriginal(task)!;
+        var job = new BackgroundJob
+        {
+            Id = "slow", Type = KanbanBeautifyJobType.TypeId,
+            PayloadJson = new JsonObject { ["taskId"] = task.Id }.ToJsonString(),
+        };
+        var type = new KanbanBeautifyJobType(p.Kanban, p.Descriptions);
+        type.BuildPrompt(job, 0, new BackgroundJobStep(), "", new BackgroundJobTypeOptions());
+        p.Descriptions.Add(task.Id, "manual", DescriptionVersionSource.Manual, null, "human");
+        Assert.True(p.Descriptions.Select(task.Id, original.Id, "human"));
+        await type.ApplyAsync(job, "obsolete");
+        Assert.Equal(original.Id, p.Kanban.Find(task.Id)!.DescriptionVersionId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task R13_WithdrawnReviewMustNotMergeToBase(bool manual)
     {
         var repo = await InitRepo();
         var p = Standalone();
@@ -493,23 +517,49 @@ public sealed class CoreReviewTests : IDisposable
             File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserExecute);
         var config = await _git.RunAsync(repo, ["config", "core.hooksPath", _root.Replace('\\', '/')]);
         Assert.True(config.Success, config.Combined);
-        var approval = p.Review.ReviewAsync(task.Id, ReviewVerdict.Approve, null, "human");
+        var approval = manual
+            ? p.Review.MergeManuallyAsync(task.Id, "human")
+            : p.Review.ReviewAsync(task.Id, ReviewVerdict.Approve, null, "human");
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         while (!File.Exists(Path.Combine(_root, "started")) && !approval.IsCompleted)
             await Task.Delay(20, limit.Token);
         Assert.False(approval.IsCompleted);
         try
         {
-            p.Kanban.Move(task.Id, TaskStatus.InProgress, "human");
+            if (manual) p.Kanban.Assign(task.Id, null, "human");
+            else p.Kanban.Move(task.Id, TaskStatus.InProgress, "human");
         }
         finally
         {
             File.WriteAllText(Path.Combine(_root, "resume"), "");
         }
-        var error = await Record.ExceptionAsync(async () => { await approval; });
-        var state = p.Kanban.Find(task.Id)!.Status;
-        Assert.False(File.Exists(Path.Combine(repo, "pending.txt")),
-            $"Base already contains pending.txt. Board = {state}. Review = {error?.GetType().Name ?? "returned"}");
+        var result = await approval;
+        Assert.False(File.Exists(Path.Combine(repo, "pending.txt")), result.Message);
+        Assert.False(result.Success);
+        var current = p.Kanban.Find(task.Id)!;
+        Assert.Equal(manual ? TaskStatus.Review : TaskStatus.InProgress, current.Status);
+        if (manual) Assert.Null(current.Assignee);
+    }
+
+    [Fact]
+    public void R13_ReservationGuardsOnlyTheReviewedCardUntilRelease()
+    {
+        var board = Standalone().Kanban;
+        var task = board.Create("A");
+        var other = board.Create("B");
+        var review = board.Move(task.Id, TaskStatus.Review, "human")!;
+        using (var reservation = board.TryReserveMerge(review))
+        {
+            Assert.NotNull(reservation);
+            Assert.Throws<InvalidOperationException>(() => board.Move(task.Id, TaskStatus.InProgress, "human"));
+            Assert.Throws<InvalidOperationException>(() => board.Assign(task.Id, null, "human"));
+            Assert.Throws<InvalidOperationException>(() => board.SetDescription(task.Id, "stale", null, "human"));
+            Assert.Throws<InvalidOperationException>(() => board.Delete(task.Id, "human"));
+            Assert.True(board.Delete(other.Id, "human"));
+        }
+        board.Move(task.Id, TaskStatus.InProgress, "human");
+        board.Move(task.Id, TaskStatus.Review, "human");
+        Assert.Null(board.TryReserveMerge(review));
     }
 
     [Fact]
@@ -539,8 +589,12 @@ public sealed class CoreReviewTests : IDisposable
     {
         foreach (var p in _registry.Containers) p.Pause();
         // Git for Windows помечает объекты в тестовом .git как read-only.
-        foreach (var file in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories))
-            File.SetAttributes(file, FileAttributes.Normal);
+        var git = Path.Combine(_root, "repo", ".git");
+        if (Directory.Exists(git))
+        {
+            foreach (var file in Directory.EnumerateFiles(git, "*", SearchOption.AllDirectories))
+                File.SetAttributes(file, FileAttributes.Normal);
+        }
         Directory.Delete(_root, recursive: true);
     }
 }

@@ -151,8 +151,14 @@ public static class Api
 
             if (string.IsNullOrWhiteSpace(request.Agent))
             {
-                p.Kanban.Assign(id, null, Actors.Human);
-                return Results.Ok(p.Kanban.Find(id));
+                try
+                {
+                    return Results.Ok(p.Kanban.Assign(id, null, Actors.Human));
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return Results.Conflict(new { message = ex.Message });
+                }
             }
 
             var session = p.Supervisor.FindAgent(request.Agent);

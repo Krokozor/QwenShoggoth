@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Concurrency;
 using Shoggoth.Core.Events;
@@ -165,8 +166,9 @@ public sealed class ReviewService
             // Нет git-репозитория: мердж-цепочка невозможна и не нужна — агент
             // работал напрямую в рабочей папке, мерджить некуда. Вердикт
             // ревью фиксируем, задачу закрываем (Review → Done допустим).
-            _kanban.Move(card.Id, TaskStatus.Done, actor,
-                reason: "Ревью одобрено (без мерджа: репозиторий не настроен)");
+            using var approval = _kanban.TryReserveMerge(card);
+            if (approval is null) return StaleReview(card.Id);
+            approval.Complete(actor, "Ревью одобрено (без мерджа: репозиторий не настроен)");
             _events.Append(new DomainEvent
             {
                 Type = DomainEventTypes.ReviewApproved,
@@ -185,6 +187,16 @@ public sealed class ReviewService
             return new ReviewResult(false, $"У задачи {card.Id} нет исполнителя — мерджить нечего");
         }
 
+        return await MergeReviewedAsync(repo, card, assignee, actor, manual: false, cancellationToken);
+    }
+
+    private static ReviewResult StaleReview(string taskId) =>
+        new(false, $"Ревью {taskId} устарело или уже выполняется. Обновите карточку.");
+
+    private async Task<ReviewResult> MergeReviewedAsync(
+        RepoConfig repo, TaskCard card, AgentId assignee, string actor, bool manual,
+        CancellationToken cancellationToken)
+    {
         // 1. Ветка агента → ветка задачи.
         var toTask = await _workspace.MergeAgentIntoTaskAsync(
             repo, card.Id, assignee.Value, cancellationToken);
@@ -193,8 +205,12 @@ public sealed class ReviewService
             return new ReviewResult(false, $"Мердж в ветку задачи не удался:\n{toTask.Combined}");
         }
 
+        // Пока Git готовил дерево, карточку могли изменить или отозвать с ревью.
+        using var approval = _kanban.TryReserveMerge(card);
+        if (approval is null) return StaleReview(card.Id);
+
         // 2. Policy human — ждём мерджа человеком (UI/API).
-        if (card.MergePolicy == MergePolicy.Human)
+        if (!manual && card.MergePolicy == MergePolicy.Human)
         {
             _events.Append(new DomainEvent
             {
@@ -209,22 +225,21 @@ public sealed class ReviewService
         }
 
         // 3. Ветка задачи → base.
-        var toBase = await MergeIntoBaseAsync(repo, card.Id, cancellationToken);
+        var toBase = await MergeReservedAsync(repo, card, actor, cancellationToken);
         if (!toBase.Success)
         {
             return new ReviewResult(false, $"Мердж в base не удался:\n{toBase.Combined}");
         }
 
-        _kanban.Move(card.Id, TaskStatus.Done, actor,
-            reason: "Ревью одобрено, смерджено в base");
-        await CleanupDoneTaskAsync(repo, card.Id, actor, cancellationToken);
+        approval.Complete(actor, manual ? "Ручной мердж человеком" : "Ревью одобрено, смерджено в base");
         _events.Append(new DomainEvent
         {
-            Type = DomainEventTypes.ReviewApproved,
+            Type = manual ? DomainEventTypes.ReviewMergedManually : DomainEventTypes.ReviewApproved,
             PayloadJson = JsonSerializer.Serialize(
                 new { task = card.Id, merged = toBase.Output.Trim() }, DomainJson.Options),
             Actor = actor,
         });
+        await CleanupDoneTaskAsync(repo, card.Id, actor, cancellationToken);
         return new ReviewResult(true, $"Задача {card.Id} смержена в base, статус Done");
     }
 
@@ -293,29 +308,7 @@ public sealed class ReviewService
                 return new ReviewResult(false, "Репозиторий не настроен (config/repos.json)");
             }
 
-            var toTask = await _workspace.MergeAgentIntoTaskAsync(
-                repo, taskId, assignee.Value, cancellationToken);
-            if (!toTask.Success)
-            {
-                return new ReviewResult(false, $"Мердж в ветку задачи не удался:\n{toTask.Combined}");
-            }
-
-            var toBase = await MergeIntoBaseAsync(repo, taskId, cancellationToken);
-            if (!toBase.Success)
-            {
-                return new ReviewResult(false, $"Мердж в base не удался:\n{toBase.Combined}");
-            }
-
-            _kanban.Move(taskId, TaskStatus.Done, actor, reason: "Ручной мердж человеком");
-            await CleanupDoneTaskAsync(repo, taskId, actor, cancellationToken);
-            _events.Append(new DomainEvent
-            {
-                Type = DomainEventTypes.ReviewMergedManually,
-                PayloadJson = JsonSerializer.Serialize(
-                    new { task = taskId, merged = toBase.Output.Trim() }, DomainJson.Options),
-                Actor = actor,
-            });
-            return new ReviewResult(true, $"Задача {taskId} смержена в base");
+            return await MergeReviewedAsync(repo, card, assignee, actor, manual: true, cancellationToken);
         }
         finally
         {
@@ -332,6 +325,22 @@ public sealed class ReviewService
         string taskId,
         CancellationToken cancellationToken = default)
     {
+        var card = _kanban.Find(taskId);
+        using var approval = card is null ? null : _kanban.TryReserveMerge(card);
+        if (card is null || approval is null)
+            return new GitResult(false, -1, "", StaleReview(taskId).Message);
+
+        return await MergeReservedAsync(repo, card, Actors.Human, cancellationToken);
+    }
+
+    private async Task<GitResult> MergeReservedAsync(
+        RepoConfig repo, TaskCard card, string actor, CancellationToken cancellationToken)
+    {
+        var taskBranch = GitWorkspace.GetTaskBranch(card.Id, _workspace.ProjectId);
+        var source = await _git.RunAsync(repo.Path, ["rev-parse", "--verify", $"refs/heads/{taskBranch}"], cancellationToken);
+        if (!source.Success) return source;
+        var sha = source.Output.Trim();
+
         var status = await _git.RunAsync(repo.Path, ["status", "--porcelain"], cancellationToken);
         if (!status.Success)
         {
@@ -358,8 +367,17 @@ public sealed class ReviewService
                 $"Репозиторий на ветке '{current}', ожидалась base '{repo.BaseBranch}'");
         }
 
-        return await _git.MergeAsync(
-            repo.Path, GitWorkspace.GetTaskBranch(taskId, _workspace.ProjectId), cancellationToken);
+        // Журнал позволяет сверить base с конкретным коммитом при сбое между
+        // git merge и записью Done. Движение ветки не меняет выбранный коммит.
+        _events.Append(new DomainEvent
+        {
+            Type = DomainEventTypes.ReviewMergeStarted,
+            PayloadJson = JsonSerializer.Serialize(
+                new { task = card.Id, card.Revision, repo = repo.Name, repo.BaseBranch, sha },
+                DomainJson.Options),
+            Actor = actor,
+        });
+        return await _git.MergeAsync(repo.Path, sha, cancellationToken);
     }
 
     /// <summary>

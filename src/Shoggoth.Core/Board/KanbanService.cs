@@ -17,6 +17,47 @@ public sealed class KanbanService
     private readonly IEventLog _events;
     private readonly object _gate = new();
     private int _taskCounter;
+    private readonly Dictionary<string, MergeReservation> _merging = new();
+
+    // Блокировку доски не держим во время Git. На этот период запрещаем
+    // только изменения конкретной карточки и разрешаем завершение владельцу.
+    internal sealed class MergeReservation(KanbanService board, string id) : IDisposable
+    {
+        public void Complete(string actor, string reason) =>
+            board.MoveCore(id, TaskStatus.Done, actor, reason, this);
+
+        public void Dispose()
+        {
+            lock (board._gate)
+            {
+                if (board._merging.GetValueOrDefault(id) == this)
+                    board._merging.Remove(id);
+            }
+        }
+    }
+
+    internal MergeReservation? TryReserveMerge(TaskCard expected)
+    {
+        lock (_gate)
+        {
+            var current = Find(expected.Id);
+            if (current is not { Status: TaskStatus.Review } || current.Revision != expected.Revision
+                || current.Assignee != expected.Assignee || current.MergePolicy != expected.MergePolicy
+                || current.Repo != expected.Repo || _merging.ContainsKey(expected.Id))
+                return null;
+
+            var reservation = new MergeReservation(this, expected.Id);
+            _merging.Add(expected.Id, reservation);
+            return reservation;
+        }
+    }
+
+    private TaskCard? FindForWrite(string id, MergeReservation? owner = null)
+    {
+        if (_merging.GetValueOrDefault(id) != owner)
+            throw new InvalidOperationException($"Задача {id} сейчас сливается в base. Повторите после завершения.");
+        return Find(id);
+    }
 
     /// <summary>Доска изменилась (создание/перемещение/назначение) — для live-UI.</summary>
     public event Action? Changed;
@@ -107,12 +148,16 @@ public sealed class KanbanService
     /// причина (CARD_JOURNAL): попадает в payload события и в журнал карточки,
     /// чтобы человек видел, почему задача переезжает/прыгает туда-сюда.
     /// </summary>
-    public TaskCard? Move(string taskId, TaskStatus status, string actor, string? reason = null)
+    public TaskCard? Move(string taskId, TaskStatus status, string actor, string? reason = null) =>
+        MoveCore(taskId, status, actor, reason, null);
+
+    private TaskCard? MoveCore(string taskId, TaskStatus status, string actor, string? reason,
+        MergeReservation? owner)
     {
         TaskCard? card;
         lock (_gate)
         {
-            var found = Find(taskId);
+            var found = FindForWrite(taskId, owner);
             if (found is null)
             {
                 return null;
@@ -174,7 +219,7 @@ public sealed class KanbanService
         TaskCard? card;
         lock (_gate)
         {
-            var found = Find(taskId);
+            var found = FindForWrite(taskId);
             if (found is null)
             {
                 return null;
@@ -207,16 +252,20 @@ public sealed class KanbanService
         string? description,
         int? priority,
         string? acceptanceCriteria,
-        string actor)
+        string actor,
+        long? expectedRevision = null)
     {
         TaskCard? card;
         lock (_gate)
         {
-            var found = Find(taskId);
+            var found = FindForWrite(taskId);
             if (found is null)
             {
                 return null;
             }
+
+            if (expectedRevision.HasValue && found.Revision != expectedRevision)
+                throw new InvalidOperationException("Карточка изменилась. Обновите её перед сохранением.");
 
             if (title is not null)
             {
@@ -265,7 +314,8 @@ public sealed class KanbanService
         TaskCard? card;
         lock (_gate)
         {
-            var found = Find(taskId);
+            if (expectedRevision.HasValue && _merging.ContainsKey(taskId)) return null;
+            var found = FindForWrite(taskId);
             if (found is null || (expectedRevision.HasValue && found.Revision != expectedRevision))
             {
                 return null;
@@ -297,7 +347,7 @@ public sealed class KanbanService
         bool deleted;
         lock (_gate)
         {
-            var found = Find(taskId);
+            var found = FindForWrite(taskId);
             if (found is null)
             {
                 return false;
@@ -328,6 +378,7 @@ public sealed class KanbanService
     /// </summary>
     public static bool IsTransitionAllowed(TaskStatus from, TaskStatus to)
     {
+        if (!Enum.IsDefined(from) || !Enum.IsDefined(to)) return false;
         if (from == to)
         {
             return true;

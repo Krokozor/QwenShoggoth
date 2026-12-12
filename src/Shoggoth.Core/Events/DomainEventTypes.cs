@@ -57,6 +57,7 @@ public static class DomainEventTypes
     public const string AgentWakeFailed = "agent.wake_failed";
 
     // ── review.* (ревью и мердж, DESIGN.md §9.2) ─────────────────────────────
+    public const string ReviewMergeStarted = "review.merge_started";
     public const string ReviewApproved = "review.approved";
     public const string ReviewRejected = "review.rejected";
     public const string ReviewMergedManually = "review.merged_manually";
