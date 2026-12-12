@@ -62,8 +62,7 @@ public sealed class ReviewService
     {
         // Гейт на задачу (волна 2, P2-9): второй конкурент после получения
         // гейта увидит уже изменённый статус и получит корректный отказ.
-        var gate = _reviewGates.Acquire(taskId);
-        await gate.WaitAsync(cancellationToken);
+        var gate = await _reviewGates.AcquireAsync(taskId, cancellationToken);
         try
         {
             var card = _kanban.Find(taskId);
@@ -243,8 +242,7 @@ public sealed class ReviewService
     {
         // Гейт на задачу (волна 2, P2-9): параллельные мерджи не гонят
         // одну и ту же цепочку одновременно.
-        var gate = _reviewGates.Acquire(taskId);
-        await gate.WaitAsync(cancellationToken);
+        var gate = await _reviewGates.AcquireAsync(taskId, cancellationToken);
         try
         {
             var card = _kanban.Find(taskId);

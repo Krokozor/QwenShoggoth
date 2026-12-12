@@ -10,6 +10,34 @@ namespace Shoggoth.Core.Tests;
 public class RefCountedGatesTests
 {
     [Fact]
+    public async Task CancelledWait_DropsRegistrationWithoutUnlockingCurrentOwner()
+    {
+        var gates = new RefCountedGates();
+        var owner = await gates.AcquireAsync("T-1", CancellationToken.None);
+        using var cancel = new CancellationTokenSource();
+        var waiter = gates.AcquireAsync("T-1", cancel.Token);
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiter);
+
+        var next = gates.AcquireAsync("T-1", CancellationToken.None);
+        Assert.False(next.IsCompleted);
+        gates.Release("T-1", owner);
+        var successor = await next.WaitAsync(TimeSpan.FromSeconds(5));
+        gates.Release("T-1", successor);
+        Assert.Equal(0, gates.Count);
+    }
+
+    [Fact]
+    public async Task AlreadyCancelledWait_DoesNotLeaveKeysBehind()
+    {
+        var gates = new RefCountedGates();
+        var cancelled = new CancellationToken(canceled: true);
+        for (var i = 0; i < 32; i++)
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => gates.AcquireAsync($"T-{i}", cancelled));
+        Assert.Equal(0, gates.Count);
+    }
+
+    [Fact]
     public void Entry_Removed_AfterLastRelease()
     {
         var gates = new RefCountedGates();

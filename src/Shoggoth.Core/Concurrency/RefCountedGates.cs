@@ -1,83 +1,55 @@
-using System.Collections.Concurrent;
-
 namespace Shoggoth.Core.Concurrency;
 
 /// <summary>
-/// Словарь семафоров-гейтов с рефкаунтингом (D-11, аудит волны 4): записи
-/// убираются из словаря, когда последний пользователь вышел, — словарь не растёт
-/// с числом задач/агентов за жизнь процесса.
-///
-/// Протокол (гонки закрыты):
-/// — Acquire: запись есть в словаре — инкрементим Users; если запись помечена
-///   Removed — откатываемся и повторяем (создадим свежую запись).
-/// — Release: декрементим Users; при нуле помечаем Removed и удаляем запись
-///   из словаря ТОЛЬКО если Users снова 0 (перепроверка после установки флага —
-///   иначе мог прийти новый пользователь).
-/// — Наивный «CurrentCount == 1 → TryRemove» (предложение аудита) НЕ годится:
-///   поток мог получить ссылку на гейт до удаления и захватить его после —
-///   два гейта на один ключ сломают взаимное исключение.
+/// Один семафор на ключ, пока есть владелец или ожидающие (D-11).
+/// Регистрация и удаление атомарны относительно друг друга. Блокировка словаря
+/// не удерживается при ожидании семафора или работе с агентом/задачей.
 /// </summary>
 public sealed class RefCountedGates
 {
-    private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    private readonly object _sync = new();
+    private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
 
     /// <summary>Число живых записей (для тестов/диагностики).</summary>
-    public int Count => _entries.Count;
+    public int Count
+    {
+        get { lock (_sync) return _entries.Count; }
+    }
 
-    /// <summary>Гейт по ключу (+1 пользователь). Освобождать через <see cref="Release"/>.</summary>
+    /// <summary>Захватить семафор. При успехе вызвать <see cref="Release"/> в finally.</summary>
+    public async Task<SemaphoreSlim> AcquireAsync(string key, CancellationToken cancellationToken)
+    {
+        var gate = Acquire(key);
+        try
+        {
+            await gate.WaitAsync(cancellationToken);
+            return gate;
+        }
+        catch
+        {
+            // Захвата не было. Release здесь впустил бы следующего в занятую секцию.
+            Unregister(key, gate);
+            throw;
+        }
+    }
+
+    /// <summary>Зарегистрировать пользователя без ожидания. Для отменяемого ожидания использовать <see cref="AcquireAsync"/>.</summary>
     public SemaphoreSlim Acquire(string key)
     {
-        while (true)
+        lock (_sync)
         {
-            if (_entries.TryGetValue(key, out var entry))
+            if (!_entries.TryGetValue(key, out var entry))
             {
-                Interlocked.Increment(ref entry.Users);
-                if (Volatile.Read(ref entry.Removed))
-                {
-                    // Запись удаляется — откат и повтор (создадим свежую).
-                    Interlocked.Decrement(ref entry.Users);
-                    TryRemoveIfUnused(key, entry);
-                    continue;
-                }
-
-                return entry.Gate;
+                entry = new Entry();
+                _entries.Add(key, entry);
             }
-
-            var fresh = new Entry();
-            if (_entries.TryAdd(key, fresh))
-            {
-                Interlocked.Increment(ref fresh.Users);
-                return fresh.Gate;
-            }
-
-            // Кто-то успел добавить — повторяем.
+            entry.Users++;
+            return entry.Gate;
         }
     }
 
-    /// <summary>Освободить гейт (−1 пользователь; при нуле запись удаляется).</summary>
+    /// <summary>Освободить семафор и снять регистрацию пользователя.</summary>
     public void Release(string key, SemaphoreSlim gate)
-    {
-        if (!_entries.TryGetValue(key, out var entry) || !ReferenceEquals(entry.Gate, gate))
-        {
-            // Запись уже удалена/заменена — семафор просто освобождаем.
-            ReleaseGate(gate);
-            return;
-        }
-
-        ReleaseGate(gate);
-        if (Interlocked.Decrement(ref entry.Users) == 0)
-        {
-            TryRemoveIfUnused(key, entry);
-        }
-    }
-
-    /// <summary>
-    /// gate.Release() с защитой от SemaphoreFullException: Acquire→Release без
-    /// WaitAsync (регистрация без взаимного исключения) оставляет счётчик на
-    /// максимуме — освоблять нечего. Под инвариантом взаимного исключения
-    /// (Wait→критическая секция→Release) exception не возникает.
-    /// </summary>
-    private static void ReleaseGate(SemaphoreSlim gate)
     {
         try
         {
@@ -85,18 +57,21 @@ public sealed class RefCountedGates
         }
         catch (SemaphoreFullException)
         {
-            // Освобождения без захвата — no-op.
+            // Совместимость с парой Acquire/Release без ожидания на свободном семафоре.
         }
+        Unregister(key, gate);
     }
 
-    private void TryRemoveIfUnused(string key, Entry entry)
+    private void Unregister(string key, SemaphoreSlim gate)
     {
-        Volatile.Write(ref entry.Removed, true);
-        if (Volatile.Read(ref entry.Users) == 0)
+        lock (_sync)
         {
-            // Удаляем только если в словаре всё ещё НАША запись (сравнение по
-            // значению): за время проверки мог приехать новый пользователь.
-            _entries.TryRemove(new KeyValuePair<string, Entry>(key, entry));
+            if (!_entries.TryGetValue(key, out var entry) || !ReferenceEquals(entry.Gate, gate))
+                return;
+
+            entry.Users--;
+            if (entry.Users == 0)
+                _entries.Remove(key);
         }
     }
 
@@ -104,8 +79,5 @@ public sealed class RefCountedGates
     {
         public readonly SemaphoreSlim Gate = new(1, 1);
         public int Users;
-
-        // Не volatile-поле: доступ только через Volatile.Read/Write (иначе CS0420).
-        public bool Removed;
     }
 }

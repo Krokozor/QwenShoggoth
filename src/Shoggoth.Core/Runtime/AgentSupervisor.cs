@@ -1322,6 +1322,24 @@ public sealed class AgentSupervisor
             return new TurnOutcome { Busy = true };
         }
 
+        try
+        {
+            return await RunClaimedTurnAsync(session, cancellationToken, suppressFinalTextRouting);
+        }
+        finally
+        {
+            // Running защищает и финальную запись истории, состояния и уведомлений.
+            // После EndTurn разрешены новый ход и удаление проекта, даже при ошибке I/O.
+            _turnCts.TryRemove(id, out _);
+            session.EndTurn();
+            SafeEvents.Invoke(SessionsChanged, OnEventError);
+        }
+    }
+
+    private async Task<TurnOutcome> RunClaimedTurnAsync(
+        AgentSession session, CancellationToken cancellationToken, bool suppressFinalTextRouting)
+    {
+        var id = session.Agent.Id;
         var stopwatch = Stopwatch.StartNew();
         var outcome = new TurnOutcome();
 
@@ -1348,8 +1366,6 @@ public sealed class AgentSupervisor
         {
             if (session.Killed)
             {
-                _turnCts.TryRemove(id, out _);
-                session.EndTurn();
                 return new TurnOutcome { Canceled = true };
             }
 
@@ -1583,9 +1599,6 @@ public sealed class AgentSupervisor
             // персистентность» закрыт изоляцией SafeEvents.
             SafeEvents.Invoke(TurnEnded, id, OnEventError);
 
-            _turnCts.TryRemove(id, out _);
-            session.EndTurn();
-
             // Убитый во время хода — не возвращаем сессию в Idle (Kill уже
             // записал Dead); решение о записи состояния принимается под локом
             // в момент SaveState ниже.
@@ -1619,9 +1632,7 @@ public sealed class AgentSupervisor
                 PersistHistory(session);
                 lock (session)
                 {
-                    // Флаг Killed проверяется под локом в момент записи:
-                    // если агента убили между сбросом Running и этой строкой —
-                    // Dead на диске не перетирается.
+                    // Пока писалась история, Kill мог успеть записать Dead.
                     if (!session.Killed)
                     {
                         _store.SaveState(ToRecord(session));
@@ -1645,7 +1656,6 @@ public sealed class AgentSupervisor
             }
 
             outcome.Duration = stopwatch.Elapsed;
-            SafeEvents.Invoke(SessionsChanged, OnEventError);
         }
 
         return outcome;
@@ -2084,8 +2094,7 @@ public sealed class AgentSupervisor
         // D-11 (волна 4): рефнкаунтерный гейт — запись убирается из словаря,
         // когда последний пользователь агента вышел (словарь не растёт с числом
         // спавнов, включая dry-run'ы Diagnostics).
-        var gate = _turnGates.Acquire(id.Value);
-        await gate.WaitAsync(cancellationToken);
+        var gate = await _turnGates.AcquireAsync(id.Value, cancellationToken);
         try
         {
             while (true)
