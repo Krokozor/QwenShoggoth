@@ -1578,6 +1578,15 @@ else if (Tab == TabUi)
             return;
         }
 
+        // Лимиты цикла: -1 — «без лимита», остальное — положительное. 0 и значения
+        // глубже -1 — мусор (поле подсвечено красной рамкой): не сохраняем молча,
+        // иначе -5 превратился бы в -1 (профиль стал бы безлимитным).
+        if (ProfileFormMaxTurns is 0 or < -1 || ProfileFormMaxToolCalls is 0 or < -1)
+        {
+            status = "Ошибка: макс. ходов и макс. тулзов — положительные значения или -1 (без лимита).";
+            return;
+        }
+
         // Существующий профиль (null для нового): при пересохранении не теряем stance/baseline.
         Supervisor.Profiles.TryGetValue(OriginalProfileId ?? "", out var existing);
 
@@ -1600,9 +1609,9 @@ else if (Tab == TabUi)
             Color = ChatStyle.SanitizeColor(ProfileFormColor),
             Limits = new AgentLimits
             {
-                // -1 — «без лимита» (сохраняем как есть); остальное — минимум 1.
-                MaxTurns = ProfileFormMaxTurns < 0 ? -1 : Math.Max(1, ProfileFormMaxTurns),
-                MaxToolCallsPerTurn = ProfileFormMaxToolCalls < 0 ? -1 : Math.Max(1, ProfileFormMaxToolCalls),
+                // Валидация выше: -1 («без лимита») или положительное.
+                MaxTurns = ProfileFormMaxTurns,
+                MaxToolCallsPerTurn = ProfileFormMaxToolCalls,
                 StopOnToolFailure = ProfileFormStopOnFailure,
                 Temperature = ProfileFormTemperature,
                 MaxTokens = Math.Max(1, ProfileFormMaxTokens),

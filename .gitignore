@@ -21,6 +21,10 @@ src/Shoggoth.Host/config/repos.json
 /config/repos.json
 # MCP-конфиг: user-данные, в Env возможны секреты (ключи серверов).
 /config/mcp.json
+# Пользовательские настройки UI (создаются сохранением из настроек):
+# браузер и Roslyn-диагностика — user-конфиг, не версионируется.
+/config/browser.json
+/config/roslyn.json
 
 # Logs and debug artifacts
 *.log
