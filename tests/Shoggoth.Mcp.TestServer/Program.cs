@@ -126,6 +126,28 @@ while (reader.ReadLine() is { } line)
             break;
 
         case "tools/call":
+            if (mode == "structured" && request["params"]?["name"]?.GetValue<string>() == "echo")
+            {
+                var input = request["params"]?["arguments"] as JsonObject;
+                if (input?.ContainsKey("_shoggoth_select") == true)
+                {
+                    Write(writer, Response(id, TextResult("native argument", isError: true)));
+                    break;
+                }
+
+                var report = TextResult($"echo: {input?["text"]?.GetValue<string>()}");
+                if (input?["text"]?.GetValue<string>() == "only")
+                    report["content"] = new JsonArray();
+                report["structuredContent"] = JsonNode.Parse("""
+                    {"tests":[
+                        {"name":"network","ok":false,"log":"n.log","suite":"core"},
+                        {"name":"ui","ok":true,"suite":"host"},
+                        {"name":"storage","ok":false,"log":"s.log","suite":"core"}
+                    ]}
+                    """);
+                Write(writer, Response(id, report));
+                break;
+            }
             HandleCall(writer, request, id);
             break;
 

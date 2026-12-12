@@ -16,6 +16,9 @@ public sealed class McpServerConfig
 
     public bool Enabled { get; set; } = true;
 
+    /// <summary>Имена операций сервера без префикса, для которых доступна локальная выборка.</summary>
+    public List<string> SelectableTools { get; set; } = [];
+
     /// <summary>"stdio" | "http" (дефолт — stdio).</summary>
     public string Transport { get; set; } = "stdio";
 
