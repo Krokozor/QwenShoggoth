@@ -26,7 +26,7 @@ namespace Shoggoth.Core.Tests;
 
 // Регрессионные контракты для ревью. Тесты намеренно красные до исправления.
 // Каждая проверка создаёт свои файлы и, если нужен Git, новый пустой репозиторий.
-public sealed class CoreReviewTests : IDisposable
+public sealed partial class CoreReviewTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("qs-audit-").FullName;
     private readonly ScriptedLlmClient _first = new();
