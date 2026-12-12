@@ -337,6 +337,7 @@ List<AgentProfile> loadedProfiles = [];
 // Реестр для late-bound резолва в джобе project-name (фабрика контейнеров
 // создаётся до построения реестра; присваивается на бутстрапе).
 ProjectRegistry? projectsHolder = null;
+builder.Services.AddHostedService<Shoggoth.Host.Components.UiEvidenceCleanup>();
 
 ProjectContainer Factory(
     Project project,

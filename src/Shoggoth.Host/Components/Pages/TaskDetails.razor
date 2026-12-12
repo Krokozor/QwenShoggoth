@@ -97,6 +97,7 @@ else
     {
         <h2>Acceptance criteria</h2>
         <p class="description">@card.AcceptanceCriteria</p>
+        <UiEvidencePanel Project="Proj" Card="card" @key="(Proj, card.Id, card.AcceptanceCriteria, card.Assignee, card.Repo)" />
     }
 
     <h2>Действия</h2>

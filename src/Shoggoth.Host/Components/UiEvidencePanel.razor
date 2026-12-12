@@ -1,0 +1,79 @@
+@inject IGitService Git
+@inject ProjectRegistry Projects
+
+<details class="panel">
+    <summary>Демонстрация UI · @(capture == null ? "прикрепить" : capture.Run.Passed ? "пройдена" : "сбой")</summary>
+    <p>Выберите строку критерия и ZIP из Playwright. Новый импорт заменит предыдущий для этой строки.
+        Материалы хранятся локально 7 дней. Лимит 16 МБ.</p>
+    <select aria-label="Критерий демонстрации" @bind="criterion" @bind:after="Refresh">
+        @foreach (var line in Criteria) { <option value="@line">@line</option> }
+    </select>
+    <InputFile OnChange="Attach" accept=".zip" />
+    <button class="btn" @onclick="Refresh">Сверить версию</button>
+    @if (error != null) { <p role="alert">@error</p> }
+    @if (capture is {} proof)
+    {
+        <p><strong>@version</strong> · <code>@proof.Run.Revision</code></p>
+        <p>Действие — @proof.Run.Action</p>
+        <p>Ожидалось в DOM — @proof.Run.Expected</p>
+        <p>Получено — @proof.Run.Actual</p>
+        <a href="@Png(proof.Before)" download="before.png"><img alt="До действия" width="46%" src="@Png(proof.Before)" /></a>
+        <a href="@Png(proof.After)" download="after.png"><img alt="После действия" width="46%" src="@Png(proof.After)" /></a>
+        @if (proof.Trace != null)
+        {
+            <p><a download="trace.zip" href="@("data:application/zip;base64," + Convert.ToBase64String(proof.Trace))">Скачать трассу Playwright</a></p>
+        }
+    }
+</details>
+
+@code {
+    [Parameter, EditorRequired] public ProjectContainer Project { get; set; } = default!;
+    [Parameter, EditorRequired] public TaskCard Card { get; set; } = default!;
+    private string criterion = "";
+    private UiCapture? capture;
+    private string? version, error;
+    private IEnumerable<string> Criteria => Card.AcceptanceCriteria.Split('\n', StringSplitOptions.RemoveEmptyEntries |
+        StringSplitOptions.TrimEntries).Distinct();
+    private static string Png(byte[] bytes) => "data:image/png;base64," + Convert.ToBase64String(bytes);
+
+    protected override Task OnInitializedAsync()
+    {
+        criterion = Criteria.First();
+        return Refresh();
+    }
+
+    private async Task Refresh()
+    {
+        error = null;
+        version = "Версия не сверена";
+        capture = null;
+        try
+        {
+            var stored = new UiEvidence(Project.ProjectDir).Load(Card.Id, criterion);
+            capture = stored;
+            if (stored == null || Project.Git.ResolveRepo(Card.Repo) is not {} repo) return;
+            var branch = Card.Assignee is {} id
+                ? GitWorkspace.GetAgentBranch(Card.Id, id.Value, Project.Git.ProjectId)
+                : GitWorkspace.GetTaskBranch(Card.Id, Project.Git.ProjectId);
+            var head = await Git.RunAsync(repo.Path, ["rev-parse", "--verify", "refs/heads/" + branch]);
+            if (head.Success && capture == stored)
+                version = stored.Run.Matches(head.Output.Trim()) ? "Версия совпала при сверке" : "Материалы устарели";
+        }
+        catch (Exception ex) { error = SecretRedactor.Redact(ex.Message); }
+    }
+
+    private async Task Attach(InputFileChangeEventArgs selection)
+    {
+        var selected = criterion;
+        try
+        {
+            await using var stream = selection.File.OpenReadStream(UiEvidence.Limit);
+            using var buffer = new MemoryStream();
+            await stream.CopyToAsync(buffer);
+            if (selected != criterion || !ReferenceEquals(Projects.Active, Project)) return;
+            new UiEvidence(Project.ProjectDir).Attach(Card.Id, selected, buffer.ToArray());
+            await Refresh();
+        }
+        catch (Exception ex) { error = "Не удалось прикрепить демонстрацию. " + SecretRedactor.Redact(ex.Message); }
+    }
+}
