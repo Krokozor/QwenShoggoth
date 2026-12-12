@@ -145,6 +145,11 @@ else
         }
     </div>
 
+    @if (card.Status == TaskStatus.Review && Workspace.ResolveRepo(card.Repo) is { } checkRepo)
+    {
+        <MergeCheckPanel @key="(Proj, card.Id, checkRepo)" Project="Proj" TaskId="@card.Id" Repo="checkRepo" />
+    }
+
     <h2>Правка</h2>
     <div class="panel">
         <div class="form-grid">

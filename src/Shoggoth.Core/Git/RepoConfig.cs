@@ -15,4 +15,9 @@ public sealed class RepoConfig
     /// мерджится результат (review flow).
     /// </summary>
     public string BaseBranch { get; init; } = "main";
+
+    /// <summary>Локальная команда cmd для ручной проверки ревью. Пусто — запуск отключён.</summary>
+    public string? MergeCheckCommand { get; init; }
+
+    public int MergeCheckTimeoutSeconds { get; init; } = 300;
 }

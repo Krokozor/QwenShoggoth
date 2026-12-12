@@ -459,6 +459,13 @@ else if (Tab == TabRepos)
                 Base branch
                 <input @bind="RepoFormBaseBranch" placeholder="main" />
             </label>
+            <label>Команда проверки слияния (cmd, необязательно)
+                <input @bind="RepoCheck" placeholder="dotnet test --logger trx --results-directory {results}" />
+                <span class="muted">Запуск вручную из ревью. {results} — папка для отчётов TRX.</span>
+            </label>
+            <label>Тайм-аут проверки, с
+                <input type="number" min="1" max="3600" @bind="RepoCheckTimeout" />
+            </label>
         </div>
         <div class="toolbar">
             <button class="btn btn-primary" @onclick="SaveRepo">
@@ -1586,6 +1593,8 @@ else if (Tab == TabUi)
     private string RepoFormName = "";
     private string RepoFormPath = "";
     private string RepoFormBaseBranch = "main";
+    private string? RepoCheck;
+    private int RepoCheckTimeout = 300;
 
     private void StartEditRepo(RepoConfig repo)
     {
@@ -1593,6 +1602,8 @@ else if (Tab == TabUi)
         RepoFormName = repo.Name;
         RepoFormPath = repo.Path;
         RepoFormBaseBranch = repo.BaseBranch;
+        RepoCheck = repo.MergeCheckCommand;
+        RepoCheckTimeout = repo.MergeCheckTimeoutSeconds;
     }
 
     private void CancelRepoEdit()
@@ -1601,6 +1612,8 @@ else if (Tab == TabUi)
         RepoFormName = "";
         RepoFormPath = "";
         RepoFormBaseBranch = "main";
+        RepoCheck = null;
+        RepoCheckTimeout = 300;
     }
 
     private void SaveRepo()
@@ -1608,6 +1621,12 @@ else if (Tab == TabUi)
         if (string.IsNullOrWhiteSpace(RepoFormName) || string.IsNullOrWhiteSpace(RepoFormPath))
         {
             status = "Ошибка: Name и Path обязательны.";
+            return;
+        }
+
+        if (RepoCheckTimeout is < 1 or > 3600)
+        {
+            status = "Задайте тайм-аут проверки от 1 до 3600 секунд.";
             return;
         }
 
@@ -1633,6 +1652,8 @@ else if (Tab == TabUi)
             BaseBranch = string.IsNullOrWhiteSpace(RepoFormBaseBranch)
                 ? "main"
                 : RepoFormBaseBranch.Trim(),
+            MergeCheckCommand = string.IsNullOrWhiteSpace(RepoCheck) ? null : RepoCheck.Trim(),
+            MergeCheckTimeoutSeconds = RepoCheckTimeout,
         });
         RepoConfigLoader.Save(Paths.ReposFile, Workspace.Repos.ToList());
 

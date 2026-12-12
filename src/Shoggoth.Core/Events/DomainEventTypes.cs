@@ -58,6 +58,7 @@ public static class DomainEventTypes
 
     // ── review.* (ревью и мердж, DESIGN.md §9.2) ─────────────────────────────
     public const string ReviewApproved = "review.approved";
+    public const string MergeChecked = "review.merge_checked";
     public const string ReviewRejected = "review.rejected";
     public const string ReviewMergedManually = "review.merged_manually";
     public const string ReviewApprovedAwaitingHuman = "review.approved_awaiting_human";

@@ -8,6 +8,7 @@ using Shoggoth.Core.Testing;
 using Shoggoth.Core.Tools;
 using Shoggoth.Infrastructure.Git;
 using Shoggoth.Infrastructure.Storage;
+using Shoggoth.Infrastructure.Shell;
 using Xunit;
 using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
@@ -86,6 +87,147 @@ public class ReviewServiceTests : IDisposable
         }
 
         return (_kanban.Find(card.Id)!, agentId);
+    }
+
+    private void ConfigureCheck(string command, int timeout = 60) => _workspace.AddRepo(new RepoConfig
+    {
+        Name = "main", Path = _repo, MergeCheckCommand = command, MergeCheckTimeoutSeconds = timeout,
+    });
+
+    [Fact]
+    public async Task MergeCheck_UsesBothBranchesBeforeApproval_AndDoesNotAdvanceAnyRef()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var (card, agent) = await PrepareAsync(policy: MergePolicy.Human);
+        File.WriteAllText(Path.Combine(_repo, "base.txt"), "base");
+        Assert.True((await _git.CommitAsync(_repo, "base only")).Success);
+        const string command = "if exist feature.txt if exist base.txt exit /b 17";
+        ConfigureCheck(command);
+        var before = (await _git.RunAsync(_repo, ["show-ref"])).Output;
+        var result = await _review.CheckMergeAsync(card.Id, new ShellService());
+        Assert.Equal(MergeCheckStatus.Failed, result.Status);
+        Assert.Equal(17, result.ExitCode);
+        Assert.NotEmpty(result.Tree!);
+        Assert.Equal(before, (await _git.RunAsync(_repo, ["show-ref"])).Output);
+        Assert.Equal(TaskStatus.Review, _kanban.Find(card.Id)!.Status);
+        Assert.False(File.Exists(Path.Combine(_repo, "feature.txt")));
+        Assert.Equal(result, _review.LastMergeCheck(card.Id));
+        Assert.True(await _review.IsCurrentAsync(result));
+
+        var agentDir = _supervisor.GetSession(agent).WorkDir!;
+        File.WriteAllText(Path.Combine(agentDir, "new.txt"), "later");
+        Assert.True((await _git.CommitAsync(agentDir, "subsequent change")).Success);
+        Assert.False(await _review.IsCurrentAsync(result));
+        Assert.DoesNotContain("_checks", (await _git.RunAsync(_repo, ["worktree", "list"])).Output);
+    }
+
+    [Fact]
+    public async Task MergeCheck_ConflictSkipsCommandAndCleansWorktree()
+    {
+        var (card, _) = await PrepareAsync(policy: MergePolicy.Human);
+        File.WriteAllText(Path.Combine(_repo, "feature.txt"), "competing version");
+        Assert.True((await _git.CommitAsync(_repo, "conflict")).Success);
+        ConfigureCheck("exit /b 33");
+        var result = await _review.CheckMergeAsync(card.Id, new ShellService());
+        Assert.Equal(MergeCheckStatus.MergeFailed, result.Status);
+        Assert.Null(result.ExitCode);
+        Assert.Null(result.Tree);
+        Assert.DoesNotContain("_checks", (await _git.RunAsync(_repo, ["worktree", "list"])).Output);
+        Assert.Equal("competing version", File.ReadAllText(Path.Combine(_repo, "feature.txt")));
+    }
+
+    [Theory]
+    [InlineData(0, 0, MergeCheckStatus.NoTests)]
+    [InlineData(4, 0, MergeCheckStatus.Passed)]
+    [InlineData(4, 1, MergeCheckStatus.Failed)]
+    public async Task MergeCheck_UsesFreshTrx_AndExpiresOnSettingsOrCriteriaChange(
+        int executed, int failed, MergeCheckStatus expected)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var (card, _) = await PrepareAsync(policy: MergePolicy.Human);
+        var approved = await _review.ReviewAsync(card.Id, ReviewVerdict.Approve, null, "human");
+        Assert.True(approved.Success, approved.Message);
+        var trx = $"<TestRun><ResultSummary><Counters executed='{executed}' failed='{failed}' passed='{executed - failed}'/></ResultSummary></TestRun>";
+        File.WriteAllText(Path.Combine(_repo, "source.xml"), trx);
+        Assert.True((await _git.CommitAsync(_repo, "test input")).Success);
+        const string command = "copy source.xml {results}\\sample.trx";
+        ConfigureCheck(command);
+        var result = await _review.CheckMergeAsync(card.Id, new ShellService());
+        Assert.Equal(expected, result.Status);
+        Assert.Equal(executed, result.Executed);
+        Assert.True(await _review.IsCurrentAsync(result));
+        ConfigureCheck("echo changed");
+        Assert.False(await _review.IsCurrentAsync(result));
+        ConfigureCheck(command);
+        _kanban.Update(card.Id, null, null, null, "new acceptance", "human");
+        Assert.False(await _review.IsCurrentAsync(result));
+    }
+
+    [Theory]
+    [InlineData("exit /b 0", MergeCheckStatus.Unverified)]
+    [InlineData("echo {results}", MergeCheckStatus.Unverified)]
+    [InlineData("ping 127.0.0.1 -n 10 > nul", MergeCheckStatus.TimedOut)]
+    public async Task MergeCheck_NoProofCannotReportGreen(string command, MergeCheckStatus expected)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var (card, _) = await PrepareAsync();
+        ConfigureCheck(command, 1);
+        var result = await _review.CheckMergeAsync(card.Id, new ShellService());
+        Assert.Equal(expected, result.Status);
+        Assert.DoesNotContain("_checks", (await _git.RunAsync(_repo, ["worktree", "list"])).Output);
+    }
+
+    [Fact]
+    public async Task MergeCheck_CancellationRemovesTemporaryWorktreeAndReleasesReview()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var (card, _) = await PrepareAsync();
+        ConfigureCheck("echo running>started.txt & ping 127.0.0.1 -n 25 > nul");
+        using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var check = _review.CheckMergeAsync(card.Id, new ShellService(), cancel.Token);
+        var parent = Path.Combine(_workspace.WorkspaceRoot, "_checks");
+        while (!Directory.Exists(parent) || !Directory.EnumerateFiles(parent, "started.txt", SearchOption.AllDirectories).Any())
+            await Task.Delay(50, cancel.Token);
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => check);
+        Assert.Empty(Directory.GetDirectories(parent));
+        var review = await _review.ReviewAsync(card.Id, ReviewVerdict.Reject, "retry", "human")
+            .WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(review.Success, review.Message);
+    }
+
+    [Fact]
+    public async Task MergeCheck_ActualManualMergeHasTheCheckedTree()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var (card, _) = await PrepareAsync(policy: MergePolicy.Human);
+        ConfigureCheck("exit /b 0");
+        var result = await _review.CheckMergeAsync(card.Id, new ShellService());
+        var merged = await _review.MergeManuallyAsync(card.Id, "human");
+        Assert.True(merged.Success, merged.Message);
+        var tree = await _git.RunAsync(_repo, ["rev-parse", "HEAD^{tree}"]);
+        Assert.Equal(tree.Output.Trim(), result.Tree);
+        Assert.False(await _review.IsCurrentAsync(result));
+    }
+
+    [Fact]
+    public async Task MergeCheck_ChangedCommandAfterRenderingRequiresAnotherClick()
+    {
+        var (card, _) = await PrepareAsync();
+        ConfigureCheck("echo first");
+        var shown = _workspace.ResolveRepo(card.Repo)!;
+        ConfigureCheck("echo replaced");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _review.CheckMergeAsync(card.Id, new ShellService(), displayedRepo: shown));
+        Assert.Null(_review.LastMergeCheck(card.Id));
+    }
+
+    [Fact]
+    public async Task MergeCheck_DisabledByDefault()
+    {
+        var (card, _) = await PrepareAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _review.CheckMergeAsync(card.Id, new ShellService()));
+        Assert.Null(_review.LastMergeCheck(card.Id));
     }
 
     [Fact]
