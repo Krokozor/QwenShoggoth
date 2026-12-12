@@ -10,6 +10,7 @@ namespace Shoggoth.Core.Agents;
 /// </summary>
 public sealed class AgentLoopRequest
 {
+    public RequestDiagnostics? Diagnostics { get; init; }
     public RepeatedFailureObserver? FailureObserver { get; init; }
     public Git.GitWorkspace? Workspace { get; init; }
     public Action<string>? RepeatedFailure { get; init; }

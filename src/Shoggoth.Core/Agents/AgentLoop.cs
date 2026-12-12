@@ -49,6 +49,8 @@ public sealed class AgentLoop
 
             var llmRequest = new LlmRequest
             {
+                Diagnostics = request.Diagnostics,
+                ServerId = request.ServerId,
                 Messages = conversation,
                 Model = request.Model,
                 Tools = mcpSearch?.Tools ?? request.Tools,

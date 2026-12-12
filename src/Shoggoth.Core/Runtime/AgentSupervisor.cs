@@ -145,6 +145,7 @@ public sealed class AgentSession
     /// Серия неудачных действий отслеживается между ходами в этой сессии.
     /// </summary>
     public RepeatedFailureObserver FailureObserver { get; } = new();
+    public RequestDiagnostics Diagnostics { get; } = new();
 
     /// <summary>
     /// Ошибка последнего хода (null — ошибок нет). Видимость отказов (P0):
@@ -2844,6 +2845,7 @@ public sealed class AgentSupervisor
         var agentId = session.Agent.Id;
         return new AgentLoopRequest
         {
+            Diagnostics = session.Diagnostics,
             FailureObserver = session.FailureObserver,
             Workspace = _gitWorkspace,
             RepeatedFailure = warning => SafeEvents.Invoke(() => ReportRepetition(session, warning), OnEventError),
