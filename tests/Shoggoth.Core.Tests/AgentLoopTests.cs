@@ -3,12 +3,73 @@ using Shoggoth.Core.Chat;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Testing;
 using Shoggoth.Core.Tools;
+using Shoggoth.Core.Tools.Files;
+using Shoggoth.Core.Tools.Shell;
+using Shoggoth.Infrastructure.Shell;
 using Xunit;
 
 namespace Shoggoth.Core.Tests;
 
 public class AgentLoopTests
 {
+    [Theory]
+    [InlineData(true, "edit_file", """{"path":"config","old_string":"flag = false","new_string":"x"}""", true)]
+    [InlineData(true, "edit_file", """{"path":"config","old_string":"e","new_string":"x"}""", true)]
+    [InlineData(true, "write_file", """{"path":"config"}""", true)]
+    [InlineData(true, "write_file", """{"path":"config/sub","content":"x"}""", true)]
+    [InlineData(true, "shell", """{"command":"exit /b 1"}""", true)]
+    [InlineData(true, "shell", """{"command":"exit /b 1","success_exit_code":1}""", false)]
+    [InlineData(true, "shell", """{"command":"echo Error: example"}""", false)]
+    [InlineData(true, "read_file", """{"path":"missing"}""", false)]
+    [InlineData(false, "write_file", """{"path":"config"}""", false)]
+    [InlineData(true, "edit_file", """{"path":"config","old_string":"true","new_string":"false"}""", true, true)]
+    public async Task StopBatch_RecordsEveryId_AndPreservesEarlierWrites(
+        bool enabled, string name, string arguments, bool skip, bool denied = false)
+    {
+        if (name == "shell" && !OperatingSystem.IsWindows()) return;
+        var root = Directory.CreateTempSubdirectory("shoggoth_batch_");
+        try
+        {
+            var profile = new AgentProfile { Id = "tester", Limits = new() { StopOnToolFailure = enabled } };
+            if (denied) profile.DeniedTools.Add(name);
+            var registry = new InMemoryToolRegistry();
+            registry.Register(new EditFileTool());
+            registry.Register(new WriteFileTool());
+            registry.Register(new ReadFileTool(new()));
+            registry.Register(new ShellTool(new(), new ShellService(), new()));
+            var request = new AgentLoopRequest
+            {
+                Profile = profile, ToolRegistry = registry, Tools = registry.Definitions, Conversation = [],
+                Context = new ToolContext { AgentId = AgentId.New(), WorkDir = root.FullName },
+                Llm = new TwoCallLlmClient(
+                    (0, "first", "write_file", """{"path":"config","content":"flag = true here"}"""),
+                    (1, "cause", name, arguments),
+                    (2, "later", "write_file", """{"path":"flag","content":"done"}"""),
+                    (3, "end", "send_message", "{}")),
+            };
+
+            var events = await CollectAsync(request);
+
+            var replies = request.Conversation.Where(m => m.Role == ChatRole.Tool).ToList();
+            Assert.Equal(["first", "cause", "later", "end"], replies.Select(m => m.ToolCallId));
+            Assert.Equal("flag = true here", File.ReadAllText(Path.Combine(root.FullName, "config")));
+            Assert.Equal(!skip, File.Exists(Path.Combine(root.FullName, "flag")));
+            if (skip)
+            {
+                Assert.Contains("cause", replies[2].Content);
+                Assert.Contains("cause", replies[3].Content);
+                Assert.DoesNotContain(events, e => e is TerminalToolCalledEvent);
+                Assert.Contains(events, e => e is AgentDoneEvent { FinalText: "Готово." });
+            }
+            if (arguments.Contains("flag = false"))
+                Assert.Contains("flag = true here", replies[1].Content);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task TextAnswer_DoneWithFinalText()
     {

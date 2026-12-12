@@ -4,6 +4,15 @@ using Shoggoth.Core.Events;
 
 namespace Shoggoth.Core.Tools;
 
+internal enum ToolFailure
+{
+    None,
+    Denied,
+    Operation,
+    ExitCode,
+    Timeout,
+}
+
 /// <summary>
 /// Контекст исполнения тулзы (аналог ToolContext в QP, DESIGN.md §16.6):
 /// агент, рабочая директория, задача. WorkDir — worktree агента
@@ -16,6 +25,16 @@ public sealed class ToolContext
     public string? WorkDir { get; init; }
 
     public string? TaskId { get; init; }
+
+    // Как и ReportOutput, состояние относится к одному последовательному вызову.
+    internal ToolFailure Failure { get; set; }
+    internal bool AllowEditHint { get; set; }
+
+    internal string Fail(string message, ToolFailure failure = ToolFailure.Operation)
+    {
+        Failure = failure;
+        return message;
+    }
 
     /// <summary>
     /// Сохранить артефакт (полный вывод тулзы) вне контекста модели: контент →

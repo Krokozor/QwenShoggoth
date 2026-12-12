@@ -225,6 +225,11 @@ public sealed class AgentLoop
 
                 yield return new ToolCallStartedEvent(call.Name, call.ArgumentsJson);
 
+                var stopOnFailure = request.Profile?.Limits.StopOnToolFailure == true;
+                request.Context.Failure = ToolFailure.None;
+                request.Context.AllowEditHint = stopOnFailure &&
+                    ToolPolicy.IsRegistryAllowed(request.Profile!, ToolNames.ReadFile);
+
                 // Живая консоль (TOOL_VISIBILITY волна 3): ReportOutput привязан
                 // к callId ЭТОГО вызова. Вызовы последовательны — мутация общего
                 // контекста между ними безопасна; sink null → стрим не привязан.
@@ -240,6 +245,7 @@ public sealed class AgentLoop
                     // тул не исполняется, даже если модель его «придумала»
                     // (галлюцинация/prompt-инъекция). Разговор остаётся well-formed.
                     result = $"Error: tool '{call.Name}' не разрешена профилем '{profile.Id}'";
+                    request.Context.Failure = ToolFailure.Denied;
                 }
                 else
                 {
@@ -269,7 +275,7 @@ public sealed class AgentLoop
                         // Реестр сам превращает исключения в текст; сюда попадаем,
                         // если кастомный реестр пробросил — фиксируем как ошибку тулзы,
                         // чтобы не оставить tool_call без ответа.
-                        result = $"Error: {ex.Message}";
+                        result = request.Context.Fail($"Error: {ex.Message}");
                     }
                     finally
                     {
@@ -282,6 +288,20 @@ public sealed class AgentLoop
                 AddToolResponse(request, call.Id, result, durationMs);
                 toolCallsExecuted++;
                 yield return new ToolCallFinishedEvent(call.Name, result, durationMs);
+
+                // У модели нет графа зависимостей между вызовами. После сбоя
+                // возвращаем ей решение о повторе всей оставшейся части ответа.
+                if (stopOnFailure && StopsBatch(call.Name) &&
+                    (request.Context.Failure != ToolFailure.None || request.ToolRegistry is null))
+                {
+                    for (var j = i + 1; j < toolCalls.Count; j++)
+                    {
+                        AddToolResponse(request, toolCalls[j].Id,
+                            $"(пропущено: ошибка {call.Name}, tool_call_id={call.Id})");
+                    }
+
+                    break;
+                }
             }
 
             // «Глаза модели» (TOOL_EXPANSION волна E, MULTIMODAL волна 3): картинки,
@@ -309,6 +329,11 @@ public sealed class AgentLoop
 
         yield return new AgentErrorEvent($"reached iteration limit ({request.MaxIterations})");
     }
+
+    private static bool StopsBatch(string name) =>
+        name.Equals(ToolNames.EditFile, StringComparison.OrdinalIgnoreCase) ||
+        name.Equals(ToolNames.WriteFile, StringComparison.OrdinalIgnoreCase) ||
+        name.Equals(ToolNames.Shell, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Автокаппинг tool-вывода (порт QP CapToolOutput, DESIGN.md §18): вывод крупнее

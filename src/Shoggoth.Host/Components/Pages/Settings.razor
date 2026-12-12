@@ -280,6 +280,10 @@ else if (Tab == TabProfiles)
                     Макс. тулзов за ход
                     <input type="number" @bind="ProfileFormMaxToolCalls" />
                 </label>
+                <label title="Пропустить оставшиеся вызовы этого ответа, включая отправку сообщения. Следующий ответ может исправить ошибку.">
+                    <input type="checkbox" @bind="ProfileFormStopOnFailure" />
+                    Остановить серию после ошибки edit_file, write_file или shell
+                </label>
                 <label title="Температура сэмплинга: 0 — детерминированно, выше — разнообразнее. 0.2 ≈ аккуратное редактирование.">
                     Температура
                     <input type="number" step="0.1" @bind="ProfileFormTemperature" />
@@ -1279,6 +1283,7 @@ else if (Tab == TabUi)
     private string ProfileFormColor = "";
     private int ProfileFormMaxTurns = 200;
     private int ProfileFormMaxToolCalls = 50;
+    private bool ProfileFormStopOnFailure;
     private double ProfileFormTemperature = 0.2;
     private int ProfileFormMaxTokens = 4096;
     private double? ProfileFormTopP;
@@ -1309,6 +1314,7 @@ else if (Tab == TabUi)
         ProfileFormColor = "";
         ProfileFormMaxTurns = 200;
         ProfileFormMaxToolCalls = 50;
+        ProfileFormStopOnFailure = false;
         ProfileFormTemperature = 0.2;
         ProfileFormMaxTokens = 4096;
         ProfileFormTopP = null;
@@ -1362,6 +1368,7 @@ else if (Tab == TabUi)
         ProfileFormColor = profile.Color ?? "";
         ProfileFormMaxTurns = profile.Limits.MaxTurns;
         ProfileFormMaxToolCalls = profile.Limits.MaxToolCallsPerTurn;
+        ProfileFormStopOnFailure = profile.Limits.StopOnToolFailure;
         ProfileFormTemperature = profile.Limits.Temperature;
         ProfileFormMaxTokens = profile.Limits.MaxTokens;
         ProfileFormTopP = profile.Limits.TopP;
@@ -1439,6 +1446,7 @@ else if (Tab == TabUi)
             {
                 MaxTurns = Math.Max(1, ProfileFormMaxTurns),
                 MaxToolCallsPerTurn = Math.Max(1, ProfileFormMaxToolCalls),
+                StopOnToolFailure = ProfileFormStopOnFailure,
                 Temperature = ProfileFormTemperature,
                 MaxTokens = Math.Max(1, ProfileFormMaxTokens),
                 TopP = ProfileFormTopP,

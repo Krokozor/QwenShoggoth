@@ -150,7 +150,7 @@ public sealed class InMemoryToolRegistry : IToolRegistry
     {
         if (!_tools.TryGetValue(name, out var tool))
         {
-            return $"Error: unknown tool '{name}'";
+            return context.Fail($"Error: unknown tool '{name}'");
         }
 
         try
@@ -164,7 +164,7 @@ public sealed class InMemoryToolRegistry : IToolRegistry
         }
         catch (Exception ex)
         {
-            return $"Error: {ex.Message}";
+            return context.Fail($"Error: {ex.Message}");
         }
     }
 }

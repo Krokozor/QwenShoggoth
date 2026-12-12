@@ -43,7 +43,7 @@ public sealed class ShellTool : ITool
             "вывод в лог, процесс живёт после хода, о завершении придёт уведомление. " +
             "action=list — список своих фоновых процессов.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"command":{"type":"string","description":"Команда для запуска"},"timeout_seconds":{"type":"integer","description":"Таймаут в секундах; -1 = без таймаута (если потолок из настроек разрешает); по умолчанию — из настроек"},"interpreter":{"type":"string","enum":["cmd","powershell"],"description":"Интерпретатор"},"detach":{"type":"boolean","description":"Запустить фоновым процессом"},"action":{"type":"string","enum":["run","list"],"description":"run (по умолчанию) или list"}},"required":[]}""",
+            """{"type":"object","properties":{"command":{"type":"string","description":"Команда для запуска"},"timeout_seconds":{"type":"integer","description":"Таймаут в секундах; -1 = без таймаута (если потолок из настроек разрешает); по умолчанию — из настроек"},"interpreter":{"type":"string","enum":["cmd","powershell"],"description":"Интерпретатор"},"success_exit_code":{"type":"integer","description":"Дополнительный успешный код для синхронной команды, например 1 при сравнении. Код 0 всегда успешен."},"detach":{"type":"boolean","description":"Запустить фоновым процессом"},"action":{"type":"string","enum":["run","list"],"description":"run (по умолчанию) или list"}},"required":[]}""",
     };
 
     public async Task<string> ExecuteAsync(
@@ -55,7 +55,7 @@ public sealed class ShellTool : ITool
         var actionText = ToolArguments.GetString(document, "action");
         if (!TryParseAction(actionText, out ShellAction action))
         {
-            return $"Error: неизвестное действие «{actionText}» (допустимы: run, list)";
+            return context.Fail($"Error: неизвестное действие «{actionText}» (допустимы: run, list)");
         }
 
         if (action == ShellAction.List)
@@ -66,18 +66,18 @@ public sealed class ShellTool : ITool
         var command = ToolArguments.GetString(document, "command");
         if (string.IsNullOrWhiteSpace(command))
         {
-            return "Error: 'command' обязателен для action=run";
+            return context.Fail("Error: 'command' обязателен для action=run");
         }
 
         if (context.WorkDir is null)
         {
-            return "Error: у агента нет рабочей директории (назначь задачу)";
+            return context.Fail("Error: у агента нет рабочей директории (назначь задачу)");
         }
 
         var interpreterText = ToolArguments.GetString(document, "interpreter");
         if (!ShellInterpreters.TryParse(interpreterText, out var interpreter))
         {
-            return $"Error: неизвестный интерпретатор «{interpreterText}» (допустимы: cmd, powershell)";
+            return context.Fail($"Error: неизвестный интерпретатор «{interpreterText}» (допустимы: cmd, powershell)");
         }
 
         var timeout = ResolveTimeoutSeconds(document);
@@ -85,7 +85,9 @@ public sealed class ShellTool : ITool
 
         return detach
             ? await RunDetachedAsync(context, command, interpreter, cancellationToken)
-            : await RunSyncAsync(context, command, interpreter, timeout, cancellationToken);
+            : await RunSyncAsync(context, command, interpreter, timeout,
+                ToolArguments.TryGetInt(document, "success_exit_code", out var code) ? code : 0,
+                cancellationToken);
     }
 
     /// <summary>
@@ -116,7 +118,7 @@ public sealed class ShellTool : ITool
     }
 
     private async Task<string> RunSyncAsync(
-        ToolContext context, string command, ShellInterpreter interpreter, int timeout,
+        ToolContext context, string command, ShellInterpreter interpreter, int timeout, int successExitCode,
         CancellationToken cancellationToken)
     {
         // Живая консоль (TOOL_VISIBILITY волна 3): ReportOutput привязан
@@ -128,13 +130,16 @@ public sealed class ShellTool : ITool
         if (result.TimedOut)
         {
             var partial = (result.PartialOutput ?? string.Empty).Trim();
-            return "Error: таймаут " + timeout + "s — процесс убит" +
-                   (partial.Length > 0 ? "\n--- partial output ---\n" + partial : string.Empty);
+            return context.Fail("Error: таймаут " + timeout + "s — процесс убит" +
+                   (partial.Length > 0 ? "\n--- partial output ---\n" + partial : string.Empty), ToolFailure.Timeout);
         }
 
         var output = result.Combined.Trim();
         var header = $"exit code: {result.ExitCode}";
-        return output.Length == 0 ? header : header + "\n" + output;
+        var message = output.Length == 0 ? header : header + "\n" + output;
+        return result.ExitCode == 0 || result.ExitCode == successExitCode
+            ? message
+            : context.Fail(message, ToolFailure.ExitCode);
     }
 
     private async Task<string> RunDetachedAsync(
@@ -143,7 +148,7 @@ public sealed class ShellTool : ITool
     {
         if (context.ResolveAgentPath is null)
         {
-            return "Error: detach-режим требует каталог данных агента (недоступен в этом контексте)";
+            return context.Fail("Error: detach-режим требует каталог данных агента (недоступен в этом контексте)");
         }
 
         var logPath = context.ResolveAgentPath(
@@ -157,7 +162,7 @@ public sealed class ShellTool : ITool
         }
         catch (Exception ex)
         {
-            return $"Error: не удалось запустить detach-процесс: {ex.Message}";
+            return context.Fail($"Error: не удалось запустить detach-процесс: {ex.Message}");
         }
 
         // pid фиксируем ДО трекинга: объект Process может быть диспознут поллингом

@@ -52,19 +52,19 @@ public sealed class EditFileTool : ITool
         var (fullPath, error) = ToolPaths.Resolve(context, path);
         if (fullPath is null)
         {
-            return error!;
+            return context.Fail(error!);
         }
 
         var oldString = ToolArguments.GetString(document, "old_string");
         var newString = ToolArguments.GetString(document, "new_string");
         if (string.IsNullOrEmpty(oldString))
         {
-            return "Error: old_string обязателен и не может быть пустым";
+            return context.Fail("Error: old_string обязателен и не может быть пустым");
         }
 
         if (!File.Exists(fullPath))
         {
-            return $"Error: файл не найден: {ToolPaths.Display(context, fullPath)}";
+            return context.Fail($"Error: файл не найден: {ToolPaths.Display(context, fullPath)}");
         }
 
         // OOM-защита (аудит): до ReadAllBytesAsync сверяем размер — иначе одна
@@ -72,9 +72,9 @@ public sealed class EditFileTool : ITool
         var size = new FileInfo(fullPath).Length;
         if (size > MaxEditBytes)
         {
-            return $"Error: файл слишком большой ({size / 1024 / 1024} МБ > лимита " +
+            return context.Fail($"Error: файл слишком большой ({size / 1024 / 1024} МБ > лимита " +
                    $"{MaxEditBytes / 1024 / 1024} МБ) — edit_file держит файл в памяти. " +
-                   "Правь крупный файл точечно через shell или режь его.";
+                   "Правь крупный файл точечно через shell или режь его.");
         }
 
         var bytes = await File.ReadAllBytesAsync(fullPath, cancellationToken);
@@ -92,7 +92,7 @@ public sealed class EditFileTool : ITool
 
         if (matches > 1)
         {
-            return $"Error: old_string встречается {matches} раз — расширь контекст, чтобы совпадение стало единственным";
+            return context.Fail($"Error: old_string встречается {matches} раз — расширь контекст, чтобы совпадение стало единственным");
         }
 
         // Точного совпадения нет: вероятно, файл с CRLF (или смешанные окончания),
@@ -106,12 +106,13 @@ public sealed class EditFileTool : ITool
         var normalizedMatches = CountOccurrences(normalizedContent, normalizedOld);
         if (normalizedMatches == 0)
         {
-            return "Error: old_string не найден в файле";
+            var hint = context.AllowEditHint ? FindEditHint(normalizedContent, normalizedOld) : "";
+            return context.Fail("Error: old_string не найден в файле" + hint);
         }
 
         if (normalizedMatches > 1)
         {
-            return $"Error: old_string (после нормализации окончаний) встречается {normalizedMatches} раз — расширь контекст";
+            return context.Fail($"Error: old_string (после нормализации окончаний) встречается {normalizedMatches} раз — расширь контекст");
         }
 
         var replaced = normalizedContent.Replace(normalizedOld, normalizedNew, StringComparison.Ordinal);
@@ -122,6 +123,30 @@ public sealed class EditFileTool : ITool
 
         AtomicFile.WriteAllText(fullPath, replaced, encoding);
         return $"Отредактировано {display} (нормализация окончаний строк)";
+    }
+
+    // Подсказка только по уникальному началу строки. Даже при близком
+    // совпадении замена требует следующего точного вызова.
+    private static string FindEditHint(string content, string oldString)
+    {
+        var prefix = oldString.AsSpan().TrimStart();
+        prefix = prefix[..Math.Min(prefix.Length, 8)];
+        while (prefix.Length >= 4)
+        {
+            var start = content.AsSpan().IndexOf(prefix, StringComparison.Ordinal);
+            if (start >= 0)
+            {
+                if (content.AsSpan(start + 1).Contains(prefix, StringComparison.Ordinal)) break;
+                var sample = content.AsSpan(start, Math.Min(200, content.Length - start));
+                var end = sample.IndexOf('\n');
+                if (end >= 0) sample = sample[..end];
+                return $"\nПохожий фрагмент (только для сверки): {sample}";
+            }
+
+            prefix = prefix[..^1];
+        }
+
+        return "";
     }
 
     /// <summary>
