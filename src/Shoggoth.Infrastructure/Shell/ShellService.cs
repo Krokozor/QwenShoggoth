@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using Shoggoth.Core.Tools;
 using Shoggoth.Core.Tools.Shell;
 
 namespace Shoggoth.Infrastructure.Shell;
@@ -22,6 +23,9 @@ public sealed class ShellService : IShellService
     /// <summary>Диагностика: каждый запуск cmd/powershell виден в логе (pid, команда, исход).</summary>
     private readonly Action<string>? _log;
 
+    private readonly ShellLimits? _limits;
+    private readonly SemaphoreSlim _buildGate = new(1, 1);
+
     public ShellService()
         : this(ProcessSupport.DefaultMaxOutputChars, log: null)
     {
@@ -32,9 +36,10 @@ public sealed class ShellService : IShellService
     {
     }
 
-    public ShellService(Action<string>? log)
+    public ShellService(Action<string>? log, ShellLimits? limits = null)
         : this(ProcessSupport.DefaultMaxOutputChars, log)
     {
+        _limits = limits;
     }
 
     public ShellService(int maxOutputChars, Action<string>? log)
@@ -49,7 +54,30 @@ public sealed class ShellService : IShellService
         ShellInterpreter interpreter,
         int timeoutSeconds,
         CancellationToken cancellationToken = default,
-        Action<string>? onOutput = null)
+        Action<string>? onOutput = null,
+        bool isBuild = false)
+    {
+        if (!isBuild || _limits?.SerializeBuilds != true)
+        {
+            return await RunProcessAsync(workDir, command, interpreter, timeoutSeconds, cancellationToken, onOutput);
+        }
+
+        // ShellService общий для всех проектов. Таймаут самой команды начнётся после ожидания.
+        await _buildGate.WaitAsync(cancellationToken);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return await RunProcessAsync(workDir, command, interpreter, timeoutSeconds, cancellationToken, onOutput);
+        }
+        finally
+        {
+            _buildGate.Release();
+        }
+    }
+
+    private async Task<ShellRunResult> RunProcessAsync(
+        string workDir, string command, ShellInterpreter interpreter, int timeoutSeconds,
+        CancellationToken cancellationToken, Action<string>? onOutput)
     {
         if (!OperatingSystem.IsWindows())
         {

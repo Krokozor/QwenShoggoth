@@ -271,7 +271,7 @@ builder.Services.AddSingleton(multimodal);
 builder.Services.AddSingleton<IShellService>(sp =>
 {
     var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("shell");
-    return new ShellService(msg => log.LogInformation("{Message}", msg));
+    return new ShellService(msg => log.LogInformation("{Message}", msg), toolLimits.Shell);
 });
 builder.Services.AddSingleton<IPtyService>(sp =>
 {

@@ -139,6 +139,9 @@ public sealed class ShellLimits
     /// может запросить любой таймаут, включая -1 (без таймаута).
     /// </summary>
     public int MaxTimeoutSeconds { get; set; } = 600;
+
+    /// <summary>Одна сборка или проверка за раз на весь хост. Обычные команды идут параллельно.</summary>
+    public bool SerializeBuilds { get; set; }
 }
 
 /// <summary>
