@@ -41,12 +41,14 @@
   const canvas = document.getElementById('game');
   const ctx = canvas.getContext('2d');
 
-  let state; // 'start' | 'play' | 'dead'
-  let ship, planets, cells, asteroids, particles, trail, camera;
+  let state; // 'start' | 'play' | 'paused' | 'dead'
+  let ship, planets, cells, asteroids, trail, camera;
   let speed, t, startX, cellsScore, holding;
   let spawnX, shakeAmp, hitStopT, deathAt, best;
   let stars = [];
   let nearPlanet = null; // планета для индикации притяжения
+  let muted = false; // звук (T-3), переключается клавишей M
+  try { muted = localStorage.getItem('gravitywell.muted') === '1'; } catch (e) { /* ignore */ }
 
   try { best = parseInt(localStorage.getItem(CFG.bestKey) || '0', 10) || 0; }
   catch (e) { best = 0; }
@@ -72,7 +74,8 @@
 
   function reset() {
     ship = { x: 200, y: CFG.H / 2, vx: CFG.ship.speed0, vy: 0, r: CFG.ship.r };
-    planets = []; cells = []; asteroids = []; particles = []; trail = [];
+    planets = []; cells = []; asteroids = []; trail = [];
+    particleCount = 0; // пул частиц обнуляется целиком (T-3)
     camera = { x: ship.x - CFG.W * 0.3, y: 0 };
     speed = CFG.ship.speed0;
     t = 0;
@@ -93,6 +96,7 @@
   // ============================================================
   function press() {
     if (state === 'start') { state = 'play'; holding = true; return; }
+    if (state === 'paused') { state = 'play'; holding = false; return; }
     if (state === 'dead') {
       // защита от мгновенного рестарта тем же нажатием
       if (performance.now() - deathAt > 400) { reset(); state = 'play'; holding = true; }
@@ -107,7 +111,18 @@
   canvas.addEventListener('touchstart', function (e) { e.preventDefault(); press(); }, { passive: false });
   window.addEventListener('touchend', release);
   window.addEventListener('keydown', function (e) {
-    if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) press(); }
+    if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) press(); return; }
+    if (e.code === 'Escape') {
+      // пауза только во время игры (T-3)
+      if (state === 'play') { state = 'paused'; holding = false; }
+      else if (state === 'paused') { state = 'play'; }
+      return;
+    }
+    if (e.code === 'KeyM') {
+      muted = !muted;
+      try { localStorage.setItem('gravitywell.muted', muted ? '1' : '0'); } catch (err) { /* ignore */ }
+      if (!muted) beep(660, 0.06, 'square'); // слышимость переключения
+    }
   });
   window.addEventListener('keyup', function (e) {
     if (e.code === 'Space') release();
@@ -215,46 +230,99 @@
   function multiplier() { return 1 + Math.floor(distance() / CFG.score.multStep); }
   function hudScore() { return cellsScore + Math.floor(distance() * multiplier()); }
 
+  // пул частиц (T-3): фиксированный массив, переиспользование объектов —
+  // без аллокаций и splice в горячем пути, стабильные 60 FPS
+  const PARTICLE_POOL = 256;
+  const particlePool = [];
+  let particleCount = 0; // активные частицы: [0, particleCount)
+  for (let i = 0; i < PARTICLE_POOL; i++) {
+    particlePool.push({ x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 1 });
+  }
+
   function spawnParticles(x, y) {
     const n = randInt(CFG.feel.particles.min, CFG.feel.particles.max);
     for (let i = 0; i < n; i++) {
+      let p;
+      if (particleCount < PARTICLE_POOL) {
+        p = particlePool[particleCount++];
+      } else {
+        // пул полон: переиспользуем самую «старую» частицу
+        p = particlePool[0];
+        for (let j = 1; j < PARTICLE_POOL; j++) {
+          if (particlePool[j].life < p.life) { p = particlePool[j]; break; }
+        }
+      }
       const ang = rand(0, Math.PI * 2);
       const sp = rand(CFG.feel.particles.speedMin, CFG.feel.particles.speedMax);
-      particles.push({
-        x: x, y: y,
-        vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp,
-        life: CFG.feel.particles.life, maxLife: CFG.feel.particles.life
-      });
+      p.x = x; p.y = y;
+      p.vx = Math.cos(ang) * sp; p.vy = Math.sin(ang) * sp;
+      p.life = CFG.feel.particles.life; p.maxLife = CFG.feel.particles.life;
     }
   }
 
-  // звук (WebAudio, без файлов) — опционально
+  // звук (WebAudio, без файлов) — опционально; mute по клавише M
   let audioCtx = null;
+  function ensureAudio() {
+    if (!audioCtx) {
+      try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+      catch (e) { return null; }
+    }
+    if (audioCtx.state === 'suspended') { try { audioCtx.resume(); } catch (e) { /* ignore */ } }
+    return audioCtx;
+  }
   function beep(freq, dur, type) {
+    if (muted) return;
     try {
-      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const o = audioCtx.createOscillator();
-      const g = audioCtx.createGain();
+      const ac = ensureAudio();
+      if (!ac) return;
+      const o = ac.createOscillator();
+      const g = ac.createGain();
       o.type = type || 'square';
       o.frequency.value = freq;
-      g.gain.setValueAtTime(0.08, audioCtx.currentTime);
-      g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
-      o.connect(g); g.connect(audioCtx.destination);
-      o.start(); o.stop(audioCtx.currentTime + dur);
+      g.gain.setValueAtTime(0.08, ac.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + dur);
+      o.connect(g); g.connect(ac.destination);
+      o.start(); o.stop(ac.currentTime + dur);
     } catch (e) { /* звук не критичен */ }
   }
   function deathSound() {
+    if (muted) return;
     try {
-      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const len = Math.floor(audioCtx.sampleRate * 0.3);
-      const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      const ac = ensureAudio();
+      if (!ac) return;
+      const len = Math.floor(ac.sampleRate * 0.3);
+      const buf = ac.createBuffer(1, len, ac.sampleRate);
       const data = buf.getChannelData(0);
       for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
-      const src = audioCtx.createBufferSource();
-      const g = audioCtx.createGain();
+      const src = ac.createBufferSource();
+      const g = ac.createGain();
       g.gain.value = 0.15;
-      src.buffer = buf; src.connect(g); g.connect(audioCtx.destination);
+      src.buffer = buf; src.connect(g); g.connect(ac.destination);
       src.start();
+    } catch (e) { /* ignore */ }
+  }
+
+  // низкий гул при притяжении (T-3): один осциллятор, gain плавно меняется
+  let humOsc = null, humGain = null;
+  function updateHum(active) {
+    try {
+      if (active && !muted) {
+        const ac = ensureAudio();
+        if (!ac) return;
+        if (!humOsc) {
+          humOsc = ac.createOscillator();
+          humGain = ac.createGain();
+          humOsc.type = 'sawtooth';
+          humOsc.frequency.value = 55;
+          humGain.gain.value = 0;
+          humOsc.connect(humGain); humGain.connect(ac.destination);
+          humOsc.start();
+        }
+        humGain.gain.setTargetAtTime(0.05, ac.currentTime, 0.05);
+      } else if (humOsc) {
+        const ac = audioCtx;
+        humGain.gain.setTargetAtTime(0, ac.currentTime, 0.05);
+      }
     } catch (e) { /* ignore */ }
   }
 
@@ -262,6 +330,7 @@
     if (state !== 'play') return;
     state = 'dead';
     deathAt = performance.now();
+    updateHum(false); // гул притяжения глушим при смерти
     shakeAmp = CFG.feel.shake.amp;
     hitStopT = CFG.feel.hitStop.time;
     const s = hudScore();
@@ -297,6 +366,7 @@
           }
         }
       }
+      updateHum(!!nearPlanet); // низкий гул, пока действует притяжение (T-3)
 
       // горизонталь: всегда вправо с текущей скоростью (GDD 2.1);
       // гравитация влияет только на вертикальную составляющую
@@ -345,13 +415,21 @@
       if (state === 'play' && (ship.y < CFG.death.outMin || ship.y > CFG.death.outMax)) die();
     }
 
-    // частицы живут всегда (в т.ч. во время hit-stop)
-    for (let i = particles.length - 1; i >= 0; i--) {
-      const p = particles[i];
+    // частицы живут всегда (в т.ч. во время hit-stop); пул — swap-remove,
+    // без splice и аллокаций (T-3)
+    for (let i = 0; i < particleCount; i++) {
+      const p = particlePool[i];
       p.life -= dt;
+      if (p.life <= 0) {
+        // swap с последней активной, текущий индекс повторяем
+        const lastP = particlePool[--particleCount];
+        particlePool[particleCount] = p;
+        particlePool[i] = lastP;
+        i--;
+        continue;
+      }
       p.x += p.vx * dt;
       p.y += p.vy * dt;
-      if (p.life <= 0) particles.splice(i, 1);
     }
 
     // камера (GDD 2.7)
@@ -502,8 +580,8 @@
 
   function drawParticles() {
     ctx.save();
-    for (let i = 0; i < particles.length; i++) {
-      const p = particles[i];
+    for (let i = 0; i < particleCount; i++) {
+      const p = particlePool[i];
       const f = p.life / p.maxLife;
       ctx.globalAlpha = f;
       ctx.fillStyle = f > 0.5 ? '#fff' : '#ff0';
@@ -539,6 +617,11 @@
     ctx.fillText('x' + multiplier(), 20, 86);
     ctx.textAlign = 'right';
     ctx.fillText('BEST ' + best, CFG.W - 20, 34);
+    if (muted) {
+      ctx.fillStyle = '#888';
+      ctx.font = '16px monospace';
+      ctx.fillText('MUTED (M)', CFG.W - 20, 58);
+    }
     ctx.restore();
   }
 
@@ -584,6 +667,7 @@
       { text: 'ДЕРЖИ МЫШЬ / ПРОБЕЛ — притяжение к планете', y: 400, font: '22px monospace' },
       { text: 'ОТПУСТИ — полёт по инерции', y: 435, font: '22px monospace' },
       { text: 'собирай ячейки, уклоняйся от астероидов и планет', y: 480, font: '18px monospace', color: '#ff0' },
+      { text: 'ESC — пауза · M — звук вкл/выкл', y: 515, font: '16px monospace', color: '#888' },
       { text: 'НАЖМИ, ЧТОБЫ НАЧАТЬ', y: 560, font: 'bold 26px monospace', color: '#39ff14' }
     ]);
   }
@@ -601,6 +685,17 @@
     ]);
   }
 
+  function drawPauseScreen() {
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(0, 0, CFG.W, CFG.H);
+    ctx.restore();
+    drawCentered([
+      { text: 'ПАУЗА', y: 330, font: 'bold 56px monospace', color: '#0ff' },
+      { text: 'ESC — продолжить', y: 400, font: '22px monospace', color: '#39ff14' }
+    ]);
+  }
+
   // ============================================================
   // 8. Main loop
   // ============================================================
@@ -611,6 +706,7 @@
     update(dt);
     render();
     if (state === 'start') drawStartScreen();
+    if (state === 'paused') drawPauseScreen();
     if (state === 'dead') drawDeathScreen();
     requestAnimationFrame(frame);
   }
@@ -636,6 +732,8 @@
       getShip: function () { return ship; },
       getPlanets: function () { return planets; },
       setHolding: function (v) { holding = v; },
+      isMuted: function () { return muted; },
+      setMuted: function (v) { muted = !!v; },
       update: update
     };
   }
