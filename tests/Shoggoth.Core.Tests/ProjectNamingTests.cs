@@ -2,6 +2,7 @@ using System.Text.Json;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Background;
 using Shoggoth.Core.Board;
+using Shoggoth.Core.Events;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Git;
 using Shoggoth.Core.Projects;
@@ -90,6 +91,7 @@ public class ProjectNamingTests : IDisposable
             WorkspaceDir = workspaceDir,
             Board = board,
             Events = events,
+            Attention = new AttentionService(),
             Agents = agents,
             Kanban = kanban,
             Supervisor = supervisor,

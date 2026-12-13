@@ -34,6 +34,14 @@ public static class UiPrefs
         /// тентакли. Настройка — Настройки → «Анимации».
         /// </summary>
         public bool IgnoreReducedMotion { get; set; }
+
+        /// <summary>
+        /// Размер стикера внимания над нодой в /workspace, px (24–160,
+        /// дефолт 48). Настройка — Настройки → «Внимание». Читает attention.js
+        /// (кладёт в --ws-attn-size кнопки-маркера); C#-код размер не
+        /// применяет, только хранит.
+        /// </summary>
+        public int AttentionStickerSize { get; set; } = 48;
     }
 
     /// <summary>Разобрать сохранённые настройки; null/битый JSON → дефолты.</summary>

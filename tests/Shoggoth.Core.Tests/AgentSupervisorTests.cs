@@ -1,6 +1,7 @@
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
+using Shoggoth.Core.Events;
 using Shoggoth.Core.Git;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Review;
@@ -162,6 +163,63 @@ public class AgentSupervisorTests : IDisposable
         var conv2 = _supervisor.GetSession(id).ConversationSnapshot();
         Assert.Contains(conv2,
             m => m.Role == ChatRole.User && m.Content.Contains("mid-turn сообщение"));
+    }
+
+    // ── USER_ATTENTION: финальный отчёт только без АКТИВНЫХ потомков ────────
+    // Сигнал «посмотри на меня» пишется, лишь когда ни один потомок не в ходу
+    // (не держит серверный слот и не ждёт его в очереди) — иначе он сможет
+    // отчитаться позже, и «финал» ложен. Простой потомок сам не напишет.
+
+    [Fact]
+    public async Task Attention_FinalReport_Recorded_WhenNoWorkers()
+    {
+        _supervisor.Attention = new AttentionService();
+        var dir = _supervisor.Spawn("director", "Dir");
+        _llm.EnqueueText("Всё готово");
+
+        await _supervisor.RunTurnAsync(dir);
+
+        var item = Assert.Single(_supervisor.Attention!.Items);
+        Assert.Equal(dir.Value, item.AgentId);
+        Assert.Equal(AttentionSignalKind.FinalReport, item.Kind);
+    }
+
+    [Fact]
+    public async Task Attention_FinalReport_Recorded_WhenWorkerIdle()
+    {
+        // Воркер жив, но простоя (ход не идёт, слот не держит) — сам он не
+        // отчитается, поэтому финальный отчёт директора настоящий.
+        _supervisor.Attention = new AttentionService();
+        var dir = _supervisor.Spawn("director", "Dir");
+        _supervisor.Spawn("worker", "Worker-1", spawnedBy: dir);
+        _llm.EnqueueText("Всё готово");
+
+        await _supervisor.RunTurnAsync(dir);
+
+        Assert.Single(_supervisor.Attention!.Items);
+    }
+
+    [Fact]
+    public async Task Attention_FinalReport_Skipped_WhileWorkerRunning()
+    {
+        // Воркер в ходу (занял слот / стоит в очереди на него) — он ещё может
+        // отчитаться, поэтому «финал» директора ложен и сигнал не пишется.
+        _supervisor.Attention = new AttentionService();
+        var dir = _supervisor.Spawn("director", "Dir");
+        var worker = _supervisor.Spawn("worker", "Worker-1", spawnedBy: dir);
+        var workerSession = _supervisor.GetSession(worker);
+        Assert.True(workerSession.TryBeginTurn()); // имитация: воркер в ходу
+
+        try
+        {
+            _llm.EnqueueText("Промежуточный ответ");
+            await _supervisor.RunTurnAsync(dir);
+            Assert.Empty(_supervisor.Attention!.Items);
+        }
+        finally
+        {
+            workerSession.EndTurn();
+        }
     }
 
     /// <summary>Тулз-зонд: выполняет действие во время исполнения тулза (ход идёт).</summary>

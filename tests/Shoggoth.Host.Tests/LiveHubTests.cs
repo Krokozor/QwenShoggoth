@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Llm;
@@ -147,6 +148,88 @@ public class LiveHubTests : IDisposable
     }
 
     [Fact]
+    public void GetGenerationRate_BeforeTurn_Null()
+    {
+        // Счётчик токенов/с: до первого хода буфера нет — скорости нет.
+        var id = _supervisor.Spawn("worker", "Worker-7");
+        Assert.Null(_hub.GetGenerationRate(id));
+    }
+
+    [Fact]
+    public async Task GenerationRate_VisibleDuringStreaming_ClearedAfterTurn()
+    {
+        // Счётчик токенов/с (рядом с селектором сервера в чате): при задержках
+        // между чанками скорость видна во время стрима (StreamChanged срабатывает
+        // после минимального окна MinRateWindow), после конца хода исчезает —
+        // буфер и отсчёт сегмента чистятся вместе с ходом.
+        var inner = new ScriptedLlmClient();
+        inner.EnqueueText("раз", "два", "три", "четыре", "пять", "шесть", "семь", "восемь");
+        var store = new JsonFileStore(Path.Combine(_root, "rate"));
+        var events = new FileEventLog(store);
+        var kanban = new KanbanService(new JsonTaskBoard(store), events);
+        var todos = new TodoService(new FileAgentStore(store), events);
+        var slots = new SlotManager(
+            [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
+            _ => new DelayedLlmClient(inner, TimeSpan.FromMilliseconds(60)));
+        var supervisor = new AgentSupervisor(_tools, events, kanban, slots);
+        supervisor.RegisterProfile(new AgentProfile
+        {
+            Id = "worker",
+            Name = "Worker",
+            SystemPrompt = "Ты — исполнитель.",
+        });
+        using var hub = new LiveHub(supervisor, kanban, todos);
+
+        var id = supervisor.Spawn("worker", "Worker-rate");
+        LiveRate? seen = null;
+        void OnStream(AgentId agentId)
+        {
+            if (agentId == id)
+            {
+                // Первая перерисовка приходит до истечения минимального окна —
+                // запоминаем первую НЕ-null скорость.
+                seen ??= hub.GetGenerationRate(agentId);
+            }
+        }
+
+        hub.StreamChanged += OnStream;
+        try
+        {
+            await supervisor.RunTurnAsync(id);
+        }
+        finally
+        {
+            hub.StreamChanged -= OnStream;
+        }
+
+        var rate = seen
+            ?? throw new InvalidOperationException("скорость не была видна во время стрима");
+        Assert.True(rate.TokensPerSecond > 0);
+        Assert.True(rate.EstimatedTokens > 0);
+
+        // Ход закончился — буфер снят, счётчик скрыт.
+        Assert.Null(hub.GetGenerationRate(id));
+    }
+
+    [Fact]
+    public async Task GenerationRate_NullWhileToolExecuting()
+    {
+        // Между сегментами генерации (исполнение тулза) счётчик скрыт: отсчёт
+        // сегмента сбрасывается на коммите assistant-сообщения — скорость
+        // принадлежит текущей генерации, а не всему ходу.
+        var id = _supervisor.Spawn("worker", "Worker-8");
+        var probe = new RateProbeTool(() => _hub.GetGenerationRate(id));
+        _tools.Register(probe);
+        _llm.EnqueueTextWithToolCall("текст", "rate-probe", "{}");
+        _llm.EnqueueText("готово");
+
+        await _supervisor.RunTurnAsync(id);
+
+        Assert.True(probe.Executed);
+        Assert.Null(probe.Seen);
+    }
+
+    [Fact]
     public void TodoChanged_RaisesHubChanged()
     {
         // AGENT_TODO.md: правка плана (тулза/человек) → Changed хаба →
@@ -251,6 +334,65 @@ public class LiveHubTests : IDisposable
             context.ReportOutput?.Invoke("строка2");
             SeenDuringExecution = _readCurrentTool();
             return Task.FromResult("ok");
+        }
+    }
+
+    /// <summary>
+    /// Тулза-зонд счётчика токенов/с: читает скорость в момент исполнения
+    /// (проверка сброса отсчёта между сегментами генерации).
+    /// </summary>
+    private sealed class RateProbeTool : ITool
+    {
+        private readonly Func<LiveRate?> _readRate;
+
+        public RateProbeTool(Func<LiveRate?> readRate) => _readRate = readRate;
+
+        public bool Executed { get; private set; }
+
+        public LiveRate? Seen { get; private set; }
+
+        public ToolDefinition Definition { get; } = new()
+        {
+            Name = "rate-probe",
+            Description = "Зонд счётчика токенов/с",
+        };
+
+        public Task<string> ExecuteAsync(
+            string argumentsJson,
+            ToolContext context,
+            CancellationToken cancellationToken = default)
+        {
+            Executed = true;
+            Seen = _readRate();
+            return Task.FromResult("ok");
+        }
+    }
+
+    /// <summary>
+    /// LLM-клиент с задержкой между чанками: счётчику токенов/с нужно реальное
+    /// время между токенами (окно MinRateWindow измеряется в миллисекундах),
+    /// а ScriptedLlmClient выдаёт чанки мгновенно.
+    /// </summary>
+    private sealed class DelayedLlmClient : ILlmClient
+    {
+        private readonly ILlmClient _inner;
+        private readonly TimeSpan _delay;
+
+        public DelayedLlmClient(ILlmClient inner, TimeSpan delay)
+        {
+            _inner = inner;
+            _delay = delay;
+        }
+
+        public async IAsyncEnumerable<LlmChunk> StreamAsync(
+            LlmRequest request,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await foreach (var chunk in _inner.StreamAsync(request, cancellationToken))
+            {
+                yield return chunk;
+                await Task.Delay(_delay, cancellationToken);
+            }
         }
     }
 }

@@ -13,6 +13,13 @@ namespace Shoggoth.Host;
 public sealed record LiveTool(string Name, string? ArgumentsJson, string Output, DateTimeOffset StartedAt);
 
 /// <summary>
+/// Живая скорость генерации (счётчик токенов/с в чате): оценочное число токенов
+/// (chars/4 — серверный usage приходит только в Final-чанке, DESIGN §16.5) с
+/// начала текущего сегмента генерации, делённое на прошедшее время.
+/// </summary>
+public sealed record LiveRate(double TokensPerSecond, long EstimatedTokens);
+
+/// <summary>
 /// Хаб live-обновлений UI (DESIGN.md §10): агрегирует события канбана, супервайзера
 /// и ходов агентов; компоненты подписываются на <see cref="Changed"/> и перерисовываются
 /// (InvokeAsync(StateHasChanged) — события приходят из фоновых потоков wake-цикла).
@@ -55,6 +62,12 @@ public sealed class LiveHub : IDisposable
 
         /// <summary>Момент старта текущего тулза (таймер UI).</summary>
         public DateTimeOffset? ToolStartedAt { get; set; }
+
+        /// <summary>
+        /// Момент первого токена текущего сегмента генерации (счётчик токенов/с).
+        /// Сбрасывается на коммите assistant-сообщения: новый сегмент — новый отсчёт.
+        /// </summary>
+        public DateTimeOffset? GenerationStartedAt { get; set; }
     }
 
     /// <summary>
@@ -289,6 +302,9 @@ public sealed class LiveHub : IDisposable
         lock (_gate)
         {
             state = GetOrCreateStream(agentId);
+
+            // Отсчёт скорости генерации: первый токен сегмента фиксирует старт.
+            state.GenerationStartedAt ??= DateTimeOffset.UtcNow;
             (reasoning ? state.Reasoning : state.Content).Append(text);
 
             if (!TryThrottleStreamRaise(agentId))
@@ -369,6 +385,9 @@ public sealed class LiveHub : IDisposable
             {
                 state.Content.Clear();
                 state.Reasoning.Clear();
+
+                // Новый сегмент генерации — отсчёт скорости начинается заново.
+                state.GenerationStartedAt = null;
             }
         }
     }
@@ -439,6 +458,46 @@ public sealed class LiveHub : IDisposable
             return _streams.TryGetValue(agentId, out var state)
                 ? (state.Content.ToString(), state.Reasoning.ToString())
                 : null;
+        }
+    }
+
+    /// <summary>
+    /// Минимальное окно счётчика токенов/с: первые токены делятся на почти
+    /// нулевое время — скорость взлетала бы до тысяч; до истечения окна
+    /// счётчик скрыт (null).
+    /// </summary>
+    private static readonly TimeSpan MinRateWindow = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>
+    /// Живая скорость генерации (счётчик токенов/с рядом с селектором сервера
+    /// в чате): оценочное число токенов (chars/4 — серверный usage приходит
+    /// только в Final-чанке) с начала текущего сегмента генерации, делённое
+    /// на прошедшее время. Null — генерации нет (простой, исполнение тулза,
+    /// ход закончился).
+    /// </summary>
+    public LiveRate? GetGenerationRate(AgentId agentId)
+    {
+        lock (_gate)
+        {
+            if (!_streams.TryGetValue(agentId, out var state)
+                || state?.GenerationStartedAt is not { } startedAt)
+            {
+                return null;
+            }
+
+            var elapsed = DateTimeOffset.UtcNow - startedAt;
+            if (elapsed < MinRateWindow)
+            {
+                return null;
+            }
+
+            var chars = state.Content.Length + state.Reasoning.Length;
+            if (chars == 0)
+            {
+                return null;
+            }
+
+            return new LiveRate(chars / 4.0 / elapsed.TotalSeconds, chars / 4);
         }
     }
 

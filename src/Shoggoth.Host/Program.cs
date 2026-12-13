@@ -369,8 +369,14 @@ ProjectContainer Factory(
 
     var store = new JsonFileStore(projectDir);
     var events = new FileEventLog(store);
+    // USER_ATTENTION (волна 1): буфер сигналов «агент закончил/спрашивает».
+    // Хуки — супервайзер (финальный ответ) и канбан (ask_human); восстановление
+    // из журнала — переживает рестарт хоста.
+    var attention = new AttentionService();
+    attention.Restore(events);
     var board = new JsonTaskBoard(store);
     var kanban = new KanbanService(board, events);
+    kanban.Attention = attention;
     var agents = new FileAgentStore(store);
     // D-2 культура: битые строки history/inbox видны в логе и UI, а не
     // исчезают молча (тихий пропуск = тихая потеря сообщений).
@@ -409,6 +415,7 @@ ProjectContainer Factory(
         defaultWorkDir: repoRoot,
         pinnedFiles: pinned,
         browserHub: browserHub);
+    supervisor.Attention = attention;
 
     // BROWSER.md §4.4: архивация скачиваний при удалении агента — директор мог
     // забыть, что агент что-то скачал; файлы переезжают в archive/agents/<id>/
@@ -494,6 +501,7 @@ ProjectContainer Factory(
         Agents = agents,
         Kanban = kanban,
         Supervisor = supervisor,
+        Attention = attention,
         Git = gitWorkspace,
         Review = review,
         Pinned = pinned,
@@ -875,6 +883,36 @@ app.MapGet("/health", () => Results.Ok(new
     projects = projects.Containers.Count,
     activeProject = projects.Active?.Project.Id,
 }));
+
+// USER_ATTENTION (волна 1): данные для колокольчика и маркеров нод — опрашивает
+// attention.js. Не под /api: браузер не знает API-ключ, а данные не чувствительнее
+// того, что Blazor UI и так показывает любому посетителю.
+app.MapGet("/ui/attention", () =>
+{
+    var container = projects.Active;
+    if (container is null)
+    {
+        return Results.Json(Array.Empty<object>());
+    }
+
+    var names = container.Supervisor.Sessions.ToDictionary(
+        s => s.Agent.Id.Value, s => s.Agent.Name);
+    return Results.Json(container.Attention.Items.Select(i => new
+    {
+        agent = i.AgentId,
+        name = names.TryGetValue(i.AgentId, out var n) ? n : i.AgentId,
+        // Ключи читает attention.js: «question» — спрашивает, «failure» — упал,
+        // «final» — закончил. Failure раньше терялся за «final» (баг).
+        kind = i.Kind switch
+        {
+            AttentionSignalKind.Question => "question",
+            AttentionSignalKind.Failure => "failure",
+            _ => "final",
+        },
+        ts = i.Ts.ToUnixTimeMilliseconds(),
+        snippet = i.Snippet,
+    }).ToArray());
+});
 app.UseWebSockets(); // BROWSER.md волна 3: /ws/browser/{agentId} (takeover-стрим)
 app.MapShoggothApi();
 app.MapRazorComponents<App>()

@@ -959,6 +959,134 @@ else if (Tab == TabUi)
     </div>
 
     <div class="panel">
+        <h2>Внимание</h2>
+        <p class="muted">
+            Как сигнализировать о завершении/вопросе/падении каждого агента
+            (USER_ATTENTION). Пресеты живут в этом браузере; маркер показывается
+            на ноде в /workspace и в колокольчике сайдбара, клик по нему —
+            «прочитано + открыть чат на последнем сообщении». «выкл» — текущее
+            поведение. Свой стиль можно экспортировать/импортировать JSON-ом —
+            не продвигаем его, делимся по желанию.
+        </p>
+
+        <div class="attention-size-row">
+            <label title="Размер стикера над нодой в /workspace (px). Стикер появляется, когда агент закончил или спрашивает; клик — открыть чат.">
+                Размер стикера
+                <input type="range" min="24" max="160" step="2"
+                       @bind="_attentionStickerSize" @bind:after="PersistUiPrefs" />
+            </label>
+            <span class="muted">@_attentionStickerSize px</span>
+        </div>
+
+        <h3>Пресеты</h3>
+        @foreach (var (name, def) in _attentionPresets)
+        {
+            <div class="attention-preset-row">
+                <span class="attention-preset-name">@name</span>
+                <span class="muted">@DescribePreset(def)</span>
+                <button class="btn btn-xs" @onclick="() => EditPreset(name)"
+                        title="Редактировать пресет">✎</button>
+                <button class="btn btn-xs" @onclick="() => DeletePreset(name)"
+                        title="Удалить пресет">🗑</button>
+            </div>
+        }
+        @if (_attentionPresetEdit is not null)
+        {
+            <div class="attention-preset-form">
+                <label>Имя
+                    <input class="field" @bind="_attentionPresetEdit.Name" maxlength="40" />
+                </label>
+                <label>Маркер (эмодзи/текст)
+                    <input class="field" @bind="_attentionPresetEdit.Marker" maxlength="8" />
+                </label>
+                <label>Цвет
+                    <input type="color" @bind="_attentionPresetEdit.Color" />
+                </label>
+                <label>Свечение
+                    <select class="ws-edge-style-select" @bind="_attentionPresetEdit.Glow">
+                        <option value="0">нет</option>
+                        <option value="1">слабое</option>
+                        <option value="2">среднее</option>
+                        <option value="3">сильное</option>
+                    </select>
+                </label>
+                <label>Звук
+                    <select class="ws-edge-style-select" @bind="_attentionPresetEdit.Sound">
+                        <option value="">нет</option>
+                        <option value="ping">ping</option>
+                        <option value="chime">chime</option>
+                        <option value="alarm">alarm</option>
+                        <option value="custom">свой</option>
+                    </select>
+                </label>
+                @if (_attentionPresetEdit.Sound == "custom")
+                {
+                    <label>Свой звук (≤300 КиБ)
+                        <InputFile OnChange="OnPresetSoundFile" accept="audio/*" />
+                    </label>
+                }
+                <div class="attention-stickers">
+                    <span class="muted">Готовые стикеры:</span>
+                    @foreach (var s in AttentionStickerNames)
+                    {
+                        <button type="button"
+                                class="attention-sticker @(_attentionPresetEdit?.Image == AttentionStickerPath(s) ? "selected" : "")"
+                                title="@s"
+                                @onclick="() => PickSticker(s)">
+                            <img src="@AttentionStickerPath(s)" alt="@s" loading="lazy" />
+                        </button>
+                    }
+                    <button type="button" class="attention-sticker clear" title="Без картинки"
+                            @onclick="() => PickSticker(null)">✕</button>
+                </div>
+                <label>Своя картинка-маркер (≤200 КиБ, вместо текста)
+                    <InputFile OnChange="OnPresetImageFile"
+                               accept="image/png,image/jpeg,image/gif,image/webp" />
+                </label>
+                <div class="toolbar">
+                    <button class="btn btn-primary" @onclick="SavePreset">Сохранить</button>
+                    <button class="btn" @onclick="CancelPreset">Отмена</button>
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="toolbar">
+                <button class="btn" @onclick="NewPreset">＋ Новый пресет</button>
+                <button class="btn" @onclick="ExportPresets">Экспорт JSON</button>
+                <label class="btn" title="Импорт пресетов из JSON">
+                    Импорт JSON
+                    <InputFile OnChange="ImportPresets" accept=".json,application/json"
+                               style="display:none;" />
+                </label>
+            </div>
+        }
+
+        <h3>Агенты</h3>
+        @if (AttentionSessions.Count == 0)
+        {
+            <p class="muted">В активном проекте нет агентов.</p>
+        }
+        @foreach (var s in AttentionSessions)
+        {
+            <label class="attention-row">
+                <span class="attention-row-name">@s.Agent.Name <small class="muted">@s.Agent.Id.Value</small></span>
+                <select class="ws-edge-style-select" value="@AttentionAssign(s.Agent.Id.Value)"
+                        @onchange="e => OnAttentionChange(s.Agent.Id.Value, e)"
+                        title="Как привлекать внимание к этому агенту">
+                    <option value="off">выкл</option>
+                    <option value="mark">метка</option>
+                    <option value="glow">метка + свечение</option>
+                    @foreach (var name in _attentionPresets.Keys)
+                    {
+                        <option value="@name">@name</option>
+                    }
+                </select>
+            </label>
+        }
+    </div>
+
+    <div class="panel">
         <h2>Рантайм (серверно, config/settings.json)</h2>
         <label class="checkbox-row" title="Записывать в history.jsonl полный промпт-снапшот на каждую итерацию.">
             <input type="checkbox" @bind="SavePrompts" @bind:after="PersistSavePrompts" />
@@ -2065,6 +2193,262 @@ else if (Tab == TabUi)
     private bool IgnoreReducedMotion;
     private bool SavePrompts;
 
+    // Размер стикера внимания над нодой (/workspace), px. Хранится в UiPrefs
+    // (тот же ключ, что у подписей/анимаций); применяет attention.js.
+    private int _attentionStickerSize = 48;
+
+    // ── Внимание (USER_ATTENTION волны 1–3) ──────────────────────────────
+    // агент → имя пресета; пользовательские пресеты (маркер/цвет/свечение/
+    // звук/картинка) — localStorage этого браузера. Встроенные имена
+    // off/mark/glow зарезервированы (attention.js).
+    private const string AttentionAssignKey = "shoggoth.attention-assign-v1";
+    private const string AttentionPresetsKey = "shoggoth.attention-presets-v1";
+    private static readonly string[] BuiltinAttentionPresets = ["off", "mark", "glow"];
+    private static readonly JsonSerializerOptions AttentionJson = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
+    private Dictionary<string, string> _attentionAssign = new();
+    private Dictionary<string, AttentionPresetDraft> _attentionPresets = new();
+    private AttentionPresetDraft? _attentionPresetEdit;
+    private string? _attentionPresetEditingName;
+
+    private sealed class AttentionPresetDraft
+    {
+        public string Name { get; set; } = "";
+        public string Marker { get; set; } = "!";
+        public string Color { get; set; } = "";
+        public int Glow { get; set; }
+        public string Sound { get; set; } = "";
+        public string? SoundData { get; set; }
+        public string? Image { get; set; }
+    }
+
+    private IReadOnlyCollection<AgentSession> AttentionSessions =>
+        Projects.Active?.Supervisor.Sessions ?? [];
+
+    private string AttentionAssign(string agentId) =>
+        _attentionAssign.TryGetValue(agentId, out var v) ? v : "off";
+
+    private async Task OnAttentionChange(string agentId, ChangeEventArgs e)
+    {
+        _attentionAssign[agentId] = e.Value?.ToString() ?? "off";
+        await PersistAssign();
+    }
+
+    private async Task PersistAssign()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("setItem", AttentionAssignKey,
+                JsonSerializer.Serialize(_attentionAssign));
+            status = "Настройка сохранена (этот браузер).";
+        }
+        catch
+        {
+            status = "Не удалось сохранить: localStorage недоступен.";
+        }
+    }
+
+    private async Task PersistPresets()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("setItem", AttentionPresetsKey,
+                JsonSerializer.Serialize(_attentionPresets, AttentionJson));
+        }
+        catch
+        {
+            status = "Не удалось сохранить: localStorage недоступен.";
+        }
+    }
+
+    private void NewPreset()
+    {
+        _attentionPresetEdit = new AttentionPresetDraft();
+        _attentionPresetEditingName = null;
+    }
+
+    private void EditPreset(string name)
+    {
+        if (!_attentionPresets.TryGetValue(name, out var def)) return;
+        _attentionPresetEdit = new AttentionPresetDraft
+        {
+            Name = name,
+            Marker = def.Marker,
+            Color = def.Color,
+            Glow = def.Glow,
+            Sound = def.Sound,
+            SoundData = def.SoundData,
+            Image = def.Image,
+        };
+        _attentionPresetEditingName = name;
+    }
+
+    private void CancelPreset()
+    {
+        _attentionPresetEdit = null;
+        _attentionPresetEditingName = null;
+    }
+
+    private async Task SavePreset()
+    {
+        var draft = _attentionPresetEdit;
+        if (draft is null) return;
+        var name = draft.Name.Trim();
+        if (name.Length == 0 || BuiltinAttentionPresets.Contains(name))
+        {
+            status = "Имя пресета пустое или зарезервировано (off/mark/glow).";
+            return;
+        }
+
+        if (_attentionPresetEditingName is { } old && old != name)
+        {
+            _attentionPresets.Remove(old);
+
+            // Агенты, назначенные на старое имя, переезжают на новое — иначе
+            // они молча откатились бы к «выкл» (assign ссылается на имя).
+            var renamed = false;
+            foreach (var key in _attentionAssign.Keys.ToList())
+            {
+                if (_attentionAssign[key] == old)
+                {
+                    _attentionAssign[key] = name;
+                    renamed = true;
+                }
+            }
+
+            if (renamed)
+            {
+                await PersistAssign();
+            }
+        }
+
+        _attentionPresets[name] = draft;
+        _attentionPresetEdit = null;
+        _attentionPresetEditingName = null;
+        await PersistPresets();
+        status = $"Пресет «{name}» сохранён (этот браузер).";
+    }
+
+    private async Task DeletePreset(string name)
+    {
+        _attentionPresets.Remove(name);
+        await PersistPresets();
+        status = $"Пресет «{name}» удалён.";
+    }
+
+    private async Task ExportPresets()
+    {
+        var json = JsonSerializer.Serialize(_attentionPresets, AttentionJson);
+        await JS.InvokeVoidAsync("attentionExport", json);
+    }
+
+    private async Task ImportPresets(InputFileChangeEventArgs e)
+    {
+        const long max = 512 * 1024;
+        if (e.File.Size > max)
+        {
+            status = "Файл больше 512 КиБ.";
+            return;
+        }
+
+        try
+        {
+            using var reader = new StreamReader(e.File.OpenReadStream(max));
+            var imported = JsonSerializer.Deserialize<Dictionary<string, AttentionPresetDraft>>(
+                await reader.ReadToEndAsync(), AttentionJson);
+            if (imported is null) throw new JsonException();
+            foreach (var (name, def) in imported)
+            {
+                if (BuiltinAttentionPresets.Contains(name)) continue;
+
+                // Импорт — чужой файл: зажимаем значения в диапазоны редактора,
+                // иначе битый JSON может раздуть localStorage (длинный маркер)
+                // или выставить свечение вне 0..3.
+                var marker = def.Marker ?? "";
+                def.Marker = marker.Length > 8 ? marker[..8] : marker;
+                def.Glow = Math.Clamp(def.Glow, 0, 3);
+                _attentionPresets[name] = def;
+            }
+
+            await PersistPresets();
+            status = $"Импортировано пресетов: {imported.Count}.";
+        }
+        catch (JsonException)
+        {
+            status = "Не удалось разобрать JSON пресетов.";
+        }
+    }
+
+    private async Task OnPresetSoundFile(InputFileChangeEventArgs e)
+    {
+        if (_attentionPresetEdit is null) return;
+        const long max = 300 * 1024;
+        if (e.File.Size > max)
+        {
+            status = "Файл звука больше 300 КиБ.";
+            return;
+        }
+
+        _attentionPresetEdit.SoundData = await ReadDataUrl(e, max);
+    }
+
+    private async Task OnPresetImageFile(InputFileChangeEventArgs e)
+    {
+        if (_attentionPresetEdit is null) return;
+        const long max = 200 * 1024;
+        if (e.File.Size > max)
+        {
+            status = "Картинка больше 200 КиБ.";
+            return;
+        }
+
+        _attentionPresetEdit.Image = await ReadDataUrl(e, max);
+    }
+
+    private static async Task<string> ReadDataUrl(InputFileChangeEventArgs e, long max)
+    {
+        var file = e.File;
+        await using var ms = new MemoryStream((int)file.Size);
+        await file.OpenReadStream(max).CopyToAsync(ms);
+        return $"data:{file.ContentType};base64,{Convert.ToBase64String(ms.ToArray())}";
+    }
+
+    // Пачка дефолтных стикеров (tools/slice-stickers.ps1 нарезал лист в
+    // wwwroot/assets/stickers). В пресете хранится путь, не data-URL —
+    // localStorage не раздувается, экспорт/импорт остаётся лёгким.
+    private static readonly string[] AttentionStickerNames =
+    [
+        "idle", "attention", "question", "success", "error", "thinking",
+        "busy", "sleeping", "confused", "happy", "concerned", "exhausted",
+        "working", "report-ready", "waiting", "critical", "info", "warning",
+        "idea", "done", "asking", "please", "tired", "stressed",
+    ];
+
+    private static string AttentionStickerPath(string name) =>
+        "/assets/stickers/" + name + ".png";
+
+    private void PickSticker(string? name)
+    {
+        if (_attentionPresetEdit is not null)
+        {
+            _attentionPresetEdit.Image = name is null ? null : AttentionStickerPath(name);
+        }
+    }
+
+    private static string DescribePreset(AttentionPresetDraft def)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrEmpty(def.Image)) parts.Add("картинка");
+        else if (!string.IsNullOrEmpty(def.Marker)) parts.Add($"маркер «{def.Marker}»");
+        if (!string.IsNullOrEmpty(def.Color)) parts.Add($"цвет {def.Color}");
+        if (def.Glow > 0) parts.Add($"свечение {def.Glow}");
+        if (!string.IsNullOrEmpty(def.Sound)) parts.Add($"звук {def.Sound}");
+        return parts.Count == 0 ? "пустой" : string.Join(", ", parts);
+    }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender)
@@ -2080,6 +2464,18 @@ else if (Tab == TabUi)
             var prefs = UiPrefs.Parse(json);
             ShowSignatures = prefs.ShowSignatures;
             IgnoreReducedMotion = prefs.IgnoreReducedMotion;
+            _attentionStickerSize = Math.Clamp(prefs.AttentionStickerSize, 24, 160);
+
+            var assignJson = await JS.InvokeAsync<string?>("getItem", AttentionAssignKey);
+            _attentionAssign = string.IsNullOrWhiteSpace(assignJson)
+                ? new()
+                : JsonSerializer.Deserialize<Dictionary<string, string>>(assignJson) ?? new();
+
+            var presetsJson = await JS.InvokeAsync<string?>("getItem", AttentionPresetsKey);
+            _attentionPresets = string.IsNullOrWhiteSpace(presetsJson)
+                ? new()
+                : JsonSerializer.Deserialize<Dictionary<string, AttentionPresetDraft>>(
+                    presetsJson, AttentionJson) ?? new();
         }
         catch
         {
@@ -2090,9 +2486,9 @@ else if (Tab == TabUi)
     }
 
     /// <summary>
-    /// Сохраняет весь UiPrefs целиком (ShowSignatures + IgnoreReducedMotion):
-    /// сериализация идёт по полям, поэтому любой чекбокс пишет оба — иначе
-    /// второй сбрасывался бы в дефолт.
+    /// Сохраняет весь UiPrefs целиком (ShowSignatures + IgnoreReducedMotion +
+    /// AttentionStickerSize): сериализация идёт по полям, поэтому любой
+    /// контрол пишет все — иначе остальные сбрасывались бы в дефолт.
     /// </summary>
     private async Task PersistUiPrefs()
     {
@@ -2103,6 +2499,7 @@ else if (Tab == TabUi)
                 {
                     ShowSignatures = ShowSignatures,
                     IgnoreReducedMotion = IgnoreReducedMotion,
+                    AttentionStickerSize = _attentionStickerSize,
                 }));
             status = "Настройка сохранена (этот браузер).";
         }

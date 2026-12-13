@@ -89,6 +89,8 @@ public sealed partial class KanbanService
                 Actor = Actors.Agent(agent.Value),
                 PayloadJson = JsonSerializer.Serialize(new HumanDecision(Guid.NewGuid(), agent.Value, request), DomainJson.Options),
             });
+            // USER_ATTENTION: вопрос человеку — сигнал «посмотри на меня».
+            Attention?.Record(agent.Value, AttentionSignalKind.Question, request.Question);
         }
     }
 

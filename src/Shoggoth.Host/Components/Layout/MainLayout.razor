@@ -53,6 +53,11 @@
             }
         </div>
 
+        @* USER_ATTENTION: «кто закончил / спрашивает» — обычная секция сайдбара
+           в потоке (не поповер, не absolute), поэтому ничего не перекрывает.
+           Наполняет attention.js; скрыта, когда нечего показать. *@
+        <div id="attention-section" class="attention-section" hidden></div>
+
         <nav id="app-navigation" aria-label="Навигация" @onclick="() => navigationOpen = false">
             <div class="nav-group">
                 <div class="nav-group-title">

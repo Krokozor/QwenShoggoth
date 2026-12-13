@@ -1,97 +1,18 @@
-// ── Умное «залипание» к концу чата (паттерн QP ChatView.xaml.cs:19-158) ─────
+// ── Скролл чата к концу (управляется замком на странице чата) ────────────────
 //
-// Флаг «внизу» (stick) обновляется ТОЛЬКО реальным скроллом пользователя.
-// Программные скроллы помечаются заранее (lastOffset выставляется в целевую
-// позицию) и их scroll-события распознаются как «наши» — stick не перезаписывается.
-// Рост контента (Blazor-патч DOM) ловится MutationObserver'ом: прилипли — тянем
-// за собой стрим; уехал читать историю — не трогаем.
+// Авто-скролл полностью на стороне сервера (AgentChat.razor):
+//   🔒 замок закрыт — сервер дёргает scrollToBottom на КАЖДОМ новом сообщении;
+//   🔓 замок открыт  — авто-скролла нет, пользователь скроллит свободно.
 //
-// history QP-багов, который здесь учтён:
-// 1) рост контента имеет приоритет над скроллом пользователя → скролл вверх
-//    проглатывался и тянул обратно (проверяем пользовательский скролл ПЕРВЫМ);
-// 2) наш же программный скролл перезаписывал флаг «внизу=true» (пометка позиции).
+// Старое «залипание» (MutationObserver + флаг stick на рост контента) убрано:
+// оно дёргало чат на любой патч DOM (тики стрима, resize, перерисовки) и
+// конфликтовало со скроллом пользователя. Теперь перемещение вниз — только
+// по факту нового сообщения, явным решением сервера.
 
-const STICK_TOLERANCE = 8;
-const stickStates = new Map(); // id -> { el, stick, lastOffset, observer, resizeObserver }
-
-function stateFor(el, id) {
-    let st = stickStates.get(id);
-    if (st && st.el === el) return st;
-
-    // Элемент подменён (навигация: страница чата уничтожена и создана заново —
-    // id тот же, DOM-узел новый). Старые наблюдатели висят на мёртвом узле —
-    // отцепляем и создаём состояние для нового элемента.
-    if (st) {
-        st.observer?.disconnect();
-        st.resizeObserver?.disconnect();
-    }
-
-    st = { el, stick: true, lastOffset: el.scrollTop, observer: null, resizeObserver: null };
-    stickStates.set(id, st);
-
-    el.addEventListener('scroll', () => onScroll(el, st));
-
-    // Рост контента ( Blazor патчит DOM: новые сообщения, тики стрима ).
-    st.observer = new MutationObserver(() => maybeStick(el, st));
-    st.observer.observe(el, { childList: true, subtree: true, characterData: true });
-
-    // Resize окна: viewport чата меняет высоту — прилипшие держим у конца.
-    st.resizeObserver = new ResizeObserver(() => maybeStick(el, st));
-    st.resizeObserver.observe(el);
-
-    return st;
-}
-
-function scrollToEnd(el, st) {
-    st.lastOffset = Math.max(0, el.scrollHeight - el.clientHeight);
-    el.scrollTop = st.lastOffset;
-}
-
-function onScroll(el, st) {
-    const offset = el.scrollTop;
-    const moved = Math.abs(offset - st.lastOffset) > 0.001;
-    st.lastOffset = offset;
-
-    // Позиция сместилась — это скролл ПОЛЬЗОВАТЕЛЯ (колесо/бар/клавиши):
-    // он проверяется ПЕРВЫМ. Прилипли только если пользователь в самом конце;
-    // сам долистал до конца — залипание вернулось.
-    if (moved) {
-        st.stick = offset + el.clientHeight >= el.scrollHeight - STICK_TOLERANCE;
-        return;
-    }
-
-    // Позиция не менялась (наш программный скролл или рост контента/resize):
-    // если прилипли — остаёмся у конца.
-    if (st.stick) {
-        maybeStick(el, st);
-    }
-}
-
-function maybeStick(el, st) {
-    if (!st.stick) return;
-    if (el.scrollHeight - el.clientHeight > el.scrollTop + STICK_TOLERANCE) {
-        scrollToEnd(el, st);
-    }
-}
-
-/// force=true — открыть с конца независимо от позиции (отправка, первая загрузка,
-/// пересборка истории). force=false — только если прилипли.
-window.scrollToBottom = function (id, force) {
+window.scrollToBottom = function (id) {
     const el = document.getElementById(id);
     if (!el) return;
-    const st = stateFor(el, id);
-    if (force) st.stick = true;
-    if (!st.stick) return;
-    scrollToEnd(el, st);
-};
-
-// Сброс состояния залипания (страница закрывается/агент сменился при том же id).
-window.resetStickScroll = function (id) {
-    const st = stickStates.get(id);
-    if (!st) return;
-    st.observer?.disconnect();
-    st.resizeObserver?.disconnect();
-    stickStates.delete(id);
+    el.scrollTop = el.scrollHeight;
 };
 
 // ── localStorage-хелперы ─────────────────────────────────────────────────────

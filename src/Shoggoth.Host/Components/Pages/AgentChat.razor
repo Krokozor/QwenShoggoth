@@ -110,6 +110,17 @@ else
             }
         </select>
 
+        @* Счётчик токенов/с во время генерации (рядом с селектором сервера):
+           оценочная скорость с начала текущего сегмента генерации (chars/4).
+           Скрыт, когда генерации нет — исполнение тулза, простой, конец хода. *@
+        @if (Hub.GetGenerationRate(session.Agent.Id) is { } rate)
+        {
+            <span class="badge badge-rate"
+                  title="Скорость генерации: ≈ @rate.TokensPerSecond.ToString("0.0") ток/с (оценка chars/4 — серверный расход приходит только в конце генерации)">
+                ⚡ @rate.TokensPerSecond.ToString("0.0") ток/с
+            </span>
+        }
+
         <span class="toolbar-spacer"></span>
 
         @* Кнопка-группа «Чат» (паттерн QP ChatView.xaml:292-315): тулбар не
@@ -169,7 +180,10 @@ else
                       OnConfirm="ConfirmKillLocked"
                       OnCancel="CancelConfirmKill" />
 
-    <div class="chat-log" id="chat-log">
+    @* Обёртка лога: замок скролла прибит к правому нижнему углу (под
+       скроллбаром) — position:absolute внутри relative-контейнера. *@
+    <div class="chat-log-wrap">
+        <div class="chat-log" id="chat-log">
         @if (session.LastCompactedAt is { } compactedAt)
         {
             <div class="compaction-banner"
@@ -260,6 +274,16 @@ else
                 }
             </div>
         }
+        </div>
+
+        @* Замок скролла: 🔒 — чат перемещается вниз на каждом новом сообщении;
+           🔓 — свободный скролл, авто-перемещения нет. Состояние — per-agent
+           в localStorage (переживает перезагрузку страницы). *@
+        <button type="button" class="chat-lock @(chatLocked ? "locked" : "")"
+                @onclick="ToggleChatLock" title="@ChatLockTitle"
+                aria-pressed="@chatLocked">
+            @(chatLocked ? "🔒" : "🔓")
+        </button>
     </div>
 
     @if (session.Compacting)
@@ -386,6 +410,21 @@ else
     private bool filesOpen;
     private bool eventsOpen;
 
+    // Замок скролла чата (scroll.js): 🔒 — чат перемещается вниз на каждом
+    // НОВОМ сообщении; 🔓 — свободный скролл, авто-перемещений нет.
+    // Per-agent в localStorage (тот же паттерн, что у драфта ввода).
+    private bool chatLocked = true;
+
+    private string LockKey => "shoggoth.chat.lock." + AgentId;
+
+    /// <summary>
+    // Базовая линия для детекта нового сообщения: число сообщений последнего
+    // отрисованного разговора. Замок скроллит вниз только при росте этого
+    // числа — не на каждый Hub-событие (тики стрима, inbox, смена состояния
+    // чат двигать не должны). -1 — ещё не инициализирована (первый рендер).
+    /// </summary>
+    private int _lastMessageCount = -1;
+
     // Память агента (слои L1/L2/L3) и компакция контекста.
     private bool memoryOpen;
     private AgentLayers? layers;
@@ -511,11 +550,28 @@ else
             // best-effort
         }
 
+        // Замок скролла: восстанови состояние этого чата. Дефолт — закрыт
+        // («0» в хранилище = открыт). Недоступен — дефолт.
+        try
+        {
+            var lockVal = await JS.InvokeAsync<string?>("getItem", LockKey);
+            chatLocked = lockVal != "0";
+        }
+        catch
+        {
+            // best-effort
+        }
+
+        // Базовая линия детекта нового сообщения: текущее число сообщений.
+        // Первый рендер замок не двигает — стартовая позиция и так задаётся
+        // force-скроллом ниже.
+        _lastMessageCount = session?.ConversationSnapshot().Count ?? -1;
+
         StateHasChanged();
 
         // Открыть историю с конца (QP: полная пересборка → force, независимо
         // от позиции пользователя).
-        await JS.InvokeVoidAsync("scrollToBottom", "chat-log", true);
+        await JS.InvokeVoidAsync("scrollToBottom", "chat-log");
     }
 
     private async Task OnDraftInput(ChangeEventArgs e)
@@ -542,6 +598,27 @@ else
     private void ToggleChatMenu() => chatMenuOpen = !chatMenuOpen;
 
     private void CloseChatMenu() => chatMenuOpen = false;
+
+    /// <summary>
+    /// Замок скролла чата: 🔒 — на каждом новом сообщении чат перемещается
+    /// вниз; 🔓 — свободный скролл. Состояние персистится per-agent.
+    /// </summary>
+    private async Task ToggleChatLock()
+    {
+        chatLocked = !chatLocked;
+        try
+        {
+            await JS.InvokeVoidAsync("setItem", LockKey, chatLocked ? "1" : "0");
+        }
+        catch
+        {
+            // localStorage недоступен — состояние живёт до перезагрузки
+        }
+    }
+
+    private string ChatLockTitle => chatLocked
+        ? "Замок закрыт: чат перемещается вниз на каждом новом сообщении. Кликни, чтобы открыть (свободный скролл)."
+        : "Замок открыт: свободный скролл, новые сообщения чат не тянут вниз. Кликни, чтобы закрыть (перемещение на новое сообщение).";
 
     private void ToggleFilesPanel()
     {
@@ -892,8 +969,20 @@ else
                 }
             }
 
+            // Детект нового сообщения: замок скроллит вниз ТОЛЬКО при росте
+            // числа сообщений в разговоре. Прочие Hub-события (тики стрима,
+            // inbox, смена состояния) чат не двигают — пользователь скроллит
+            // свободно между сообщениями.
+            var count = session?.ConversationSnapshot().Count ?? 0;
+            var isNewMessage = _lastMessageCount >= 0 && count > _lastMessageCount;
+            _lastMessageCount = count;
+
             StateHasChanged();
-            await ScrollToBottom();
+
+            if (chatLocked && isNewMessage)
+            {
+                await ScrollToBottom();
+            }
         }
         catch (ObjectDisposedException)
         {
@@ -905,8 +994,9 @@ else
     {
         try
         {
+            // Тики стрима чат не двигают: перемещение вниз — только на новое
+            // сообщение (RefreshAsync) или по действию пользователя (отправка).
             StateHasChanged();
-            await ScrollToBottom();
         }
         catch (ObjectDisposedException)
         {
@@ -915,8 +1005,7 @@ else
     }
 
     /// <summary>
-    /// Без force: тянем к концу только если пользователь прилип (умное
-    /// залипание в scroll.js) — читаешь историю во время стрима, тебя не торопят.
+    /// Переместить чат вниз (замок на новом сообщении, отправка, первая загрузка).
     /// </summary>
     private async Task ScrollToBottom()
     {
@@ -1017,11 +1106,11 @@ else
         _autoGrowPending = true;
 
         // Отправленное — не драфт: чистим хранилище и открываем конец чата
-        // принудительно (QP: отправка → force-скролл).
+        // принудительно (QP: отправка → force-скролл, независимо от замка).
         try
         {
             await JS.InvokeVoidAsync("removeItem", DraftKey);
-            await JS.InvokeVoidAsync("scrollToBottom", "chat-log", true);
+            await JS.InvokeVoidAsync("scrollToBottom", "chat-log");
         }
         catch
         {

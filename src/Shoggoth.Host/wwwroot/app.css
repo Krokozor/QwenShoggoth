@@ -354,6 +354,10 @@ textarea { resize: vertical; min-height: 60px; }
 .badge-ok { color: var(--ok); }
 .badge-down { color: var(--err); }
 
+/* Счётчик токенов/с во время генерации (рядом с селектором сервера в чате).
+   Табличные цифры — чтобы меняющееся значение не дёргало ширину бейджа. */
+.badge-rate { color: var(--accent); font-variant-numeric: tabular-nums; }
+
 /* ── Журнал карточки (CARD_JOURNAL) ─────────────────────────────
    Тоггл «📜» в card-meta + таймлайн (TaskTimeline.razor): общий
    для канбана и страницы задачи. */
@@ -480,6 +484,15 @@ textarea { resize: vertical; min-height: 60px; }
 
 /* ── Чат ───────────────────────────────────────── */
 
+/* Обёртка лога: замок скролла прибит к правому нижнему углу (под скроллбаром).
+   position:relative здесь — контейнер позиционирования для .chat-lock. */
+.chat-log-wrap {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: 240px;
+}
+
 .chat-log {
     height: 62vh;
     overflow-y: auto;
@@ -511,10 +524,48 @@ textarea { resize: vertical; min-height: 60px; }
     flex-direction: column;
 }
 
+.content:has(.chat-log) .chat-log-wrap {
+    flex: 1;
+}
+
 .content:has(.chat-log) .chat-log {
     flex: 1;
     height: auto;
-    min-height: 240px;
+    min-height: 0;
+}
+
+/* Замок скролла чата: 🔒 — чат перемещается вниз на каждом новом сообщении;
+   🔓 — свободный скролл. Состояние — per-agent в localStorage. */
+.chat-lock {
+    position: absolute;
+    right: 5px;
+    bottom: 5px;
+    z-index: 5;
+    width: 26px;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    font-size: 13px;
+    line-height: 1;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel-2);
+    color: var(--text);
+    cursor: pointer;
+    opacity: 0.6;
+}
+
+.chat-lock:hover {
+    opacity: 1;
+    border-color: var(--accent);
+}
+
+.chat-lock.locked {
+    opacity: 1;
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, var(--panel-2));
 }
 
 .chat-message {
@@ -572,6 +623,295 @@ textarea { resize: vertical; min-height: 60px; }
 }
 
 .chat-input textarea:focus { outline: none; border-color: var(--accent); }
+
+/* ── USER_ATTENTION: сигналы «агент закончил / спрашивает» ────────────── */
+
+/* ── USER_ATTENTION: стикер НАД нодой /workspace ─────────────────────────
+   Мелкая кнопка в хедере была неудобной (решение владельца 2026-12-13):
+   стикер вынесен за пределы чата — над нодой, крупный, один клик =
+   «прочитано + открыть чат». Видимость/содержимое — attention.js (seen-
+   состояние в localStorage). Размер — настройка «Внимание» (UiPrefs.
+   AttentionStickerSize): attention.js кладёт px в --ws-attn-size. */
+.ws-attention-marker {
+    position: absolute;
+    bottom: calc(100% + 10px);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--ws-attn-size, 48px);
+    height: var(--ws-attn-size, 48px);
+    padding: 5px;
+    border: 2px solid var(--accent);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--accent) 18%, var(--panel-2));
+    color: var(--accent);
+    font-weight: 700;
+    font-size: calc(var(--ws-attn-size, 48px) * 0.45);
+    line-height: 1;
+    cursor: pointer;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.4);
+}
+
+.ws-attention-marker:hover {
+    background: color-mix(in srgb, var(--accent) 32%, var(--panel-2));
+    transform: translateX(-50%) scale(1.07);
+}
+
+.ws-attention-marker[hidden] { display: none; }
+
+/* Пресет «свечение»: рамка ноды светится (уровни 1–3, цвет — из пресета
+   через --ws-attn-color, дефолт — accent). Цвет никогда не единственный
+   канал — маркер всегда рядом (дальтоники). */
+.ws-node.ws-attention-glow {
+    box-shadow: 0 0 0 1px var(--ws-attn-color, var(--accent));
+}
+
+.ws-node.ws-attention-glow.g2 {
+    box-shadow:
+        0 0 0 2px var(--ws-attn-color, var(--accent)),
+        0 0 12px color-mix(in srgb, var(--ws-attn-color, var(--accent)) 60%, transparent);
+}
+
+.ws-node.ws-attention-glow.g3 {
+    box-shadow:
+        0 0 0 3px var(--ws-attn-color, var(--accent)),
+        0 0 20px color-mix(in srgb, var(--ws-attn-color, var(--accent)) 75%, transparent);
+}
+
+/* Картинка-стикер заполняет кнопку (размер дублируется инлайн-стилями из
+   attention.js — защита от натурального 256px при старом CSS в кэше). */
+.ws-attention-marker img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    vertical-align: middle;
+}
+
+/* Колокольчик выбора пресета оповещений в хедере ноды (attention.js).
+   Приглушён, пока оповещения выключены; .on — назначен пресет. */
+.ws-attention-pick {
+    flex: none;
+    min-width: 24px;
+    height: 24px;
+    padding: 0 4px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel-2);
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.55;
+    filter: grayscale(1);
+}
+
+.ws-attention-pick:hover { border-color: var(--accent); opacity: 0.9; }
+
+.ws-attention-pick.on {
+    opacity: 1;
+    filter: none;
+    border-color: var(--accent);
+}
+
+/* Меню выбора пресета: висит в body, координаты ставит attention.js.
+   Составной селектор — перебивает position:absolute у .popup-menu. */
+.popup-menu.ws-pick-menu {
+    position: fixed;
+    right: auto;
+    top: auto;
+    min-width: 230px;
+    max-width: 320px;
+    z-index: 60;
+}
+
+.ws-pick-menu-head {
+    padding: 4px 10px 6px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ws-pick-menu button {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+}
+
+.ws-pick-menu button.active { color: var(--accent); }
+
+.ws-pick-desc {
+    flex: 1;
+    min-width: 0;
+    font-size: 11px;
+    color: var(--muted);
+    text-align: right;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ws-pick-foot {
+    margin-top: 2px;
+    padding: 5px 10px 4px;
+    border-top: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--muted);
+}
+
+/* Секция «внимание» в сайдбаре — в потоке, как нав-группа; ничего не
+   перекрывает (решение владельца 2026-12-13). */
+.attention-section {
+    margin: 4px 0 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.attention-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+}
+
+.attention-section-title {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--muted);
+}
+
+.attention-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    text-align: left;
+    padding: 6px 10px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+}
+
+.attention-item:hover { background: var(--panel-2); }
+
+.attention-item .muted { font-size: 11px; }
+
+.attention-snippet {
+    color: var(--muted);
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    /* max-width вместо расчёта на align-items: stretch — snippet не может
+       стать шире карточки при любом выравнивании, ellipsis работает. */
+    max-width: 100%;
+    align-self: stretch;
+}
+
+/* Таблица «агент → пресет» и редактор пресетов (Настройки → Интерфейс). */
+.attention-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 4px 0;
+}
+
+.attention-row-name { flex: 1; min-width: 0; }
+
+.attention-preset-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 0;
+}
+
+.attention-preset-name { font-weight: 600; min-width: 90px; }
+
+.attention-preset-row .muted { flex: 1; min-width: 0; font-size: 12px; }
+
+.attention-preset-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 8px 0;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel-2);
+}
+
+.attention-preset-form label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.attention-preset-form label > :first-child { min-width: 180px; }
+
+/* Галерея готовых стикеров в редакторе пресета. */
+.attention-stickers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+}
+
+.attention-sticker {
+    width: 44px;
+    height: 44px;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel);
+    cursor: pointer;
+}
+
+.attention-sticker img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.attention-sticker.selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+}
+
+.attention-sticker.clear {
+    font-weight: 700;
+    color: var(--muted);
+}
+
+/* Размер стикера над нодой (UiPrefs.AttentionStickerSize). */
+.attention-size-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 10px 0;
+}
+
+.attention-size-row label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 600;
+}
+
+.attention-size-row input[type="range"] {
+    width: 220px;
+    accent-color: var(--accent);
+}
 
 /* ── Задача ────────────────────────────────────── */
 
@@ -850,7 +1190,10 @@ h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); }
     margin-bottom: 16px;
 }
 
-.attention-item {
+/* Селекторы ограничены .attention-banner: без этого они перекрывали
+   .attention-item секции «Внимание» в сайдбаре (align-items: center ломал
+   ellipsis у snippet — текст вылезал за карточку). */
+.attention-banner .attention-item {
     display: flex;
     align-items: center;
     gap: 12px;
@@ -860,7 +1203,7 @@ h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); }
     padding: 8px 12px;
 }
 
-.attention-item > span:first-child { flex: 1; }
+.attention-banner .attention-item > span:first-child { flex: 1; }
 
 /* ── P1: дашборд ─────────────────────────────────────────── */
 
@@ -1754,7 +2097,9 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     opacity: 0.9;
 }
 
-.ws-header-actions { display: flex; gap: 4px; }
+/* Перенос на новую строку, а не выход за границы ноды: маркер внимания и
+   прочие кнопки никогда не наезжают друг на друга при узкой ноде. */
+.ws-header-actions { display: flex; gap: 4px; flex-wrap: wrap; }
 
 .ws-node-body {
     padding: 8px 10px;

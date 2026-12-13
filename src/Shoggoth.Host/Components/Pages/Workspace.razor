@@ -156,6 +156,13 @@
                             @node.Name
                             <small class="muted">@node.Id</small>
                         </span>
+                        @* USER_ATTENTION: колокольчик выбора пресета оповещений
+                           этого агента (🔕 = выключено, 🔔 = пресет назначен).
+                           Меню и состояние ведёт attention.js (пресеты живут в
+                           localStorage браузера); кнопка отрисована Razor-ом —
+                           Blazor не сотрёт её при ре-рендере хедера. *@
+                        <button class="ws-attention-pick"
+                                title="Оповещения этого агента: выбрать пресет">🔕</button>
                         <span class="badge state-@node.State">@node.State</span>
                         @* CHAT_SLOTS: чип серверного слота — «где этот агент
                            трудится сейчас». Живая аренда (агент держит слот) —
@@ -168,6 +175,10 @@
                             </span>
                         }
                         <div class="ws-header-actions">
+                            @* USER_ATTENTION: маркер «агент закончил и дал
+                               финальный ответ» ЖИВЁТ НАД НОДОЙ (см. начало
+                               <Body>) — мелкая кнопка в хедере была неудобной.
+                               Видимость/содержимое — attention.js. *@
                             @* CHAT_SLOTS + SERVER_TOGGLE: пиннинг сервера на чат —
                                кастомный дропдаун (в <select> кнопки не помещаются):
                                строка = сервер + ⏻ вкл/выкл маршрутизацию. workspace.js
@@ -226,7 +237,7 @@
                                         @onclick="() => OpenBrowserOverlay(node.Id)">🌐</button>
                             }
                             <div class="popup-group">
-                                <button class="btn btn-icon" title="Операции над чатом: копирование, сохранение, панели, компакция, убить агента"
+                                <button class="btn btn-icon" title="Операции над чатом: копирование, сохранение, панели, полки инструментов, компакция, убить агента"
                                         @onclick="() => ToggleMenu(node.Id)">⋮</button>
                                 @if (ui.MenuOpen)
                                 {
@@ -253,6 +264,25 @@
                                                 title="@CompactTitle(node)">Сжать контекст</button>
                                         <button @onclick="() => CompactAllNowAsync(node)" disabled="@(!CanCompact(node))"
                                                 title="@CompactAllTitle(node)">Сжать весь контекст</button>
+                                        @if (node.Session is { } shelfSession)
+                                        {
+                                            <hr />
+                                            <div class="muted" style="padding: 2px 10px; font-size: 0.85em;">Полки инструментов</div>
+                                            @foreach (var (group, description) in ShelfCatalog.Descriptions.OrderBy(pair => pair.Key))
+                                            {
+                                                var name = group.ToString();
+                                                var isActive = shelfSession.ActiveShelves.Contains(name, StringComparer.OrdinalIgnoreCase);
+                                                var isPending = shelfSession.PendingShelves.Contains(name, StringComparer.OrdinalIgnoreCase);
+                                                <button @onclick="() => ToggleShelf(shelfSession, group)"
+                                                        title="@(description + (isActive
+                                                            ? (isPending
+                                                                ? " — помечена на деактивацию (тулзы выйдут при ближайшей естественной смене промпта); клик вернёт"
+                                                                : " — активна; клик деактивирует (staged: тулзы выйдут при ближайшей естественной смене промпта)")
+                                                            : " — неактивна; клик активирует (тулзы войдут в промпт со следующего хода)"))">
+                                                    @(isActive ? "✓" : "✗") @name.ToLowerInvariant()@(isPending ? " (→off)" : "")
+                                                </button>
+                                            }
+                                        }
                                         <hr />
                                         <button @onclick="() => ToggleFiles(node.Id)"
                                                 title="Показать/скрыть файлы рабочего каталога агента">Файлы агента</button>
@@ -275,6 +305,15 @@
                         </div>
                     </Header>
                     <Body>
+                        @* USER_ATTENTION: стикер «агент закончил и дал финальный
+                           ответ» — над нодой (за пределами чата), крупный и
+                           удобный. Видимость/содержимое/размер — attention.js
+                           (seen-состояние, пресет и --ws-attn-size в localStorage
+                           браузера); клик — открыть чат на последнем сообщении.
+                           workspace.js игнорирует button в pointerdown — drag
+                           ноды не конфликтует. *@
+                        <button class="ws-attention-marker" hidden
+                                title="Агент закончил и дал финальный ответ — открыть чат"></button>
                         @if (node.Session is { } session)
                         {
                             // План TODO читаем один раз на рендер ноды (файл
@@ -304,6 +343,16 @@
                                     @if (session.Agent.CurrentTaskId is { } task)
                                     {
                                         <span class="badge" title="Текущая задача агента на канбане">задача @task</span>
+                                    }
+                                    @* TOOL_SHELVES: активные полки инструментов —
+                                       бейдж (паритет со страницей «Агенты»;
+                                       переключение — меню «⋮» → Полки). *@
+                                    @if (session.ActiveShelves.Count > 0)
+                                    {
+                                        <span class="badge badge-agent"
+                                              title="Активные полки инструментов: их тулзы рекламируются агенту. Переключение — меню «⋮» → Полки.">
+                                            📚 @ShelfBadge(session)
+                                        </span>
                                     }
                                     @if (session.Compacting)
                                     {
@@ -1150,6 +1199,36 @@
         return todo is { Items.Count: > 0 } ? $" {todo.DoneCount}/{todo.Items.Count}" : "";
     }
 
+    // — Полки инструментов (TOOL_SHELVES): паритет со страницей «Агенты» —
+
+    /// <summary>Имена активных полок для бейджа; помеченные на staged-деактивацию — «→off».</summary>
+    private static string ShelfBadge(AgentSession session) => string.Join(", ",
+        session.ActiveShelves.Select(name =>
+            session.PendingShelves.Contains(name, StringComparer.OrdinalIgnoreCase)
+                ? $"{name.ToLowerInvariant()}→off"
+                : name.ToLowerInvariant()));
+
+    /// <summary>
+    /// Тумблер полки: активна и не помечена — деактивировать (staged); помечена
+    /// (пере-активация отменяет отложенную деактивацию) или неактивна — активировать.
+    /// </summary>
+    private void ToggleShelf(AgentSession session, ToolGroup group)
+    {
+        var name = group.ToString();
+        var isPending = session.PendingShelves.Contains(name, StringComparer.OrdinalIgnoreCase);
+        var isActive = session.ActiveShelves.Contains(name, StringComparer.OrdinalIgnoreCase);
+        if (isActive && !isPending)
+        {
+            Supervisor.DeactivateShelf(session.Agent.Id, group);
+        }
+        else
+        {
+            Supervisor.ActivateShelf(session.Agent.Id, group);
+        }
+
+        StateHasChanged();
+    }
+
     private void ToggleFiles(string agentId)
     {
         var ui = Ui(agentId);
@@ -1515,6 +1594,7 @@
         session.Inbox.Count > 0
         || session.Agent.CurrentTaskId is not null
         || session.Compacting
+        || session.ActiveShelves.Count > 0
         || Detached.List(session.Agent.Id).Count > 0
         || IsFallback(session)
         || agentTodo is { Items.Count: > 0 };

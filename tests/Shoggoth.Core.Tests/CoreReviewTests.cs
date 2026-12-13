@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
 using Shoggoth.Core.Chat;
+using Shoggoth.Core.Events;
 using Shoggoth.Core.Mcp;
 using Shoggoth.Core.Workflows;
 using Shoggoth.Infrastructure.Llm;
@@ -75,6 +76,7 @@ public sealed partial class CoreReviewTests : IDisposable
             WorkspaceDir = workspaceDir,
             Board = board,
             Events = events,
+            Attention = new AttentionService(),
             Agents = agents,
             Kanban = kanban,
             Supervisor = supervisor,

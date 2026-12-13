@@ -22,6 +22,7 @@ public class UiPrefsTests
         var prefs = UiPrefs.Parse(json);
         Assert.True(prefs.ShowSignatures);
         Assert.False(prefs.IgnoreReducedMotion);
+        Assert.Equal(48, prefs.AttentionStickerSize);
     }
 
     [Theory]
@@ -33,6 +34,7 @@ public class UiPrefsTests
         var prefs = UiPrefs.Parse(json);
         Assert.True(prefs.ShowSignatures);
         Assert.False(prefs.IgnoreReducedMotion);
+        Assert.Equal(48, prefs.AttentionStickerSize);
     }
 
     [Fact]
@@ -42,39 +44,44 @@ public class UiPrefsTests
         var prefs = UiPrefs.Parse("""{"ShowSignatures":false}""");
         Assert.False(prefs.ShowSignatures);
         Assert.False(prefs.IgnoreReducedMotion);
+        Assert.Equal(48, prefs.AttentionStickerSize);
     }
 
     // — Round-trip —
 
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public void RoundTrip_Preserves_BothFields(bool showSignatures, bool ignoreReducedMotion)
+    [InlineData(true, true, 48)]
+    [InlineData(false, false, 48)]
+    [InlineData(true, false, 24)]
+    [InlineData(false, true, 160)]
+    public void RoundTrip_Preserves_AllFields(bool showSignatures, bool ignoreReducedMotion, int stickerSize)
     {
         var original = new UiPrefs.Prefs
         {
             ShowSignatures = showSignatures,
             IgnoreReducedMotion = ignoreReducedMotion,
+            AttentionStickerSize = stickerSize,
         };
 
         var parsed = UiPrefs.Parse(UiPrefs.Serialize(original));
 
         Assert.Equal(original.ShowSignatures, parsed.ShowSignatures);
         Assert.Equal(original.IgnoreReducedMotion, parsed.IgnoreReducedMotion);
+        Assert.Equal(original.AttentionStickerSize, parsed.AttentionStickerSize);
     }
 
-    // — Контракт с workspace.js —
+    // — Контракт с workspace.js / attention.js —
 
     [Fact]
     public void Serialize_FieldNames_MatchJsReader()
     {
-        // workspace.js читает p.IgnoreReducedMotion из этого же ключа
-        // (UI_PREFS_KEY). Имена полей — PascalCase как свойства C#; если
-        // когда-нибудь появится camelCase-политика, JS-ридер надо править.
+        // workspace.js читает p.IgnoreReducedMotion, attention.js —
+        // p.AttentionStickerSize из этого же ключа (UI_PREFS_KEY). Имена
+        // полей — PascalCase как свойства C#; если когда-нибудь появится
+        // camelCase-политика, JS-ридеры надо править.
         var json = UiPrefs.Serialize(new UiPrefs.Prefs { IgnoreReducedMotion = true });
         Assert.Contains("\"IgnoreReducedMotion\":true", json);
         Assert.Contains("\"ShowSignatures\":true", json);
+        Assert.Contains("\"AttentionStickerSize\":48", json);
     }
 }

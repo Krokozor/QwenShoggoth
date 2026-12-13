@@ -38,6 +38,10 @@ public sealed class ProjectContainer
 
     public required AgentSupervisor Supervisor { get; init; }
 
+    /// <summary>Кольцевой буфер сигналов внимания (USER_ATTENTION): финальные
+    /// ответы и вопросы агентов человеку. Хуки — супервайзер и канбан.</summary>
+    public required AttentionService Attention { get; init; }
+
     public required GitWorkspace Git { get; init; }
 
     public required ReviewService Review { get; init; }

@@ -62,6 +62,12 @@ public sealed partial class KanbanService
     /// <summary>Доска изменилась (создание/перемещение/назначение) — для live-UI.</summary>
     public event Action? Changed;
 
+    /// <summary>
+    /// Буфер сигналов внимания (USER_ATTENTION): ask_human — «агент ждёт
+    /// ответа человека». Nullable: тесты могут не заводить буфер.
+    /// </summary>
+    public AttentionService? Attention { get; set; }
+
     public KanbanService(ITaskBoard board, IEventLog events)
     {
         _board = board;

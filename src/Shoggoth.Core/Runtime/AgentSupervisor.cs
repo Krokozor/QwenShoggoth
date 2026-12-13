@@ -459,6 +459,13 @@ public sealed class AgentSupervisor
     /// </summary>
     public event Action<AgentId>? HistoryChanged;
 
+    /// <summary>
+    /// Буфер сигналов внимания (USER_ATTENTION): на каждый финальный ответ
+    /// пишем элемент — UI (маркер ноды, колокольчик) показывает «агент закончил».
+    /// Nullable: тесты/харнесс могут не заводить буфер.
+    /// </summary>
+    public AttentionService? Attention { get; set; }
+
     /// <summary>Компакция настроена (стор + опции) — кнопка «Сжать» в UI.</summary>
     public bool CompactionEnabled => _store is not null && _compaction is not null;
 
@@ -1816,6 +1823,45 @@ public sealed class AgentSupervisor
     }
 
     /// <summary>
+    /// Есть ли у агента АКТИВНЫЙ потомок — тот, кто сейчас в ходу
+    /// (<see cref="AgentSession.Running"/>). Ход держит серверный слот на всё
+    /// своё время (SLOT_LIFETIME) и ждёт слот в очереди внутри хода — так что
+    /// Running == «занят слот или стоит в очереди на него». Убитые удалены из
+    /// <c>_sessions</c>; простоящий потомок (Idle, слот не держит) активным не
+    /// считается — он сам по себе никому не напишет.
+    ///
+    /// Обход: у каждой сессии поднимаемся вверх по цепочке <c>SpawnedBy</c>, пока
+    /// не найдём <paramref name="id"/> (дерево подчинённых любой глубины); guard
+    /// — защита от циклов в данных. Нужен для USER_ATTENTION: «финальный отчёт»
+    /// пишем, только когда ни один подчинённый не сможет отчитаться позже.
+    /// </summary>
+    private bool HasActiveDescendant(AgentId id)
+    {
+        foreach (var session in _sessions.Values)
+        {
+            var cur = session.Agent.SpawnedBy;
+            for (var guard = 0; cur is not null && guard < 64; guard++)
+            {
+                if (cur.Value.Equals(id))
+                {
+                    // session — потомок id. Активен ли он (в ходу)?
+                    if (session.Running)
+                    {
+                        return true;
+                    }
+                    break; // потомок найден, но простоял — смотрим остальных
+                }
+                if (!_sessions.TryGetValue(cur.Value, out var parent))
+                {
+                    break; // родитель мёртв/неизвестен — цепочка обрывается
+                }
+                cur = parent.Agent.SpawnedBy;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
     /// Маршрутизирует финальный текст хода начальству (DIRECTOR_PROTOCOL §2-3):
     /// чистовой текст = отчёт спавнеру. Адресат — <c>Agent.SpawnedBy</c>; если
     /// живой агент — EnqueueToAgent + Wake. Спавнера нет / это сам директор —
@@ -1845,6 +1891,16 @@ public sealed class AgentSupervisor
                 new { agent = session.Agent.Id.Value, report = text }, DomainJson.Options),
             Actor = actor,
         });
+        // USER_ATTENTION: сигнал «посмотри на меня» — только когда отчёт truly
+        // финальный: ни один потомок не в ходу (не держит слот и не ждёт его в
+        // очереди), т.е. больше никто не сможет отчитаться. Пока хоть один
+        // подчинённый активен, «финал» ложен (решение владельца 2026-12-13).
+        // Пишем до маршрутных веток: нужно и для suppressed (отчёт ушёл в
+        // результат тула).
+        if (!HasActiveDescendant(session.Agent.Id))
+        {
+            Attention?.Record(session.Agent.Id.Value, AttentionSignalKind.FinalReport, text);
+        }
 
         if (suppressPush)
         {
@@ -1984,6 +2040,9 @@ public sealed class AgentSupervisor
                 DomainJson.Options),
             Actor = Actors.System,
         });
+        // USER_ATTENTION: упавший ход — сигнал «посмотри на меня» (директор
+        // решает: разбудить / переделывать / убить).
+        Attention?.Record(agent.Id.Value, AttentionSignalKind.Failure, outcome.Error ?? "");
 
         _inbox.EnqueueToAgent(
             spawnerId.Value,

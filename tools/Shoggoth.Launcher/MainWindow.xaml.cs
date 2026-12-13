@@ -47,6 +47,10 @@ public partial class MainWindow : Window
     private bool _rebuilding;
     private bool _updatingFromGit;
 
+    // git найден И корень — настоящий git-репозиторий: только тогда возможно
+    // «Скачать с гита». После ZIP-скачки (без .git) кнопка выключена.
+    private bool _gitUpdateAvailable;
+
     // Прогресс длительных операций (пересборка, установка Chromium): таймер
     // тикает раз в секунду и обновляет «прошло мм:сс», пока что-то идёт.
     private DateTime _rebuildStartedUtc;
@@ -244,7 +248,7 @@ public partial class MainWindow : Window
             _rebuilding = false;
             UpdateTickTimer();
             RebuildButton.IsEnabled = true;
-            UpdateGitButton.IsEnabled = true;
+            UpdateGitButton.IsEnabled = _gitUpdateAvailable;
         }
     }
 
@@ -357,7 +361,26 @@ public partial class MainWindow : Window
             Log("=== Обновление с гита ===");
             RunLog("git update: старт");
 
-            var (_, status) = await RunGitAsync("status --porcelain --untracked-files=no");
+            var (statusExit, status) = await RunGitAsync("status --porcelain --untracked-files=no");
+            if (statusExit != 0)
+            {
+                // Сам git упал (не репозиторий / нет git / …) — это НЕ
+                // «незакоммиченные изменения»: раньше ошибка git печаталась
+                // как список правок и юзер не мог понять, что не так.
+                Log($"git status не сработал (код {statusExit}):");
+                foreach (var line in status.Split('\n').Take(5))
+                {
+                    if (!string.IsNullOrWhiteSpace(line))
+                    {
+                        Log("  " + line.TrimEnd());
+                    }
+                }
+
+                Log("=== Похоже, папка не git-репозиторий (ZIP вместо clone?) — так обновиться не получится ===");
+                RunLog($"git update: отменён — git status не сработал (код {statusExit})");
+                return;
+            }
+
             if (!string.IsNullOrWhiteSpace(status))
             {
                 Log("Есть незакоммиченные изменения в tracked-файлах — закоммить или откати, потом повтори:");
@@ -370,7 +393,14 @@ public partial class MainWindow : Window
                 return;
             }
 
-            var (_, branch) = await RunGitAsync("rev-parse --abbrev-ref HEAD");
+            var (branchExit, branch) = await RunGitAsync("rev-parse --abbrev-ref HEAD");
+            if (branchExit != 0)
+            {
+                Log($"=== Не удалось определить ветку (код {branchExit}) — обнови вручную ===");
+                RunLog("git update: отменён — ветка не определена");
+                return;
+            }
+
             Log($"Ветка: {branch.Trim()}");
 
             var (exitCode, output) = await RunGitAsync("pull --ff-only");
@@ -400,6 +430,12 @@ public partial class MainWindow : Window
                 await RunRebuildAsync("Пересборка после обновления с гита");
             }
         }
+        catch (Win32Exception)
+        {
+            // git не найден в PATH — process.Start() бросает Win32Exception.
+            Log("=== git не найден в PATH — установи git (кнопка «Инструкция») и перезапусти лаунчер ===");
+            RunLog("git update: отменён — git не найден");
+        }
         catch (Exception ex)
         {
             Log($"=== Исключение обновления: {ex.Message} ===");
@@ -407,7 +443,7 @@ public partial class MainWindow : Window
         finally
         {
             _updatingFromGit = false;
-            UpdateGitButton.IsEnabled = true;
+            UpdateGitButton.IsEnabled = _gitUpdateAvailable;
             RebuildButton.IsEnabled = true;
         }
     }
@@ -495,7 +531,32 @@ public partial class MainWindow : Window
     {
         RefreshChromium();
         GitStatus.Text = "проверяю…";
-        GitStatus.Text = await DetectGitAsync();
+        await RefreshGitStatusAsync();
+    }
+
+    /// <summary>
+    /// Доступность git + является ли корень настоящим git-репозиторием.
+    /// ZIP-скачка не содержит .git — тогда «Скачать с гита» невозможно, и без
+    /// этой проверки ошибка git («not a git repository») выдавалась бы за
+    /// «незакоммиченные изменения» и юзер не мог бы обновиться.
+    /// </summary>
+    private async Task RefreshGitStatusAsync()
+    {
+        var version = await DetectGitAsync();
+        if (version is null)
+        {
+            _gitUpdateAvailable = false;
+            GitStatus.Text = "не найден — «Скачать с гита» недоступна (нужен git clone)";
+            UpdateGitButton.IsEnabled = false;
+            return;
+        }
+
+        var (exitCode, output) = await RunGitAsync("rev-parse --is-inside-work-tree");
+        _gitUpdateAvailable = exitCode == 0 && output.Trim() == "true";
+        GitStatus.Text = _gitUpdateAvailable
+            ? version
+            : $"{version} — папка не git-репозиторий (скачан ZIP? нужен git clone)";
+        UpdateGitButton.IsEnabled = _gitUpdateAvailable;
     }
 
     /// <summary>
@@ -592,7 +653,7 @@ public partial class MainWindow : Window
         return null;
     }
 
-    private static async Task<string> DetectGitAsync()
+    private static async Task<string?> DetectGitAsync()
     {
         try
         {
@@ -604,17 +665,17 @@ public partial class MainWindow : Window
             });
             if (process is null)
             {
-                return "не найден";
+                return null;
             }
 
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             var output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
             await process.WaitForExitAsync(timeout.Token);
-            return process.ExitCode == 0 ? output.Trim() : "не найден";
+            return process.ExitCode == 0 ? output.Trim() : null;
         }
         catch (Exception ex) when (ex is Win32Exception or OperationCanceledException or InvalidOperationException)
         {
-            return "не найден";
+            return null;
         }
     }
 
@@ -1077,16 +1138,26 @@ public partial class MainWindow : Window
     private static string? FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? solutionOnly = null;
         while (dir is not null)
         {
             if (dir.EnumerateFiles("*.slnx").Any() || dir.EnumerateFiles("*.sln").Any())
             {
-                return dir.FullName;
+                // .git — каталог (clone) или файл (worktree/submodule).
+                // Каталоги с решение-файлом без .git (ZIP-скачка) — запасной
+                // вариант: лаунчер работает, но «Скачать с гита» выключится.
+                if (Directory.Exists(Path.Combine(dir.FullName, ".git"))
+                    || File.Exists(Path.Combine(dir.FullName, ".git")))
+                {
+                    return dir.FullName;
+                }
+
+                solutionOnly ??= dir.FullName;
             }
 
             dir = dir.Parent;
         }
 
-        return null;
+        return solutionOnly;
     }
 }

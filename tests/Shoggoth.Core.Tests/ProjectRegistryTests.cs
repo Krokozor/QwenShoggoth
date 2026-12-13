@@ -3,6 +3,7 @@ using Shoggoth.Core.Agents;
 using Shoggoth.Core.Background;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Git;
+using Shoggoth.Core.Events;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Projects;
 using Shoggoth.Core.Review;
@@ -97,6 +98,7 @@ public class ProjectRegistryTests : IDisposable
             WorkspaceDir = workspaceDir,
             Board = board,
             Events = events,
+            Attention = new AttentionService(),
             Agents = agents,
             Kanban = kanban,
             Supervisor = supervisor,

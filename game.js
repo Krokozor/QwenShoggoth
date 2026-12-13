@@ -113,8 +113,9 @@
   window.addEventListener('keydown', function (e) {
     if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) press(); return; }
     if (e.code === 'Escape') {
-      // пауза только во время игры (T-3)
-      if (state === 'play') { state = 'paused'; holding = false; }
+      // пауза только во время игры (T-3); гул притяжения глушим — на паузе
+      // притяжения нет, и гудеть должно только живое действие
+      if (state === 'play') { state = 'paused'; holding = false; updateHum(false); }
       else if (state === 'paused') { state = 'play'; }
       return;
     }
