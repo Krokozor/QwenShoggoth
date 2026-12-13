@@ -7,6 +7,10 @@ using Shoggoth.Infrastructure.Llm;
 
 namespace Shoggoth.Core.Tests;
 
+// Зависит от глобального реестра SecretRedactor — в одной коллекции с
+// SecretRedactorTests, чтобы тот не стирал зарегистрированные секреты
+// параллельно (иначе проверка редации падает флаки-гонкой).
+[Collection("SecretRedactor")]
 public sealed class GatewayClientTests
 {
     private const string Url = "https://gateway.invalid/gpu/v1";

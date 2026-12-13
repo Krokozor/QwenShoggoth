@@ -5,6 +5,9 @@ using Shoggoth.Infrastructure.Storage;
 
 namespace Shoggoth.Core.Tests;
 
+// Зависит от глобального реестра SecretRedactor — в одной коллекции с
+// SecretRedactorTests, чтобы тот не стирал токен параллельно (flaky-гонка).
+[Collection("SecretRedactor")]
 public sealed class OutputSearchTests
 {
     [Fact]

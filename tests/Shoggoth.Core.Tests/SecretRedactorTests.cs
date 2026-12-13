@@ -15,6 +15,11 @@ namespace Shoggoth.Core.Tests;
 /// аудит: политика «секреты не персистятся» распространяется на все тексты).
 /// Глобальное состояние — ClearForTests в Dispose.
 /// </summary>
+// Чистит глобальный реестр SecretRedactor в конструкторе/Dispose, поэтому
+// вынесен в отдельную коллекцию вместе с зависимыми от него тестами
+// (GatewayClientTests, OutputSearchTests): параллельный запуск стирал бы
+// их секреты и ронял проверки флаки-гонкой.
+[Collection("SecretRedactor")]
 public class SecretRedactorTests : IDisposable
 {
     private const string Secret = "sk-test-1234567890abcdef";
