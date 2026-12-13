@@ -63,6 +63,7 @@
             title="@(AllExpanded ? "Свернуть все карточки" : "Развернуть все карточки: описание и версии")">
         @(AllExpanded ? "▾ Свернуть всё" : "▸ Развернуть всё")
     </button>
+    <label><input type="checkbox" @bind="readyOnly" /> Готовы к старту</label>
     @if (showNewForm)
     {
         <div class="inline-form">
@@ -79,7 +80,9 @@
     // D-12 (волна 4): одно чтение доски на рендер и группировка по колонкам.
     // Раньше Board.List(status) вызывался дважды на колонку — 10 чтений
     // tasks.json за рендер (рендер — на каждое событие Changed).
-    var byStatus = Board.List()
+    var allCards = Board.List();
+    var readiness = TaskDependencies.Evaluate(allCards);
+    var byStatus = allCards.Where(card => !readyOnly || readiness[card.Id].Ready)
         .GroupBy(card => card.Status)
         .ToDictionary(g => g.Key, g => g.ToList());
 }
@@ -113,6 +116,10 @@
                         @if (card.Assignee is { } assignee)
                         {
                             <span class="badge badge-agent" title="@assignee.Value">@assignee.Value</span>
+                        }
+                        @if (card.DependsOn.Length > 0 || readyOnly)
+                        {
+                            <span class="badge">@readiness[card.Id].Reason</span>
                         }
                         @if (card.Priority != 0)
                         {
@@ -253,6 +260,7 @@
 
     private TaskCard? dragging;
     private bool showNewForm;
+    private bool readyOnly;
     private string newTitle = "";
     private string newDescription = "";
     private int newPriority;
