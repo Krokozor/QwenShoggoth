@@ -20,6 +20,8 @@ public sealed class GatewayDiscoveryTests : IDisposable
         public int Calls;
         public HttpStatusCode Code = HttpStatusCode.OK;
         public object[] Rows = [Row()];
+        public object[] Servers = [];
+        public object[] Slots = [];
         public static object Row(string id = "test", int free = 1, int phantom = 2, int room = 2) =>
             new
             {
@@ -37,10 +39,46 @@ public sealed class GatewayDiscoveryTests : IDisposable
         {
             Calls++;
             Assert.Equal(HttpMethod.Get, req.Method);
-            Assert.Equal(Url + "/capacity", req.RequestUri!.AbsoluteUri);
+            if (req.RequestUri!.AbsoluteUri == Url + "/servers")
+            {
+                Assert.Equal("Bearer example", req.Headers.Authorization!.ToString());
+                return Task.FromResult(new HttpResponseMessage(Code) { Content = JsonContent.Create(new { servers = Servers }) });
+            }
+            Assert.Equal(Url + "/capacity", req.RequestUri.AbsoluteUri);
             Assert.Equal("Bearer example", req.Headers.Authorization!.ToString());
-            return Task.FromResult(new HttpResponseMessage(Code) { Content = JsonContent.Create(new { models = Rows }) });
+            return Task.FromResult(new HttpResponseMessage(Code) { Content = JsonContent.Create(new { models = Rows, slots = Slots }) });
         }
+    }
+
+    [Fact]
+    public async Task SameServerDescriptionAppearsOnEachSelectedModel()
+    {
+        using var gateway = Create();
+        _stub.Rows = [Stub.Row("one"), Stub.Row("two:1")];
+        _stub.Slots = [new { engine = "Ollama", model = "one", description = "RX 6700",
+            models = new[] { new { id = "one" }, new { id = "two:1" } } }, new { bad = true }];
+        await gateway.ConfigureAsync(Url, "example");
+        Assert.Equal(2, gateway.Status.Models.Count);
+        Assert.All(gateway.Status.Models, m => Assert.Equal("Ollama · RX 6700", Assert.Single(m.Servers!)));
+        _stub.Slots = [];
+        await gateway.RefreshAsync(default);
+        Assert.All(gateway.Status.Models, m => Assert.Null(m.Servers));
+    }
+
+    [Fact]
+    public async Task ServerDetailsUseOnlyTheConfiguredGatewayAndRespectDirectMode()
+    {
+        using var gateway = Create();
+        _stub.Servers = [new { id = "test", protocol = "ollama", description = "RX 6700",
+            details = new { context_length = 32768, model = "qwen:7b" } }];
+        await gateway.ConfigureAsync(Url, "example");
+        var details = await gateway.GetServersAsync();
+        Assert.Contains("32768", details);
+        Assert.Contains("qwen:7b", details);
+        await gateway.SwitchAsync(ServerRoute.Direct);
+        int calls = _stub.Calls;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => gateway.GetServersAsync());
+        Assert.Equal(calls, _stub.Calls);
     }
 
     [Fact]

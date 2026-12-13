@@ -25,15 +25,27 @@
         else if (Gateway.Status.Models.Count > 0)
         {
             <table class="data-table">
-                <thead><tr><th>Модель и ID для пина</th><th>GPU свободно</th><th>В очереди</th><th>Свободно мест ожидания</th><th>Контекст</th></tr></thead>
+                <thead><tr><th>Модель и ID для пина</th><th>Свободно слотов</th><th>В очереди</th><th>Свободно мест ожидания</th><th>Контекст</th></tr></thead>
                 <tbody>
                 @foreach (var m in Gateway.Status.Models)
                 {
-                    <tr><td>@m.Model<br/><code>@m.Id</code></td><td>@m.Free / @m.Physical</td>
+                    <tr><td>@m.Model<br/><code>@m.Id</code>
+                        @foreach (var server in m.Servers ?? [])
+                        {
+                            <div class="muted">@server</div>
+                        }
+                    </td><td>@m.Free / @m.Physical</td>
                         <td>@m.Queued / @m.QueueLimit</td><td>@m.QueueFree</td><td>@m.Context</td></tr>
                 }
                 </tbody>
             </table>
+            <p class="muted">Несколько моделей одного сервера могут делить слот и очередь.</p>
+            <button type="button" class="btn" disabled="@busy" @onclick="ShowServers">Сведения о серверах и моделях</button>
+            @if (serverDetails.Length > 0)
+            {
+                <button type="button" class="btn" @onclick="() => serverDetails = string.Empty">Скрыть</button>
+                <pre style="max-height:24rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere">@serverDetails</pre>
+            }
         }
     }
     <details open="@(Gateway.Status.Url.Length == 0)">
@@ -56,10 +68,21 @@
 
     private string Hint => Gateway.Route switch
     {
-        ServerRoute.Gateway => "Для новых запросов доступны только карты шлюза. Прямые подключения сохранены.",
+        ServerRoute.Gateway => "Для новых запросов доступны только серверы шлюза. Прямые подключения сохранены.",
         ServerRoute.Both => "Выбор между шлюзом и прямыми серверами по приоритету, пинам и свободным слотам.",
         _ => "Запросы идут на серверы по указанным ниже URL. Для работы через шлюз достаточно подключить его один раз."
     };
+
+    private string serverDetails = "";
+    private async Task ShowServers()
+    {
+        busy = true;
+        error = "";
+        serverDetails = "";
+        try { serverDetails = await Gateway.GetServersAsync(); }
+        catch (Exception) { error = "Не удалось получить сведения. Обновите шлюз до версии 1.2 или проверьте соединение."; }
+        finally { busy = false; }
+    }
 
     private string url = "";
     private string key = "";
@@ -81,6 +104,7 @@
         if (Gateway.Route == route) return;
         busy = true;
         error = "";
+        serverDetails = "";
         try { await Gateway.SwitchAsync(route); }
         catch (Exception) { error = "Не удалось переключить маршрут. Проверьте конфигурацию."; }
         finally { busy = false; }
@@ -90,6 +114,7 @@
     {
         busy = true;
         error = "";
+        serverDetails = "";
         try { await Gateway.ConfigureAsync(url, key); key = ""; }
         catch (ArgumentException ex) { error = ex.Message; }
         catch (Exception) { error = "Не удалось подключиться. Проверьте адрес, ключ харнеса и доступ к конфигурации."; }
@@ -98,6 +123,7 @@
 
     private async Task Disconnect()
     {
+        serverDetails = "";
         try { await Gateway.DisconnectAsync(); error = ""; }
         catch (Exception) { error = "Не удалось изменить конфигурацию шлюза."; }
     }

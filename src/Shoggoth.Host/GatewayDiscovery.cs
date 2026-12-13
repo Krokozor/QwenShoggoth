@@ -10,7 +10,7 @@ using Shoggoth.Core.Slots;
 namespace Shoggoth.Host;
 
 public sealed record GatewayModel(string Id, string Model, int Context, int Physical, int Free,
-    int QueueLimit, int QueueFree, int Queued);
+    int QueueLimit, int QueueFree, int Queued, string[]? Servers = null);
 
 public sealed record GatewayStatus(string Url, string Message, IReadOnlyList<GatewayModel> Models);
 
@@ -156,6 +156,27 @@ public sealed class GatewayDiscovery : BackgroundService
         return n;
     }
 
+    // Large, optional diagnostics must not delay the periodic capacity updates.
+    public async Task<string> GetServersAsync(CancellationToken ct = default)
+    {
+        var source = _source;
+        if (source is null || source.Route == ServerRoute.Direct)
+            throw new InvalidOperationException("Шлюз отключён");
+        using var request = new HttpRequestMessage(HttpMethod.Get, source.Url + "/servers");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", source.ApiKey);
+        using var response = await _http.SendAsync(request, ct);
+        response.EnsureSuccessStatusCode();
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(ct));
+        if (source != _source || !payload.RootElement.TryGetProperty("servers", out var servers)
+            || servers.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException("Сведения о серверах недоступны");
+        return JsonSerializer.Serialize(servers, new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Create(System.Text.Unicode.UnicodeRanges.All)
+        });
+    }
+
     private async Task<List<GatewayModel>> FetchAsync(Source source, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, source.Url + "/capacity");
@@ -166,6 +187,7 @@ public sealed class GatewayDiscovery : BackgroundService
         if (json.RootElement.ValueKind != JsonValueKind.Object || !json.RootElement.TryGetProperty("models", out var rows)
             || rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() > 256)
             throw new InvalidDataException("Не получен список моделей");
+        var summaries = ServerSummaries(json.RootElement);
         var models = new List<GatewayModel>();
         var seen = new HashSet<string>();
         foreach (var row in rows.EnumerateArray())
@@ -181,9 +203,35 @@ public sealed class GatewayDiscovery : BackgroundService
             string endpointId = "gw-" + label + "-" + Convert.ToHexStringLower(hash)[..10];
             models.Add(new(endpointId, model, Count(row, "n_ctx", 512, 4194304), physical,
                 Count(row, "free_slots", 0, physical), waiting, Count(row, "free_phantom_slots", 0, waiting),
-                Count(row, "queued")));
+                Count(row, "queued"), summaries.GetValueOrDefault(model)?.ToArray()));
         }
         return models;
+    }
+
+    // Ignore unsupported slot metadata from older gateways. Routing depends only on the model rows.
+    private static Dictionary<string, List<string>> ServerSummaries(JsonElement capacity)
+    {
+        var result = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        if (!capacity.TryGetProperty("slots", out var slots) || slots.ValueKind != JsonValueKind.Array) return result;
+        static string? Field(JsonElement node, string key) =>
+            node.ValueKind == JsonValueKind.Object && node.TryGetProperty(key, out var value)
+            && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 and <= 200 } s ? s : null;
+        foreach (var slot in slots.EnumerateArray())
+        {
+            if (Field(slot, "model") is not { } primary) continue;
+            var caption = string.Join(" · ", new[] { Field(slot, "engine") ?? Field(slot, "protocol"),
+                Field(slot, "description") }.Where(s => s != null));
+            if (caption.Length == 0) continue;
+            IEnumerable<string?> ids = slot.TryGetProperty("models", out var models) && models.ValueKind == JsonValueKind.Array
+                ? models.EnumerateArray().Take(16).Select(m => Field(m, "id")) : [primary];
+            foreach (var id in ids)
+            {
+                if (id == null) continue;
+                if (!result.TryGetValue(id, out var entries)) result[id] = entries = [];
+                if (entries.Count < 32 && !entries.Contains(caption)) entries.Add(caption);
+            }
+        }
+        return result;
     }
 
     private void Apply(Source source, List<GatewayModel> models)
