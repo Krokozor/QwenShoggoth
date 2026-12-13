@@ -53,7 +53,7 @@ public sealed class CreateTaskTool : ITool
         Name = ToolNames.CreateTask,
         Description = "Create a task in the kanban backlog. Returns the task id.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"title":{"type":"string","description":"Task title"},"description":{"type":"string","description":"What and why needs to be done"},"priority":{"type":"integer","description":"Priority: higher - goes higher"}},"required":["title"]}""",
+            """{"type":"object","properties":{"title":{"type":"string","description":"Task title"},"description":{"type":"string","description":"What and why needs to be done"},"priority":{"type":"integer","description":"Priority: higher - goes higher"},"depends_on":{"type":"array","description":"IDs of tasks on this board that must be done for this task to be ready.","items":{"type":"string"}}},"required":["title"]}""",
     };
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -69,7 +69,8 @@ public sealed class CreateTaskTool : ITool
             title,
             context.Actor,
             description: ToolArguments.GetString(document, "description") ?? "",
-            priority: ToolArguments.GetInt(document, "priority"));
+            priority: ToolArguments.GetInt(document, "priority"),
+            dependencies: ToolArguments.GetStringArray(document, "depends_on"));
         return Task.FromResult($"Задача {card.Id} создана в бэклоге: {card.Title}");
     }
 }
@@ -83,9 +84,9 @@ public sealed class ListTasksTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.ListTasks,
-        Description = "List kanban tasks by status (backlog/in_progress/review/done/blocked), or get one up-to-date card with description and acceptance criteria by task_id.",
+        Description = "List kanban tasks by status (backlog/in_progress/review/done/blocked), or get one up-to-date card with description and acceptance criteria by task_id. Set ready_only to find unassigned backlog tasks whose dependencies are done.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"status":{"type":"string","description":"Filter by status"},"task_id":{"type":"string","description":"Details of a single task instead of the list. Without status."}}}""",
+            """{"type":"object","properties":{"ready_only":{"type":"boolean","description":"Only list work ready to start. Cannot be combined with task_id."},"status":{"type":"string","description":"Filter by status"},"task_id":{"type":"string","description":"Details of a single task instead of the list. Without status."}}}""",
     };
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
@@ -93,18 +94,21 @@ public sealed class ListTasksTool : ITool
         using var document = ToolArguments.Parse(argumentsJson);
         var statusText = ToolArguments.GetString(document, "status");
         var taskId = ToolArguments.GetString(document, "task_id");
+        var readyOnly = ToolArguments.GetBool(document, "ready_only");
+        var all = _kanban.List();
+        var readiness = TaskDependencies.Evaluate(all);
         if (!string.IsNullOrWhiteSpace(taskId))
         {
-            if (!string.IsNullOrWhiteSpace(statusText))
+            if (readyOnly || !string.IsNullOrWhiteSpace(statusText))
             {
-                return Task.FromResult("Error: укажите task_id или status по отдельности");
+                return Task.FromResult("Error: укажите task_id отдельно от status и ready_only");
             }
 
-            var card = _kanban.Find(taskId);
+            var card = all.FirstOrDefault(c => c.Id == taskId);
             return Task.FromResult(card is null
                 ? $"Error: задача {taskId} не найдена"
                 : $"{card.Id} [{card.Status}] {card.Title}\nОписание:\n{card.Description}" +
-                  $"\nКритерии приёмки:\n{card.AcceptanceCriteria}");
+                  $"\nКритерии приёмки:\n{card.AcceptanceCriteria}\n{readiness[card.Id].Reason}");
         }
 
         TaskStatus? status = null;
@@ -118,7 +122,8 @@ public sealed class ListTasksTool : ITool
             status = parsed;
         }
 
-        var cards = _kanban.List(status);
+        var cards = all.Where(card => (status == null || card.Status == status) &&
+            (!readyOnly || readiness[card.Id].Ready)).OrderByDescending(card => card.Priority).ToList();
         if (cards.Count == 0)
         {
             return Task.FromResult("Задач нет.");
@@ -126,7 +131,8 @@ public sealed class ListTasksTool : ITool
 
         var lines = cards.Select(card =>
             $"{card.Id} [{card.Status}] {card.Title}" +
-            (card.Assignee is { } assignee ? $" (исполнитель: {assignee.Value})" : ""));
+            (card.Assignee is { } assignee ? $" (исполнитель: {assignee.Value})" : "") +
+            (card.DependsOn.Length > 0 ? $" · {readiness[card.Id].Reason}" : ""));
         return Task.FromResult(string.Join("\n", lines));
     }
 }
