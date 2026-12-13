@@ -346,6 +346,7 @@ builder.Services.AddSingleton(sp =>
 
 // Загруженные профили (mutable: фабрика регистрирует их в новых контейнерах).
 List<AgentProfile> loadedProfiles = [];
+var taskSkills = new TaskSkills(Path.Combine(AppContext.BaseDirectory, "TaskSkills"));
 
 // Реестр для late-bound резолва в джобе project-name (фабрика контейнеров
 // создаётся до построения реестра; присваивается на бутстрапе).
@@ -405,7 +406,7 @@ ProjectContainer Factory(
         multimodal: multimodal,
         defaultWorkDir: repoRoot,
         pinnedFiles: pinned,
-        browserHub: browserHub);
+        browserHub: browserHub) { TaskSkills = taskSkills };
 
     // BROWSER.md §4.4: архивация скачиваний при удалении агента — директор мог
     // забыть, что агент что-то скачал; файлы переезжают в archive/agents/<id>/
@@ -461,6 +462,10 @@ ProjectContainer Factory(
 
     toolRegistry.Register(new RebuildTool(rebuildService));
     toolRegistry.Register(new TodoWriteTool(todos));
+    if (taskSkills.Entries.Count > 0)
+    {
+        toolRegistry.Register(new TaskSkillTool(kanban, taskSkills));
+    }
 
     // MCP (волна 2): управляющие тулзы. Динамические тулзы подключённых
     // серверов ({server}_{tool}) добавляет McpToolRegistrar (бутстрап +

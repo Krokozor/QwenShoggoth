@@ -171,6 +171,24 @@ else
         </div>
     </div>
 
+    @if (Supervisor.TaskSkills is { Entries.Count: > 0 } catalog)
+    {
+        var current = card;
+        <div class="panel">
+            <label class="field">Инструкция исполнителю (сохраняется сразу)
+                <select @key="current.Revision" value="@(current.SkillId ?? "")"
+                        @onchange="e => EditCard(() => SelectSkill(current, e.Value?.ToString()))">
+                    <option value="">Без инструкции</option>
+                    @foreach (var entry in catalog.Entries)
+                    {
+                        <option value="@entry.Id">@entry.Title</option>
+                    }
+                </select>
+            </label>
+            <p class="muted">@catalog.Entries.FirstOrDefault(e => e.Id == current.SkillId)?.Summary</p>
+        </div>
+    }
+
     @if (actionMessage is not null)
     {
         <div class="message">@actionMessage</div>
@@ -378,6 +396,18 @@ else
         statusChoice = card?.Status.ToString() ?? "";
         LoadEditFields();
         RefreshVersions();
+    }
+
+    private void SelectSkill(TaskCard target, string? id)
+    {
+        if (target.Id != TaskId) return;
+        if (!string.IsNullOrEmpty(id) && Supervisor.TaskSkills?.Entries.Any(s => s.Id == id) != true)
+            throw new InvalidOperationException("Инструкция недоступна.");
+
+        var saved = Board.SetTaskSkill(target.Id, id, "human", target.Revision);
+        if (editRevision == target.Revision) editRevision = saved.Revision;
+        card = saved;
+        actionMessage = saved.SkillId == null ? "Инструкция снята." : "Инструкция выбрана.";
     }
 
     private void LoadEditFields()

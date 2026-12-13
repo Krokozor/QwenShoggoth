@@ -290,20 +290,44 @@ public sealed partial class KanbanService
                 found.AcceptanceCriteria = acceptanceCriteria;
             }
 
-            found.Revision++;
-            found.UpdatedAt = DateTimeOffset.UtcNow;
-            _board.Save(found);
-            _events.Append(new DomainEvent
-            {
-                Type = DomainEventTypes.TaskUpdated,
-                PayloadJson = JsonSerializer.Serialize(found, DomainJson.Options),
-                Actor = actor,
-            });
+            SaveUpdatedCard(found, actor);
             card = found;
         }
 
-        SafeEvents.Invoke(Changed, OnEventError); // D-8: вне лока
+        SafeEvents.Invoke(Changed, OnEventError);
         return card;
+    }
+
+    /// <summary>Привязка инструкции не затрагивает несохранённые поля редактора.</summary>
+    public TaskCard SetTaskSkill(string taskId, string? skillId, string actor, long expectedRevision)
+    {
+        TaskCard card;
+        lock (_gate)
+        {
+            card = FindForWrite(taskId) ?? throw new InvalidOperationException("Карточка удалена.");
+            if (card.Revision != expectedRevision)
+                throw new InvalidOperationException("Карточка изменилась. Обновите её перед выбором инструкции.");
+
+            card.SkillId = string.IsNullOrWhiteSpace(skillId) ? null : skillId;
+            SaveUpdatedCard(card, actor);
+        }
+
+        SafeEvents.Invoke(Changed, OnEventError);
+        return card;
+    }
+
+    // Вызывается под _gate. Уведомляем подписчиков после выхода из блокировки.
+    private void SaveUpdatedCard(TaskCard card, string actor)
+    {
+        card.Revision++;
+        card.UpdatedAt = DateTimeOffset.UtcNow;
+        _board.Save(card);
+        _events.Append(new DomainEvent
+        {
+            Type = DomainEventTypes.TaskUpdated,
+            PayloadJson = JsonSerializer.Serialize(card, DomainJson.Options),
+            Actor = actor,
+        });
     }
 
     /// <summary>

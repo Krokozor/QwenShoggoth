@@ -481,6 +481,7 @@ public sealed class AgentSupervisor
     /// поток сообщений — эфемерная визуализация.
     /// </summary>
     public AgentLinkTracker Links { get; } = new();
+    public TaskSkills? TaskSkills { get; init; }
 
     // Пауза перепроверки inbox, когда агента занял прямой ход (M-1).
     private static readonly TimeSpan BusyRetryDelay = TimeSpan.FromMilliseconds(200);
@@ -2298,6 +2299,8 @@ public sealed class AgentSupervisor
         if (notify)
         {
             var message = BuildAssignmentMessage(taskId, card);
+            if (TaskSkills != null && ToolPolicy.IsRegistryAllowed(session.Profile, "task_skill"))
+                message += TaskSkills.Hint(card.SkillId);
             if (!string.IsNullOrWhiteSpace(taskNote))
             {
                 message += $"\n\nУточнение к заданию:\n{taskNote}";

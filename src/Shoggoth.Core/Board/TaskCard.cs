@@ -60,6 +60,7 @@ public sealed class TaskCard
     public MergePolicy MergePolicy { get; set; } = MergePolicy.Director;
 
     public string AcceptanceCriteria { get; set; } = "";
+    public string? SkillId { get; set; }
 
     /// <summary>
     /// Id текущей версии описания (BACKGROUND_JOBS.md волна 2). Null — до первого
