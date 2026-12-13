@@ -35,7 +35,7 @@ public static class ServerConfigStore
     }
 
     public static void Save(string path, IReadOnlyList<ServerEndpoint> endpoints) =>
-        AtomicFile.WriteAllText(path, JsonSerializer.Serialize(endpoints, DomainJson.Options));
+        AtomicFile.WriteAllText(path, JsonSerializer.Serialize(endpoints.Where(e => !e.GatewayManaged), DomainJson.Options));
 
     /// <summary>
     /// Разбирает массив endpoint'ов из JSON-текста (импорт из экспорта бота

@@ -38,6 +38,34 @@ public sealed class PriorityGate
         }
     }
 
+    // Удалённая очередь может быть полностью занята другими клиентами.
+    // Уже выданные аренды не прерываем и не вычитаем их повторно из free.
+    internal void UpdateRemoteCapacity(int total, int free)
+    {
+        lock (_sync)
+        {
+            _capacity = Math.Min(total, _active + free);
+            while (_active < _capacity && _waiters.Count > 0)
+            {
+                CompleteNext();
+            }
+        }
+    }
+
+    /// <summary>Отклоняет ожидающих, сохраняя выданные аренды.</summary>
+    internal void RejectWaiters()
+    {
+        lock (_sync)
+        {
+            foreach (var waiter in _waiters)
+            {
+                waiter.TaskSource.TrySetException(
+                    new InvalidOperationException("Маршрут изменён. Выберите сервер заново."));
+            }
+            _waiters.Clear();
+        }
+    }
+
     /// <summary>Сколько аренд сейчас занято.</summary>
     public int Active
     {
@@ -82,11 +110,8 @@ public sealed class PriorityGate
         {
             lock (_sync)
             {
-                if (_waiters.Remove(waiter))
-                {
-                    // Не выдан — уходим из очереди, аренда не потреблена.
-                }
-                else
+                // При смене маршрута ожидающий мог быть снят без выдачи аренды.
+                if (!_waiters.Remove(waiter) && waiter.TaskSource.Task.IsCompletedSuccessfully)
                 {
                     // Выдача успела обогнать отмену: аренда потреблена — вернуть её.
                     _active--;
@@ -122,7 +147,7 @@ public sealed class PriorityGate
     /// </summary>
     private void CompleteNext()
     {
-        if (_waiters.Count == 0)
+        if (_waiters.Count == 0 || _active >= _capacity)
         {
             return;
         }
