@@ -32,6 +32,7 @@ namespace Shoggoth.Core.Runtime;
 public sealed class AgentCompactionCoordinator
 {
     private readonly IAgentStore? _store;
+    private readonly ModelProfiles? _modelProfiles;
     private readonly CompactionOptions? _compaction;
     private readonly MultimodalOptions? _multimodal;
     private readonly IEventLog _events;
@@ -55,8 +56,10 @@ public sealed class AgentCompactionCoordinator
         Func<AgentId, AgentSession?> findSession,
         Func<AgentSession, (ServerEndpoint Endpoint, ILlmClient Client)> resolveLlm,
         Action<AgentId> onCompactionChanged,
-        Action<AgentSession>? onCompacted = null)
+        Action<AgentSession>? onCompacted = null,
+        ModelProfiles? modelProfiles = null)
     {
+        _modelProfiles = modelProfiles;
         _store = store;
         _compaction = compaction;
         _multimodal = multimodal;
@@ -135,15 +138,17 @@ public sealed class AgentCompactionCoordinator
         CancellationToken cancellationToken)
     {
         var imageTokens = _multimodal?.ImageTokenEstimate ?? 1024;
-        if (endpoint is null || endpoint.ContextLimit <= 0)
+        var profile = endpoint is null ? null : _modelProfiles?.Find(endpoint);
+        var context = endpoint is null ? 0 : profile?.ContextFor(endpoint) ?? endpoint.ContextLimit;
+        if (endpoint is null || context <= 0)
         {
             return ContextCompactor.EstimateTokens(snapshot, imageTokens)
                 >= _compaction!.MaxEstimatedTokens;
         }
 
         var used = await EstimatePromptTokensAsync(snapshot, client, imageTokens, cancellationToken);
-        var free = endpoint.ContextLimit - used;
-        return free < session.Profile.Limits.MaxTokens + _compaction!.ReserveTokens;
+        var output = profile?.OutputFor(endpoint, session.Profile.Limits.MaxTokens) ?? session.Profile.Limits.MaxTokens;
+        return context - used < output + _compaction!.ReserveTokens;
     }
 
     /// <summary>

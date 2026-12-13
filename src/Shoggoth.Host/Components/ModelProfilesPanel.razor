@@ -1,0 +1,169 @@
+@implements IDisposable
+@inject SlotManager Slots
+@inject GatewayDiscovery Gateway
+@inject IJSRuntime JS
+
+@{
+    var available = Slots.Endpoints.OrderBy(e => e.GatewayManaged).ThenBy(e => e.Model).ThenBy(e => e.Id).ToArray();
+    var current = available.FirstOrDefault(e => ModelProfiles.Key(e) == selected);
+}
+@if (Profiles.LoadError is { } loadError) { <p class="error" role="alert">@loadError</p> }
+<div class="model-editor">
+    <aside class="panel" aria-label="Доступные модели">
+        <h2>Модели</h2>
+        @if (available.Length == 0)
+        {
+            <p class="muted">Добавьте сервер или подключите шлюз на вкладке «Серверы (LLM)».</p>
+        }
+        @foreach (var group in available.GroupBy(e => e.GatewayManaged))
+        {
+            <h3>@(group.Key ? "Через шлюз" : "Напрямую")</h3>
+            @foreach (var endpoint in group)
+            {
+                var saved = Profiles.Find(endpoint);
+                var key = ModelProfiles.Key(endpoint);
+                <button type="button" class="btn model-pick" @key="key" aria-pressed="@(selected == key ? "true" : "false")"
+                        @onclick="() => Pick(endpoint)">
+                    <strong>@(saved?.Name ?? Label(endpoint))</strong>
+                    <small>@endpoint.Id</small>
+                    @if (saved is not null) { <small class="model-saved">Настроена</small> }
+                    @if (!endpoint.Enabled) { <small>Выключена</small> }
+                </button>
+            }
+        }
+    </aside>
+    <section class="panel">
+        @if (current is null)
+        {
+            <h2>Профиль модели</h2>
+            <p class="muted">@(selected is null ? "Выберите модель из списка." : "Модель временно недоступна. Черновик сохранится до переключения.")</p>
+        }
+        else
+        {
+            <h2>@Label(current)</h2>
+            <p class="muted">@current.Id · @(current.GatewayManaged ? "Через шлюз" : "Напрямую") · Контекст сервера @(Limit(current.ContextLimit)) · Ответ @(Limit(current.OutputLimit))</p>
+            <EditForm Model="@draft" @key="draft" OnValidSubmit="@Save" OnInvalidSubmit="@(() => feedback = null)">
+                <ValidationSummary />
+                <label class="field">Локальное название
+                    <InputText @bind-Value="draft.Name" maxlength="80" placeholder="@Label(current)" />
+                </label>
+                <label class="field">Описание для директора
+                    <InputTextArea @bind-Value="draft.Description" rows="3" maxlength="600"
+                                   placeholder="Для каких задач подходит модель, что стоит учитывать" />
+                </label>
+                <p class="muted">Название и описание получит модель директора, в том числе внешняя. Не указывайте секреты. ID для запросов не меняется.</p>
+                <h3>Лимиты в токенах</h3>
+                <div class="form-grid">
+                    <label>Контекст для автосжатия
+                        <InputNumber @bind-Value="draft.ContextLimit" min="512" placeholder="@Limit(current.ContextLimit)" />
+                    </label>
+                    <label>Максимум токенов ответа
+                        <InputNumber @bind-Value="draft.MaxTokens" min="1" placeholder="Из профиля агента" />
+                    </label>
+                </div>
+                <h3>Параметры генерации</h3>
+                <p class="muted">Заполненные поля заменяют настройки агента со следующего запроса. Для рассуждения приоритет имеет ручной выбор в чате.</p>
+                <div class="form-grid">
+                    <label>Температура<InputNumber @bind-Value="draft.Temperature" step="any" min="0" max="2" placeholder="Из профиля агента" /></label>
+                    <label>Top P<InputNumber @bind-Value="draft.TopP" step="any" min="0" max="1" /></label>
+                    <label>Top K<InputNumber @bind-Value="draft.TopK" min="0" /></label>
+                    <label>Min P<InputNumber @bind-Value="draft.MinP" step="any" min="0" max="1" /></label>
+                    <label>Рассуждение
+                        <InputSelect @bind-Value="draft.ReasoningEffort">
+                            <option value="">Из профиля агента</option>
+                            @foreach (var effort in new[] { "none", "minimal", "low", "medium", "high", "xhigh" })
+                            {
+                                <option value="@effort">@effort</option>
+                            }
+                        </InputSelect>
+                    </label>
+                </div>
+                <details>
+                    <summary>Штрафы и seed</summary>
+                    <div class="form-grid">
+                        <label>Presence penalty<InputNumber @bind-Value="draft.PresencePenalty" step="any" min="-2" max="2" /></label>
+                        <label>Frequency penalty<InputNumber @bind-Value="draft.FrequencyPenalty" step="any" min="-2" max="2" /></label>
+                        <label>Repetition penalty<InputNumber @bind-Value="draft.RepetitionPenalty" step="any" /></label>
+                        <label>Seed<InputNumber @bind-Value="draft.Seed" /></label>
+                    </div>
+                </details>
+                <div class="toolbar">
+                    <button class="btn btn-primary" type="submit" disabled="@(Profiles.LoadError is not null)">Сохранить профиль</button>
+                    <button class="btn" type="button" @onclick="() => Load(current)">Отменить правки</button>
+                    @if (original is not null)
+                    {
+                        <button class="btn btn-danger" type="button" @onclick="Reset">Сбросить профиль</button>
+                    }
+                </div>
+                <div role="status" class="@(failed ? "error" : "model-saved")">@feedback</div>
+            </EditForm>
+        }
+    </section>
+</div>
+
+@code {
+    [Parameter] public string? ServerId { get; set; }
+    private ModelProfiles Profiles => Slots.ModelProfiles;
+    private string? selected, feedback, appliedServer;
+    private bool failed;
+    private ModelProfile? original;
+    private ModelProfile draft = new();
+    private static string Label(ServerEndpoint e) => string.IsNullOrEmpty(e.Model) ? "Модель сервера" : e.Model;
+    private static string Limit(int value) => value > 0 ? value.ToString("N0") : "не указан";
+
+    protected override void OnInitialized() => Gateway.Changed += Changed;
+    public void Dispose() => Gateway.Changed -= Changed;
+    private void Changed() => _ = InvokeAsync(() => { SelectInitial(); StateHasChanged(); });
+    protected override void OnParametersSet() => SelectInitial();
+
+    private void SelectInitial()
+    {
+        if (selected is not null && appliedServer == ServerId) return;
+        var endpoint = ServerId is null ? Slots.Endpoints.FirstOrDefault() : Slots.Endpoints.FirstOrDefault(e => e.Id == ServerId);
+        if (endpoint is null) return;
+        appliedServer = ServerId;
+        Load(endpoint);
+    }
+
+    private async Task Pick(ServerEndpoint endpoint)
+    {
+        if (selected == ModelProfiles.Key(endpoint)) return;
+        if (draft != (original ?? new ModelProfile()) &&
+            !await JS.InvokeAsync<bool>("confirm", "Перейти к другой модели и отменить несохранённые правки?")) return;
+        Load(endpoint);
+    }
+
+    private void Load(ServerEndpoint endpoint)
+    {
+        selected = ModelProfiles.Key(endpoint);
+        original = Profiles.Find(endpoint);
+        draft = original is null ? new() : original with { };
+        feedback = null;
+    }
+
+    private void Save() => Persist(draft);
+
+    private async Task Reset()
+    {
+        if (await JS.InvokeAsync<bool>("confirm", "Вернуть настройки агента и удалить локальное название и описание?"))
+            Persist(null);
+    }
+
+    private void Persist(ModelProfile? profile)
+    {
+        var current = Slots.Endpoints.FirstOrDefault(e => ModelProfiles.Key(e) == selected);
+        if (current is null) return;
+        try
+        {
+            Profiles.Save(current, profile);
+            Load(current);
+            failed = false;
+            feedback = original is null ? "Восстановлены настройки агента." : "Профиль сохранён локально.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+        {
+            failed = true;
+            feedback = ex is IOException or UnauthorizedAccessException ? "Не удалось записать model-profiles.json. Проверьте права на папку config." : ex.Message;
+        }
+    }
+}

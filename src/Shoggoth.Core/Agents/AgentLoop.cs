@@ -51,8 +51,15 @@ public sealed class AgentLoop
                 lock (request.ConversationGate ?? conversation)
                     copy = new List<ChatMessage>(conversation);
                 var index = copy.FindLastIndex(m => m.Role == ChatRole.User);
-                if (index >= 0)
-                    copy.Insert(index, new ChatMessage { Role = ChatRole.User, Content = note, From = "runtime" });
+                if (index < 0) index = copy.TakeWhile(m => m.Role == ChatRole.System).Count();
+                copy.Insert(index, new ChatMessage
+                {
+                    Id = request.MessageIds.Next++,
+                    Role = ChatRole.User,
+                    Content = note,
+                    From = Actors.Runtime,
+                    Timestamp = DateTimeOffset.UtcNow,
+                });
                 messages = copy;
             }
             // Снапшот промпта этой итерации (настройка SavePrompts, дефолт выкл —

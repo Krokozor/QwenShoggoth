@@ -693,12 +693,25 @@ public class AgentSupervisorPersistenceTests : IDisposable
         Assert.Null(_agentStore.LoadLayers(id.Value));
     }
 
+    [Fact]
+    public async Task Compaction_UsesLocalModelWindowAndReplyBudget()
+    {
+        // 1200 - 900 = 300 токенов. Ответ роли (100) помещается, выбранной модели (300 + резерв) — нет.
+        var profile = new ModelProfile { ContextLimit = 1200, MaxTokens = 300 };
+        var (supervisor, id) = CreateBudgetScenario(20000, 900, profile);
+        SeedConversation(supervisor, id, messages: 3, charsPerMessage: 40);
+        _llm.EnqueueText("Готово").EnqueueText("## Задача\nТестовая сводка");
+        await supervisor.RunTurnAsync(id);
+        Assert.NotNull(_agentStore.LoadLayers(id.Value));
+    }
+
     private (AgentSupervisor Supervisor, AgentId Id) CreateBudgetScenario(
-        int contextLimit, int? tokenCount)
+        int contextLimit, int? tokenCount, ModelProfile? profile = null)
     {
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "win", BaseUrl = "http://win/v1", ContextLimit = contextLimit }],
             _ => _llm);
+        if (profile is not null) slots.ModelProfiles.Save(slots.Endpoints.Single(), profile);
         var supervisor = new AgentSupervisor(
             _tools, _events, _kanban, slots, _agentStore,
             new CompactionOptions

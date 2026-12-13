@@ -404,7 +404,7 @@ public sealed class AgentSupervisor
         // батчим с ней staged-деактивации полок и снимаем неиспользуемые.
         _compactionCoordinator = new AgentCompactionCoordinator(
             store, compactionOptions, multimodal, events,
-            FindSession, ResolveLlm, RaiseCompactionChanged, OnCompacted);
+            FindSession, ResolveLlm, RaiseCompactionChanged, OnCompacted, slots.ModelProfiles);
 
         // Inbox: общая коллекция сессий (FindAgent/Enqueue перебирают её),
         // wake-канал и raise SessionsChanged — собственность супервайзера.
@@ -1506,7 +1506,7 @@ public sealed class AgentSupervisor
                 turnLease,
                 () => session.Agent.ServerId ?? session.Profile.ServerId,
                 session.Agent.SlotPriority,
-                session.Agent.Id.Value);
+                session.Agent.Id.Value) { SessionReasoningEffort = session.ReasoningEffortOverride };
 
             var request = BuildLoopRequest(
                 session,
@@ -2968,6 +2968,8 @@ public sealed class AgentSupervisor
     {
         var agentId = session.Agent.Id;
         var tools = BuildToolDefinitions(session, out var gatewayCatalog);
+        if (session.Profile.EffectiveRole == AgentRole.Director && _slots.ModelProfiles.DirectorNote(_slots) is { } note)
+            gatewayCatalog = gatewayCatalog is null ? note : gatewayCatalog + "\n" + note;
         return new AgentLoopRequest
         {
             Conversation = session.Conversation,

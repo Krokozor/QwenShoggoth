@@ -105,7 +105,7 @@ else
                 <option value="@endpoint.Id"
                         selected="@(session.Agent.ServerId == endpoint.Id)"
                         disabled="@(!endpoint.Enabled)">
-                    @endpoint.Id@(endpoint.Enabled ? "" : " (выключен)")@(Slots.GetState(endpoint.Id) == EndpointState.Up ? "" : " (лежит)")
+                    @(Slots.ModelProfiles.Find(endpoint)?.Name is { } alias ? alias + " · " : "")@endpoint.Id@(endpoint.Enabled ? "" : " (выключен)")@(Slots.GetState(endpoint.Id) == EndpointState.Up ? "" : " (лежит)")
                 </option>
             }
         </select>

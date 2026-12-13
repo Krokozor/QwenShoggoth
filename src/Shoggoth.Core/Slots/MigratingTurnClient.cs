@@ -50,6 +50,8 @@ public sealed class MigratingTurnClient : ILlmClient
     /// </summary>
     public Action<ServerEndpoint>? OnMigrated { get; set; }
 
+    public string? SessionReasoningEffort { get; init; }
+
     /// <summary>
     /// Аренда, которую ход держит СЕЙЧАС (после миграции — новая). Ход
     /// освобождает/удерживает в finally именно её, а не исходную аренду.
@@ -71,6 +73,9 @@ public sealed class MigratingTurnClient : ILlmClient
             request = request with { Model = model, AllowImages = lease.Endpoint.Vision };
         }
 
+        // Только теперь известна фактическая модель. Повторный выбор не наследует семплер старой.
+        var profile = _slots.ModelProfiles.Find(lease.Endpoint);
+        if (profile is not null) request = profile.Apply(request, lease.Endpoint, SessionReasoningEffort);
         await foreach (var chunk in lease.Client.StreamAsync(request, cancellationToken))
         {
             yield return chunk;
