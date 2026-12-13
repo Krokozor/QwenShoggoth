@@ -1890,6 +1890,10 @@ public sealed class AgentSupervisor
         // или убить лишнего, не вызывая list_agents на каждый отчёт.
         var statusBlock = BuildSubordinateStatus(spawner);
         var reportText = statusBlock.Length == 0 ? text : text + "\n\n" + statusBlock;
+        if (session.Agent.CurrentTaskId is { } taskId)
+        {
+            reportText += "\n" + FormatReportedTask(taskId, session.Agent.Id);
+        }
 
         // CHAT_STYLE_EDGES: отчёт наверх — связь «подчиненный → директор» для
         // восходящего импульса щупальца в /workspace. Нисходящие (delegate_task /
@@ -1901,6 +1905,22 @@ public sealed class AgentSupervisor
             new InboxMessage(reportText, actor, DateTimeOffset.UtcNow));
         Wake(spawner);
         return FinalTextRoute.ToSpawner; // Отчёт ушёл наверх — слот свободен.
+    }
+
+    // Возврат с ревью меняет колонку без смены задачи у агента. Снимаем статус
+    // и версию одной карточки при отправке, сохраняя LastReport без дополнений.
+    private string FormatReportedTask(string taskId, AgentId reporter)
+    {
+        var card = _kanban.Find(taskId);
+        if (card is null)
+            return $"[Канбан] {taskId} · карточка не найдена, статус неизвестен.";
+
+        var summary = $"[Канбан] {taskId} · {card.Status} · версия {card.Revision}";
+        if (card.Assignee is not { } assignee)
+            return $"{summary} · исполнитель не назначен.";
+        if (assignee != reporter)
+            return $"{summary} · исполнитель {assignee.Value}.";
+        return summary + ".";
     }
 
     /// <summary>

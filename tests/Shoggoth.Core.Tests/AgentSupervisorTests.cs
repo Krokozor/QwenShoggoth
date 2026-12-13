@@ -1,11 +1,14 @@
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
+using Shoggoth.Core.Git;
 using Shoggoth.Core.Llm;
+using Shoggoth.Core.Review;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Testing;
 using Shoggoth.Core.Tools;
+using Shoggoth.Infrastructure.Git;
 using Shoggoth.Infrastructure.Storage;
 using Xunit;
 using TaskStatus = Shoggoth.Core.Board.TaskStatus;
@@ -302,6 +305,77 @@ public class AgentSupervisorTests : IDisposable
         Assert.Contains("[Статус подчинённых", report);        // блок статуса в конце
         Assert.Contains("Worker-1", report);                   // репортёр
         Assert.Contains("Worker-2", report);                   // второй подчинённый
+        Assert.DoesNotContain("[Канбан]", report);
+    }
+
+    [Fact]
+    public async Task WorkerReport_AfterReviewRejection_SnapshotsTaskAtSendTime()
+    {
+        var director = _supervisor.Spawn("director", "Dir");
+        var worker = _supervisor.Spawn("worker", "Worker", spawnedBy: director);
+        var task = _kanban.Create("Форма профиля");
+        await _supervisor.AssignTask(worker, task.Id, notify: false);
+        var reviewCard = _kanban.Move(task.Id, TaskStatus.Review, "director")!;
+        var git = new GitService();
+        var review = new ReviewService(_kanban, new GitWorkspace(git, [], _root), git, _supervisor, _events);
+        var returned = await review.ReviewAsync(task.Id, ReviewVerdict.Reject, "Исправить копирование", "human");
+        Assert.True(returned.Success, returned.Message);
+
+        _llm.EnqueueText("Исправил копирование.");
+        var outcome = await _supervisor.RunTurnAsync(worker);
+
+        Assert.Null(outcome.Error);
+        var current = _kanban.Find(task.Id)!;
+        Assert.Equal(TaskStatus.InProgress, current.Status);
+        Assert.Equal(reviewCard.Revision + 1, current.Revision);
+        Assert.Equal("Исправил копирование.", _supervisor.GetSession(worker).LastReport);
+        var inbox = _supervisor.GetSession(director).Inbox;
+        Assert.EndsWith($"[Канбан] {task.Id} · InProgress · версия {current.Revision}.", Assert.Single(inbox).Text);
+
+        // Пока первый отчёт ждёт в очереди, следующий должен отразить уже новую редакцию.
+        var next = _kanban.Move(task.Id, TaskStatus.Review, "director")!;
+        _llm.EnqueueText("Дополнение.");
+        await _supervisor.RunTurnAsync(worker);
+        Assert.Collection(inbox,
+            first => Assert.EndsWith($"[Канбан] {task.Id} · InProgress · версия {current.Revision}.", first.Text),
+            second => Assert.EndsWith($"[Канбан] {task.Id} · Review · версия {next.Revision}.", second.Text));
+    }
+
+    [Fact]
+    public async Task WorkerReport_DeletedTask_DeliversTextWithUnknownStatus()
+    {
+        var director = _supervisor.Spawn("director", "Dir");
+        var worker = _supervisor.Spawn("worker", "Worker", spawnedBy: director);
+        var task = _kanban.Create("Удаляемая карточка");
+        await _supervisor.AssignTask(worker, task.Id, notify: false);
+        _kanban.Delete(task.Id, "human");
+        _llm.EnqueueText("Закончил.");
+
+        await _supervisor.RunTurnAsync(worker);
+
+        var report = Assert.Single(_supervisor.GetSession(director).Inbox).Text;
+        Assert.StartsWith("Закончил.", report);
+        Assert.EndsWith($"[Канбан] {task.Id} · карточка не найдена, статус неизвестен.", report);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WorkerReport_AssignmentChanged_ReportsCurrentAssignee(bool reassign)
+    {
+        var director = _supervisor.Spawn("director", "Dir");
+        var original = _supervisor.Spawn("worker", "First", spawnedBy: director);
+        var replacement = _supervisor.Spawn("worker", "Second", spawnedBy: director);
+        var task = _kanban.Create("Перенос работы");
+        await _supervisor.AssignTask(original, task.Id, notify: false);
+        var card = _kanban.Assign(task.Id, reassign ? replacement : null, "human")!;
+        _llm.EnqueueText("Моя часть готова.");
+
+        await _supervisor.RunTurnAsync(original);
+
+        var report = Assert.Single(_supervisor.GetSession(director).Inbox).Text;
+        var assignee = reassign ? replacement.Value : "не назначен";
+        Assert.EndsWith($"[Канбан] {task.Id} · Backlog · версия {card.Revision} · исполнитель {assignee}.", report);
     }
 
     [Fact]
