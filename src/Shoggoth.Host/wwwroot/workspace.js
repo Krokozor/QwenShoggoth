@@ -347,6 +347,22 @@
     // создаём, пропавшие — удаляем, у живых обновляем якоря и классы
     // (свежесть потока пересчитывается тем же 3-секундным таймером).
     function syncSquirm(style) {
+        // SVG принадлежит squirm-режиму эксклюзивно: убираем «осиротевшие»
+        // пути от статичных пресетов (смена стиля line/tentacle/… → squirm —
+        // drawEdges для live-стиля не чистит SVG целиком) и от статичного
+        // рендера prefers-reduced-motion. Отслеживаем только то, что живёт в
+        // state.liveEdges; <defs> (маркер стрелки) не трогаем.
+        const owned = new Set();
+        state.liveEdges.forEach(sim => {
+            owned.add(sim.path);
+            if (sim.comet) owned.add(sim.comet);
+        });
+        for (let i = edgesSvg.childNodes.length - 1; i >= 0; i--) {
+            const child = edgesSvg.childNodes[i];
+            if (child.nodeName !== 'defs' && !owned.has(child)) {
+                edgesSvg.removeChild(child);
+            }
+        }
         const byId = {};
         const rects = {};
         nodes().forEach(n => {

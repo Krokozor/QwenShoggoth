@@ -4,14 +4,20 @@
    (Workspace.razor) через OnDragStart/OnDragEnd — надёжнее dataTransfer
    в Blazor Server. *@
 
+@inject NavigationManager Nav
+
 <div class="ws-palette @(Collapsed ? "collapsed" : "")">
     <div class="ws-palette-head">
         @if (!Collapsed)
         {
             <span class="ws-palette-title">🧩 Типы агентов</span>
         }
-        <button class="btn btn-icon" title="@(Collapsed ? "Развернуть палитру" : "Свернуть палитру")"
-                @onclick="Toggle">@(Collapsed ? "◂" : "▸")</button>
+        <span class="ws-palette-actions">
+            <button class="btn btn-icon" title="Создать новый тип агента (профиль)"
+                    @onclick="OpenNewProfile">+</button>
+            <button class="btn btn-icon" title="@(Collapsed ? "Развернуть палитру" : "Свернуть палитру")"
+                    @onclick="Toggle">@(Collapsed ? "◂" : "▸")</button>
+        </span>
     </div>
 
     @if (!Collapsed)
@@ -55,4 +61,7 @@
     private bool Collapsed { get; set; }
 
     private void Toggle() => Collapsed = !Collapsed;
+
+    /// <summary>Шорткат: настройки → вкладка «Профили агентов» → форма нового профиля.</summary>
+    private void OpenNewProfile() => Nav.NavigateTo("/settings?tab=profiles&new=1");
 }

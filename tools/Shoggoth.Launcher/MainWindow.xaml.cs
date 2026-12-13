@@ -144,6 +144,9 @@ public partial class MainWindow : Window
 
         _rebuilding = true;
         RebuildButton.IsEnabled = false;
+        // git pull во время сборки поменял бы дерево исходников под компилятором —
+        // кнопка обновления выключена, пока идёт пересборка.
+        UpdateGitButton.IsEnabled = false;
         try
         {
             Log($"=== {header} ===");
@@ -179,6 +182,7 @@ public partial class MainWindow : Window
         {
             _rebuilding = false;
             RebuildButton.IsEnabled = true;
+            UpdateGitButton.IsEnabled = true;
         }
     }
 
@@ -196,8 +200,17 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (_rebuilding)
+        {
+            Log("=== Идёт пересборка — дождись её окончания, потом обновляй с гита ===");
+            return;
+        }
+
         _updatingFromGit = true;
         UpdateGitButton.IsEnabled = false;
+        // Пересборка во время pull собрала бы половину старого и половину нового
+        // кода — кнопка пересборки выключена, пока идёт обновление.
+        RebuildButton.IsEnabled = false;
         try
         {
             Log("=== Обновление с гита ===");
@@ -249,6 +262,7 @@ public partial class MainWindow : Window
         {
             _updatingFromGit = false;
             UpdateGitButton.IsEnabled = true;
+            RebuildButton.IsEnabled = true;
         }
     }
 
