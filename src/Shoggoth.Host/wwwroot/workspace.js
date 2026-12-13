@@ -12,6 +12,9 @@
     const STORAGE_KEY = 'shoggoth.workspace-layout-v1';
     const PREV_KEY = 'shoggoth.workspace-layout-prev-v1'; // снапшот для «Отменить»
     const EDGE_STYLE_KEY = 'shoggoth.workspace-edge-style-v1';
+    // Личные настройки UI — зеркалирует UiPrefs.StorageKey (C#, Settings →
+    // Анимации). Поменяли ключ на стороне C# — поменяйте и здесь.
+    const UI_PREFS_KEY = 'shoggoth.ui-prefs-v1';
     const FRESH_WINDOW_MS = 10000; // свежесть рёбер-потоков («пульс щупальца»)
     const PULSE_DUR_MS = 1100;     // длительность бегущего импульса по щупальцу
 
@@ -153,6 +156,7 @@
         }
         loadSaved();
         loadEdgeStyle();
+        applyMotionOverride();
         applySaved();
         // Реестр «уже видимых» нод: детект спавна (detectSpawns) срабатывает
         // только на реально новые ноды, а не на всё, что есть при загрузке.
@@ -339,9 +343,32 @@
     // drawEdges) → ensureSquirmLoop (rAF) → stepSquirm (кадры). Останавливается
     // сам: канвас отсоединён, рёбер не осталось, стиль сменили (stopSquirm).
 
+    // Глобальная опция приложения (Настройки → Анимации): игнорировать
+    // системное «уменьшение движения». Тот же localStorage-ключ, что у
+    // страницы настроек (UI_PREFS_KEY = UiPrefs.StorageKey). Юзер мог выключить
+    // анимации в Windows ради ресурсов (под LLM), но всё равно хотеть тентакли.
+    function ignoreReducedMotion() {
+        try {
+            const p = JSON.parse(localStorage.getItem(UI_PREFS_KEY) || 'null');
+            return !!(p && p.IgnoreReducedMotion);
+        } catch {
+            return false;
+        }
+    }
+
     function prefersReducedMotion() {
+        if (ignoreReducedMotion()) return false;
         return !!(window.matchMedia &&
             window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    }
+
+    // CSS тоже уважает prefers-reduced-motion (app.css: .ws-node--moving /
+    // .ws-node--spawn). Класс на <html> включает оверрайд там
+    // (html:not(.motion-override)) — ставим при init, опция читается
+    // из localStorage, навигация на страницу = свежий init.
+    function applyMotionOverride() {
+        document.documentElement.classList.toggle(
+            'motion-override', ignoreReducedMotion());
     }
 
     // Дифф: желаемые рёбра (тот же обход, что в статичном drawEdges:

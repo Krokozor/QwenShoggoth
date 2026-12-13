@@ -185,6 +185,7 @@ else
                                     <div class="server-menu-row @(endpoint.Enabled ? "" : "off")">
                                         <button class="server-menu-pick"
                                                 disabled="@(!endpoint.Enabled)"
+                                                @onclick="() => PinServer(session, endpoint.Id)"
                                                 title="@(endpoint.Enabled
                                                     ? $"Запинить этот чат на сервер {endpoint.Id}"
                                                     : $"Сервер {endpoint.Id} выключен — включите его, чтобы пиннить")">

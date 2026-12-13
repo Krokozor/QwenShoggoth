@@ -934,13 +934,27 @@ else if (Tab == TabUi)
     <div class="panel">
         <h2>Чат</h2>
         <label class="checkbox-row" title="Показывать шапки сообщений: user / от {имя} / тип · модель@слот.">
-            <input type="checkbox" @bind="ShowSignatures" @bind:after="PersistShowSignatures" />
+            <input type="checkbox" @bind="ShowSignatures" @bind:after="PersistUiPrefs" />
             Подписи сообщений (user / от {имя} / тип · модель@слот)
         </label>
         <p class="muted">
             Выкл — компактный вид: шапки подписей скрыты (не занимают место),
             сообщения различаются цветами рамок. Мета-строка (время · токены)
             остаётся. Действует на /workspace и /agents/{id}/chat.
+        </p>
+    </div>
+
+    <div class="panel">
+        <h2>Анимации</h2>
+        <label class="checkbox-row" title="Windows может отключать анимации, чтобы экономить ресурсы (Параметры → Специальные возможности → Визуальные эффекты). По умолчанию приложение их уважает: щупальца /workspace становятся статичными.">
+            <input type="checkbox" @bind="IgnoreReducedMotion" @bind:after="PersistUiPrefs" />
+            Игнорировать системную настройку «уменьшение движения»
+        </label>
+        <p class="muted">
+            Включено — анимации работают даже при выключенных в ОС: живые
+            щупальца на /workspace, плавные переезды нод, пульс спавна.
+            Полезно, если анимации выключены в Windows ради ресурсов (например,
+            под LLM), но тентакли всё равно хочется.
         </p>
     </div>
 
@@ -2048,6 +2062,7 @@ else if (Tab == TabUi)
     // ── Интерфейс (CHAT_STYLE_EDGES волна 3) ──────────────────────────────
 
     private bool ShowSignatures = true;
+    private bool IgnoreReducedMotion;
     private bool SavePrompts;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -2062,7 +2077,9 @@ else if (Tab == TabUi)
         try
         {
             var json = await JS.InvokeAsync<string?>("getItem", UiPrefs.StorageKey);
-            ShowSignatures = UiPrefs.Parse(json).ShowSignatures;
+            var prefs = UiPrefs.Parse(json);
+            ShowSignatures = prefs.ShowSignatures;
+            IgnoreReducedMotion = prefs.IgnoreReducedMotion;
         }
         catch
         {
@@ -2072,12 +2089,21 @@ else if (Tab == TabUi)
         StateHasChanged();
     }
 
-    private async Task PersistShowSignatures()
+    /// <summary>
+    /// Сохраняет весь UiPrefs целиком (ShowSignatures + IgnoreReducedMotion):
+    /// сериализация идёт по полям, поэтому любой чекбокс пишет оба — иначе
+    /// второй сбрасывался бы в дефолт.
+    /// </summary>
+    private async Task PersistUiPrefs()
     {
         try
         {
             await JS.InvokeVoidAsync("setItem", UiPrefs.StorageKey,
-                UiPrefs.Serialize(new UiPrefs.Prefs { ShowSignatures = ShowSignatures }));
+                UiPrefs.Serialize(new UiPrefs.Prefs
+                {
+                    ShowSignatures = ShowSignatures,
+                    IgnoreReducedMotion = IgnoreReducedMotion,
+                }));
             status = "Настройка сохранена (этот браузер).";
         }
         catch

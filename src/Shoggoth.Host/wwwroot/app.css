@@ -492,6 +492,31 @@ textarea { resize: vertical; min-height: 60px; }
     gap: 10px;
 }
 
+/* Страница чата растягивается на весь экран: лог забирает всё оставшееся
+   место (тот же паттерн, что у workspace — .content:has(.ws-canvas)). Без
+   этого на высоких экранах под композером оставалось мёртвое поле. 62vh
+   выше остаётся фолбэком для браузеров без :has.
+   Высота шела фиксирована: без этого .shell растягивался бы по контенту
+   лога (естественная высота > вьюпорта) и лог никогда бы не сжимался.
+   100vh перед 100dvh — фолбэк для браузеров с :has, но без динамических
+   viewport-единиц (Chrome 105–107): иначе правило отбрасывается и лог
+   схлопывается в содержимое вместо прежних 62vh. */
+.shell:has(.chat-log) {
+    height: 100vh;
+    height: 100dvh;
+}
+
+.content:has(.chat-log) {
+    display: flex;
+    flex-direction: column;
+}
+
+.content:has(.chat-log) .chat-log {
+    flex: 1;
+    height: auto;
+    min-height: 240px;
+}
+
 .chat-message {
     border-left: 3px solid var(--border);
     padding: 6px 10px;
@@ -1782,9 +1807,11 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     z-index: 500;
 }
 
+/* .motion-override на <html> — глобальная опция приложения «игнорировать
+   системное уменьшение движения» (Настройки → Анимации, UiPrefs). */
 @media (prefers-reduced-motion: reduce) {
-    .ws-node--moving { transition: none; }
-    .ws-node--spawn { animation: none; }
+    html:not(.motion-override) .ws-node--moving { transition: none; }
+    html:not(.motion-override) .ws-node--spawn { animation: none; }
 }
 
 .ws-msg {
