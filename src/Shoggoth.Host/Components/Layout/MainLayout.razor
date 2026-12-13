@@ -67,7 +67,7 @@
                     <svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 20v-1a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v1m6-9a4 4 0 1 0 0-8 4 4 0 0 0 0 8m7-7a4 4 0 0 1 0 7m2 3a5 5 0 0 1 5 5v1"/></svg>
                     Агенты
                 </NavLink>
-                <NavLink href="/" Match="NavLinkMatch.All">
+                <NavLink href="@WorkspaceLink" Match="NavLinkMatch.All">
                     <svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 3h6v6H9zM3 15h6v6H3zm12 0h6v6h-6zM12 9v3m-6 3v-3h12v3"/></svg>
                     Пространство
                 </NavLink>
@@ -246,6 +246,11 @@
     private readonly HashSet<string> _dismissedNotices = new(StringComparer.Ordinal);
 
     private bool navigationOpen;
+
+    // У пространства два маршрута. NavLink сравнивает URL буквально.
+    private string WorkspaceLink =>
+        Nav.ToAbsoluteUri(Nav.Uri).AbsolutePath.TrimEnd('/').Equals("/workspace", StringComparison.OrdinalIgnoreCase)
+            ? "/workspace" : "/";
 
     private void OnNavigationKey(KeyboardEventArgs args)
     {

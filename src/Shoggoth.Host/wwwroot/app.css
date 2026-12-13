@@ -1465,6 +1465,10 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     .shell:has(.ws-layout) .nav-group { display: contents; }
     .shell:has(.ws-layout) .nav-icon { display: block; }
     .shell:has(.ws-layout) .sidebar a { padding: 8px; font-size: 13px; }
+    .ws-layout { flex-direction: column-reverse; }
+    .ws-layout .ws-palette:not(.collapsed) { width: 100%; max-height: 36dvh; overflow-y: auto; }
+    .ws-layout .ws-toolbar { flex-wrap: wrap; }
+    .ws-layout .ws-hint { display: none; }
 }
 
 /* Коммит-списки (TaskDetails git). */
