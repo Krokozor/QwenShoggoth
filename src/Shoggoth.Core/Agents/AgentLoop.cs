@@ -385,6 +385,13 @@ public sealed class AgentLoop
                     }
                 }
 
+                if (request.FailureObserver is {} observer)
+                {
+                    var warning = await observer.ObserveAsync(call.Name, call.ArgumentsJson, result,
+                        request.Context, request.Workspace, cancellationToken);
+                    if (warning != null) request.RepeatedFailure?.Invoke(warning);
+                }
+
                 // ROSLYN.md: результат буферизуется — диагностика приклеится к
                 // последнему .cs-эдитору до flush (AutoCap применяется к объединению
                 // на flush'е). Кандидат — только правка ВНУТРИ домашнего солюшена

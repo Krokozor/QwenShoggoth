@@ -143,6 +143,11 @@ public sealed class AgentSession
     public string? LastReport { get; set; }
 
     /// <summary>
+    /// Серия неудачных действий отслеживается между ходами в этой сессии.
+    /// </summary>
+    public RepeatedFailureObserver FailureObserver { get; init; } = new();
+
+    /// <summary>
     /// Ошибка последнего хода (null — ошибок нет). Видимость отказов (P0):
     /// UI показывает бейдж, ошибка не глотается молча.
     /// </summary>
@@ -637,6 +642,7 @@ public sealed class AgentSupervisor
 
         var session = new AgentSession
         {
+            FailureObserver = new RepeatedFailureObserver(_hostOptions),
             Agent = new Agent
             {
                 Id = id,
@@ -1970,6 +1976,19 @@ public sealed class AgentSupervisor
             new InboxMessage(string.Join("\n", lines), Actors.Runtime, DateTimeOffset.UtcNow));
     }
 
+    private void ReportRepetition(AgentSession session, string warning)
+    {
+        var agent = session.Agent;
+        _events.Append(new DomainEvent
+        {
+            Type = DomainEventTypes.AgentRepeatedFailure, Actor = Actors.System,
+            PayloadJson = JsonSerializer.Serialize(new { agent = agent.Id.Value, task = agent.CurrentTaskId, warning }, DomainJson.Options)
+        });
+        if (agent.SpawnedBy is {} parent && parent != agent.Id && FindSession(parent) != null)
+            _inbox.EnqueueToAgent(parent, new InboxMessage(
+                $"Агент {agent.Id.Value} · {agent.CurrentTaskId}\n{warning}", Actors.Runtime, DateTimeOffset.UtcNow));
+    }
+
     /// <summary>
     /// Статус подчинённых получателя отчёта: все живые агенты в его поддереве
     /// (цепочка <see cref="Agent.SpawnedBy"/>). Прилипает к концу отчёта, уходящего
@@ -2285,6 +2304,7 @@ public sealed class AgentSupervisor
                 session.WorkDir = workDir;
                 session.UsesTaskWorktree = repo is not null;
                 session.CheckRestoredWorktree = false;
+                session.FailureObserver.Reset();
                 session.Agent.CurrentTaskId = taskId;
                 _store?.SaveState(ToRecord(session));
             }
@@ -2410,6 +2430,7 @@ public sealed class AgentSupervisor
 
             var session = new AgentSession
             {
+                FailureObserver = new RepeatedFailureObserver(_hostOptions),
                 Agent = new Agent
                 {
                     Id = new AgentId(record.Id),
@@ -2860,6 +2881,9 @@ public sealed class AgentSupervisor
         var agentId = session.Agent.Id;
         return new AgentLoopRequest
         {
+            FailureObserver = session.FailureObserver,
+            Workspace = _gitWorkspace,
+            RepeatedFailure = warning => SafeEvents.Invoke(() => ReportRepetition(session, warning), OnEventError),
             Conversation = session.Conversation,
             ConversationGate = session.ConversationGate,
             MessageIds = session.MessageIds,

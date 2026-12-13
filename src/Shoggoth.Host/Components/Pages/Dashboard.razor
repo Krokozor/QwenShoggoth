@@ -22,6 +22,16 @@
 }
 
 <h1>Дашборд</h1>
+@foreach (var worker in Supervisor.Sessions)
+{
+    @if (worker.FailureObserver.Warning is {} warning)
+    {
+        <section class="panel">
+            <a href="/agents/@worker.Agent.Id.Value/chat">@worker.Agent.Name · @worker.Agent.CurrentTaskId</a>
+            <pre role="status">@warning</pre>
+        </section>
+    }
+}
 
 <DecisionInbox @key="Proj" Project="Proj" />
 

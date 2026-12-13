@@ -331,6 +331,10 @@ else
 
     @* Статусная строка (паттерн QP ChatView.xaml:676): честная видимость
        ошибок хода и отчётов о действиях (скопировано/сохранено). *@
+    @if (session.FailureObserver.Warning is {} warning)
+    {
+        <pre class="message" role="status">@warning</pre>
+    }
     @if (session.LastError is not null || !string.IsNullOrEmpty(statusText))
     {
         <div class="chat-status">

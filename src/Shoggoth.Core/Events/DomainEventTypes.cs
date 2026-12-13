@@ -43,6 +43,7 @@ public static class DomainEventTypes
     /// (inbox + wake). Ошибка больше не глотается молча внутри сессии — директор
     /// видит, кто и на чём упал, и решает: разбудить / переделывать / убить.
     /// </summary>
+    public const string AgentRepeatedFailure = "agent.repeated_failure";
     public const string AgentTurnFailed = "agent.turn_failed";
 
     // TEAM_SETUP: ручное редактирование графа (сборка команды до работы).

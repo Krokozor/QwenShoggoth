@@ -74,6 +74,27 @@ public sealed class GitWorkspace
     public string GetTaskWorktreePath(string taskId) =>
         Path.Combine(WorkspaceRoot, taskId, "_task");
 
+    // Porcelain v2 includes HEAD and staged object IDs. For unstaged and untracked paths also
+    // sample file metadata: a second edit often leaves the same status letters.
+    internal async Task<string?> ProgressStampAsync(string dir, CancellationToken token)
+    {
+        if (!File.Exists(Path.Combine(dir, ".git")) && !Directory.Exists(Path.Combine(dir, ".git"))) return null;
+        var status = await _git.RunAsync(dir,
+            ["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--untracked-files=all"],
+            token, timeoutSeconds: 3);
+        if (!status.Success || !status.Output.EndsWith('\0') || status.Output.Length > 65536) return null;
+        var stamp = new System.Text.StringBuilder(status.Output);
+        foreach (var row in status.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (row.StartsWith("# ")) continue;
+            var path = row.StartsWith("? ") ? row[2..] : row.StartsWith("1 ") ? row.Split(' ', 9).Last() : null;
+            if (path == null) return null;
+            var file = new FileInfo(Path.Combine(dir, path));
+            if (file.Exists) stamp.Append('|').Append(file.Length).Append('/').Append(file.LastWriteTimeUtc.Ticks);
+        }
+        return stamp.ToString();
+    }
+
     private static string TaskKey(string taskId, string? projectId) =>
         projectId is null ? taskId : $"{projectId}/{taskId}";
 
