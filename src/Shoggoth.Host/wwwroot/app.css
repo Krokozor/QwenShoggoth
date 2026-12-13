@@ -1,3 +1,11 @@
+.patch-lines { overflow: auto; max-height: 36rem; font: 13px/1.6 monospace; }
+.patch-row { display: flex; min-width: max-content; white-space: pre; }
+.patch-row code { font: inherit; background: transparent; padding: 0 8px; }
+.patch-number { color: inherit; font: inherit; min-width: 13ch; border: 0; background: transparent; text-align: right; }
+button.patch-number { cursor: pointer; text-decoration: underline dotted; }
+.patch-row.new-line { background-color: #37c87922; }
+.patch-row.old-line { background-color: #fb616122; }
+
 :root {
     --bg: #14161a;
     --panel: #1d2026;
