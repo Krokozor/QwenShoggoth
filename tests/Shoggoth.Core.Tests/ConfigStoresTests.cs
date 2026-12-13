@@ -257,6 +257,45 @@ public class ConfigStoresTests : IDisposable
         Assert.DoesNotContain(ProfileLoader.Load(_dir), p => p.Id == "tester");
     }
 
+    [Fact]
+    public void ProfileStore_Save_WritesReadableVersionedFormat()
+    {
+        // config/profiles/*.json версионируются: сохранение из UI обязано
+        // держать формат файлов репозитория — camelCase, отступы, кириллица
+        // без \u-эскейпов. Производные поля (EffectiveStance/EffectiveRole)
+        // на диск не пишутся — это вычисляемое значение, не данные.
+        var profile = new AgentProfile
+        {
+            Id = "tester",
+            Name = "Тестер",
+            SystemPrompt = "привет",
+            AllowedTools = ["read_file"],
+            Stance = ToolStance.Deny,
+            Role = AgentRole.Manager,
+        };
+
+        ProfileStore.Save(_dir, profile);
+        var json = File.ReadAllText(ProfileStore.PathFor(_dir, "tester"));
+
+        Assert.Contains("\"id\"", json);
+        Assert.Contains("\"allowedTools\"", json);
+        Assert.DoesNotContain("\"Id\"", json);
+        Assert.Contains("Тестер", json); // без \u-эскейпов
+        Assert.DoesNotContain("ffectiveStance", json); // EffectiveStance/effectiveStance
+        Assert.DoesNotContain("ffectiveRole", json);
+        Assert.Contains("\n", json); // отступы — читаемый вид
+
+        // Enum'ы — строки snake_case (конвертер тот же, что у DomainJson):
+        // числа сломали бы читаемый вид версионируемых файлов.
+        Assert.Contains("\"stance\": \"deny\"", json);
+        Assert.Contains("\"role\": \"manager\"", json);
+
+        // Round-trip: ProfileLoader читает записанное теми же правилами.
+        var loaded = Assert.Single(ProfileLoader.Load(_dir), p => p.Id == "tester");
+        Assert.Equal(ToolStance.Deny, loaded.Stance);
+        Assert.Equal(AgentRole.Manager, loaded.Role);
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_dir, true); }

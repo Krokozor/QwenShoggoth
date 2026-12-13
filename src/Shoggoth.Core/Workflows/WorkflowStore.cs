@@ -68,9 +68,13 @@ public static class WorkflowStore
     public static void Save(string workflowsDir, WorkflowTemplate template)
     {
         Directory.CreateDirectory(workflowsDir);
+        // Indented — читаемый вид версионируемых config/workflows/*.json
+        // (отступы; enum-роли строками). Те же опции, что и у экспорта из UI
+        // (WorkflowsModal): файл хранилища и экспорт не разъезжаются, диффы
+        // в git читаемы — как у ProfileStore.Save.
         AtomicFile.WriteAllText(
             PathFor(workflowsDir, template.Id),
-            JsonSerializer.Serialize(template, DomainJson.Options));
+            JsonSerializer.Serialize(template, DomainJson.Indented));
     }
 
     public static bool Delete(string workflowsDir, string id)

@@ -382,6 +382,10 @@ public class TeamSetupTests : IDisposable
         Assert.Equal(2, single.Profiles.Count);
         Assert.Equal("worker", single.Agents[1].ProfileId);
         Assert.Equal("d", single.Agents[1].ParentKey);
+
+        // Читаемый вид версионируемых файлов (отступы — как у экспорта из UI).
+        Assert.Contains(
+            "\n", File.ReadAllText(Path.Combine(dir, "my-team.json")));
     }
 
     [Fact]
