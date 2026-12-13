@@ -212,6 +212,15 @@
                                 <button class="btn btn-danger btn-xs" title="Остановить текущий ход агента. Частичный вывод будет сохранён в историю разговора."
                                         @onclick="() => CancelTurn(node.Id)">стоп</button>
                             }
+                            @if (_browserHub is not null)
+                            {
+                                @* BROWSER.md §7.2: открыть браузер агента без его
+                                   участия — вкладка создастся лениво (EnsurePage),
+                                   юзер сам зайдёт на нужный сайт/пройдёт логин,
+                                   агент подхватит уже открытую вкладку. *@
+                                <button class="btn btn-icon" title="Открыть браузер агента: вкладка создастся при открытии — можно сразу зайти на нужный сайт или пройти логин/капчу руками; агент подхватит уже открытую вкладку"
+                                        @onclick="() => OpenBrowserOverlay(node.Id)">🌐</button>
+                            }
                             <div class="popup-group">
                                 <button class="btn btn-icon" title="Операции над чатом: копирование, сохранение, панели, компакция, убить агента"
                                         @onclick="() => ToggleMenu(node.Id)">⋮</button>
@@ -773,9 +782,12 @@
     private DateTime _lastDraftSave = DateTime.MinValue;
 
     /// <summary>
-    /// Драфт загружен из localStorage и ждёт отрисовки — после следующего рендера
-    /// подгоняем высоту textarea (иначе загруженный многострочный драфт висит
-    /// в одну строку до первого нажатия клавиши).
+    /// Значение поля ввода изменилось программно и ждёт отрисовки — после
+    /// следующего рендера подгоняем высоту textarea (autoGrowAll). Нужно, когда
+    /// value ставится мимо события `input`: загрузка драфта из localStorage и
+    /// отправка (Blazor очищает value программно, без `input`) — иначе поле
+    /// висит на прежней высоте (загруженный многострочный драфт — в одну строку,
+    /// очищенное после отправки — распухшим).
     /// </summary>
     private bool _autoGrowPending;
     private ReaderOverlay.ReaderView? reader;
@@ -1760,6 +1772,11 @@
             attachments: attachments.Count > 0 ? [.. attachments] : null);
         _drafts.Remove(agentId);
         _pendingAttachments.Remove(agentId);
+
+        // Драфт очищен — пересчитаем высоту поля после рендера. Blazor ставит
+        // value="" программно, БЕЗ события `input`, поэтому autoGrow сам не
+        // запустится и очищенное поле осталось бы распухшим на прежней высоте.
+        _autoGrowPending = true;
 
         try
         {

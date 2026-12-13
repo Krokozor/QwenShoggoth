@@ -199,11 +199,18 @@ public interface IBrowserHub
 
     // ── Волна 3: UI-наблюдение и takeover ───────────────────────────────────
 
-    /// <summary>
-    /// Есть ли у агента живая вкладка (нода 🌐 в workspace появляется только
-    /// тогда; BROWSER.md §7.1).
-    /// </summary>
+    /// <summary>Есть ли у агента живая вкладка (нода 🌐 в workspace появляется
+    /// только тогда; BROWSER.md §7.1).</summary>
     bool HasPage(AgentId agentId);
+
+    /// <summary>
+    /// Ленивый спавн вкладки без операции (кнопка «открыть браузер агента»,
+    /// BROWSER.md §7.2): создаёт вкладку, если у агента её нет, и возвращает
+    /// её состояние. Бросает, если браузер не стартует — вызывающий показывает
+    /// ошибку (оверлей/тулза).
+    /// </summary>
+    Task<BrowserPageInfo?> EnsurePageAsync(
+        AgentId agentId, CancellationToken cancellationToken = default);
 
     /// <summary>Состояние вкладки (url/title) для оверлея; null — вкладки нет.</summary>
     Task<BrowserPageInfo?> GetPageInfoAsync(

@@ -134,6 +134,75 @@ public class SlotManagerMutationTests
         Assert.Empty(evicted);
     }
 
+    [Fact]
+    public void RenameEndpoint_ChangesId_KeepsHealthAndGate()
+    {
+        var manager = CreateManager(Endpoint("old"));
+        manager.ReportFailure("old");
+        Assert.Equal(EndpointState.Up, manager.GetState("old")); // 1 отказ < порога 3
+
+        Assert.True(manager.RenameEndpoint("old", "new"));
+
+        var endpoint = Assert.Single(manager.Endpoints);
+        Assert.Equal("new", endpoint.Id);
+        Assert.Equal("http://stub/v1", endpoint.BaseUrl);
+
+        // Здоровье переехало под новый ключ (состояние сохранено).
+        Assert.Equal(EndpointState.Up, manager.GetState("new"));
+        Assert.Null(manager.GetGate("old"));
+        Assert.NotNull(manager.GetGate("new"));
+    }
+
+    [Fact]
+    public void RenameEndpoint_KeepsOtherFields()
+    {
+        var manager = CreateManager(new ServerEndpoint
+        {
+            Id = "old",
+            BaseUrl = "http://stub/v1",
+            Model = "m1",
+            MaxParallel = 7,
+            Priority = 3,
+            ContextLimit = 1000,
+            OutputLimit = 200,
+            ApiKey = "k",
+            Vision = true,
+        });
+
+        Assert.True(manager.RenameEndpoint("old", "new"));
+
+        var endpoint = Assert.Single(manager.Endpoints);
+        Assert.Equal("m1", endpoint.Model);
+        Assert.Equal(7, endpoint.MaxParallel);
+        Assert.Equal(3, endpoint.Priority);
+        Assert.Equal(1000, endpoint.ContextLimit);
+        Assert.Equal(200, endpoint.OutputLimit);
+        Assert.Equal("k", endpoint.ApiKey);
+        Assert.True(endpoint.Vision);
+    }
+
+    [Fact]
+    public void RenameEndpoint_UnknownOrTaken_ReturnsFalse()
+    {
+        var manager = CreateManager(Endpoint("a"), Endpoint("b"));
+
+        Assert.False(manager.RenameEndpoint("nope", "c")); // нет такого
+        Assert.False(manager.RenameEndpoint("a", "b"));    // новый Id занят
+        Assert.Contains(manager.Endpoints, e => e.Id == "a");
+    }
+
+    [Fact]
+    public void RenameEndpoint_KeepsEnabledFlag()
+    {
+        var manager = CreateManager(Endpoint("a"));
+        manager.SetEnabled("a", false);
+
+        Assert.True(manager.RenameEndpoint("a", "b"));
+
+        // Флаг «выключен» переехал вместе с endpoint'ом.
+        Assert.True(manager.IsEndpointDisabled("b"));
+    }
+
     private sealed class StubLlmClient : ILlmClient
     {
         public IAsyncEnumerable<LlmChunk> StreamAsync(

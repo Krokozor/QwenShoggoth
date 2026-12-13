@@ -112,6 +112,10 @@
                 </td>
                 <td>
                     <button class="btn" @onclick="() => PingAsync(endpoint)">ping</button>
+                    <button class="btn" @onclick="() => DetectLimitsForEndpointAsync(endpoint)"
+                            title="Опросить сервер: llama.cpp /props (контекст, слоты), /v1/models (имя модели), проба картинкой (зрение). Откроет форму с заполненными значениями — проверь и сохрани.">
+                        определить
+                    </button>
                     <button class="btn" @onclick="() => ToggleServerEnabled(endpoint.Id)"
                             title="@(endpoint.Enabled
                                 ? "Выключить сервер: перестанет выбираться автоматически и для пиннинга (конфиг сохраняется — включите обратно одной кнопкой)"
@@ -129,9 +133,9 @@
     <div class="panel">
         <h2>@(EditingServerId is null ? "Добавить endpoint" : $"Правка endpoint'а: {EditingServerId}")</h2>
         <div class="form-grid">
-            <label title="Уникальный идентификатор endpoint'а (латиница, без пробелов). Используется в профилях для пина сервера.">
+            <label title="Уникальный идентификатор endpoint'а (латиница, без пробелов). Используется в профилях для пина сервера. При переименовании пины профилей, агентов и фоновых джоб переезжают на новый Id автоматически.">
                 Id
-                <input @bind="ServerFormId" disabled="@(EditingServerId is not null)" placeholder="qwen-main" />
+                <input @bind="ServerFormId" placeholder="qwen-main" />
             </label>
             <label title="Base URL OpenAI-совместимого API — без суффикса /chat/completions (клиент добавит его сам).">
                 Base URL
@@ -167,6 +171,10 @@
             </label>
         </div>
         <div class="toolbar">
+            <button class="btn" @onclick="DetectLimitsAsync" disabled="@Detecting"
+                    title="Опросить сервер полей формы: llama.cpp /props (контекст, слоты), /v1/models (имя модели), проба картинкой (зрение). Значения подставятся в форму — проверь и сохрани.">
+                @(Detecting ? "определяю…" : "определить лимиты")
+            </button>
             <button class="btn btn-primary" @onclick="SaveServer">
                 @(EditingServerId is null ? "Добавить" : "Сохранить")
             </button>
@@ -1005,6 +1013,117 @@ else if (Tab == TabUi)
             endpoint.BaseUrl, endpoint.Model, endpoint.ApiKey);
     }
 
+    // ── Авто-определение лимитов (LlmProbe) ────────────────────────────────
+
+    private bool Detecting;
+
+    /// <summary>
+    /// Кнопка «определить» в строке таблицы: открыть форму endpoint'а и сразу
+    /// опросить сервер — значения встанут в поля, сохранение ручное (юзер
+    /// проверяет, что подставилось, прежде чем перезаписать конфиг).
+    /// </summary>
+    private async Task DetectLimitsForEndpointAsync(ServerEndpoint endpoint)
+    {
+        StartEditServer(endpoint);
+        await DetectLimitsAsync();
+    }
+
+    private async Task DetectLimitsAsync()
+    {
+        if (Detecting)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(ServerFormUrl))
+        {
+            status = "Ошибка: сначала укажи Base URL — опрашивать нечего.";
+            return;
+        }
+
+        Detecting = true;
+        try
+        {
+            var probe = await LlmProbe.ProbeAsync(
+                ServerFormUrl.Trim(),
+                ServerFormModel,
+                string.IsNullOrWhiteSpace(ServerFormApiKey) ? null : ServerFormApiKey.Trim());
+
+            if (probe.ContextTokens is > 0)
+            {
+                ServerFormContextLimit = probe.ContextTokens.Value;
+            }
+
+            if (probe.ParallelSlots is > 0)
+            {
+                ServerFormMaxParallel = probe.ParallelSlots.Value;
+            }
+
+            // Имя модели подставляем только в пустое поле: явно введённое имя
+            // юзера не перетираем серверным.
+            if (string.IsNullOrWhiteSpace(ServerFormModel) && !string.IsNullOrWhiteSpace(probe.ModelName))
+            {
+                ServerFormModel = probe.ModelName;
+            }
+
+            if (probe.Vision is bool vision)
+            {
+                ServerFormVision = vision;
+            }
+
+            status = FormatProbeStatus(probe);
+        }
+        catch (Exception ex)
+        {
+            status = $"Ошибка определения лимитов: {ex.Message}";
+        }
+        finally
+        {
+            Detecting = false;
+        }
+    }
+
+    /// <summary>Короткий отчёт «что определили» для строки статуса.</summary>
+    private static string FormatProbeStatus(ProbeResult probe)
+    {
+        var found = new List<string>();
+        if (probe.ContextTokens is > 0)
+        {
+            found.Add($"контекст = {probe.ContextTokens.Value:N0}");
+        }
+
+        if (probe.ParallelSlots is > 0)
+        {
+            found.Add($"слоты = {probe.ParallelSlots.Value}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(probe.ModelName))
+        {
+            found.Add($"модель = {probe.ModelName}");
+        }
+
+        var vision = probe.Vision switch
+        {
+            true => "зрение = да",
+            false => "зрение = нет",
+            _ => null,
+        };
+        if (vision is not null)
+        {
+            found.Add(vision);
+        }
+
+        if (found.Count == 0)
+        {
+            var hint = probe.Notes.Count > 0
+                ? $" ({string.Join("; ", probe.Notes.Take(2))})"
+                : string.Empty;
+            return $"Ничего не определено{hint} — заполни лимиты вручную.";
+        }
+
+        return $"Определено: {string.Join("; ", found)} — проверь поля и нажми «Сохранить».";
+    }
+
     private void StartEditServer(ServerEndpoint endpoint)
     {
         EditingServerId = endpoint.Id;
@@ -1044,10 +1163,26 @@ else if (Tab == TabUi)
         var id = ServerFormId.Trim();
         var url = ServerFormUrl.Trim();
 
-        if (EditingServerId is null && Slots.Endpoints.Any(e => e.Id == id))
+        if (Slots.Endpoints.Any(e => e.Id == id && e.Id != EditingServerId))
         {
             status = $"Ошибка: endpoint '{id}' уже существует.";
             return;
+        }
+
+        var renamed = false;
+        var oldId = EditingServerId;
+        if (oldId is not null && !string.Equals(oldId, id, StringComparison.Ordinal))
+        {
+            // Id — ключ пиннинга (профили, агенты, фоновые джобы): переименовываем
+            // в SlotManager и переносим все ссылки со старого Id на новый.
+            if (!Slots.RenameEndpoint(oldId, id))
+            {
+                status = $"Ошибка: не удалось переименовать endpoint '{oldId}'.";
+                return;
+            }
+
+            RenameServerReferences(oldId, id);
+            renamed = true;
         }
 
         var apiKey = string.IsNullOrWhiteSpace(ServerFormApiKey) ? null : ServerFormApiKey.Trim();
@@ -1069,7 +1204,7 @@ else if (Tab == TabUi)
         else
         {
             Slots.UpdateEndpoint(
-                EditingServerId, url, ServerFormModel.Trim(),
+                id, url, ServerFormModel.Trim(),
                 Math.Max(1, ServerFormMaxParallel), ServerFormPriority,
                 ServerFormContextLimit, ServerFormOutputLimit,
                 apiKey, ServerFormVision);
@@ -1081,8 +1216,70 @@ else if (Tab == TabUi)
         SecretRedactor.Register(apiKey);
 
         ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
-        status = $"Endpoint '{id}' сохранён.";
+        status = renamed
+            ? $"Endpoint переименован: '{oldId}' → '{id}'."
+            : $"Endpoint '{id}' сохранён.";
         CancelServerEdit();
+    }
+
+    /// <summary>
+    /// Переносит ссылки на старый Id endpoint'а после переименования:
+    /// пины агентов (state.json), профильный ServerId (config/profiles),
+    /// AllowedEndpoints фоновых джоб (config/background.json) и кэш ping'ов.
+    /// </summary>
+    private void RenameServerReferences(string oldId, string newId)
+    {
+        // Пины агентов: горячо + write-through в state.json.
+        Supervisor.RenameServerPin(oldId, newId);
+
+        // Профили: пиннинг сервера в config/profiles/*.json.
+        foreach (var profile in Supervisor.Profiles.Values)
+        {
+            if (string.Equals(profile.ServerId, oldId, StringComparison.Ordinal))
+            {
+                profile.ServerId = newId;
+                ProfileStore.Save(Paths.ProfilesDirectory, profile);
+            }
+        }
+
+        // Фоновые джобы: разрешённые endpoint'ы в config/background.json.
+        var backgroundChanged = false;
+        foreach (var type in BackgroundOptions.Types.Values)
+        {
+            for (var i = 0; i < type.AllowedEndpoints.Count; i++)
+            {
+                if (string.Equals(type.AllowedEndpoints[i], oldId, StringComparison.Ordinal))
+                {
+                    type.AllowedEndpoints[i] = newId;
+                    backgroundChanged = true;
+                }
+            }
+        }
+
+        if (backgroundChanged)
+        {
+            BackgroundConfigStore.Save(Paths.BackgroundFile, BackgroundOptions);
+        }
+
+        // Текст вкладки «Фоновые задачи» (загружается один раз при инициализации
+        // страницы): без правки SaveBackground вернул бы старый Id обратно.
+        foreach (var key in AllowedEndpointsText.Keys.ToList())
+        {
+            var parts = AllowedEndpointsText[key].Split(
+                ',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Contains(oldId))
+            {
+                AllowedEndpointsText[key] = string.Join(
+                    ", ", parts.Select(p => p == oldId ? newId : p));
+            }
+        }
+
+        // Кэш ping-результатов таблицы — под новым Id.
+        if (pingResults.TryGetValue(oldId, out var ping))
+        {
+            pingResults.Remove(oldId);
+            pingResults[newId] = ping;
+        }
     }
 
     private void DeleteServer(string id)

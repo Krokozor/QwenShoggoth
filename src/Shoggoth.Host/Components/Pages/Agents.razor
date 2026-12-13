@@ -1217,6 +1217,11 @@ else
         drafts[key] = "";
         _pendingAttachments.Remove(key);
 
+        // Драфт очищен — пересчитаем высоту поля после рендера. Blazor ставит
+        // value="" программно, БЕЗ события `input`, поэтому autoGrow сам не
+        // запустится и очищенное поле осталось бы распухшим на прежней высоте.
+        _autoGrowPending = true;
+
         _ = ClearDraftAsync(key);
     }
 

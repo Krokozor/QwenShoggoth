@@ -236,6 +236,51 @@ public sealed class SlotManager
     }
 
     /// <summary>
+    /// Переименовать endpoint (правка Id в UI): объект заменяется с новым Id,
+    /// здоровье и шлюз слотов переезжают под новый ключ — состояние (Down-счётчики,
+    /// активные аренды шлюза) сохраняется. Возвращает false, если старый Id не
+    /// найден или новый уже занят другим endpoint'ом.
+    /// </summary>
+    public bool RenameEndpoint(string oldId, string newId)
+    {
+        lock (_gate)
+        {
+            var index = _endpoints.FindIndex(e => e.Id == oldId);
+            if (index < 0 || _endpoints.Any(e => e.Id == newId))
+            {
+                return false;
+            }
+
+            var old = _endpoints[index];
+            _endpoints[index] = new ServerEndpoint
+            {
+                Id = newId,
+                BaseUrl = old.BaseUrl,
+                Model = old.Model,
+                MaxParallel = old.MaxParallel,
+                Priority = old.Priority,
+                ContextLimit = old.ContextLimit,
+                OutputLimit = old.OutputLimit,
+                ApiKey = old.ApiKey,
+                Vision = old.Vision,
+                Enabled = old.Enabled,
+            };
+
+            if (_health.Remove(oldId, out var health))
+            {
+                _health[newId] = health;
+            }
+
+            if (_gates.Remove(oldId, out var gate))
+            {
+                _gates[newId] = gate;
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>
     /// Выбрать endpoint: пиннутый (если доступен) либо лучший по приоритету.
     /// Пиннутый упал — fallback на доступный (аренда слотов, §5.2).
     /// Выключенный вручную (SERVER_TOGGLE) недоступен всегда: и как пиннутый

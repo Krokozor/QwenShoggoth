@@ -477,6 +477,25 @@ public sealed class PlaywrightBrowserHub : IBrowserHub, IAsyncDisposable
         _pages.TryGetValue(agentId, out var browser) && HasLivePage(browser);
 
     /// <inheritdoc />
+    public async Task<BrowserPageInfo?> EnsurePageAsync(
+        AgentId agentId, CancellationToken cancellationToken = default)
+    {
+        var browser = await GetOrCreateBrowserAsync(agentId, cancellationToken);
+        await browser.Gate.WaitAsync(cancellationToken);
+        try
+        {
+            var page = ResolveActivePage(browser)
+                ?? await CreatePageAsync(browser, agentId, null, cancellationToken);
+            browser.LastUsedUtc = DateTime.UtcNow;
+            return await ReadInfoAsync(page);
+        }
+        finally
+        {
+            browser.Gate.Release();
+        }
+    }
+
+    /// <inheritdoc />
     public async Task<BrowserPageInfo?> GetPageInfoAsync(
         AgentId agentId, CancellationToken cancellationToken = default)
     {

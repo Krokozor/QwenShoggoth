@@ -18,7 +18,7 @@
             <button class="btn btn-xs" title="Назад" @onclick='() => NavigateAsync(BrowserNavAction.Back)'>←</button>
             <button class="btn btn-xs" title="Вперёд" @onclick='() => NavigateAsync(BrowserNavAction.Forward)'>→</button>
             <button class="btn btn-xs" title="Перезагрузить" @onclick='() => NavigateAsync(BrowserNavAction.Reload)'>⟳</button>
-            <input class="browser-goto" value="@_gotoUrl" @oninput="OnGotoInput"
+            <input class="browser-goto" value="@_gotoUrl" @oninput="OnGotoInput" autofocus
                    @onkeydown="OnGotoKeydown" placeholder="https://…" />
             <button class="btn btn-xs" @onclick="GotoAsync">Открыть</button>
             @if (!_takeover)
@@ -32,7 +32,11 @@
             }
         </div>
         <div class="browser-overlay-view">
-            @if (_takeover)
+            @if (_spawnPending)
+            {
+                <div class="browser-spawn-hint">Открываю вкладку…</div>
+            }
+            else if (_takeover)
             {
                 <div class="browser-frame-wrap" tabindex="0" @ref="FrameWrap">
                     <img class="browser-frame" alt="живой кадр" />
@@ -68,6 +72,7 @@
     private bool _gotoDirty;
     private bool _takeover;
     private bool _takeoverPending;
+    private bool _spawnPending = true;
     private string? _error;
     private int _epoch;
     private Timer? _timer;
@@ -80,10 +85,43 @@
     {
         _hub = Services.GetService<IBrowserHub>();
         _selfRef = DotNetObjectReference.Create(this);
-
-        // Режим просмотра: поллинг превью (1.5 с) + состояние (url) — BROWSER.md §7.2.
+        _ = EnsurePageAsync(); // ленивый спавн: кнопка «открыть браузер» может
+                               // открыться у агента без вкладки (§7.2)
         _timer = new Timer(_ => _ = TickAsync(), null,
             TimeSpan.FromSeconds(1.5), TimeSpan.FromSeconds(1.5));
+    }
+
+    private async Task EnsurePageAsync()
+    {
+        if (_hub is null)
+        {
+            _spawnPending = false;
+            _error = "Браузер выключен (config/browser.json).";
+            return;
+        }
+
+        try
+        {
+            var info = await _hub.EnsurePageAsync(new AgentId(AgentId));
+            if (info is null)
+            {
+                _error = "Не удалось открыть вкладку браузера.";
+            }
+            else
+            {
+                _url = info.Value.Url;
+                _gotoUrl = _url;
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = $"Браузер не открылся: {ex.Message}";
+        }
+        finally
+        {
+            _spawnPending = false;
+            await InvokeAsync(StateHasChanged);
+        }
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

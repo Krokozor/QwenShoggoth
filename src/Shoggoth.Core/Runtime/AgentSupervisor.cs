@@ -2731,6 +2731,41 @@ public sealed class AgentSupervisor
     }
 
     /// <summary>
+    /// Переименование endpoint'а (правка Id в настройках серверов): все пины
+    /// агентов на <paramref name="oldServerId"/> переезжают на
+    /// <paramref name="newServerId"/> (write-through в state.json). Валидация
+    /// не нужна: новый Id только что создан переименованием. Возвращает число
+    /// переехавших агентов.
+    /// </summary>
+    public int RenameServerPin(string oldServerId, string newServerId)
+    {
+        var moved = 0;
+        foreach (var session in _sessions.Values)
+        {
+            if (!string.Equals(session.Agent.ServerId, oldServerId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            session.Agent.ServerId = newServerId;
+            if (string.Equals(session.LastServerId, oldServerId, StringComparison.Ordinal))
+            {
+                session.LastServerId = newServerId;
+            }
+
+            _store?.SaveState(ToRecord(session));
+            moved++;
+        }
+
+        if (moved > 0)
+        {
+            SafeEvents.Invoke(SessionsChanged, OnEventError);
+        }
+
+        return moved;
+    }
+
+    /// <summary>
     /// Смена рабочей директории агента (cwd для shell/git-тулз). Пин директора:
     /// перекрывает worktree задачи и дефолтную папку хоста. Путь должен существовать
     /// (иначе тулзы всё равно упадут). Write-through в state.json + домен-событие.

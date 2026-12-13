@@ -226,6 +226,14 @@ internal sealed class FakeBrowserHub : IBrowserHub
 
     public bool HasPage(AgentId agentId) => Pages.ContainsKey(agentId);
 
+    public Task<BrowserPageInfo?> EnsurePageAsync(
+        AgentId agentId, CancellationToken cancellationToken = default)
+    {
+        Calls.Add($"ensure:{agentId}");
+        Pages.TryAdd(agentId, new BrowserPageInfo("about:blank", ""));
+        return Task.FromResult<BrowserPageInfo?>(Pages[agentId]);
+    }
+
     public IReadOnlyCollection<AgentId> GetLiveAgents() => [.. Pages.Keys];
 
     public long DownloadsCaptured => 0;

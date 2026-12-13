@@ -37,6 +37,11 @@ public class BrowserLiveSmokeTests
             await using var hub = new PlaywrightBrowserHub(config, root);
             var agent = AgentId.New();
 
+            // Ленивый спавн вкладки без операции (кнопка «открыть браузер» в UI).
+            var ensured = await hub.EnsurePageAsync(agent);
+            Assert.NotNull(ensured);
+            Assert.True(hub.HasPage(agent));
+
             var nav = await hub.NavigateAsync(agent, "https://example.com/", BrowserNavAction.Goto);
             Assert.True(nav.Ok, nav.Error);
             Assert.Contains("example.com", nav.Value!.Url);
