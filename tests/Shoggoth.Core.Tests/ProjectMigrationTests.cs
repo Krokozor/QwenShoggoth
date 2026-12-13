@@ -417,6 +417,21 @@ public class ProjectMigrationTests : IDisposable
         Assert.Contains(warnings, w => w.Contains("mystery.txt"));
     }
 
+    [Fact]
+    public void Migrate_KnownNameWrongType_ReportedAndKept()
+    {
+        // Имя из KnownLegacy, но тип не тот (файл вместо каталога): LegacyEntries
+        // такой элемент не переносит — и он попадает в отчёт пропущенных
+        // (R02: владелец видит, что осталось на месте и почему), а не молчит.
+        File.WriteAllText(Path.Combine(_dataDir, "board"), "не каталог");
+
+        var warnings = new List<string>();
+        ProjectStateMigration.Migrate(_dataDir, null, warnings.Add);
+
+        Assert.True(File.Exists(Path.Combine(_dataDir, "board")));
+        Assert.Contains(warnings, w => w.Contains("board"));
+    }
+
     // ---- R03 (внешнее ревью): удалённый default не воскрешается ----
 
     [Fact]

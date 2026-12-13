@@ -137,8 +137,17 @@ public static class ProjectStateMigration
         {
             var name = Path.GetFileName(entry);
             if (name.Equals("projects", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("projects.json", StringComparison.OrdinalIgnoreCase)
-                || KnownLegacy.Any(k => k.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                || name.Equals("projects.json", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            // Известный элемент прежнего формата (имя И тип) обработает миграция
+            // либо он осознанно остаётся (R03); имя совпало, но тип не тот —
+            // перенос не состоится, как у незнакомых имён: в отчёт пропущенных.
+            var known = KnownLegacy.FirstOrDefault(
+                k => k.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (known.Name is not null && Directory.Exists(entry) == known.IsDirectory)
             {
                 continue;
             }
