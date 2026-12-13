@@ -442,6 +442,7 @@ ProjectContainer Factory(
     GitTools.RegisterAll(toolRegistry, gitService, gitWorkspace, kanban, supervisor);
     ReviewTools.RegisterAll(toolRegistry, review);
     FileTools.RegisterAll(toolRegistry, toolLimits);
+    toolRegistry.Register(new OutputSearch(agents));
     LoadImageTools.RegisterAll(toolRegistry, multimodal);
     WebFetchTools.RegisterAll(toolRegistry, toolLimits);
 
