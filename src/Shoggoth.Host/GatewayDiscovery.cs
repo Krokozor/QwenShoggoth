@@ -9,8 +9,17 @@ using Shoggoth.Core.Slots;
 
 namespace Shoggoth.Host;
 
+public sealed record GatewayProvider(string? Owner, string Summary)
+{
+    public string Caption => string.Join(" · ", new[] { Owner, Summary }.Where(s => !string.IsNullOrEmpty(s)));
+}
+
 public sealed record GatewayModel(string Id, string Model, int Context, int Physical, int Free,
-    int QueueLimit, int QueueFree, int Queued, string[]? Servers = null);
+    int QueueLimit, int QueueFree, int Queued, GatewayProvider[]? Providers = null)
+{
+    public string[]? Servers => Providers?.Select(p => p.Summary).Where(s => s.Length > 0).Distinct().ToArray();
+    public string Owners => string.Join(", ", (Providers ?? []).Select(p => p.Owner).OfType<string>().Distinct());
+}
 
 public sealed record GatewayStatus(string Url, string Message, IReadOnlyList<GatewayModel> Models);
 
@@ -209,27 +218,41 @@ public sealed class GatewayDiscovery : BackgroundService
     }
 
     // Ignore unsupported slot metadata from older gateways. Routing depends only on the model rows.
-    private static Dictionary<string, List<string>> ServerSummaries(JsonElement capacity)
+    private static Dictionary<string, List<GatewayProvider>> ServerSummaries(JsonElement capacity)
     {
-        var result = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var result = new Dictionary<string, List<GatewayProvider>>(StringComparer.Ordinal);
         if (!capacity.TryGetProperty("slots", out var slots) || slots.ValueKind != JsonValueKind.Array) return result;
         static string? Field(JsonElement node, string key) =>
             node.ValueKind == JsonValueKind.Object && node.TryGetProperty(key, out var value)
-            && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 and <= 200 } s ? s : null;
+            && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 and <= 200 } s
+            && !s.Any(char.IsControl) ? s : null;
         foreach (var slot in slots.EnumerateArray())
         {
             if (Field(slot, "model") is not { } primary) continue;
-            var caption = string.Join(" · ", new[] { Field(slot, "engine") ?? Field(slot, "protocol"),
-                Field(slot, "description") }.Where(s => s != null));
-            if (caption.Length == 0) continue;
-            IEnumerable<string?> ids = slot.TryGetProperty("models", out var models) && models.ValueKind == JsonValueKind.Array
-                ? models.EnumerateArray().Take(16).Select(m => Field(m, "id")) : [primary];
-            foreach (var id in ids)
+            // Older gateways do not report owners. Only an explicit null means an unlinked device.
+            string? owner = null;
+            if (slot.TryGetProperty("owner", out var account) && account.ValueKind == JsonValueKind.Null)
+                owner = "Без привязки";
+            else if (Field(slot, "owner") is { Length: >= 3 and <= 32 } name
+                && char.IsAsciiLetterOrDigit(name[0]) && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-'))
+                owner = "@" + name;
+
+            var engine = Field(slot, "engine") ?? Field(slot, "protocol");
+            var description = Field(slot, "description");
+            void Include(string id, string? note)
             {
-                if (id == null) continue;
+                var summary = string.Join(" · ", new[] { engine, description, note }.Where(s => s != null));
+                if (owner == null && summary.Length == 0) return;
+                var provider = new GatewayProvider(owner, summary);
                 if (!result.TryGetValue(id, out var entries)) result[id] = entries = [];
-                if (entries.Count < 32 && !entries.Contains(caption)) entries.Add(caption);
+                if (entries.Count < 32 && !entries.Contains(provider)) entries.Add(provider);
             }
+            if (slot.TryGetProperty("models", out var models) && models.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var model in models.EnumerateArray().Take(16))
+                    if (Field(model, "id") is { } id) Include(id, Field(model, "description"));
+            }
+            else Include(primary, null);
         }
         return result;
     }

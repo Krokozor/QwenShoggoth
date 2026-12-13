@@ -2740,6 +2740,8 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 }
 
 .slot-row-id { font-size: 12px; flex-shrink: 0; }
+.slot-row-model.slot-row-gateway { font-size: 13px; font-weight: 600; }
+.slot-row-owners { margin-left: 16px; font-size: 12px; overflow-wrap: anywhere; color: var(--muted); }
 
 .slot-row-model {
     flex: 1;

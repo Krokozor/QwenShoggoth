@@ -30,9 +30,9 @@
                 @foreach (var m in Gateway.Status.Models)
                 {
                     <tr><td>@m.Model<br/><code>@m.Id</code>
-                        @foreach (var server in m.Servers ?? [])
+                        @foreach (var server in m.Providers ?? [])
                         {
-                            <div class="muted">@server</div>
+                            <div class="muted">@server.Caption</div>
                         }
                     </td><td>@m.Free / @m.Physical</td>
                         <td>@m.Queued / @m.QueueLimit</td><td>@m.QueueFree</td><td>@m.Context</td></tr>
