@@ -5,10 +5,11 @@
     виджетов. Первый виджет: «Серверные слоты» (§5.2/§16.2) — кто сейчас
     держит аренду endpoint'а, с какого момента, сколько ждёт в очереди.
     Состояние «открыт» живёт в localStorage (getItem/setItem — scroll.js).
-    Живость: Hub.Changed (события агентов) + тик 2 c пока развернут
+    Живость: Hub.Changed, обновления шлюза и тик 2 c пока развернут
     (возраст арен и изменения слотов без событий агента).
 *@
 @inject SlotManager Slots
+@inject GatewayDiscovery Gateway
 @inject ProjectRegistry Projects
 @inject LiveHub Hub
 @inject IJSRuntime JS
@@ -76,7 +77,7 @@
                 @if (snapshot.Count == 0)
                 {
                     <p class="muted sysdock-empty">
-                        Серверы не настроены — добавьте endpoint'ы в config/servers.json.
+                        В текущем режиме нет серверов. Проверьте подключения в настройках.
                     </p>
                 }
                 @foreach (var view in snapshot)
@@ -169,7 +170,7 @@
     private List<SlotView> BuildSnapshot()
     {
         var leases = Slots.Usage.List();
-        return Slots.Endpoints
+        return Slots.RoutedEndpoints
             .Select(endpoint =>
             {
                 var gate = Slots.GetGate(endpoint.Id);
@@ -220,7 +221,11 @@
                 : $"{(int)span.TotalHours}ч";
     }
 
-    protected override void OnInitialized() => Hub.Changed += OnChanged;
+    protected override void OnInitialized()
+    {
+        Hub.Changed += OnChanged;
+        Gateway.Changed += OnChanged;
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -308,6 +313,7 @@
     public void Dispose()
     {
         Hub.Changed -= OnChanged;
+        Gateway.Changed -= OnChanged;
         StopTick();
     }
 }

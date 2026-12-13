@@ -1,0 +1,104 @@
+@implements IDisposable
+@inject GatewayDiscovery Gateway
+
+<div class="panel">
+    <div class="toolbar" role="group" aria-label="Способ подключения">
+        <strong>Подключение моделей</strong>
+        @foreach (var (value, label) in Routes)
+        {
+            <button type="button" class="btn @(value == Gateway.Route ? "btn-primary" : "")"
+                    aria-pressed="@(value == Gateway.Route ? "true" : "false")"
+                    disabled="@(busy || (Gateway.Status.Url.Length == 0 && value != ServerRoute.Direct))"
+                    @onclick="() => Switch(value)">@label</button>
+        }
+    </div>
+    <p class="muted">@Hint</p>
+    <strong>Шлюз GPU</strong>
+    <span class="muted">@Gateway.Status.Message</span>
+    @if (Gateway.Status.Url.Length > 0)
+    {
+        <div><code>@Gateway.Status.Url</code> <button class="btn" disabled="@busy" @onclick="Disconnect">Забыть шлюз</button></div>
+        @if (Gateway.Route != ServerRoute.Direct && Gateway.Status.Models.Count == 0)
+        {
+            <p class="muted">Сейчас нет доступных моделей. Список обновится автоматически.</p>
+        }
+        else if (Gateway.Status.Models.Count > 0)
+        {
+            <table class="data-table">
+                <thead><tr><th>Модель и ID для пина</th><th>GPU свободно</th><th>В очереди</th><th>Свободно мест ожидания</th><th>Контекст</th></tr></thead>
+                <tbody>
+                @foreach (var m in Gateway.Status.Models)
+                {
+                    <tr><td>@m.Model<br/><code>@m.Id</code></td><td>@m.Free / @m.Physical</td>
+                        <td>@m.Queued / @m.QueueLimit</td><td>@m.QueueFree</td><td>@m.Context</td></tr>
+                }
+                </tbody>
+            </table>
+        }
+    }
+    <details open="@(Gateway.Status.Url.Length == 0)">
+        <summary>Подключить или сменить шлюз</summary>
+        <p class="muted">Укажите общий адрес /v1 и ключ харнеса. Шлюз и участники пула получат контекст направленных им запросов.</p>
+        <label class="field">URL <input @bind="url" placeholder="https://host/gpu/v1" /></label>
+        <label class="field">Ключ харнеса <input type="password" autocomplete="off" @bind="key" /></label>
+        <button class="btn" disabled="@busy" @onclick="Connect">Проверить и подключить</button>
+    </details>
+    @if (error.Length > 0) { <p class="message">@error</p> }
+</div>
+
+@code {
+    private static readonly (ServerRoute, string)[] Routes =
+    [
+        (ServerRoute.Direct, "Напрямую"),
+        (ServerRoute.Gateway, "Через шлюз"),
+        (ServerRoute.Both, "Оба способа"),
+    ];
+
+    private string Hint => Gateway.Route switch
+    {
+        ServerRoute.Gateway => "Для новых запросов доступны только карты шлюза. Прямые подключения сохранены.",
+        ServerRoute.Both => "Выбор между шлюзом и прямыми серверами по приоритету, пинам и свободным слотам.",
+        _ => "Запросы идут на серверы по указанным ниже URL. Для работы через шлюз достаточно подключить его один раз."
+    };
+
+    private string url = "";
+    private string key = "";
+    private string error = "";
+    private bool busy;
+
+    protected override void OnInitialized()
+    {
+        url = Gateway.Status.Url;
+        Gateway.Changed += OnChange;
+    }
+
+    private void OnChange() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Gateway.Changed -= OnChange;
+
+    private async Task Switch(ServerRoute route)
+    {
+        if (Gateway.Route == route) return;
+        busy = true;
+        error = "";
+        try { await Gateway.SwitchAsync(route); }
+        catch (Exception) { error = "Не удалось переключить маршрут. Проверьте конфигурацию."; }
+        finally { busy = false; }
+    }
+
+    private async Task Connect()
+    {
+        busy = true;
+        error = "";
+        try { await Gateway.ConfigureAsync(url, key); key = ""; }
+        catch (ArgumentException ex) { error = ex.Message; }
+        catch (Exception) { error = "Не удалось подключиться. Проверьте адрес, ключ харнеса и доступ к конфигурации."; }
+        finally { busy = false; }
+    }
+
+    private async Task Disconnect()
+    {
+        try { await Gateway.DisconnectAsync(); error = ""; }
+        catch (Exception) { error = "Не удалось изменить конфигурацию шлюза."; }
+    }
+}

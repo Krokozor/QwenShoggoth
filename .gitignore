@@ -16,8 +16,10 @@ run/
 # C-1: канонический config — в корне репозитория (config/), legacy — в src/.
 # Профили (config/profiles/) версионируются (DESIGN §11), user-конфиг — нет.
 src/Shoggoth.Host/config/servers.json
+src/Shoggoth.Host/config/gateway.json
 src/Shoggoth.Host/config/repos.json
 /config/servers.json
+/config/gateway.json
 /config/repos.json
 # MCP-конфиг: user-данные, в Env возможны секреты (ключи серверов).
 /config/mcp.json
