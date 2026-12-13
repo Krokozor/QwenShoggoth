@@ -209,11 +209,13 @@
     }
 
     // Минимальный размер окна канвы — единый источник истины: CSS-переменные
-    // :root (--ws-node-min-w/--ws-node-min-h), фолбэк 400/300 если их нет.
-    // Ожидаются px. Number.isFinite, а не «|| фолбэк»: 0 — валидное значение
-    // переменной, а не отсутствие (NaN/пусто → фолбэк).
-    function nodeMinSize() {
-        const cs = getComputedStyle(document.documentElement);
+    // (--ws-node-min-w/--ws-node-min-h), фолбэк 400/300 если их нет.
+    // Читаем от конкретного узла: кастомные свойства наследуются, поэтому
+    // нода без своего переопределения получает значения :root, а переопределившая
+    // (браузер-превью) — свои. Ожидаются px. Number.isFinite, а не «|| фолбэк»:
+    // 0 — валидное значение переменной, а не отсутствие (NaN/пусто → фолбэк).
+    function nodeMinSize(node) {
+        const cs = getComputedStyle(node || document.documentElement);
         const px = (name, fallback) => {
             const v = parseFloat(cs.getPropertyValue(name));
             return Number.isFinite(v) ? v : fallback;
@@ -231,15 +233,15 @@
     }
 
     function applySaved() {
-        const min = nodeMinSize();
         nodes().forEach(node => {
             const p = state.saved[node.dataset.agentId];
             if (!p) return;
             if (p.x !== undefined) node.style.left = p.x + 'px';
             if (p.y !== undefined) node.style.top = p.y + 'px';
-            // Старые оверрайды меньше минимума подтягиваем до него. Ресайз-
-            // ручка есть только у окон агента/файлов — браузер-превью не трогаем.
+            // Старые оверрайды меньше минимума подтягиваем до него; минимум —
+            // свой у ноды (браузер-превью переопределяет --ws-node-min-*).
             const resizable = !!node.querySelector('.ws-resize');
+            const min = resizable ? nodeMinSize(node) : null;
             if (p.w) node.style.width = (resizable ? Math.max(min.w, p.w) : p.w) + 'px';
             if (p.h) node.style.height = (resizable ? Math.max(min.h, p.h) : p.h) + 'px';
         });
@@ -1202,7 +1204,7 @@
                     startH: node.offsetHeight,
                     // Минимумы считаем один раз на жест: getComputedStyle на
                     // каждый pointermove — лишний перерасчёт стиля на кадр.
-                    min: nodeMinSize(),
+                    min: nodeMinSize(node),
                 };
                 container.setPointerCapture(e.pointerId);
                 e.preventDefault();

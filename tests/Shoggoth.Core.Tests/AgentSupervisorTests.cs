@@ -613,6 +613,29 @@ public class AgentSupervisorTests : IDisposable
         Assert.Empty(_supervisor.Links.List());
     }
 
+    // ── Глобальный потолок tool-вызовов (tools.json → Настройки → Инструменты) ──
+
+    [Theory]
+    [InlineData(50, 50, 50)]   // профиль ≤ глобального → профиль
+    [InlineData(100, 50, 50)]  // профиль выше глобального → глобальный потолок
+    [InlineData(-1, 50, 50)]   // профиль без лимита → глобальное значение
+    [InlineData(50, -1, -1)]   // глобальный -1 → лимит выключен полностью
+    [InlineData(-1, -1, -1)]
+    public void ResolveMaxToolCalls_GlobalCapOverridesProfile(int profileLimit, int globalCap, int expected)
+    {
+        var limits = new ToolLimitsOptions { MaxToolCallsPerTurn = globalCap };
+
+        Assert.Equal(expected, AgentSupervisor.ResolveMaxToolCalls(profileLimit, limits));
+    }
+
+    [Fact]
+    public void ResolveMaxToolCalls_NoLimitsOptions_ProfileOnly()
+    {
+        // Синглтон лимитов не передан (тестовая сборка) — чистое значение профиля.
+        Assert.Equal(50, AgentSupervisor.ResolveMaxToolCalls(50, null));
+        Assert.Equal(-1, AgentSupervisor.ResolveMaxToolCalls(-1, null));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, true); }

@@ -1,0 +1,68 @@
+@* Единая оболочка всех нод канвы «Пространство»: внешний блок с data-атрибутами,
+   заголовок, тело и ручка ресайза. Единственный источник истины о структуре
+   ноды — новый тип ноды не может «забыть» ручку растягивания или атрибуты,
+   от которых зависит workspace.js (data-agent-id, data-auto-x/y, .ws-resize).
+   Минимумы ресайза — CSS-переменные --ws-node-min-w/h: узел может переопределить
+   их для себя (см. .ws-node-browser в app.css). *@
+<div class="@CssClass"
+     data-agent-id="@NodeId"
+     data-parent="@ParentId"
+     data-flow-in="@FlowIn"
+     data-auto-x="@AutoX" data-auto-y="@AutoY"
+     style="left:@(AutoX)px; top:@(AutoY)px;@(ExtraStyle)">
+    <div class="ws-node-header" @onclick:stopPropagation="@StopHeaderClicks">
+        @Header
+    </div>
+    @Body
+    @if (Resizable)
+    {
+        <div class="ws-resize" title="потянуть — изменить размер"></div>
+    }
+</div>
+
+@code {
+    /// <summary>Id ноды — workspace.js ключует всё по data-agent-id.</summary>
+    [Parameter, EditorRequired] public string NodeId { get; set; } = "";
+
+    /// <summary>Родительская нода (агент, породивший эту).</summary>
+    [Parameter] public string? ParentId { get; set; }
+
+    /// <summary>
+    /// Рёбра-потоки «кто писал в эту ноду» (CHAT_STYLE_EDGES волна 4):
+    /// "fromId:epochMs,...". null — атрибут не рендерится (не у всех типов нод
+    /// есть потоки).
+    /// </summary>
+    [Parameter] public string? FlowIn { get; set; }
+
+    /// <summary>Позиция авто-лейаута (.NET); JS может переопределить из localStorage.</summary>
+    [Parameter] public double AutoX { get; set; }
+    [Parameter] public double AutoY { get; set; }
+
+    /// <summary>Классы внешнего блока: "ws-node" + специфика типа (+ "collapsed").</summary>
+    [Parameter] public string CssClass { get; set; } = "ws-node";
+
+    /// <summary>
+    /// Дополнительный инлайн-стиль после left/top — например цвет рамки
+    /// ноды (NodeAccentStyle). Пустая строка — ничего не добавляется.
+    /// </summary>
+    [Parameter] public string? ExtraStyle { get; set; }
+
+    /// <summary>
+    /// Ручка ресайза в правом нижнем углу. Все ноды канвы ресайзятся по
+    /// умолчанию; workspace.js ограничивает сохранённые размеры минимумом
+    /// ноды (CSS-переменные --ws-node-min-w/h).
+    /// </summary>
+    [Parameter] public bool Resizable { get; set; } = true;
+
+    /// <summary>
+    /// Останавливать всплытие кликов из заголовка — для нод с кнопками и
+    /// меню в хедере (нода агента). У «тихих» нод (файлы, браузер) не нужно.
+    /// </summary>
+    [Parameter] public bool StopHeaderClicks { get; set; }
+
+    /// <summary>Содержимое заголовка: имя, бейджи, кнопки действий.</summary>
+    [Parameter] public RenderFragment Header { get; set; } = builder => { };
+
+    /// <summary>Тело ноды: всё под заголовком (чат, превью, панели, футер).</summary>
+    [Parameter] public RenderFragment Body { get; set; } = builder => { };
+}

@@ -38,6 +38,7 @@ public class ToolLimitsStoreTests : IDisposable
         Assert.Equal(8 * 1024, options.ReadFile.MaxWholeFileBytes);
         Assert.Equal(100, options.Grep.MaxMatches);
         Assert.Equal(60, options.Shell.DefaultTimeoutSeconds);
+        Assert.Equal(50, options.MaxToolCallsPerTurn);
         Assert.True(options.AutoCap.Enabled);
         Assert.Equal(8 * 1024, options.AutoCap.ThresholdChars);
     }
@@ -89,6 +90,29 @@ public class ToolLimitsStoreTests : IDisposable
         Assert.Equal(42, options.Grep.MaxMatches);
         Assert.Equal(400, options.ReadFile.MaxLineChars);
         Assert.True(options.AutoCap.Enabled);
+    }
+
+    [Fact]
+    public void SaveLoad_MaxToolCallsPerTurn_RoundTrip()
+    {
+        // -1 (лимит выключен) переживает round-trip через tools.json.
+        var options = new ToolLimitsOptions { MaxToolCallsPerTurn = -1 };
+        ToolLimitsStore.Save(FilePath, options);
+
+        var loaded = ToolLimitsStore.Load(FilePath);
+
+        Assert.Equal(-1, loaded.MaxToolCallsPerTurn);
+    }
+
+    [Fact]
+    public void Load_MaxToolCallsPerTurn_InvalidValues_SanitizedToDefaults()
+    {
+        // 0 и значения глубже -1 — мусорная правка руками → дефолт 50.
+        File.WriteAllText(FilePath, """{"maxToolCallsPerTurn": 0}""");
+        Assert.Equal(50, ToolLimitsStore.Load(FilePath).MaxToolCallsPerTurn);
+
+        File.WriteAllText(FilePath, """{"maxToolCallsPerTurn": -2}""");
+        Assert.Equal(50, ToolLimitsStore.Load(FilePath).MaxToolCallsPerTurn);
     }
 
     [Fact]

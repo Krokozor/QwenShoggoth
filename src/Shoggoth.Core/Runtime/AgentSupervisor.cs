@@ -2858,6 +2858,24 @@ public sealed class AgentSupervisor
     }
 
     /// <summary>
+    /// Потолок tool-вызовов за ход: глобальное значение из tools.json
+    /// (Настройки → Инструменты) перекрывает профиль агента. -1 — лимит
+    /// отключён полностью; иначе глобальное — потолок: профиль не может его
+    /// превышать (профиль -1 → глобальное). Нет синглтона лимитов — чистое
+    /// значение профиля.
+    /// </summary>
+    internal static int ResolveMaxToolCalls(int profileLimit, ToolLimitsOptions? toolLimits)
+    {
+        if (toolLimits is not { } limits)
+        {
+            return profileLimit;
+        }
+
+        var global = limits.MaxToolCallsPerTurn;
+        return global < 0 ? -1 : profileLimit < 0 ? global : Math.Min(profileLimit, global);
+    }
+
+    /// <summary>
     /// Собирает запрос агентного цикла для хода: сессия → разговор, профиль →
     /// лимиты, зарезолвленный LLM → слот/подпись. Вынесено из RunTurnAsync
     /// (аудит): тело хода не тонет в 60-строчном инициализаторе, а маппинг
@@ -2904,7 +2922,7 @@ public sealed class AgentSupervisor
             // со следующего хода — как ToolOutputCaps/Profile).
             Roslyn = _roslynOptions,
             MaxIterations = session.Profile.Limits.MaxTurns,
-            MaxToolCalls = session.Profile.Limits.MaxToolCallsPerTurn,
+            MaxToolCalls = ResolveMaxToolCalls(session.Profile.Limits.MaxToolCallsPerTurn, _toolLimits),
             Temperature = session.Profile.Limits.Temperature,
             MaxTokens = session.Profile.Limits.MaxTokens,
             TopP = session.Profile.Limits.TopP,

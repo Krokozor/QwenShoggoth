@@ -289,7 +289,7 @@ else if (Tab == TabProfiles)
                     Макс. ходов на задачу
                     <input type="number" class="@InvalidClass(IsUnlimitedCap(ProfileFormMaxTurns))" @bind="ProfileFormMaxTurns" />
                 </label>
-                <label title="Сколько тулзов можно вызвать за один ход. Защита от «бешеного» цикла вызовов. -1 — без лимита (зацикливание ловим другими способами).">
+                <label title="Сколько тулзов можно вызвать за один ход. Защита от «бешеного» цикла вызовов. -1 — без лимита (зацикливание ловим другими способами). Глобальный потолок задаётся во вкладке «Инструменты»: профиль не может превышать его, а -1 там отключает лимит полностью.">
                     Макс. тулзов за ход
                     <input type="number" class="@InvalidClass(IsUnlimitedCap(ProfileFormMaxToolCalls))" @bind="ProfileFormMaxToolCalls" />
                 </label>
@@ -494,13 +494,24 @@ else if (Tab == TabRepos)
 else if (Tab == TabTools)
 {
     <p class="muted">
-        Лимиты вывода тулз (config/tools.json). Защита контекста: капы строк/совпадений,
-        порог автокаппинга в attachment. Крупная кодовая база — увеличивайте значения.
-        Сохранение действует немедленно (тулзы читают значения при каждом вызове).
-        <b>-1 = без лимита</b> допустим для капов контекста (read_file, grep, бюджет
-        и таймаут webfetch) и таймаутов shell; memory-страховки (потолки размера
-        файла), ReDoS-таймаут grep и потолок редиректов — только положительные.
+        Лимиты тулз (config/tools.json): глобальный потолок вызовов за ход, капы
+        строк/совпадений, порог автокаппинга в attachment. Крупная кодовая база —
+        увеличивайте значения. Сохранение действует немедленно (тулзы читают
+        значения при каждом вызове). <b>-1 = без лимита</b> допустим для капов
+        контекста (read_file, grep, бюджет и таймаут webfetch), таймаутов shell
+        и потолка вызовов; memory-страховки (потолки размера файла), ReDoS-таймаут
+        grep и потолок редиректов — только положительные.
     </p>
+
+    <div class="panel">
+        <h2>Лимит вызовов тулз</h2>
+        <div class="form-grid">
+            <label title="Глобальный потолок tool-вызовов за ход агента — защита от «бешеного» цикла вызовов. -1 = лимит отключён полностью (перекрывает профиль агента). Иначе — потолок: значение профиля не может быть выше (профиль -1 → это значение). Пер-профильный кап — вкладка «Профили агентов».">
+                Макс. вызовов за ход (-1 = без лимита)
+                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormMaxToolCallsPerTurn))" @bind="FormMaxToolCallsPerTurn" />
+            </label>
+        </div>
+    </div>
 
     <div class="panel">
         <h2>read_file</h2>
@@ -2003,8 +2014,9 @@ else if (Tab == TabUi)
         status = $"Репозиторий '{name}' удалён.";
     }
 
-    // ── Инструменты (лимиты вывода тулз) ─────────────────────────────────
+    // ── Инструменты (лимиты тулз) ─────────────────────────────────────────
 
+    private int FormMaxToolCallsPerTurn;
     private int FormReadMaxLineChars;
     private int FormReadMaxOutputChars;
     private int FormReadDefaultLimit;
@@ -2094,13 +2106,14 @@ else if (Tab == TabUi)
     private static string InvalidClass(bool valid) => valid ? string.Empty : "input-invalid";
 
     /// <summary>Кап контекста/таймаут: -1 (без лимита) или положительное число.</summary>
-    private static bool IsUnlimitedCap(int value) => value is not 0 and > -1;
+    private static bool IsUnlimitedCap(int value) => value is -1 or > 0;
 
     /// <summary>Лимит только положительный (memory-страховка, ReDoS, редиректы, URL).</summary>
     private static bool IsPositiveLimit(int value) => value >= 1;
 
     private void LoadToolLimits()
     {
+        FormMaxToolCallsPerTurn = Limits.MaxToolCallsPerTurn;
         FormReadMaxLineChars = Limits.ReadFile.MaxLineChars;
         FormReadMaxOutputChars = Limits.ReadFile.MaxOutputChars;
         FormReadDefaultLimit = Limits.ReadFile.DefaultLimit;
@@ -2132,7 +2145,8 @@ else if (Tab == TabUi)
         // Валидация: капы контекста допускают -1 («без лимита»); 0 и значения
         // < -1 — мусор. Memory-страховки (потолки размера файла), ReDoS-таймаут,
         // потолок редиректов, длина URL и автокаппинг — только положительные.
-        if (FormReadMaxLineChars is 0 or < -1 || FormReadMaxOutputChars is 0 or < -1
+        if (FormMaxToolCallsPerTurn is 0 or < -1
+            || FormReadMaxLineChars is 0 or < -1 || FormReadMaxOutputChars is 0 or < -1
             || FormReadDefaultLimit is 0 or < -1 || FormReadWholeKb is 0 or < -1
             || FormGrepMaxMatches is 0 or < -1 || FormGrepMaxOutputChars is 0 or < -1
             || FormGrepMaxLineChars is 0 or < -1
@@ -2163,6 +2177,7 @@ else if (Tab == TabUi)
             return;
         }
 
+        Limits.MaxToolCallsPerTurn = FormMaxToolCallsPerTurn;
         Limits.ReadFile.MaxLineChars = FormReadMaxLineChars;
         Limits.ReadFile.MaxOutputChars = FormReadMaxOutputChars;
         Limits.ReadFile.DefaultLimit = FormReadDefaultLimit;

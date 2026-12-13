@@ -799,20 +799,12 @@ public sealed class PlaywrightBrowserHub : IBrowserHub, IAsyncDisposable
         var context = await LaunchContextAsync(options);
         _context = context;
 
-        // Служебные пустые страницы persistent-контекста — закрыть (вкладки
-        // создаются per-агент).
-        foreach (var page in context.Pages)
-        {
-            try
-            {
-                await page.CloseAsync();
-            }
-            catch (Exception ex) when (ex is PlaywrightException or ObjectDisposedException)
-            {
-                // Уже мертва — не наша забота.
-            }
-        }
-
+        // Стартовые вкладки persistent-контекста НЕ закрываем: в headed-режиме
+        // закрытие последней вкладки роняет Chromium (процесс уходит на выход —
+        // следующий Target.createTarget отвечает "Failed to open a new tab",
+        // через пару секунд "browser has been closed"). Служебный about:blank
+        // безвреден, а заодно страхует от «ноль вкладок» при закрытии вкладок
+        // агентов. Вкладки per-агент создаются лениво, как раньше.
         return context;
     }
 
@@ -883,7 +875,25 @@ public sealed class PlaywrightBrowserHub : IBrowserHub, IAsyncDisposable
             }
 
             var browser = new AgentBrowser();
-            await CreatePageAsync(browser, agentId, null, ct);
+            try
+            {
+                await CreatePageAsync(browser, agentId, null, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && IsBrowserDead(ex))
+            {
+                // Контекст умер между проверкой и созданием вкладки: процесс
+                // Chromium пал, либо юзер вручную закрыл все вкладки (headed —
+                // последняя вкладка роняет браузер). Сбросить мёртвый контекст
+                // и поднять заново (§4.3: профиль персистентен, куки на месте).
+                // Без этого хаб залипает: _context указывает на мёртвый процесс,
+                // и каждый следующий вызов падает тем же "has been closed".
+                _log?.Invoke(
+                    $"browser: вкладка не создана ({ex.Message}) — контекст мёртв, перезапуск");
+                HandleBrowserDeath();
+                await EnsureContextAsync(ct);
+                await CreatePageAsync(browser, agentId, null, ct);
+            }
+
             _pages[agentId] = browser;
             await EvictOverCapacityAsync(agentId);
             Raise(new BrowserHubEvent(BrowserHubEventKind.Spawned, agentId, "about:blank", string.Empty));

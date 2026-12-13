@@ -104,6 +104,49 @@ public class BrowserLiveSmokeTests
         }
     }
 
+    /// <summary>
+    /// Headed-регресс (2026-12-13): закрытие стартовой вкладки persistent-контекста
+    /// в headed-режиме роняет Chromium (последняя вкладка → процесс на выходе),
+    /// следующий Target.createTarget отвечает "Failed to open a new tab". Хаб не
+    /// должен закрывать стартовые вкладки; EnsurePage обязан работать с первого
+    /// раза. Требует десктоп-сессию (headed) — поэтому под тем же live-флагом.
+    /// </summary>
+    [Fact]
+    public async Task Live_Headed_EnsurePage_WorksOnFirstTry()
+    {
+        if (Environment.GetEnvironmentVariable(EnvFlag) != "1")
+        {
+            return;
+        }
+
+        var root = Path.Combine(
+            Path.GetTempPath(), "shoggoth_browser_headed_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var config = new BrowserConfig { Headless = false };
+            await using var hub = new PlaywrightBrowserHub(config, root);
+            var agent = AgentId.New();
+
+            var info = await hub.EnsurePageAsync(agent);
+            Assert.NotNull(info);
+            Assert.True(hub.HasPage(agent));
+
+            // Второй вызов — вкладка переиспользуется, контекст жив (не «залип»).
+            var info2 = await hub.EnsurePageAsync(agent);
+            Assert.NotNull(info2);
+            Assert.True(hub.HasPage(agent));
+
+            await hub.ClosePageAsync(agent);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, true);
+            }
+        }
+    }
+
     [Fact]
     public async Task Live_GuardBlocksNothingAtHubLevel_ToolsGuard()
     {

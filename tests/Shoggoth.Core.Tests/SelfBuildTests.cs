@@ -607,6 +607,107 @@ public class RebuildServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Progress_StagesInOrder_UntilDone()
+    {
+        // Статус-бар лаунчера живёт на этих стадиях: снапшот → сборка →
+        // тест-гейт → деплой → готово. Пропуск или лишний этап — регресс.
+        var stages = new List<RebuildStage>();
+        _service.OnProgress = progress => stages.Add(progress.Stage);
+
+        var result = await _service.RebuildAsync();
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(
+            [RebuildStage.Snapshot, RebuildStage.Build, RebuildStage.TestGate,
+             RebuildStage.Deploy, RebuildStage.Done],
+            stages);
+    }
+
+    [Fact]
+    public async Task Progress_BuildFailure_EndsFailed()
+    {
+        _runner.Responder = arguments =>
+            arguments.Contains("publish")
+                ? new ProcessResult(false, 1, "", "CS0103: boom")
+                : new ProcessResult(true, 0, "", "");
+
+        var last = default(RebuildProgress);
+        _service.OnProgress = progress => last = progress;
+
+        var result = await _service.RebuildAsync();
+
+        Assert.False(result.Success);
+        Assert.NotNull(last);
+        Assert.Equal(RebuildStage.Failed, last!.Stage);
+    }
+
+    [Fact]
+    public async Task Progress_TestGate_FeedsCountersFromOutput()
+    {
+        // Живой стрим dotnet test: сводка по сборке должна дойти до
+        // наблюдателя счётчиками (лаунчер показывает «пройдено: N»).
+        _runner.Interceptor = (arguments, onOutputLine) =>
+        {
+            if (arguments.Contains("test"))
+            {
+                onOutputLine?.Invoke("Determining projects to restore...");
+                onOutputLine?.Invoke(
+                    "Passed!  - Failed:     0, Passed:   123, Skipped:     0, Total:   123, Duration: 3.2 s");
+            }
+        };
+
+        RebuildProgress? withCounters = null;
+        _service.OnProgress = progress =>
+        {
+            if (progress.Passed is not null)
+            {
+                withCounters = progress;
+            }
+        };
+
+        var result = await _service.RebuildAsync();
+
+        Assert.True(result.Success, result.Message);
+        Assert.NotNull(withCounters);
+        Assert.Equal(123, withCounters!.Passed);
+        Assert.Equal(123, withCounters.Total);
+        Assert.Equal(0, withCounters.Failed);
+        Assert.Equal(1, withCounters.AssembliesDone);
+    }
+
+    [Fact]
+    public async Task Progress_TestRetry_UsesRetryStage()
+    {
+        // Flaky-страховка: первый прогон упал, второй прошёл — наблюдатель
+        // должен увидеть именно TestRetry, а не два одинаковых TestGate.
+        var testRuns = 0;
+        _runner.Responder = arguments =>
+        {
+            if (!arguments.Contains("test"))
+            {
+                return new ProcessResult(true, 0, "", "");
+            }
+
+            testRuns++;
+            return testRuns == 1
+                ? new ProcessResult(false, 1, "не пройдено 1", "")
+                : new ProcessResult(true, 0, "", "");
+        };
+
+        var stages = new List<RebuildStage>();
+        _service.OnProgress = progress => stages.Add(progress.Stage);
+
+        var result = await _service.RebuildAsync();
+
+        Assert.True(result.Success, result.Message);
+        Assert.Contains(RebuildStage.TestRetry, stages);
+        Assert.Equal(
+            [RebuildStage.Snapshot, RebuildStage.Build, RebuildStage.TestGate,
+             RebuildStage.TestRetry, RebuildStage.Deploy, RebuildStage.Done],
+            stages);
+    }
+
+    [Fact]
     public async Task Prune_KeepsRecentVersions_DropsOlder()
     {
         // Старые каталоги версий (id — таймстампы, лексикографически хронологичны).
@@ -737,15 +838,78 @@ public class RebuildServiceTests : IDisposable
 
         public Func<IReadOnlyList<string>, ProcessResult>? Responder { get; set; }
 
+        /// <summary>
+        /// Хук перед возвратом результата: может скормить строки вывода через
+        /// onOutputLine (тесты живого стрима тест-гейта).
+        /// </summary>
+        public Action<IReadOnlyList<string>, Action<string>?>? Interceptor { get; set; }
+
         public Task<ProcessResult> RunAsync(
             string executable,
             IReadOnlyList<string> arguments,
             string? workingDirectory = null,
             CancellationToken cancellationToken = default,
-            int timeoutSeconds = 600)
+            int timeoutSeconds = 600,
+            Action<string>? onOutputLine = null)
         {
             Calls.Add((executable, arguments));
+            Interceptor?.Invoke(arguments, onOutputLine);
             return Task.FromResult(Responder?.Invoke(arguments) ?? new ProcessResult(true, 0, "", ""));
         }
+    }
+}
+
+// ── TestGateTracker ────────────────────────────────────────────────────────
+
+public class TestGateTrackerTests
+{
+    [Fact]
+    public void EnglishSummary_AccumulatesAcrossAssemblies()
+    {
+        var tracker = new TestGateTracker();
+
+        Assert.True(tracker.Feed(
+            "Passed!  - Failed:     0, Passed:   123, Skipped:     0, Total:   123, Duration: 3.2 s"));
+        Assert.True(tracker.Feed(
+            "Failed!  - Failed:     2, Passed:    10, Skipped:     1, Total:    13, Duration: 1.0 s"));
+
+        Assert.Equal(2, tracker.AssembliesDone);
+        Assert.Equal(133, tracker.Passed);
+        Assert.Equal(2, tracker.Failed);
+        Assert.Equal(1, tracker.Skipped);
+        Assert.Equal(136, tracker.Total);
+    }
+
+    [Fact]
+    public void RussianSummary_IsRecognized()
+    {
+        // SDK переводит вывод по культуре процесса. Фактический формат ru-локали
+        // (взят из живого прогона): статус со двоеточием, счётчики — через
+        // пробелы, без двоеточий: «Пройдено!   : не пройдено     0, ...».
+        var tracker = new TestGateTracker();
+
+        Assert.True(tracker.Feed(
+            "Пройдено!   : не пройдено     0, пройдено   145, пропущено     0, всего   145, длительность 485 ms."));
+
+        Assert.Equal(145, tracker.Passed);
+        Assert.Equal(0, tracker.Failed);
+        Assert.Equal(0, tracker.Skipped);
+        Assert.Equal(145, tracker.Total);
+        Assert.Equal(1, tracker.AssembliesDone);
+    }
+
+    [Fact]
+    public void Noise_IsIgnored()
+    {
+        var tracker = new TestGateTracker();
+
+        Assert.False(tracker.Feed("Determining projects to restore..."));
+        Assert.False(tracker.Feed("Build succeeded."));
+        Assert.False(tracker.Feed("  Shoggoth.Core.Tests -> V:\\repo\\tests\\Shoggoth.Core.Tests.dll"));
+        Assert.False(tracker.Feed(""));
+        Assert.False(tracker.Feed("   "));
+
+        Assert.Equal(0, tracker.AssembliesDone);
+        Assert.Equal(0, tracker.Passed);
     }
 }

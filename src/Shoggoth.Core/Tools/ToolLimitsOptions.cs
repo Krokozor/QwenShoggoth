@@ -14,6 +14,14 @@ namespace Shoggoth.Core.Tools;
 /// </summary>
 public sealed class ToolLimitsOptions
 {
+    /// <summary>
+    /// Глобальный потолок tool-вызовов за ход агента (AgentLoop.MaxToolCalls).
+    /// -1 = лимит отключён полностью (перекрывает профиль агента); иначе —
+    /// потолок: значение профиля не может быть выше (профиль -1 → это значение).
+    /// Пер-профильный кап — AgentLimits.MaxToolCallsPerTurn («Профили агентов»).
+    /// </summary>
+    public int MaxToolCallsPerTurn { get; set; } = 50;
+
     public ReadFileLimits ReadFile { get; set; } = new();
 
     public GrepLimits Grep { get; set; } = new();
@@ -41,6 +49,10 @@ public sealed class ToolLimitsOptions
     public void Sanitize()
     {
         var defaults = new ToolLimitsOptions();
+
+        // Потолок tool-вызовов за ход: -1 = выключен полностью; 0 и < -1 —
+        // мусор (ручная правка файла) → дефолт.
+        if (MaxToolCallsPerTurn is 0 or < -1) { MaxToolCallsPerTurn = defaults.MaxToolCallsPerTurn; }
 
         // Капы контекста: -1 = без лимита; 0 и < -1 — мусор → дефолты.
         if (ReadFile.MaxLineChars is 0 or < -1) { ReadFile.MaxLineChars = defaults.ReadFile.MaxLineChars; }

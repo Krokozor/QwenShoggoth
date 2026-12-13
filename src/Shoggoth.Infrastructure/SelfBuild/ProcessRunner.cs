@@ -11,6 +11,9 @@ namespace Shoggoth.Infrastructure.SelfBuild;
 /// D-7 (волна 4): чтение пайпов ограничено grace-дедлайном (иначе потомок,
 /// унаследовавший stdout/stderr, вешает раннер навсегда), а внешняя отмена
 /// отличается от таймаута в диагнозе.
+///
+/// onOutputLine — живой стрим строк вывода для наблюдателей (лаунчер:
+/// статус-бар тест-гейта); колбэк приходит из потоков чтения пайпов.
 /// </summary>
 public sealed class ProcessRunner : IProcessRunner
 {
@@ -28,7 +31,8 @@ public sealed class ProcessRunner : IProcessRunner
         IReadOnlyList<string> arguments,
         string? workingDirectory = null,
         CancellationToken cancellationToken = default,
-        int timeoutSeconds = 600)
+        int timeoutSeconds = 600,
+        Action<string>? onOutputLine = null)
     {
         var startInfo = new ProcessStartInfo(executable)
         {
@@ -63,8 +67,17 @@ public sealed class ProcessRunner : IProcessRunner
         var stopwatch = Stopwatch.StartNew();
 
         // W5-4: чтение с капом (ReadToEndAsync без капа — OOM хоста на гигантском выводе).
-        var stdoutTask = ProcessSupport.ReadCappedAsync(process.StandardOutput);
-        var stderrTask = ProcessSupport.ReadCappedAsync(process.StandardError);
+        // onOutputLine — живой стрим строк (лаунчер: прогресс тест-гейта): чанки
+        // режутся на строки раздельно для stdout/stderr; исключения наблюдателя
+        // глотает ReadCappedAsync (чтение не ломается).
+        var stdoutSplitter = onOutputLine is null ? null : new ProcessSupport.LineSplitter(onOutputLine);
+        var stderrSplitter = onOutputLine is null ? null : new ProcessSupport.LineSplitter(onOutputLine);
+        Action<string>? stdoutChunk = stdoutSplitter is null ? null : stdoutSplitter.Feed;
+        Action<string>? stderrChunk = stderrSplitter is null ? null : stderrSplitter.Feed;
+        var stdoutTask = ProcessSupport.ReadCappedAsync(
+            process.StandardOutput, onChunk: stdoutChunk);
+        var stderrTask = ProcessSupport.ReadCappedAsync(
+            process.StandardError, onChunk: stderrChunk);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));

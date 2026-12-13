@@ -20,7 +20,8 @@ button.patch-number { cursor: pointer; text-decoration: underline dotted; }
     /* Минимальный размер окон (нод) канвы «Пространство»: единый источник
        истины для CSS (.ws-node) и workspace.js (ресайз + оверрайды из
        localStorage); дефолтная ширина .ws-node привязана к --ws-node-min-w.
-       Браузер-превью (.ws-node-browser) минимумы не имеют. */
+       Нода может переопределить минимум для себя (свои --ws-node-min-w/h) —
+       так делает браузер-превью (.ws-node-browser). */
     --ws-node-min-w: 400px;
     --ws-node-min-h: 300px;
 }
@@ -2977,13 +2978,15 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 /* ── Браузер агента (BROWSER.md волна 3) ─────────────────────────────── */
 
 /* Нода 🌐 рядом с агентом: превью-скриншот вкладки + кнопка оверлея.
-   Компактное превью, не окно: минимумы .ws-node не применяем. */
+   Компактное превью: свои минимумы ресайза (уже глобальных 400×300). */
 .ws-node-browser {
     width: 260px;
     height: auto;
     min-width: 0;
     min-height: 0;
     border-color: var(--accent);
+    --ws-node-min-w: 200px;
+    --ws-node-min-h: 140px;
 }
 
 .ws-browser-thumb {

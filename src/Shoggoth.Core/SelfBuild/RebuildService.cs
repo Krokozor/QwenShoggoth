@@ -33,6 +33,13 @@ public sealed class RebuildService
     /// </summary>
     public TimeSpan TestRetryDelay { get; set; } = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// Прогресс-колбэк наблюдателя (лаунчер: статус-бар сборки и тест-гейта).
+    /// Вызывается из потоков пула (чтение пайпов тест-гейта) — потребитель
+    /// маршалит в свой контекст сам. null — наблюдателя нет (дефолт).
+    /// </summary>
+    public Action<RebuildProgress>? OnProgress { get; set; }
+
     /// <param name="supervisor">
     /// Для агентского ребилда: квота тишины проверяется по рантайму.
     /// null — ручной ребилд (лаунчер): человек решает, квота не проверяется.
@@ -125,6 +132,7 @@ public sealed class RebuildService
             if (!gate.Ok)
             {
                 Journal("-", BuildStatus.FailedGate);
+                Notify(new RebuildProgress(RebuildStage.Failed, gate.Reason));
                 return RebuildResult.Fail(gate.Reason);
             }
         }
@@ -134,16 +142,19 @@ public sealed class RebuildService
         var versionDir = Path.Combine(RunDir, versionId);
 
         // 3. Снапшот (точка возврата).
+        Notify(new RebuildProgress(RebuildStage.Snapshot, "снапшот дерева исходников"));
         try
         {
             _snapshots.Snapshot(_repoRoot, Path.Combine(RunDir, "snapshots", versionId));
         }
         catch (Exception ex)
         {
+            Notify(new RebuildProgress(RebuildStage.Failed, $"снапшот не удался: {ex.Message}"));
             return RebuildResult.Fail($"Снапшот не удался: {ex.Message}");
         }
 
         // 4. Сборка (publish в run/<id>).
+        Notify(new RebuildProgress(RebuildStage.Build, $"dotnet publish → run/{versionId}"));
         var build = await _runner.RunAsync(
             "dotnet",
             ["publish", "src/Shoggoth.Host/Shoggoth.Host.csproj", "-c", "Release", "-o", versionDir],
@@ -151,11 +162,12 @@ public sealed class RebuildService
         if (!build.Success)
         {
             Journal(versionId, BuildStatus.FailedBuild);
+            Notify(new RebuildProgress(RebuildStage.Failed, "сборка не удалась"));
             return RebuildResult.Fail($"Сборка не удалась:\n{Tail(build.Output + "\n" + build.Error)}");
         }
 
         // 5. Тест-гейт: не деплоим версию, не прошедшую тесты.
-        var tests = await RunTestGateAsync(cancellationToken);
+        var tests = await RunTestGateAsync(cancellationToken, attempt: 1);
         var flaky = false;
         if (!tests.Success)
         {
@@ -168,30 +180,60 @@ public sealed class RebuildService
                 await Task.Delay(TestRetryDelay, cancellationToken);
             }
 
-            tests = await RunTestGateAsync(cancellationToken);
+            tests = await RunTestGateAsync(cancellationToken, attempt: 2);
             flaky = tests.Success;
         }
 
         if (!tests.Success)
         {
             Journal(versionId, BuildStatus.FailedTests);
+            Notify(new RebuildProgress(RebuildStage.Failed, "тест-гейт не пройден"));
             return RebuildResult.Fail(
                 $"Тест-гейт не пройден — версия {versionId} не задеплоен:\n{Tail(tests.Output + "\n" + tests.Error)}");
         }
 
         // 6. Pointer + журнал.
+        Notify(new RebuildProgress(RebuildStage.Deploy, $"run/{versionId}"));
         VersionPointer.Write(RunDir, versionId);
         Journal(versionId, BuildStatus.Deployed);
+        Notify(new RebuildProgress(RebuildStage.Done, versionId));
         return flaky
             ? RebuildResult.Ok(versionId, "тест-гейт прошёл с повторного прогона (первый — flaky)")
             : RebuildResult.Ok(versionId);
     }
 
-    private Task<ProcessResult> RunTestGateAsync(CancellationToken cancellationToken) =>
-        _runner.RunAsync(
+    /// <summary>
+    /// Прогон тест-гейта со стримом вывода: счётчики dotnet test копятся в
+    /// <see cref="TestGateTracker"/> и уходят наблюдателю (лаунчер — статус-бар
+    /// прохождения тестов). attempt — 1 или 2 (flaky-повтор).
+    /// </summary>
+    private Task<ProcessResult> RunTestGateAsync(CancellationToken cancellationToken, int attempt)
+    {
+        var tracker = new TestGateTracker();
+        var stage = attempt == 1 ? RebuildStage.TestGate : RebuildStage.TestRetry;
+        var label = attempt == 1 ? "прогон 1/2" : "прогон 2/2 (flaky?)";
+        Notify(new RebuildProgress(stage, label));
+
+        return _runner.RunAsync(
             "dotnet",
             ["test", "Shoggoth.slnx", "-c", "Release"],
-            _repoRoot, cancellationToken, timeoutSeconds: 900);
+            _repoRoot, cancellationToken, timeoutSeconds: 900,
+            onOutputLine: line =>
+            {
+                if (tracker.Feed(line))
+                {
+                    Notify(new RebuildProgress(
+                        stage, label,
+                        Passed: tracker.Passed,
+                        Failed: tracker.Failed,
+                        Skipped: tracker.Skipped,
+                        Total: tracker.Total,
+                        AssembliesDone: tracker.AssembliesDone));
+                }
+            });
+    }
+
+    private void Notify(RebuildProgress progress) => OnProgress?.Invoke(progress);
 
     private void Journal(string versionId, BuildStatus status) =>
         BuildJournal.Append(RunDir, new BuildJournalEntry { Id = versionId, Status = status });

@@ -1,8 +1,11 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Net.Http;
+using System.Text.RegularExpressions;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Shoggoth.Core.SelfBuild;
 using Shoggoth.Infrastructure.SelfBuild;
@@ -23,13 +26,34 @@ public partial class MainWindow : Window
     private const string WatchdogProcessName = "Shoggoth.Watchdog";
     private const string HostProcessName = "Shoggoth.Host";
 
+    private static readonly Brush ProgressBrush =
+        new SolidColorBrush(Color.FromRgb(0x4f, 0x8c, 0xff));
+
+    private static readonly Brush MutedBrush =
+        new SolidColorBrush(Color.FromRgb(0x9a, 0xa0, 0xa8));
+
+    private static readonly Brush SuccessBrush =
+        new SolidColorBrush(Color.FromRgb(0x5c, 0xbc, 0x6a));
+
+    private static readonly Brush FailBrush =
+        new SolidColorBrush(Color.FromRgb(0xe5, 0x6b, 0x6b));
+
     private readonly string _repoRoot;
     private readonly string _runDir;
     private readonly HttpClient _health = new() { Timeout = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer _pollTimer;
+    private readonly DispatcherTimer _tickTimer;
     private Process? _watchdog;
     private bool _rebuilding;
     private bool _updatingFromGit;
+
+    // Прогресс длительных операций (пересборка, установка Chromium): таймер
+    // тикает раз в секунду и обновляет «прошло мм:сс», пока что-то идёт.
+    private DateTime _rebuildStartedUtc;
+    private DateTime _chromiumStartedUtc;
+    private string _chromiumStatus = "запуск инсталлера…";
+    private Process? _chromiumProcess;
+    private readonly DispatcherTimer _hideBuildProgressTimer;
 
     public MainWindow()
     {
@@ -43,13 +67,30 @@ public partial class MainWindow : Window
         _pollTimer.Tick += async (_, _) => await PollStatusAsync();
         _pollTimer.Start();
 
+        _tickTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _tickTimer.Tick += (_, _) => UpdateElapsed();
+
+        // Финальное состояние панели прогресса показываем 8 с, затем прячем.
+        _hideBuildProgressTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+        _hideBuildProgressTimer.Tick += (_, _) =>
+        {
+            _hideBuildProgressTimer.Stop();
+            BuildProgressPanel.Visibility = Visibility.Collapsed;
+        };
+
         Loaded += async (_, _) =>
         {
             await PollStatusAsync();
             await RefreshResourcesAsync();
         };
-        Closing += (_, _) => _pollTimer.Stop();
+        Closing += (_, _) =>
+        {
+            _pollTimer.Stop();
+            _tickTimer.Stop();
+            _hideBuildProgressTimer.Stop();
+        };
 
+        RunLog("лаунчер запущен");
         Log($"Репозиторий: {_repoRoot}");
         Log($"Run-каталог: {_runDir}");
     }
@@ -110,13 +151,19 @@ public partial class MainWindow : Window
         }
 
         _watchdog.EnableRaisingEvents = true;
+        var watchdogPid = _watchdog.Id;
         _watchdog.OutputDataReceived += (_, e) => { if (e.Data is not null) Log(e.Data); };
         _watchdog.ErrorDataReceived += (_, e) => { if (e.Data is not null) Log(e.Data); };
         _watchdog.BeginOutputReadLine();
         _watchdog.BeginErrorReadLine();
-        _watchdog.Exited += (_, _) => Dispatcher.BeginInvoke(() => Log("Watchdog завершился"));
+        _watchdog.Exited += (_, _) =>
+        {
+            RunLog($"watchdog завершился (pid {watchdogPid})");
+            Dispatcher.BeginInvoke(() => Log("Watchdog завершился"));
+        };
 
-        Log($"Watchdog запущен (pid {_watchdog.Id}), хост будет на {HostUrl}");
+        RunLog($"watchdog запущен (pid {watchdogPid})");
+        Log($"Watchdog запущен (pid {watchdogPid}), хост будет на {HostUrl}");
     }
 
     private void Stop_Click(object sender, RoutedEventArgs e)
@@ -126,6 +173,7 @@ public partial class MainWindow : Window
         // процесса не затрагиваются (волна 2, P3-18: watchdog чинился наполовину).
         KillProcesses(WatchdogProcessName, _runDir);
         KillProcesses(HostProcessName, _runDir);
+        RunLog("остановка: watchdog + хост убиты пользователем");
         Log("Остановлено (watchdog + хост)");
     }
 
@@ -143,19 +191,30 @@ public partial class MainWindow : Window
         }
 
         _rebuilding = true;
+        _rebuildStartedUtc = DateTime.UtcNow;
+        _hideBuildProgressTimer.Stop();
         RebuildButton.IsEnabled = false;
         // git pull во время сборки поменял бы дерево исходников под компилятором —
         // кнопка обновления выключена, пока идёт пересборка.
         UpdateGitButton.IsEnabled = false;
+        ShowBuildProgress("Пересборка…", "ожидание");
+        _tickTimer.Start();
         try
         {
             Log($"=== {header} ===");
-            var service = new RebuildService(_repoRoot, _runDir, new ProcessRunner(log: Log));
+            RunLog($"пересборка: {header}");
+            var service = new RebuildService(_repoRoot, _runDir, new ProcessRunner(log: Log))
+            {
+                // Колбэк приходит из потоков пула (чтение пайпов тест-гейта) —
+                // маршалим в UI-поток.
+                OnProgress = progress => Dispatcher.BeginInvoke(() => RenderRebuildProgress(progress)),
+            };
             var result = await service.RebuildAsync();
 
             if (result.Success)
             {
                 Log($"=== Пересборка успешна: {result.VersionId} ===");
+                RunLog($"пересборка: успех, версия {result.VersionId}");
                 if (IsProcessRunning(HostProcessName))
                 {
                     var answer = MessageBox.Show(this,
@@ -172,19 +231,101 @@ public partial class MainWindow : Window
             else
             {
                 Log($"=== Пересборка провалена: {result.Message} ===");
+                RunLog($"пересборка: провал — {result.Message}");
             }
         }
         catch (Exception ex)
         {
             Log($"=== Исключение пересборки: {ex.Message} ===");
+            RunLog($"пересборка: исключение — {ex.Message}");
         }
         finally
         {
             _rebuilding = false;
+            UpdateTickTimer();
             RebuildButton.IsEnabled = true;
             UpdateGitButton.IsEnabled = true;
         }
     }
+
+    // ── Прогресс пересборки ───────────────────────────────────────────────
+
+    /// <summary>Показать панель прогресса с начальным состоянием.</summary>
+    private void ShowBuildProgress(string stage, string detail)
+    {
+        BuildProgressPanel.Visibility = Visibility.Visible;
+        BuildStageText.Text = stage;
+        BuildDetailText.Text = detail;
+        BuildElapsedText.Text = string.Empty;
+        BuildProgressBar.IsIndeterminate = true;
+        BuildProgressBar.Value = 0;
+        BuildProgressBar.Foreground = ProgressBrush;
+    }
+
+    /// <summary>Отрисовать снимок прогресса от RebuildService (стадия + счётчики тестов).</summary>
+    private void RenderRebuildProgress(RebuildProgress progress)
+    {
+        BuildProgressPanel.Visibility = Visibility.Visible;
+        BuildStageText.Text = progress.Stage switch
+        {
+            RebuildStage.Snapshot => "📸 Снапшот дерева исходников…",
+            RebuildStage.Build => "🔨 Сборка (dotnet publish)…",
+            RebuildStage.TestGate => "🧪 Тест-гейт…",
+            RebuildStage.TestRetry => "🧪 Тест-гейт (повторный прогон)…",
+            RebuildStage.Deploy => "🚀 Деплой (pointer + журнал)…",
+            RebuildStage.Done => "✅ Готово",
+            RebuildStage.Failed => "❌ Провалено",
+            _ => progress.Stage.ToString(),
+        };
+
+        var detail = progress.Detail ?? string.Empty;
+        if (progress.Passed is not null)
+        {
+            var counters = $"пройдено: {progress.Passed}";
+            if (progress.Failed is > 0)
+            {
+                counters += $" · провалено: {progress.Failed}";
+            }
+
+            if (progress.Skipped is > 0)
+            {
+                counters += $" · пропущено: {progress.Skipped}";
+            }
+
+            if (progress.Total is not null)
+            {
+                counters += $" · всего: {progress.Total}";
+            }
+
+            if (progress.AssembliesDone is not null)
+            {
+                counters += $" · сборок: {progress.AssembliesDone}";
+            }
+
+            detail = detail.Length > 0 ? $"{detail} — {counters}" : counters;
+        }
+
+        BuildDetailText.Text = detail;
+
+        if (progress.Stage is RebuildStage.Done or RebuildStage.Failed)
+        {
+            BuildProgressBar.IsIndeterminate = false;
+            BuildProgressBar.Value = progress.Stage == RebuildStage.Done ? 100 : 0;
+            if (progress.Stage == RebuildStage.Failed)
+            {
+                BuildProgressBar.Foreground = System.Windows.Media.Brushes.IndianRed;
+            }
+
+            ScheduleHideBuildProgress();
+        }
+    }
+
+    /// <summary>
+    /// Финальное состояние панели показываем 8 секунд (результат виден),
+    /// затем прячем — «последняя сборка» живёт отдельной строкой статуса.
+    /// Новая пересборка отменяет отложенное скрытие.
+    /// </summary>
+    private void ScheduleHideBuildProgress() => _hideBuildProgressTimer.Start();
 
     /// <summary>
     /// «Скачать с гита»: проект постоянно обновляется — тянем свежий код
@@ -214,6 +355,7 @@ public partial class MainWindow : Window
         try
         {
             Log("=== Обновление с гита ===");
+            RunLog("git update: старт");
 
             var (_, status) = await RunGitAsync("status --porcelain --untracked-files=no");
             if (!string.IsNullOrWhiteSpace(status))
@@ -223,6 +365,8 @@ public partial class MainWindow : Window
                 {
                     Log("  " + line.TrimEnd());
                 }
+
+                RunLog("git update: отменён — незакоммиченные изменения");
                 return;
             }
 
@@ -241,10 +385,12 @@ public partial class MainWindow : Window
             if (exitCode != 0)
             {
                 Log("=== Pull не удался (ветка разошлась с origin или нет сети?) — разберись вручную ===");
+                RunLog("git update: pull не удался");
                 return;
             }
 
             Log("=== Код обновлён ===");
+            RunLog("git update: код обновлён");
             var answer = MessageBox.Show(this,
                 "Код обновлён. Пересобрать харнесс сейчас?\n" +
                 "(лаунчер и watchdog так не обновляются — для них bootstrap.ps1 после остановки)",
@@ -475,7 +621,8 @@ public partial class MainWindow : Window
     /// <summary>
     /// Установка bundled Chromium официальным инсталлером Playwright
     /// (playwright.ps1 install chromium — скрипт копируется в bin лаунчера
-    /// вместе с Microsoft.Playwright.dll). Вывод инсталлера — в лог-бокс.
+    /// вместе с Microsoft.Playwright.dll). Вывод инсталлера — в лог-бокс;
+    /// строки прогресса (проценты скачивания) разбираются в прогресс-бар.
     /// </summary>
     private async void InstallChromium_Click(object sender, RoutedEventArgs e)
     {
@@ -487,6 +634,14 @@ public partial class MainWindow : Window
         _chromiumInstalling = true;
         InstallChromiumButton.IsEnabled = false;
         InstallChromiumButton.Content = "⏳ Устанавливается…";
+        CancelChromiumButton.Visibility = Visibility.Visible;
+        ChromiumInstallProgress.Visibility = Visibility.Visible;
+        ChromiumInstallBar.IsIndeterminate = true;
+        ChromiumInstallBar.Value = 0;
+        _chromiumStatus = "запуск инсталлера…";
+        _chromiumStartedUtc = DateTime.UtcNow;
+        RenderChromiumStatus();
+        UpdateTickTimer();
         try
         {
             var script = Path.Combine(AppContext.BaseDirectory, "playwright.ps1");
@@ -497,6 +652,7 @@ public partial class MainWindow : Window
             }
 
             Log("=== Установка Chromium (playwright install chromium, ~300 МБ) ===");
+            RunLog("установка Chromium: старт");
             var psi = new ProcessStartInfo(
                 "powershell.exe",
                 $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\" install chromium")
@@ -519,6 +675,7 @@ public partial class MainWindow : Window
             psi.EnvironmentVariables["TEMP"] = downloadTmp;
 
             using var process = Process.Start(psi);
+            _chromiumProcess = process;
             if (process is null)
             {
                 Log("Не удалось запустить инсталлер");
@@ -530,6 +687,7 @@ public partial class MainWindow : Window
                 if (args.Data is not null)
                 {
                     Log(args.Data);
+                    ParseChromiumProgress(args.Data);
                 }
             };
             process.ErrorDataReceived += (_, args) =>
@@ -550,16 +708,110 @@ public partial class MainWindow : Window
             Log(process.ExitCode == 0
                 ? "=== Chromium установлен ==="
                 : $"=== Инсталлер завершился с кодом {process.ExitCode} ===");
+            RunLog(process.ExitCode == 0
+                ? "установка Chromium: успех"
+                : $"установка Chromium: код выхода {process.ExitCode}");
         }
         catch (Exception ex)
         {
             Log($"=== Исключение установки Chromium: {ex.Message} ===");
+            RunLog($"установка Chromium: исключение — {ex.Message}");
         }
         finally
         {
+            _chromiumProcess = null;
             _chromiumInstalling = false;
+            CancelChromiumButton.Visibility = Visibility.Collapsed;
+            ChromiumInstallProgress.Visibility = Visibility.Collapsed;
+            UpdateTickTimer();
             RefreshChromium(); // статус + состояние кнопки по факту (успех/провал/исключение)
         }
+    }
+
+    /// <summary>
+    /// Отмена установки: убиваем дерево (powershell → node → playwright).
+    /// В external/ может остаться недокачанный каталог chromium-*: если после
+    /// отмены браузер не заведётся — удали его и установи заново.
+    /// </summary>
+    private void CancelChromium_Click(object sender, RoutedEventArgs e)
+    {
+        var process = _chromiumProcess;
+        if (process is null || process.HasExited)
+        {
+            return;
+        }
+
+        Log("Отмена установки Chromium — дерево процессов инсталлера убивается");
+        RunLog("установка Chromium: отменена пользователем");
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch
+        {
+            // уже мёртв — не критично
+        }
+    }
+
+    /// <summary>
+    /// Разбор строки вывода playwright: прогресс-бар пишется через \r и ANSI-
+    /// escape'ы, в пайпе прилетает кучей в одной «строке». Чистим escape'ы,
+    /// режем по \r/\n, берём последний процент — «45% of 112Mb» → 45%.
+    /// Строк без процента («Downloading Chromium …») показываем как есть.
+    /// </summary>
+    private void ParseChromiumProgress(string raw)
+    {
+        // OutputDataReceived приходит из потоков пула — обновления контролов
+        // только через UI-поток (Log это делает сам, здесь — свои бары/тексты).
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => ParseChromiumProgress(raw));
+            return;
+        }
+
+        foreach (var segment in raw.Split('\r', '\n'))
+        {
+            var text = ChromiumAnsi.Replace(segment, string.Empty).Trim();
+            if (text.Length == 0)
+            {
+                continue;
+            }
+
+            var percents = ChromiumPercent.Matches(text);
+            if (percents.Count > 0)
+            {
+                var value = double.Parse(
+                    percents[^1].Groups[1].Value, CultureInfo.InvariantCulture);
+                ChromiumInstallBar.IsIndeterminate = false;
+                ChromiumInstallBar.Maximum = 100;
+                ChromiumInstallBar.Value = Math.Clamp(value, 0, 100);
+                var size = ChromiumSize.Match(text);
+                _chromiumStatus = size.Success
+                    ? $"скачивание: {value:0.#}% из {size.Groups[1].Value} {size.Groups[2].Value}"
+                    : $"скачивание: {value:0.#}%";
+                RenderChromiumStatus();
+                continue;
+            }
+
+            _chromiumStatus = text.Length > 140 ? text[..140] + "…" : text;
+            RenderChromiumStatus();
+        }
+    }
+
+    private static readonly Regex ChromiumAnsi = new(
+        @"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)",
+        RegexOptions.Compiled);
+
+    private static readonly Regex ChromiumPercent = new(
+        @"(\d+(?:[.,]\d+)?)\s*%", RegexOptions.Compiled);
+
+    private static readonly Regex ChromiumSize = new(
+        @"(\d+(?:[.,]\d+)?)\s*([KMGT]?i?B)\b", RegexOptions.Compiled);
+
+    private void RenderChromiumStatus()
+    {
+        ChromiumInstallText.Text =
+            $"{_chromiumStatus}  ({FormatElapsed(DateTime.UtcNow - _chromiumStartedUtc)})";
     }
 
     private void GitDocs_Click(object sender, RoutedEventArgs e)
@@ -626,15 +878,103 @@ public partial class MainWindow : Window
             $"Watchdog: {(watchdogRunning ? "запущен" : "остановлен")}   |   " +
             $"Хост: {(hostRunning ? "запущен" : "остановлен")}   |   Health: {health}";
 
+        // Последняя сборка — строкой под статусом (паттерн QP: видно исход
+        // прошлой самосборки, не открывая журнал).
+        var (lastText, lastBrush) = LastBuildInfo();
+        LastBuildText.Text = lastText;
+        LastBuildText.Foreground = lastBrush;
+
         // Chromium ставится и не только кнопкой (playwright install вручную) —
         // poll раз в 5 с держит статус и состояние кнопки в актуальном виде.
         RefreshChromium();
+    }
+
+    /// <summary>
+    /// «Последняя сборка: &lt;id&gt; — &lt;статус&gt;» из журнала (run/journal.json).
+    /// Журнал может быть занят/бит — best-effort, пустая строка в случае чего.
+    /// </summary>
+    private (string Text, Brush Brush) LastBuildInfo()
+    {
+        try
+        {
+            var last = BuildJournal.Read(_runDir).LastOrDefault();
+            if (last is null)
+            {
+                return ("Сборок ещё не было", MutedBrush);
+            }
+
+            var description = last.Status switch
+            {
+                BuildStatus.Deployed => "задеплоена ✔",
+                BuildStatus.FailedBuild => "сборка провалена ✘",
+                BuildStatus.FailedTests => "тесты провалены ✘",
+                BuildStatus.FailedGate => "квота тишины ✘",
+                _ => last.Status.ToString(),
+            };
+            var brush = last.Status == BuildStatus.Deployed ? SuccessBrush : FailBrush;
+            return ($"Последняя сборка: {last.Id} — {description}", brush);
+        }
+        catch
+        {
+            return (string.Empty, MutedBrush);
+        }
     }
 
     // ── Утилиты ───────────────────────────────────────────────────────────
 
     /// <summary>Сообщение об ошибке из глобального обработчика (App.xaml.cs, M-17).</summary>
     internal void ReportError(string message) => Log(message);
+
+    /// <summary>
+    /// run/launcher.log — паттерн QP: ключевые события (старт/финал пересборки,
+    /// установка Chromium, остановка) остаются после закрытия окна. Best-effort:
+    /// ошибка логирования лаунчер не ломает.
+    /// </summary>
+    private void RunLog(string message)
+    {
+        try
+        {
+            File.AppendAllText(
+                Path.Combine(_runDir, "launcher.log"),
+                $"[{DateTime.Now:O}] {message}{Environment.NewLine}");
+        }
+        catch
+        {
+            // лог — best-effort
+        }
+    }
+
+    /// <summary>Тикер идёт, пока идёт хоть одна длительная операция.</summary>
+    private void UpdateTickTimer()
+    {
+        if (_rebuilding || _chromiumInstalling)
+        {
+            _tickTimer.Start();
+        }
+        else
+        {
+            _tickTimer.Stop();
+        }
+    }
+
+    private void UpdateElapsed()
+    {
+        if (_rebuilding)
+        {
+            BuildElapsedText.Text = $"прошло {FormatElapsed(DateTime.UtcNow - _rebuildStartedUtc)}";
+        }
+
+        if (_chromiumInstalling)
+        {
+            RenderChromiumStatus();
+        }
+    }
+
+    /// <summary>Прошедшее время: «мм:сс», а для долгих операций — «ч:мм:сс».</summary>
+    private static string FormatElapsed(TimeSpan elapsed) =>
+        elapsed.TotalHours >= 1
+            ? $"{(int)elapsed.TotalHours}:{elapsed:mm\\:ss}"
+            : elapsed.ToString(@"mm\:ss");
 
     private void Log(string message)
     {

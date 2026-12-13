@@ -96,6 +96,46 @@ internal static class ProcessSupport
     }
 
     /// <summary>
+    /// Режет поток чанков (произвольные фрагменты чтения пайпа) на строки:
+    /// живой стрим вывода для наблюдателей (ProcessRunner.onOutputLine).
+    /// Один экземпляр на один пайп (stdout/stderr) — раздельные буферы,
+    /// без общего состояния. Неполная строка без завершающего \n копится до
+    /// следующего чанка (на EOF не сбрасывается: наблюдателю прогресса она
+    /// ничего не даёт).
+    /// </summary>
+    public sealed class LineSplitter
+    {
+        private readonly Action<string> _emit;
+        private readonly StringBuilder _pending = new();
+
+        public LineSplitter(Action<string> emit) => _emit = emit;
+
+        public void Feed(string chunk)
+        {
+            _pending.Append(chunk);
+            var text = _pending.ToString();
+            var start = 0;
+            for (var i = 0; i < text.Length; i++)
+            {
+                if (text[i] != '\n')
+                {
+                    continue;
+                }
+
+                var line = text.AsSpan(start, i - start).TrimEnd('\r').ToString();
+                start = i + 1;
+                if (line.Length > 0)
+                {
+                    _emit(line);
+                }
+            }
+
+            _pending.Clear();
+            _pending.Append(text, start, text.Length - start);
+        }
+    }
+
+    /// <summary>
     /// Прочитать stdout/stderr после выхода процесса с grace-дедлайном (D-7).
     /// PipesStuck=true — потомок держал пайпы: дерево убито, вывод прочитан
     /// best-effort (возможно, частичный). OutputTruncated — вывод упёрся в кап
