@@ -71,7 +71,8 @@ public sealed partial class ReviewService
         ReviewVerdict verdict,
         string? comments,
         string actor,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        long? expectedRevision = null)
     {
         if (!Enum.IsDefined(verdict))
         {
@@ -89,6 +90,7 @@ public sealed partial class ReviewService
                 return new ReviewResult(false, $"Задача {taskId} не найдена");
             }
 
+            if (expectedRevision.HasValue && card.Revision != expectedRevision) return StaleReview(taskId);
             if (card.Status != TaskStatus.Review)
             {
                 return new ReviewResult(false,
@@ -111,10 +113,10 @@ public sealed partial class ReviewService
         string actor,
         CancellationToken cancellationToken)
     {
-        _kanban.Move(card.Id, TaskStatus.InProgress, actor,
+        if (!_kanban.ReturnForChanges(card, actor,
             reason: string.IsNullOrWhiteSpace(comments)
                 ? "Ревью отклонено"
-                : $"Ревью отклонено: {comments}");
+                : $"Ревью отклонено: {comments}")) return StaleReview(card.Id);
         _events.Append(new DomainEvent
         {
             Type = DomainEventTypes.ReviewRejected,

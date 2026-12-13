@@ -151,14 +151,17 @@ public sealed partial class KanbanService
     public TaskCard? Move(string taskId, TaskStatus status, string actor, string? reason = null) =>
         MoveCore(taskId, status, actor, reason, null);
 
+    internal bool ReturnForChanges(TaskCard card, string actor, string reason) =>
+        MoveCore(card.Id, TaskStatus.InProgress, actor, reason, null, card.Revision) is not null;
+
     private TaskCard? MoveCore(string taskId, TaskStatus status, string actor, string? reason,
-        MergeReservation? owner)
+        MergeReservation? owner, long? expectedRevision = null)
     {
         TaskCard? card;
         lock (_gate)
         {
             var found = FindForWrite(taskId, owner);
-            if (found is null)
+            if (found is null || (expectedRevision.HasValue && found.Revision != expectedRevision))
             {
                 return null;
             }
