@@ -2264,6 +2264,7 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 
 .ws-node-footer {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-end;
     gap: 6px;
     padding: 6px 8px;
@@ -2288,6 +2289,8 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
    потолка — дальше внутренний скролл). Растягивание вверх «съедает» область
    сообщений (flex:1), т.е. поле визуально увеличивается вверх. */
 .ws-node-footer textarea {
+    /* Поле занимает свою строку даже при двух списках и кнопках в узкой ноде. */
+    flex-basis: 100%;
     resize: none;
     overflow-y: auto;
     max-height: 160px;
@@ -2719,6 +2722,7 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 }
 
 .ws-node-footer .btn { padding: 4px 8px; }
+.ws-node-footer .btn-continue { margin-left: auto; }
 
 /* ── CHAT_STYLE_EDGES: цвета профилей, настройки, рёбра графа ────────────── */
 

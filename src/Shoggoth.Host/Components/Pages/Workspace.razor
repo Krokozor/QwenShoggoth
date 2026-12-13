@@ -632,6 +632,12 @@
                             }
 
                             <div class="ws-node-footer" @onclick:stopPropagation="true">
+                                <textarea data-autogrow data-draft-key="@DraftKey(node.Id)"
+                                          value="@GetDraft(node.Id)"
+                                          @oninput="e => OnDraftInput(node.Id, e)"
+                                          @onkeydown="e => OnDraftKeyDown(node.Id, e)"
+                                          rows="1"
+                                          placeholder="Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)" />
                                 @* MULTIMODAL (волна 2, паритет с чатом агента): 📎 —
                                    прикрепить картинку. Валидация (MIME/размер) — та
                                    же, что у upload-эндпоинта; байты кладём в uploads/
@@ -661,12 +667,6 @@
                                         <option value="user">Юзер</option>
                                     </select>
                                 }
-                                <textarea data-autogrow
-                                          value="@GetDraft(node.Id)"
-                                          @oninput="e => OnDraftInput(node.Id, e)"
-                                          @onkeydown="e => OnDraftKeyDown(node.Id, e)"
-                                          rows="1"
-                                          placeholder="Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)" />
                                 <button class="btn btn-continue" title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход."
                                         disabled="@(!CanContinue(node))"
                                         @onclick="() => ContinueAsync(node)">▶</button>
@@ -831,7 +831,6 @@
     /// отправленные) картинки по нодам. Ключ — id агента; чистятся отправкой.
     /// </summary>
     private readonly Dictionary<string, List<ChatAttachment>> _pendingAttachments = [];
-    private DateTime _lastDraftSave = DateTime.MinValue;
 
     /// <summary>
     /// Значение поля ввода изменилось программно и ждёт отрисовки — после
@@ -1729,27 +1728,6 @@
     private void OnDraftInput(string agentId, ChangeEventArgs e)
     {
         _drafts[agentId] = e.Value?.ToString() ?? "";
-
-        var now = DateTime.UtcNow;
-        if (now - _lastDraftSave < TimeSpan.FromSeconds(2))
-        {
-            return;
-        }
-
-        _lastDraftSave = now;
-        _ = SaveDraftAsync(agentId, _drafts[agentId]);
-    }
-
-    private async Task SaveDraftAsync(string agentId, string value)
-    {
-        try
-        {
-            await JS.InvokeVoidAsync("setItem", DraftKey(agentId), value);
-        }
-        catch
-        {
-            // сейв драфта — best-effort
-        }
     }
 
     private async Task OnDraftKeyDown(string agentId, KeyboardEventArgs e)
