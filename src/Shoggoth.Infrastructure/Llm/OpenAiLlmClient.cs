@@ -19,6 +19,7 @@ public sealed class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
     public static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromSeconds(120);
 
     private readonly HttpClient _http;
+    private readonly bool _gateway;
     private readonly bool _disposeHttp;
     private readonly TimeSpan _idleTimeout;
 
@@ -36,9 +37,12 @@ public sealed class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
         TimeSpan? timeout = null,
         TimeSpan? idleTimeout = null,
         Func<string, byte[]?>? attachmentResolver = null,
-        string? apiKey = null)
+        string? apiKey = null,
+        bool gateway = false)
     {
-        _http = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
+        _gateway = gateway;
+        _http = handler is null ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = !gateway })
+                                : new HttpClient(handler, disposeHandler: false);
         _disposeHttp = handler is null;
         _http.BaseAddress = new Uri(baseUrl.TrimEnd('/') + "/");
         if (timeout.HasValue)
@@ -158,6 +162,8 @@ public sealed class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
         string text,
         CancellationToken cancellationToken = default)
     {
+        // Шлюз не реализует /tokenize. Не передаём ему исходный текст вторым путём.
+        if (_gateway) return null;
         try
         {
             using var httpRequest = new HttpRequestMessage(HttpMethod.Post, TokenizeUri())
@@ -275,6 +281,7 @@ public sealed class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
             payload["tools"] = tools;
         }
 
+        if (_gateway) GatewayRedaction.Scrub(payload);
         return payload;
     }
 
