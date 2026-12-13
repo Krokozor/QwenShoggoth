@@ -182,7 +182,7 @@
                                         <button @onclick="() => PinServer(node, null)">
                                             — (авто)@(node.Session?.Agent.ServerId is null ? " ✓" : "")
                                         </button>
-                                        @foreach (var endpoint in Slots.Endpoints)
+                                        @foreach (var endpoint in Slots.RoutedEndpoints)
                                         {
                                             var isCurrent = node.Session?.Agent.ServerId == endpoint.Id;
                                             var isUp = Slots.GetState(endpoint.Id) == EndpointState.Up;
@@ -1610,7 +1610,7 @@
 
         // Endpoint мог быть удалён/выключен между рендером и кликом —
         // не применяем; перерисовка покажет актуальный список.
-        if (serverId is not null && !Slots.Endpoints.Any(x => x.Id == serverId && x.Enabled))
+        if (serverId is not null && !Slots.RoutedEndpoints.Any(x => x.Id == serverId && x.Enabled))
         {
             return;
         }

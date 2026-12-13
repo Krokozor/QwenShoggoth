@@ -100,7 +100,7 @@ else
                 title="Сервер для ходов этого чата: — = сервер выбирает сам (по приоритету и свободным слотам); пиннутый сервер лёг — ходы уходят на доступный с предупреждением. Переключение во время хода действует со следующего шага генерации — останавливать ход не нужно"
                 @onchange="OnServerPinChange">
             <option value="" selected="@(session.Agent.ServerId is null)">— (авто)</option>
-            @foreach (var endpoint in Slots.Endpoints)
+            @foreach (var endpoint in Slots.RoutedEndpoints)
             {
                 <option value="@endpoint.Id"
                         selected="@(session.Agent.ServerId == endpoint.Id)"
@@ -1065,7 +1065,7 @@ else
         // Endpoint мог быть удалён или выключен (SERVER_TOGGLE) из конфига
         // между рендером и сменой — SetServerPin бросил бы; перерисовка
         // уберёт протухший option.
-        if (serverId is not null && !Slots.Endpoints.Any(x => x.Id == serverId && x.Enabled))
+        if (serverId is not null && !Slots.RoutedEndpoints.Any(x => x.Id == serverId && x.Enabled))
         {
             return;
         }

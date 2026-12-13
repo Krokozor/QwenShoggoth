@@ -45,7 +45,7 @@
             <select @bind="spawnServerId"
                     title="Пиннинг сервера для агента: — = авто (профильный сервер либо любой доступный по приоритету). Выключенные серверы (SERVER_TOGGLE) пином быть не могут">
                 <option value="">— (авто)</option>
-                @foreach (var endpoint in Slots.Endpoints)
+                @foreach (var endpoint in Slots.RoutedEndpoints)
                 {
                     <option value="@endpoint.Id" disabled="@(!endpoint.Enabled)">
                         @endpoint.Id@(endpoint.Enabled ? "" : " (выключен)")
@@ -178,7 +178,7 @@ else
                                 <button @onclick="() => PinServer(session, null)">
                                     — (авто)@(session.Agent.ServerId is null ? " ✓" : "")
                                 </button>
-                                @foreach (var endpoint in Slots.Endpoints)
+                                @foreach (var endpoint in Slots.RoutedEndpoints)
                                 {
                                     var isCurrent = session.Agent.ServerId == endpoint.Id;
                                     var isUp = Slots.GetState(endpoint.Id) == EndpointState.Up;
@@ -955,7 +955,7 @@ else
     private void PinServer(AgentSession session, string? serverId)
     {
         // Endpoint мог быть удалён/выключен между рендером и кликом — не применяем.
-        if (serverId is not null && !Slots.Endpoints.Any(x => x.Id == serverId && x.Enabled))
+        if (serverId is not null && !Slots.RoutedEndpoints.Any(x => x.Id == serverId && x.Enabled))
         {
             return;
         }

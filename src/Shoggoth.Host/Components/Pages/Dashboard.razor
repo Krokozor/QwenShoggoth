@@ -55,7 +55,7 @@
     </div>
     <div class="stat-card">
         <div class="stat-value">
-            @Slots.Endpoints.Count(e => Slots.GetState(e.Id) == EndpointState.Up)/@Slots.Endpoints.Count
+            @Slots.RoutedEndpoints.Count(e => Slots.GetState(e.Id) == EndpointState.Up)/@Slots.RoutedEndpoints.Count
         </div>
         <div class="stat-label">эндпоинтов Up</div>
     </div>
@@ -130,7 +130,7 @@
         </tr>
     </thead>
     <tbody>
-        @foreach (var endpoint in Slots.Endpoints)
+        @foreach (var endpoint in Slots.RoutedEndpoints)
         {
             var gate = Slots.GetGate(endpoint.Id);
             var holders = Slots.Usage.List().Where(l => l.ServerId == endpoint.Id).ToList();

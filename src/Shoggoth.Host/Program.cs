@@ -85,6 +85,7 @@ LegacyStateMigration.Migrate(builder.Environment.ContentRootPath, repoRoot, data
 // Конфиг-файлы (единый источник истины для настроек; UI читает/пишет их).
 var profilesDir = Path.Combine(configDirectory, "profiles");
 var serversFile = Path.Combine(configDirectory, "servers.json");
+var gatewayFile = Path.Combine(configDirectory, "gateway.json");
 var reposFile = Path.Combine(configDirectory, "repos.json");
 var toolsFile = Path.Combine(configDirectory, "tools.json");
 var toolsOrderFile = Path.Combine(configDirectory, "tools-order.json");
@@ -224,17 +225,19 @@ Func<string, byte[]?> ResolveAttachment = relative =>
 // retry с бэкоффом (DESIGN §5.1, волна 2, P2-5).
 var llmClients = new System.Collections.Concurrent.ConcurrentDictionary<string, OpenAiLlmClient>(
     StringComparer.Ordinal);
-static string LlmClientCacheKey(string baseUrl, string? apiKey) =>
-    baseUrl + "\u0000" + (apiKey ?? string.Empty);
+// Один URL может использоваться с разными правилами отправки контекста.
+static string LlmClientCacheKey(ServerEndpoint endpoint) =>
+    endpoint.BaseUrl + "\u0000" + (endpoint.ApiKey ?? string.Empty) + (endpoint.GatewayManaged ? "\u0000gateway" : "");
 builder.Services.AddSingleton<SlotManager>(services => new SlotManager(
     serverEndpoints,
     endpoint => new RetryingLlmClient(
         llmClients.GetOrAdd(
-            LlmClientCacheKey(endpoint.BaseUrl, endpoint.ApiKey),
+            LlmClientCacheKey(endpoint),
             _ => new OpenAiLlmClient(
                 endpoint.BaseUrl,
                 attachmentResolver: ResolveAttachment,
-                apiKey: endpoint.ApiKey))),
+                apiKey: endpoint.ApiKey,
+                gateway: endpoint.GatewayManaged))),
     // W3-9: при удалении endpoint'а / смене его URL или ключа вытеснять записи
     // кэша старого baseUrl. Аудит: вытесненный клиент ДИСПОЗИТСЯ — раньше
     // TryRemove(out _) ронял HttpClient (утечка сокетов на каждое изменение).
@@ -568,6 +571,8 @@ builder.Services.AddSingleton<ProjectRegistry>(sp =>
 // LiveHub следует за активным проектом (PROJECTS.md волна 2).
 builder.Services.AddSingleton(sp => new LiveHub(sp.GetRequiredService<ProjectRegistry>()));
 
+builder.Services.AddSingleton(sp => new GatewayDiscovery(sp.GetRequiredService<SlotManager>(), gatewayFile));
+builder.Services.AddHostedService(sp => sp.GetRequiredService<GatewayDiscovery>());
 builder.Services.AddHostedService<BackgroundJobRunnerService>();
 builder.Services.AddHostedService<ProjectWakeService>();
 builder.Services.AddHostedService<DetachedProcessWatcher>();
