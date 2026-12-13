@@ -83,7 +83,7 @@ public sealed class GitWorkspace
     public static string GetAgentBranch(string taskId, string agentId, string? projectId = null) =>
         $"agents/{TaskKey(taskId, projectId)}/{agentId}";
 
-    internal Task<GitResult> CheckAgentWorktreeAsync(
+    public Task<GitResult> CheckAgentWorktreeAsync(
         RepoConfig repo, string taskId, string agentId, CancellationToken token) =>
         CheckWorktreeAsync(repo, GetWorktreePath(taskId, agentId),
             GetAgentBranch(taskId, agentId, ProjectId), token);

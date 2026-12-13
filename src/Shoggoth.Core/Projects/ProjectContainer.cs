@@ -43,6 +43,7 @@ public sealed class ProjectContainer
     public required ReviewService Review { get; init; }
 
     public required PinnedFilesService Pinned { get; init; }
+    public ProjectGuidance? Guidance { get; init; }
 
     public required TodoService Todos { get; init; }
 
