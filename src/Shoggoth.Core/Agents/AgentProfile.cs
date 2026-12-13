@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Shoggoth.Core.Agents;
 
 /// <summary>
@@ -54,8 +56,9 @@ public sealed class AgentProfile
 
     /// <summary>
     /// Эффективный stance: явное значение либо вывод из <see cref="AllowedTools"/>
-    /// (legacy-профили без поля Stance).
+    /// (legacy-профили без поля Stance). Производное — на диск не пишется.
     /// </summary>
+    [JsonIgnore]
     public ToolStance EffectiveStance =>
         Stance ?? (AllowedTools.Count == 0 ? ToolStance.Allow : ToolStance.Deny);
 
@@ -98,8 +101,10 @@ public sealed class AgentProfile
 
     /// <summary>
     /// Эффективная роль: явное значение из JSON либо вывод из id (legacy-профили
-    /// без поля role: «director» → Director, остальные → Worker).
+    /// без поля role: «director» → Director, остальные → Worker). Производная —
+    /// на диск не пишется.
     /// </summary>
+    [JsonIgnore]
     public AgentRole EffectiveRole =>
         Role ?? (Id == DefaultProfiles.Director ? AgentRole.Director : AgentRole.Worker);
 
