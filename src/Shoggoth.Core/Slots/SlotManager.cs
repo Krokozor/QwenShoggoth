@@ -9,7 +9,7 @@ namespace Shoggoth.Core.Slots;
 /// сервере. Слоты перемещаются между агентами — модель аренды, не жёсткой привязки.
 /// Возвращаемый клиент репортит здоровье обратно в менеджер.
 /// </summary>
-public sealed class SlotManager
+public sealed partial class SlotManager
 {
     private readonly List<ServerEndpoint> _endpoints;
     private readonly Dictionary<string, EndpointHealth> _health;
@@ -77,7 +77,10 @@ public sealed class SlotManager
     }
 
     /// <summary>Все endpoint'ы (для UI/дашборда).</summary>
-    public IReadOnlyList<ServerEndpoint> Endpoints => _endpoints;
+    public IReadOnlyList<ServerEndpoint> Endpoints
+    {
+        get { lock (_gate) return _endpoints.Where(e => e.GatewayOnline).ToArray(); }
+    }
 
     /// <summary>
     /// Включить/выключить endpoint в маршрутизации (SERVER_TOGGLE): выключенный
@@ -110,7 +113,8 @@ public sealed class SlotManager
     {
         lock (_gate)
         {
-            return _endpoints.Find(e => e.Id == id) is { Enabled: false };
+            var endpoint = _endpoints.Find(e => e.Id == id);
+            return endpoint is not null && (!endpoint.Enabled || !Allows(endpoint));
         }
     }
 
@@ -476,7 +480,7 @@ public sealed class SlotManager
     {
         // SERVER_TOGGLE: выключенный вручную endpoint недоступен всегда —
         // ни авто-выбор, ни пиннинг (пины на него фолбэкаются мягко).
-        if (!endpoint.Enabled)
+        if (!endpoint.Enabled || !Allows(endpoint))
         {
             return false;
         }
@@ -569,7 +573,7 @@ public sealed class SlotManager
         {
             lock (_owner._gate)
             {
-                return Endpoint.Enabled
+                return Endpoint.Enabled && _owner.Allows(Endpoint)
                     && _owner._endpoints.Exists(e => ReferenceEquals(e, Endpoint))
                     && _owner._health[Endpoint.Id].State == EndpointState.Up;
             }
@@ -651,7 +655,7 @@ public sealed class SlotManager
 
         /// <summary>Счёт токенов — прозрачно внутреннему клиенту (если умеет).</summary>
         public Task<int?> CountTokensAsync(string text, CancellationToken cancellationToken = default) =>
-            _inner is ITokenCounter counter
+            _manager.RouteAllows(_serverId) && _inner is ITokenCounter counter
                 ? counter.CountTokensAsync(text, cancellationToken)
                 : Task.FromResult<int?>(null);
 
@@ -709,6 +713,10 @@ public sealed class SlotManager
             IAsyncEnumerator<LlmChunk>? enumerator = null;
             try
             {
+                // Между выбором сервера и получением слота пользователь мог
+                // переключить маршрут. Уже начатый поток не прерываем.
+                if (!_manager.RouteAllows(_serverId))
+                    throw new InvalidOperationException("Маршрут изменён. Выберите сервер заново.");
                 try
                 {
                     enumerator = _inner
@@ -816,7 +824,7 @@ public sealed class SlotManager
             waitCts.CancelAfter(_manager.SlotWaitTimeout);
             try
             {
-                await _gate.AcquireAsync(_slotPriority, waitCts.Token);
+                await _manager.AcquireForRouteAsync(_serverId, _gate, _slotPriority, waitCts.Token);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {

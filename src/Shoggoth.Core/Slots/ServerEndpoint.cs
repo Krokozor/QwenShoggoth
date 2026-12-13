@@ -5,6 +5,11 @@ public sealed class ServerEndpoint
 {
     public required string Id { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool GatewayManaged { get; init; }
+
+    internal bool GatewayOnline { get; set; } = true;
+
     /// <summary>Base URL вида http://host:8000/v1 (клиент добавляет chat/completions).</summary>
     public required string BaseUrl { get; init; }
 
