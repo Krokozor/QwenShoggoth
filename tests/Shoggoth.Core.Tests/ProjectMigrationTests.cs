@@ -263,4 +263,178 @@ public class ProjectMigrationTests : IDisposable
         Assert.True(Directory.Exists(Path.Combine(_dataDir, "workspaces", "default", "T-1", "agent11111")));
         Assert.Contains(warnings, w => w.Contains("repair"));
     }
+
+    // ---- R01 (внешнее ревью 2026-12-12): миграция не уничтожает данные ----
+
+    [Fact]
+    public void Migrate_ConflictingBoard_KeepsBothVersions()
+    {
+        // Сценарий стенда: актуальная доска в projects/default/board, старая
+        // копия в корне data/board. Миграция не имеет права затереть актуальную
+        // старым и удалить старую; конфликт виден владельцу до первой записи.
+        Directory.CreateDirectory(Path.Combine(_dataDir, "projects", "default", "board"));
+        File.WriteAllText(
+            Path.Combine(_dataDir, "projects", "default", "board", "tasks.json"),
+            """{"Tasks":[{"Id":"T-1","Title":"CURRENT"}]}""");
+        Directory.CreateDirectory(Path.Combine(_dataDir, "board"));
+        File.WriteAllText(
+            Path.Combine(_dataDir, "board", "tasks.json"),
+            """{"Tasks":[{"Id":"T-1","Title":"STALE"}]}""");
+
+        var warnings = new List<string>();
+        ProjectStateMigration.Migrate(_dataDir, null, warnings.Add);
+        ProjectStateMigration.Migrate(_dataDir, null, warnings.Add); // Второй рестарт: по-прежнему без затирания.
+
+        Assert.Contains(
+            "CURRENT",
+            File.ReadAllText(Path.Combine(_dataDir, "projects", "default", "board", "tasks.json")));
+        Assert.Contains(
+            "STALE",
+            File.ReadAllText(Path.Combine(_dataDir, "board", "tasks.json")));
+        Assert.Contains(warnings, w => w.Contains("конфликт"));
+    }
+
+    [Fact]
+    public void Migrate_ConflictingSingleFile_KeepsBothVersions()
+    {
+        Directory.CreateDirectory(Path.Combine(_dataDir, "projects", "default"));
+        File.WriteAllText(Path.Combine(_dataDir, "projects", "default", "pinned-files.json"), "[1]");
+        File.WriteAllText(Path.Combine(_dataDir, "pinned-files.json"), "[2]");
+
+        var warnings = new List<string>();
+        ProjectStateMigration.Migrate(_dataDir, null, warnings.Add);
+
+        Assert.Equal(
+            "[1]",
+            File.ReadAllText(Path.Combine(_dataDir, "projects", "default", "pinned-files.json")));
+        Assert.Equal("[2]", File.ReadAllText(Path.Combine(_dataDir, "pinned-files.json")));
+        Assert.Contains(warnings, w => w.Contains("конфликт"));
+    }
+
+    [Fact]
+    public void Migrate_IdenticalDuplicate_SourceRemovedTargetKept()
+    {
+        // Байт-в-байт совпадающая копия: источник избыточен, цели ничего не должно.
+        Directory.CreateDirectory(Path.Combine(_dataDir, "projects", "default", "board"));
+        File.WriteAllText(Path.Combine(_dataDir, "projects", "default", "board", "tasks.json"), "{}");
+        Directory.CreateDirectory(Path.Combine(_dataDir, "board"));
+        File.WriteAllText(Path.Combine(_dataDir, "board", "tasks.json"), "{}");
+
+        var warnings = new List<string>();
+        ProjectStateMigration.Migrate(_dataDir, null, warnings.Add);
+
+        Assert.True(File.Exists(
+            Path.Combine(_dataDir, "projects", "default", "board", "tasks.json")));
+        Assert.False(Directory.Exists(Path.Combine(_dataDir, "board")));
+        Assert.DoesNotContain(warnings, w => w.Contains("конфликт"));
+    }
+
+    [Fact]
+    public void Migrate_ComplementaryTrees_MergedWithoutLoss()
+    {
+        // Возврат после частичного переноса: в назначении половина файлов,
+        // в источнике другая половина — слияние без потерь, источник убирается.
+        Directory.CreateDirectory(Path.Combine(_dataDir, "projects", "default", "board"));
+        File.WriteAllText(
+            Path.Combine(_dataDir, "projects", "default", "board", "tasks.json"), "T");
+        Directory.CreateDirectory(Path.Combine(_dataDir, "board", "nested"));
+        File.WriteAllText(Path.Combine(_dataDir, "board", "events.jsonl"), "E");
+        File.WriteAllText(Path.Combine(_dataDir, "board", "nested", "x.txt"), "X");
+
+        ProjectStateMigration.Migrate(_dataDir);
+
+        Assert.True(File.Exists(
+            Path.Combine(_dataDir, "projects", "default", "board", "tasks.json")));
+        Assert.True(File.Exists(
+            Path.Combine(_dataDir, "projects", "default", "board", "events.jsonl")));
+        Assert.True(File.Exists(
+            Path.Combine(_dataDir, "projects", "default", "board", "nested", "x.txt")));
+        Assert.False(Directory.Exists(Path.Combine(_dataDir, "board")));
+    }
+
+    [Fact]
+    public void Migrate_FailedMove_SourcePreserved()
+    {
+        // Назначение занято файлом вместо каталога: перенос завершается ошибкой.
+        // Источник должен остаться целым (миграция возобновима), временный
+        // каталог сверки — не остаться.
+        Directory.CreateDirectory(Path.Combine(_dataDir, "projects", "default"));
+        Directory.CreateDirectory(Path.Combine(_dataDir, "board", "nested"));
+        File.WriteAllText(Path.Combine(_dataDir, "board", "nested", "f.txt"), "x");
+        File.WriteAllText(Path.Combine(_dataDir, "projects", "default", "board"), "occupied");
+
+        var exception = Record.Exception(() => ProjectStateMigration.Migrate(_dataDir));
+
+        Assert.NotNull(exception);
+        Assert.True(File.Exists(Path.Combine(_dataDir, "board", "nested", "f.txt")));
+        Assert.Equal(
+            "occupied",
+            File.ReadAllText(Path.Combine(_dataDir, "projects", "default", "board")));
+        Assert.False(Directory.Exists(
+            Path.Combine(_dataDir, "projects", "default", "board.migration-tmp")));
+    }
+
+    // ---- R02 (внешнее ревью): каталоги хоста не уезжают в projects/default ----
+
+    [Fact]
+    public void Migrate_HostDirectories_NotMovedIntoProject()
+    {
+        // Стенд: после миграции хост создаёт browser-profile/diagnostics/custom
+        // в корне data. Повторный прогон миграции (КАЖДЫЙ старт) не имеет права
+        // относить их к legacy-формату и тащить в projects/default.
+        Store().Save(new Project { Id = "default", Name = "default", NameSource = ProjectNameSource.User });
+        Directory.CreateDirectory(Path.Combine(_dataDir, "browser-profile"));
+        File.WriteAllText(Path.Combine(_dataDir, "browser-profile", "fixture"), "{}");
+        Directory.CreateDirectory(Path.Combine(_dataDir, "diagnostics"));
+        File.WriteAllText(Path.Combine(_dataDir, "diagnostics", "fixture"), "{}");
+        Directory.CreateDirectory(Path.Combine(_dataDir, "custom"));
+        File.WriteAllText(Path.Combine(_dataDir, "custom", "fixture"), "{}");
+
+        ProjectStateMigration.Migrate(_dataDir);
+
+        Assert.True(File.Exists(Path.Combine(_dataDir, "browser-profile", "fixture")));
+        Assert.True(File.Exists(Path.Combine(_dataDir, "diagnostics", "fixture")));
+        Assert.True(File.Exists(Path.Combine(_dataDir, "custom", "fixture")));
+        Assert.False(Directory.Exists(Path.Combine(_dataDir, "projects", "default", "browser-profile")));
+        Assert.False(Directory.Exists(Path.Combine(_dataDir, "projects", "default", "diagnostics")));
+        Assert.False(Directory.Exists(Path.Combine(_dataDir, "projects", "default", "custom")));
+    }
+
+    [Fact]
+    public void Migrate_UnknownEntries_ReportedAndKept()
+    {
+        // Редкий неизвестный элемент не переносится молча: остаётся на месте,
+        // владелец получает отчёт (R02: «отчёт о пропущенных элементах»).
+        Directory.CreateDirectory(Path.Combine(_dataDir, "board"));
+        File.WriteAllText(Path.Combine(_dataDir, "board", "tasks.json"), "[]");
+        File.WriteAllText(Path.Combine(_dataDir, "mystery.txt"), "??");
+
+        var warnings = new List<string>();
+        ProjectStateMigration.Migrate(_dataDir, null, warnings.Add);
+
+        Assert.True(File.Exists(Path.Combine(_dataDir, "projects", "default", "board", "tasks.json")));
+        Assert.True(File.Exists(Path.Combine(_dataDir, "mystery.txt")));
+        Assert.Contains(warnings, w => w.Contains("mystery.txt"));
+    }
+
+    // ---- R03 (внешнее ревью): удалённый default не воскрешается ----
+
+    [Fact]
+    public void Migrate_DeletedDefault_NotResurrected()
+    {
+        // Стенд: второй проект создан, default удалён через API, в workspaces
+        // осталась рабочая копия второго проекта. Рестарты не должны заново
+        // создавать default и выбирать его активным.
+        Store().Save(new Project { Id = "keep123", Name = "Keep", NameSource = ProjectNameSource.User });
+        Directory.CreateDirectory(Path.Combine(_dataDir, "workspaces", "keep123", "T-1"));
+        File.WriteAllText(Path.Combine(_dataDir, "workspaces", "keep123", "T-1", "marker"), "kept");
+
+        ProjectStateMigration.Migrate(_dataDir);
+        ProjectStateMigration.Migrate(_dataDir);
+
+        var projects = Store().LoadAll();
+        Assert.Equal("keep123", Assert.Single(projects).Id);
+        Assert.False(Directory.Exists(Path.Combine(_dataDir, "projects", "default")));
+        Assert.True(File.Exists(Path.Combine(_dataDir, "workspaces", "keep123", "T-1", "marker")));
+    }
 }

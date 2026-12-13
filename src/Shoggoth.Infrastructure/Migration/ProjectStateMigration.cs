@@ -20,6 +20,17 @@ namespace Shoggoth.Infrastructure.Migration;
 /// `git worktree repair` по настроенным репозиториям (best-effort: сбой —
 /// предупреждение в лог, ветки и файлы целы). В устоявшемся layout прогон
 /// дёшев: двигать нечего — repair не запускается.
+///
+/// Перенос никогда не перезаписывает (R01): если назначение уже существует,
+/// каталоги сливаются только без байтовых конфликтов, иначе сохраняются обе
+/// копии и выдаётся предупреждение; межтомовый перенос идёт через временный
+/// каталог со сверкой. Любой сбой оставляет источник нетронутым.
+///
+/// Как legacy распознаются только известные элементы прежнего формата
+/// (board/, agents/, background/, pinned-files.json, workspaces/); каталоги
+/// хоста в корне data (browser-profile, diagnostics, previews…) не трогаются
+/// и попадают в отчёт о пропущенных (R02). Голый workspaces/ не триггерит
+/// миграцию, когда проектный layout уже есть (R03).
 /// </summary>
 public static class ProjectStateMigration
 {
@@ -35,7 +46,17 @@ public static class ProjectStateMigration
             return; // уже проектный layout, в корне ничего не осталось
         }
 
-        if (legacy.Count > 0)
+        ReportSkippedEntries(fullData, log);
+
+        // Голый workspaces/ не триггер миграции, когда проектный layout уже
+        // есть: в новом layout workspaces/<projectId> — каталоги проектов, а
+        // не legacy-каталоги задач (R03: удаление default не должно его
+        // воскрешать). Без layout workspaces/<task> — прежний формат, переносим.
+        var workspacesOnly = legacy.Count == 1
+            && Path.GetFileName(legacy[0]).Equals("workspaces", StringComparison.OrdinalIgnoreCase);
+        var hasProjectLayout = Directory.Exists(Path.Combine(fullData, "projects"))
+            || File.Exists(Path.Combine(fullData, "projects.json"));
+        if (legacy.Count > 0 && (!workspacesOnly || !hasProjectLayout))
         {
             MoveLegacy(fullData, legacy, reposFile, log);
         }
@@ -47,7 +68,24 @@ public static class ProjectStateMigration
         EnsureCache(fullData);
     }
 
-    /// <summary>Записи в корне data/, кроме projects/ и projects.json.</summary>
+    /// <summary>
+    /// Известные элементы прежнего формата (до проектного layout): имя →
+    /// ожидаемый тип (IsDirectory). Всё остальное в корне data — каталоги
+    /// хоста (browser-profile, diagnostics, previews…) или данные
+    /// пользователя — кандидатами на перенос НЕ является (R02: раньше
+    /// кандидатом было всё, кроме projects/ и projects.json, и любая новая
+    /// папка хоста уезжала в projects/default).
+    /// </summary>
+    private static readonly (string Name, bool IsDirectory)[] KnownLegacy =
+    [
+        ("board", true),
+        ("agents", true),
+        ("background", true),
+        ("workspaces", true),
+        ("pinned-files.json", false),
+    ];
+
+    /// <summary>Записи в корне data/, распознанные как элементы прежнего формата.</summary>
     private static List<string> LegacyEntries(string fullData)
     {
         if (!Directory.Exists(fullData))
@@ -65,10 +103,48 @@ public static class ProjectStateMigration
                 continue;
             }
 
-            result.Add(entry);
+            var known = KnownLegacy.FirstOrDefault(k =>
+                k.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (known.Name is null)
+            {
+                continue; // не элемент прежнего формата — не трогаем (R02)
+            }
+
+            // Имя совпало, но тип не тот (файл вместо каталога и т.п.) — это
+            // не legacy-элемент; попадёт в отчёт пропущенных.
+            if (Directory.Exists(entry) == known.IsDirectory)
+            {
+                result.Add(entry);
+            }
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Отчёт о записях корня data, которые не являются элементами прежнего
+    /// формата и потому не переносятся (R02: владелец видит, что осталось на
+    /// месте и почему).
+    /// </summary>
+    private static void ReportSkippedEntries(string fullData, Action<string>? log)
+    {
+        if (log is null || !Directory.Exists(fullData))
+        {
+            return;
+        }
+
+        foreach (var entry in Directory.EnumerateFileSystemEntries(fullData))
+        {
+            var name = Path.GetFileName(entry);
+            if (name.Equals("projects", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("projects.json", StringComparison.OrdinalIgnoreCase)
+                || KnownLegacy.Any(k => k.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            log($"миграция: «{name}» не похож на элемент прежнего формата — оставлен на месте, не переносится");
+        }
     }
 
     private static void MoveLegacy(string fullData, List<string> legacy, string? reposFile, Action<string>? log)
@@ -83,7 +159,7 @@ public static class ProjectStateMigration
                 continue; // worktree'ы — отдельно (свой перенос + repair)
             }
 
-            MoveEntry(entry, Path.Combine(defaultDir, Path.GetFileName(entry)));
+            MoveEntry(entry, Path.Combine(defaultDir, Path.GetFileName(entry)), log);
         }
 
         var workspacesDir = Path.Combine(fullData, "workspaces");
@@ -128,7 +204,7 @@ public static class ProjectStateMigration
                 continue;
             }
 
-            MoveEntry(child, Path.Combine(defaultDir, name));
+            MoveEntry(child, Path.Combine(defaultDir, name), log);
             moved++;
         }
 
@@ -186,25 +262,243 @@ public static class ProjectStateMigration
         LastActiveAt = DateTimeOffset.UtcNow,
     };
 
-    private static void MoveEntry(string source, string target)
+    /// <summary>
+    /// Переносит запись НЕ перезаписывая ничего (R01: потеря данных при
+    /// конфликте). Назначение занято — каталоги сливаем только без байтовых
+    /// конфликтов (иначе обе копии сохраняются и предупреждаем), файл с
+    /// тем же содержимым — источник избыточен, с другим — конфликт. Межтомовый
+    /// перенос — через временный каталог со сверкой: источник удаляем лишь
+    /// после байт-в-байт копии в назначении. Любой сбой оставляет источник.
+    /// </summary>
+    private static void MoveEntry(string source, string target, Action<string>? log)
     {
         if (Directory.Exists(source))
         {
-            try
+            MoveDirectory(source, target, log);
+            return;
+        }
+
+        if (File.Exists(target))
+        {
+            if (SameBytes(source, target))
             {
-                Directory.Move(source, target);
-                return;
+                File.Delete(source); // Идентичная копия: источник избыточен.
             }
-            catch (IOException)
+            else
             {
-                // Разные тома: копируем и удаляем источник.
-                CopyTree(source, target);
-                Directory.Delete(source, true);
-                return;
+                log?.Invoke(
+                    $"миграция: конфликт {source} и {target} — байты различаются, " +
+                    "обе копии сохранены");
+            }
+
+            return;
+        }
+
+        File.Move(source, target);
+    }
+
+    private static void MoveDirectory(string source, string target, Action<string>? log)
+    {
+        if (Directory.Exists(target))
+        {
+            MergeTreeIntoExisting(source, target, log);
+            return;
+        }
+
+        try
+        {
+            Directory.Move(source, target);
+            return;
+        }
+        catch (IOException)
+        {
+            // Перенос не состоялся (источник цел, назначение пусто) — например,
+            // разные тома. Иначе — пробрасываем: старт не запускается,
+            // миграция возобновится в следующий раз.
+            if (!Directory.Exists(source) || Directory.Exists(target))
+            {
+                throw;
             }
         }
 
-        File.Move(source, target, overwrite: true);
+        CopyTreeVerified(source, target);
+    }
+
+    /// <summary>
+    /// Слияние дерева с уже существующим каталогом назначения. Сначала план:
+    /// поиск конфликтов (тот же относительный путь — другие байты). При любом
+    /// конфликте не трогаем ничего и предупреждаем (обе копии сохраняются —
+    /// владелец разрешает вручную). Иначе копируем отсутствующие файлы,
+    /// сверяем результат и только потом удаляем источник.
+    /// </summary>
+    private static void MergeTreeIntoExisting(string source, string target, Action<string>? log)
+    {
+        var conflicts = new List<string>();
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(source, file);
+            var counterpart = Path.Combine(target, relative);
+            if (File.Exists(counterpart) && !SameBytes(file, counterpart))
+            {
+                conflicts.Add(relative);
+            }
+        }
+
+        if (conflicts.Count > 0)
+        {
+            var preview = string.Join(", ", conflicts.Take(5));
+            if (conflicts.Count > 5)
+            {
+                preview += ", …";
+            }
+
+            log?.Invoke(
+                $"миграция: конфликт между {source} и {target} " +
+                $"({conflicts.Count} файл(ов): {preview}). " +
+                "Импорт остановлен — обе копии сохранены, разрешите вручную.");
+            return;
+        }
+
+        CopyMissing(source, target);
+        VerifyTree(source, target);
+        Directory.Delete(source, true);
+    }
+
+    /// <summary>Копирует отсутствующие в назначении файлы; существующие не трогает.</summary>
+    private static void CopyMissing(string source, string target)
+    {
+        Directory.CreateDirectory(target);
+        foreach (var file in Directory.EnumerateFiles(source))
+        {
+            var destination = Path.Combine(target, Path.GetFileName(file));
+            if (!File.Exists(destination))
+            {
+                File.Copy(file, destination);
+            }
+        }
+
+        foreach (var dir in Directory.EnumerateDirectories(source))
+        {
+            CopyMissing(dir, Path.Combine(target, Path.GetFileName(dir)));
+        }
+    }
+
+    /// <summary>Сверяет, что каждый файл источника имеет байт-идентичную пару в назначении.</summary>
+    private static void VerifyTree(string source, string target)
+    {
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(source, file);
+            var counterpart = Path.Combine(target, relative);
+            if (!File.Exists(counterpart) || !SameBytes(file, counterpart))
+            {
+                throw new IOException($"сверка копии не удалась: {relative} ({source} → {target})");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Межтомовое копирование: во временный каталог рядом с назначением,
+    /// сверка, перенос в назначение — и только потом удаление источника.
+    /// При любом сбое источник цел; остаточный временный каталог убирается
+    /// при следующем прогоне.
+    /// </summary>
+    private static void CopyTreeVerified(string source, string target)
+    {
+        var temp = target + ".migration-tmp";
+        if (Directory.Exists(temp))
+        {
+            Directory.Delete(temp, true); // Остаток прошлого сбоя; источник цел.
+        }
+
+        try
+        {
+            CopyTree(source, temp);
+            VerifyTree(source, temp);
+            Directory.Move(temp, target);
+        }
+        catch
+        {
+            TryDeleteDirectory(temp);
+            throw;
+        }
+
+        Directory.Delete(source, true);
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Остаточный временный каталог ничего не блокирует: уберётся в следующий раз.
+        }
+    }
+
+    /// <summary>Побайтовое сравнение файлов (длина + посимвольно по блокам).</summary>
+    private static bool SameBytes(string a, string b)
+    {
+        var length = new FileInfo(a).Length;
+        if (length != new FileInfo(b).Length)
+        {
+            return false;
+        }
+
+        if (length == 0)
+        {
+            return true;
+        }
+
+        const int chunkSize = 81_920;
+        var bufferA = new byte[chunkSize];
+        var bufferB = new byte[chunkSize];
+        using var streamA = File.OpenRead(a);
+        using var streamB = File.OpenRead(b);
+        while (true)
+        {
+            var readA = ReadChunk(streamA, bufferA);
+            var readB = ReadChunk(streamB, bufferB);
+            if (readA != readB)
+            {
+                return false;
+            }
+
+            if (readA == 0)
+            {
+                return true;
+            }
+
+            for (var i = 0; i < readA; i++)
+            {
+                if (bufferA[i] != bufferB[i])
+                {
+                    return false;
+                }
+            }
+        }
+    }
+
+    private static int ReadChunk(Stream stream, byte[] buffer)
+    {
+        var total = 0;
+        while (total < buffer.Length)
+        {
+            var read = stream.Read(buffer, total, buffer.Length - total);
+            if (read == 0)
+            {
+                break;
+            }
+
+            total += read;
+        }
+
+        return total;
     }
 
     private static void CopyTree(string source, string target)
