@@ -25,6 +25,7 @@ namespace Shoggoth.Core.Runtime;
 public sealed class AgentSession
 {
     public required Agent Agent { get; init; }
+    public RequestDiagnostics Diagnostics { get; } = new();
 
     /// <summary>
     /// Профиль агента. Подтягивается в начале каждого хода из реестра
@@ -2865,6 +2866,7 @@ public sealed class AgentSupervisor
             MessageIds = session.MessageIds,
             Llm = llm,
             Model = llmModel,
+            Diagnostics = session.Diagnostics,
             // CHAT_STYLE_EDGES (волна 2): слот хода — для подписи сообщений.
             ServerId = llmServerId,
             // MULTIMODAL (волна 1): зрение endpoint'а хода — разрешает ли

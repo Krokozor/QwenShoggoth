@@ -6,6 +6,11 @@ namespace Shoggoth.Core.Llm;
 /// <summary>Запрос к модели: сообщения + тулзы + семплер (DESIGN.md §5.1).</summary>
 public sealed record LlmRequest
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public RequestDiagnostics? Diagnostics { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ServerId { get; init; }
+
     public required IReadOnlyList<ChatMessage> Messages { get; init; }
 
     /// <summary>

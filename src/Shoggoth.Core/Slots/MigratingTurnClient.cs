@@ -71,6 +71,8 @@ public sealed class MigratingTurnClient : ILlmClient
             request = request with { Model = model, AllowImages = lease.Endpoint.Vision };
         }
 
+        if (request.Diagnostics?.Enabled == true && request.ServerId != lease.ServerId)
+            request = request with { ServerId = lease.ServerId };
         await foreach (var chunk in lease.Client.StreamAsync(request, cancellationToken))
         {
             yield return chunk;

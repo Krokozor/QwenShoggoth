@@ -33,6 +33,8 @@ public sealed class AgentLoopRequest
     /// </summary>
     public string? Model { get; set; }
 
+    public RequestDiagnostics? Diagnostics { get; init; }
+
     /// <summary>
     /// Endpoint (id из servers.json), разрешённый для хода (ResolveLlm).
     /// Цепляется к assistant-сообщениям (CHAT_STYLE_EDGES волна 2):
