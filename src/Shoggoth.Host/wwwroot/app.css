@@ -50,6 +50,10 @@ a { color: var(--accent); }
 }
 
 .logo {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding-left: 6px;
     font-weight: 700;
     font-size: 18px;
     margin-bottom: 16px;
@@ -65,7 +69,22 @@ a { color: var(--accent); }
 }
 
 .sidebar a:hover { background: var(--panel-2); color: var(--text); }
-.sidebar a.active { background: var(--panel-2); color: var(--accent); }
+.sidebar a.active {
+    background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+    color: var(--accent);
+    font-weight: 600;
+}
+.navigation-toggle { display: none; }
+.nav-icon {
+    width: 17px;
+    height: 17px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.65;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
 
 /* Full-bleed: контент занимает всю ширину после сайдбара (кап 1500px давал
    мёртвое поле справа на широких экранах). min-width: 0 — флекс-элемент
@@ -1378,7 +1397,7 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
 
 .nav-group-title .icon { margin-right: 6px; }
 
-.sidebar .nav-group a { display: block; }
+.sidebar .nav-group a { display: flex; align-items: center; gap: 10px; }
 
 /* D3: пустые состояния. */
 .empty-state {
@@ -1405,6 +1424,8 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
         border-right: none;
         border-bottom: 1px solid var(--border);
     }
+    .sidebar nav { display: contents; }
+    .sidebar .nav-icon { display: none; }
     .sidebar .logo { width: 100%; }
     .nav-group { margin-bottom: 0; display: flex; flex-wrap: wrap; gap: 2px; }
     .nav-group-title { display: none; }
@@ -1417,6 +1438,37 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     .content { padding: var(--space-3); }
     table.data-table { font-size: 12px; }
     .toolbar { flex-wrap: wrap; }
+}
+
+@media (max-width: 900px) {
+    .shell:has(.ws-layout) { height: 100dvh; }
+    .shell:has(.ws-layout) .sidebar {
+        flex-direction: row;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 10px;
+    }
+    .shell:has(.ws-layout) .logo { margin: 0; width: auto; font-size: 16px; padding: 0; }
+    .shell:has(.ws-layout) .logo svg { width: 24px; }
+    .shell:has(.ws-layout) .project-switcher { min-width: 0; flex: 1; margin: 0; }
+    .shell:has(.ws-layout) .project-menu { left: auto; right: 0; min-width: min(230px, 85vw); }
+    .shell:has(.ws-layout) .navigation-toggle { display: inline-flex; order: 1; padding: 9px; }
+    .shell:has(.ws-layout) .sidebar nav { display: none; }
+    .shell:has(.ws-layout) .sidebar.nav-open nav {
+        order: 2;
+        display: grid;
+        width: 100%;
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+        max-height: 45dvh;
+        overflow: auto;
+    }
+    .shell:has(.ws-layout) .nav-group { display: contents; }
+    .shell:has(.ws-layout) .nav-icon { display: block; }
+    .shell:has(.ws-layout) .sidebar a { padding: 8px; font-size: 13px; }
+    .ws-layout { flex-direction: column-reverse; }
+    .ws-layout .ws-palette:not(.collapsed) { width: 100%; max-height: 36dvh; overflow-y: auto; }
+    .ws-layout .ws-toolbar { flex-wrap: wrap; }
+    .ws-layout .ws-hint { display: none; }
 }
 
 /* Коммит-списки (TaskDetails git). */
