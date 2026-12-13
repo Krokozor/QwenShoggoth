@@ -102,6 +102,7 @@ public sealed partial class SlotManager
                     {
                         existing.MaxParallel = next.MaxParallel;
                         existing.ContextLimit = next.ContextLimit;
+                        existing.GatewayHints = next.GatewayHints;
                         existing.GatewayOnline = true;
                     }
                 }
@@ -112,6 +113,7 @@ public sealed partial class SlotManager
             foreach (var old in _endpoints.Where(e => e.GatewayManaged && !seen.Contains(e.Id)))
             {
                 old.GatewayOnline = false;
+                old.GatewayHints = [];
                 _gates[old.Id].RejectWaiters();
                 _gates[old.Id].UpdateRemoteCapacity(0, 0);
             }

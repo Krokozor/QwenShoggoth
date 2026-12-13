@@ -8,6 +8,10 @@ public sealed class ServerEndpoint
     [System.Text.Json.Serialization.JsonIgnore]
     public bool GatewayManaged { get; init; }
 
+    /// <summary>Публичные подсказки владельцев для выбора модели. Только текущий снимок шлюза.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<string> GatewayHints { get; set; } = [];
+
     internal bool GatewayOnline { get; set; } = true;
 
     /// <summary>Base URL вида http://host:8000/v1 (клиент добавляет chat/completions).</summary>

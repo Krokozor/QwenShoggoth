@@ -43,17 +43,29 @@ public sealed class AgentLoop
         // idle-таймаут стрима).
         for (var iteration = 0; request.MaxIterations < 0 || iteration < request.MaxIterations; iteration++)
         {
+            IReadOnlyList<ChatMessage> messages = conversation;
+            if (request.TurnContext is { Length: > 0 } note)
+            {
+                // Сохраняем задание последним и не разделяем assistant/tool при продолжении хода.
+                List<ChatMessage> copy;
+                lock (request.ConversationGate ?? conversation)
+                    copy = new List<ChatMessage>(conversation);
+                var index = copy.FindLastIndex(m => m.Role == ChatRole.User);
+                if (index >= 0)
+                    copy.Insert(index, new ChatMessage { Role = ChatRole.User, Content = note, From = "runtime" });
+                messages = copy;
+            }
             // Снапшот промпта этой итерации (настройка SavePrompts, дефолт выкл —
             // промпт жжёт память). Рендерим ДО вызова: разговор — растущий список,
             // следующие итерации допишут в него. После инъекции очереди — снапшот
             // честно включает вставленное сообщение.
             var promptSnapshot = request.SavePrompts
-                ? PromptSnapshot.Render(conversation)
+                ? PromptSnapshot.Render(messages)
                 : null;
 
             var llmRequest = new LlmRequest
             {
-                Messages = conversation,
+                Messages = messages,
                 Model = request.Model,
                 Tools = mcpSearch?.Tools ?? request.Tools,
                 Temperature = request.Temperature,

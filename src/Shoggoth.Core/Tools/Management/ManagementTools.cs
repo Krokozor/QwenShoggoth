@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
@@ -300,6 +301,18 @@ public sealed class SpawnAgentTool : ITool
             """{"type":"object","properties":{"profile_id":{"type":"string"},"name":{"type":"string"},"persistent":{"type":"boolean","description":"Persistent (lives between tasks)"},"task_note":{"type":"string","description":"Clarification for task_id. Incompatible with first_message."},"first_message":{"type":"string","description":"Full assignment instead of the card text. State the goal, paths, acceptance criteria and constraints."},"task_id":{"type":"string","description":"Optional: kanban card to link the agent to"},"slot_priority":{"type":"integer","description":"Server slot priority: when slots are scarce, agents with higher priority are served first (0 - normal)"}},"required":["profile_id"]}""",
     };
 
+    // У прямых подключений и исполнителей остаётся прежняя схема и тот же префикс запроса.
+    internal static ToolDefinition WithGatewayModel(ToolDefinition definition)
+    {
+        var schema = JsonNode.Parse(definition.ParametersJsonSchema)!;
+        schema["properties"]!["gateway_model"] = new JsonObject
+        {
+            ["type"] = "string",
+            ["description"] = "Optional exact model ID from the gateway catalog. Prefer this model using normal server pinning and failover. Omit for profile defaults and automatic routing.",
+        };
+        return definition with { ParametersJsonSchema = schema.ToJsonString() };
+    }
+
     public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
     {
         using var document = ToolArguments.Parse(argumentsJson);
@@ -321,6 +334,9 @@ public sealed class SpawnAgentTool : ITool
         }
 
         var slotPriority = ToolArguments.GetInt(document, "slot_priority");
+        var gatewayModel = ToolArguments.GetString(document, "gateway_model");
+        if (document.RootElement.TryGetProperty("gateway_model", out _) && string.IsNullOrWhiteSpace(gatewayModel))
+            return "Error: укажите точный ID модели шлюза или уберите gateway_model";
 
         AgentId id;
         try
@@ -328,7 +344,7 @@ public sealed class SpawnAgentTool : ITool
             id = await _supervisor.SpawnAndAssignAsync(
                 profileId, name, persistent, taskId, context.Actor, slotPriority, context.AgentId,
                 notify: string.IsNullOrWhiteSpace(firstMessage), taskNote: taskNote,
-                cancellationToken: cancellationToken);
+                cancellationToken: cancellationToken, gatewayModel: gatewayModel);
         }
         catch (InvalidOperationException ex)
         {
