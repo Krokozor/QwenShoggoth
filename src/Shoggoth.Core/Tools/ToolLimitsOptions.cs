@@ -17,10 +17,9 @@ namespace Shoggoth.Core.Tools;
 public sealed class ToolLimitsOptions
 {
     /// <summary>
-    /// Глобальный потолок tool-вызовов за ход агента (AgentLoop.MaxToolCalls).
-    /// -1 = лимит отключён полностью (перекрывает профиль агента); иначе —
-    /// потолок: значение профиля не может быть выше (профиль -1 → это значение).
-    /// Пер-профильный кап — AgentLimits.MaxToolCallsPerTurn («Профили агентов»).
+    /// Глобальный потолок tool-вызовов за ход агента (AgentLoop.MaxToolCalls) —
+    /// единственный источник потолка (пер-профильных капов нет, решение
+    /// владельца 2026-12-14). -1 = лимит отключён полностью.
     /// </summary>
     public int MaxToolCallsPerTurn { get; set; } = 50;
 

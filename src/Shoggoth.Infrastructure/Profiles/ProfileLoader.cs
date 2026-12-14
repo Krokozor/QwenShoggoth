@@ -73,7 +73,7 @@ public static class ProfileLoader
           "allowedTools": [],
           "deniedTools": [],
           "serverId": null,
-          "limits": { "maxToolCallsPerTurn": 60, "maxTurns": 300, "temperature": 0.3, "maxTokens": 4096 }
+          "limits": { "maxTurns": 300, "temperature": 0.3, "maxTokens": 4096 }
         }
         """;
 
@@ -87,7 +87,7 @@ public static class ProfileLoader
           "allowedTools": [],
           "deniedTools": ["rebuild_harness"],
           "serverId": null,
-          "limits": { "maxToolCallsPerTurn": 50, "maxTurns": 250, "temperature": 0.3, "maxTokens": 4096 }
+          "limits": { "maxTurns": 250, "temperature": 0.3, "maxTokens": 4096 }
         }
         """;
 
@@ -101,7 +101,7 @@ public static class ProfileLoader
           "allowedTools": [],
           "deniedTools": ["create_task", "list_tasks", "move_task", "assign_task", "spawn_agent", "kill_agent", "send_to_agent", "list_agents", "set_slot_priority", "agent_status", "read_agent", "delegate_task", "merge_branch", "review_task", "rebuild_harness"],
           "serverId": null,
-          "limits": { "maxToolCallsPerTurn": 50, "maxTurns": 200, "temperature": 0.2, "maxTokens": 4096 }
+          "limits": { "maxTurns": 200, "temperature": 0.2, "maxTokens": 4096 }
         }
         """;
 }

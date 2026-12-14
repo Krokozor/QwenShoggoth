@@ -196,9 +196,13 @@
             <h3>Новый проект</h3>
             <input class="field" @bind="newName" @bind:event="oninput"
                    @onkeydown="OnCreateKeydown" placeholder="Название (опционально)" autofocus />
-            <input class="field repo-path-field" @bind="newRepoPath" @bind:event="oninput"
-                   @onkeydown="OnCreateKeydown"
-                   placeholder="Папка проекта (опционально) — станет репозиторием" />
+            <div class="repo-path-row">
+                <input class="field repo-path-field" @bind="newRepoPath" @bind:event="oninput"
+                       @onkeydown="OnCreateKeydown"
+                       placeholder="Папка проекта (опционально) — станет репозиторием" />
+                <button class="btn" title="Выбрать папку…"
+                        disabled="@pickingFolder" @onclick="BrowseRepoPath">📁</button>
+            </div>
             @if (RepoPathError is { } repoError)
             {
                 <p class="error repo-path-hint">@repoError</p>
@@ -300,6 +304,7 @@
     private bool creating;
     private bool renaming;
     private bool deleting;
+    private bool pickingFolder;
     private string newName = "";
     private string newRepoPath = "";
     private string renameValue = "";
@@ -415,6 +420,42 @@
         if (e.Key == "Enter")
         {
             CreateProject();
+        }
+    }
+
+    /// <summary>
+    /// Кнопка «📁» у поля папки: нативный диалог выбора папки на хосте
+    /// (FolderPicker — Windows). Диалог живёт на STA-потоке, цикл Blazor
+    /// не блокируется; выбор подставляется в поле и проходит ту же валидацию.
+    /// </summary>
+    private async Task BrowseRepoPath()
+    {
+        if (pickingFolder)
+        {
+            return;
+        }
+
+        pickingFolder = true;
+        try
+        {
+            var start = Directory.Exists(newRepoPath.Trim()) ? newRepoPath.Trim() : null;
+            var picked = await FolderPicker.PickAsync(start, "Выбор папки проекта");
+            if (picked is not null)
+            {
+                newRepoPath = picked;
+            }
+            else if (!OperatingSystem.IsWindows())
+            {
+                Notices.Add("Диалог выбора папки доступен только на Windows — путь можно ввести вручную.");
+            }
+        }
+        catch (Exception ex)
+        {
+            Notices.Add($"Не удалось открыть диалог выбора папки: {ex.Message}");
+        }
+        finally
+        {
+            pickingFolder = false;
         }
     }
 

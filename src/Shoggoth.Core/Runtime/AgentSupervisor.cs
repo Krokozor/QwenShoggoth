@@ -2968,22 +2968,14 @@ public sealed class AgentSupervisor
     }
 
     /// <summary>
-    /// Потолок tool-вызовов за ход: глобальное значение из tools.json
-    /// (Настройки → Инструменты) перекрывает профиль агента. -1 — лимит
-    /// отключён полностью; иначе глобальное — потолок: профиль не может его
-    /// превышать (профиль -1 → глобальное). Нет синглтона лимитов — чистое
-    /// значение профиля.
+    /// Потолок tool-вызовов за ход: единственный источник — глобальное
+    /// значение из tools.json (Настройки → Инструменты). -1 — лимит
+    /// отключён полностью. Пер-профильных капов нет (решение владельца
+    /// 2026-12-14: пер-ролевые лимиты тулзов вредят автономии). Нет
+    /// синглтона лимитов — потолка нет.
     /// </summary>
-    internal static int ResolveMaxToolCalls(int profileLimit, ToolLimitsOptions? toolLimits)
-    {
-        if (toolLimits is not { } limits)
-        {
-            return profileLimit;
-        }
-
-        var global = limits.MaxToolCallsPerTurn;
-        return global < 0 ? -1 : profileLimit < 0 ? global : Math.Min(profileLimit, global);
-    }
+    internal static int ResolveMaxToolCalls(ToolLimitsOptions? toolLimits) =>
+        toolLimits?.MaxToolCallsPerTurn ?? -1;
 
     /// <summary>
     /// Собирает запрос агентного цикла для хода: сессия → разговор, профиль →
@@ -3036,7 +3028,7 @@ public sealed class AgentSupervisor
             // со следующего хода — как ToolOutputCaps/Profile).
             Roslyn = _roslynOptions,
             MaxIterations = session.Profile.Limits.MaxTurns,
-            MaxToolCalls = ResolveMaxToolCalls(session.Profile.Limits.MaxToolCallsPerTurn, _toolLimits),
+            MaxToolCalls = ResolveMaxToolCalls(_toolLimits),
             MaxEmptyRerolls = session.Profile.Limits.MaxEmptyRerolls,
             Temperature = session.Profile.Limits.Temperature,
             MaxTokens = session.Profile.Limits.MaxTokens,

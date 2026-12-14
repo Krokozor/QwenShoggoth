@@ -69,8 +69,10 @@
     </tr>
     </thead>
     <tbody>
-    @foreach (var tool in catalog)
+    @for (var index = 0; index < catalog.Count; index++)
     {
+        var tool = catalog[index];
+        var position = index + 1;
         <tr @onclick="() => Toggle(tool.Definition.Name)" style="cursor: pointer;">
             <td>
                 <code>@tool.Definition.Name</code>@(tool.IsTerminal ? " *" : "")
@@ -83,7 +85,8 @@
                 <input type="number"
                        class="order-input @(HasOrderOverride(tool.Definition) ? "overridden" : "")"
                        value="@(EffectiveOrder(tool.Definition)?.ToString() ?? string.Empty)"
-                       title="Порядок тулзы в запросе модели. Пусто = дефолт (compile-time Order / порядок регистрации). Водится число с пробелами — зазор под будущие тулзы."
+                       placeholder="@position"
+                       title="Позиция тулзы в запросе модели: @position (серым — дефолт, порядок регистрации). Введите ключ сортировки — число с пробелами, зазор под будущие тулзы; пусто = сброс к дефолту."
                        @onchange="e => CommitOrder(tool.Definition, e)" />
             </td>
             <td title="@(tool.Definition.Group is { } shelfGroup

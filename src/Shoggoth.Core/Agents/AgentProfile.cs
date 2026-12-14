@@ -160,11 +160,6 @@ public enum AgentRole
 /// <summary>Лимиты генерации и цикла (аналог SamplerProfile, DESIGN.md §16.15).</summary>
 public sealed class AgentLimits
 {
-    /// <summary>
-    /// Потолок tool-вызовов за ход (AgentLoop.MaxToolCalls). -1 — без лимита.
-    /// </summary>
-    public int MaxToolCallsPerTurn { get; set; } = 50;
-
     /// <summary>Пропуск остатка одного ответа модели после ошибки записи, правки или shell.</summary>
     public bool StopOnToolFailure { get; set; }
 

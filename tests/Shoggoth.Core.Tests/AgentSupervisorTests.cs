@@ -674,24 +674,21 @@ public class AgentSupervisorTests : IDisposable
     // ── Глобальный потолок tool-вызовов (tools.json → Настройки → Инструменты) ──
 
     [Theory]
-    [InlineData(50, 50, 50)]   // профиль ≤ глобального → профиль
-    [InlineData(100, 50, 50)]  // профиль выше глобального → глобальный потолок
-    [InlineData(-1, 50, 50)]   // профиль без лимита → глобальное значение
-    [InlineData(50, -1, -1)]   // глобальный -1 → лимит выключен полностью
-    [InlineData(-1, -1, -1)]
-    public void ResolveMaxToolCalls_GlobalCapOverridesProfile(int profileLimit, int globalCap, int expected)
+    [InlineData(50, 50)]   // потолок задан → значение из tools.json
+    [InlineData(-1, -1)]   // глобальный -1 → лимит выключен полностью
+    public void ResolveMaxToolCalls_GlobalOnly(int globalCap, int expected)
     {
         var limits = new ToolLimitsOptions { MaxToolCallsPerTurn = globalCap };
 
-        Assert.Equal(expected, AgentSupervisor.ResolveMaxToolCalls(profileLimit, limits));
+        Assert.Equal(expected, AgentSupervisor.ResolveMaxToolCalls(limits));
     }
 
     [Fact]
-    public void ResolveMaxToolCalls_NoLimitsOptions_ProfileOnly()
+    public void ResolveMaxToolCalls_NoLimitsOptions_NoCap()
     {
-        // Синглтон лимитов не передан (тестовая сборка) — чистое значение профиля.
-        Assert.Equal(50, AgentSupervisor.ResolveMaxToolCalls(50, null));
-        Assert.Equal(-1, AgentSupervisor.ResolveMaxToolCalls(-1, null));
+        // Синглтон лимитов не передан (тестовая сборка) — потолка нет
+        // (пер-профильных капов больше нет, решение владельца 2026-12-14).
+        Assert.Equal(-1, AgentSupervisor.ResolveMaxToolCalls(null));
     }
 
     public void Dispose()

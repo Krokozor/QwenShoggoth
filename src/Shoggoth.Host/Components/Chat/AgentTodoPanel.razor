@@ -16,64 +16,65 @@
     private TodoService Todos => Proj.Todos;
 }
 
-@if (todo is not null)
-{
-    <div class="todo-panel">
-        <div class="todo-head">
-            <span class="todo-title">☑ TODO</span>
-            @if (todo.Items.Count > 0)
-            {
-                <span class="todo-count">@todo.DoneCount/@todo.Items.Count</span>
-                <button class="btn btn-icon todo-clear" @onclick="ClearTodo"
-                        title="Удалить все пункты (todo.json будет удалён)">очистить</button>
-            }
-            <span class="toolbar-spacer"></span>
-            <button class="btn btn-icon" @onclick="OnClose"
-                    title="Скрыть панель TODO">×</button>
-        </div>
-        @if (todo.Items.Count == 0)
+@* Панель рисуется ВСЕГДА: todo.json может отсутствовать (план ещё не заведён —
+   Get возвращает null), и тогда показываем пустое состояние с вводом новой цели
+   (Add сам создаёт файл). Раньше @if (todo is not null) гасил всю панель —
+   кнопка TODO выглядела «мёртвой» у агента без плана. *@
+<div class="todo-panel">
+    <div class="todo-head">
+        <span class="todo-title">☑ TODO</span>
+        @if (todo is { Items.Count: > 0 })
         {
-            <p class="muted todo-empty">
-                План пуст. Добавьте цели ниже — или агент заведёт план сам
-                (тулза todo_write при задаче с несколькими шагами).
-            </p>
+            <span class="todo-count">@todo.DoneCount/@todo.Items.Count</span>
+            <button class="btn btn-icon todo-clear" @onclick="ClearTodo"
+                    title="Удалить все пункты (todo.json будет удалён)">очистить</button>
         }
-        else
-        {
-            <div class="todo-list">
-                @for (var i = 0; i < todo.Items.Count; i++)
-                {
-                    var index = i;
-                    var item = todo.Items[i];
-                    <div class="todo-item @(item.Status == TodoStatus.Completed ? "done" : "") @(item.Status == TodoStatus.InProgress ? "progress" : "")">
-                        <input type="checkbox"
-                               @key="@($"todo-cb-{index}-{item.Status}")"
-                               checked="@(item.Status == TodoStatus.Completed)"
-                               @onchange="@(() => ToggleDone(index))"
-                               title="Отметить выполненным / снять отметку" />
-                        <button class="btn btn-icon todo-progress-btn"
-                                @onclick="@(() => ToggleInProgress(index))"
-                                title="@(item.Status == TodoStatus.InProgress ? "Снять «в работе»" : "Взять в работу")">▶</button>
-                        <span class="todo-num">@(index + 1).</span>
-                        <input class="todo-text" value="@item.Content"
-                               @onchange="e => EditText(index, e.Value?.ToString())"
-                               title="Текст пункта (правка сохраняется при потере фокуса; пусто — удалить пункт)" />
-                        <button class="btn btn-icon todo-remove" @onclick="@(() => RemoveTodo(index))"
-                                title="Удалить пункт">×</button>
-                    </div>
-                }
-            </div>
-        }
-        <div class="todo-add">
-            <input value="@newTodoText"
-                   @oninput="e => newTodoText = e.Value?.ToString() ?? string.Empty"
-                   @onkeydown="OnTodoAddKey"
-                   placeholder="Новая цель (Enter — добавить)"
-                   title="Новая цель плана TODO (Enter — добавить)" />
-            <button class="btn" @onclick="AddTodo" title="Добавить цель (или Enter)">+</button>
-        </div>
+        <span class="toolbar-spacer"></span>
+        <button class="btn btn-icon" @onclick="OnClose"
+                title="Скрыть панель TODO">×</button>
     </div>
-}
+    @if (todo is not { Items.Count: > 0 })
+    {
+        <p class="muted todo-empty">
+            План пуст. Добавьте цели ниже — или агент заведёт план сам
+            (тулза todo_write при задаче с несколькими шагами).
+        </p>
+    }
+    else
+    {
+        <div class="todo-list">
+            @for (var i = 0; i < todo.Items.Count; i++)
+            {
+                var index = i;
+                var item = todo.Items[i];
+                <div class="todo-item @(item.Status == TodoStatus.Completed ? "done" : "") @(item.Status == TodoStatus.InProgress ? "progress" : "")">
+                    <input type="checkbox"
+                           @key="@($"todo-cb-{index}-{item.Status}")"
+                           checked="@(item.Status == TodoStatus.Completed)"
+                           @onchange="@(() => ToggleDone(index))"
+                           title="Отметить выполненным / снять отметку" />
+                    <button class="btn btn-icon todo-progress-btn"
+                            @onclick="@(() => ToggleInProgress(index))"
+                            title="@(item.Status == TodoStatus.InProgress ? "Снять «в работе»" : "Взять в работу")">▶</button>
+                    <span class="todo-num">@(index + 1).</span>
+                    <input class="todo-text" value="@item.Content"
+                           @onchange="e => EditText(index, e.Value?.ToString())"
+                           title="Текст пункта (правка сохраняется при потере фокуса; пусто — удалить пункт)" />
+                    <button class="btn btn-icon todo-remove" @onclick="@(() => RemoveTodo(index))"
+                            title="Удалить пункт">×</button>
+                </div>
+            }
+        </div>
+    }
+    <div class="todo-add">
+        <input value="@newTodoText"
+               @oninput="e => newTodoText = e.Value?.ToString() ?? string.Empty"
+               @onkeydown="OnTodoAddKey"
+               placeholder="Новая цель (Enter — добавить)"
+               title="Новая цель плана TODO (Enter — добавить)" />
+        <button class="btn" @onclick="AddTodo" title="Добавить цель (или Enter)">+</button>
+    </div>
+</div>
 
 @code {
     /// <summary>Id агента (план хранится в каталоге данных агента).</summary>
