@@ -9,7 +9,7 @@ _ROOTS = {"src", "tests", "tools", "config"}
 _DEVICE = re.compile(r"(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])", re.I)
 
 
-def _parse(ref: str) -> tuple[bool, str, int, int]:
+def parse_ref(ref: str) -> tuple[bool, str, int, int]:
     match = _REF.fullmatch(ref) if isinstance(ref, str) else None
     if not match:
         raise ValueError("ожидается путь:строка или путь:начало-конец")
@@ -67,7 +67,7 @@ def inspect_refs(
     files = {}
     for key, ref in refs.items():
         try:
-            external, path, start, stop = _parse(ref)
+            external, path, start, stop = parse_ref(ref)
             base = connector if external else root
             expected = saved.get(key)
             if base is None:

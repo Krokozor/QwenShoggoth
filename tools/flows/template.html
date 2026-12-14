@@ -9,7 +9,7 @@ body{margin:0;color:var(--ink);font:15px/1.53 'Segoe UI',system-ui,sans-serif;ba
 a{color:var(--teal);text-decoration:none}a:hover{text-decoration:underline}
 button,input{font:inherit;color:inherit}button{background:none;border:0;cursor:pointer;text-align:inherit}button:disabled{opacity:.42;cursor:default}
 button,a,input{outline-offset:3px}button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #347bea}
-code,kbd,.num{font-family:var(--mono);font-variant-numeric:tabular-nums}.links .chip{overflow-wrap:anywhere;color:#00665d;background:#e6f4f0}.links .chip:hover{background:#d6eae4}.links.stepRefs{gap:4px}code{overflow-wrap:anywhere;white-space:normal}
+code,kbd,.num{font-family:var(--mono);font-variant-numeric:tabular-nums}.links .chip{overflow-wrap:anywhere;color:#00665d;background:#e6f4f0}.links .chip:hover{background:#d6eae4}.links.stepRefs{gap:4px}.methodLabel{margin-top:12px}code{overflow-wrap:anywhere;white-space:normal}
 h1,h2,h3,p{margin:0}h1{font-size:clamp(26px,2.4vw,36px);line-height:1.16;letter-spacing:-.035em;font-weight:690}
 h2{font-size:20px;letter-spacing:-.02em;line-height:1.25}h3{font-size:16px;line-height:1.28}
 .menu{display:none}.side{position:fixed;inset:0 auto 0 0;width:var(--side);background:#102e3a;color:#c5d6dc;overflow-y:auto;scrollbar-color:#46606a transparent;scrollbar-width:thin;padding:21px 14px 36px;z-index:7}
@@ -152,12 +152,12 @@ const link=(ref,label='',cls='source')=>`<a class="${cls}" target="_blank" rel="
 const tag=(c,v)=>`<span class="key ${c}"><i class="dot"></i>${e(v)}</span>`;
 const legend=obj=>`<div class="legend">${Object.entries(obj).map(a=>tag(...a)).join('')}</div>`;
 const icon=`<svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true"><g fill="none" stroke="#8bdcc5" stroke-width="2.1" stroke-linejoin="round"><path d="M7 8h13l9 10-9 10H7l9-10z"/><path d="M16 18h13"/></g><g stroke="#102e3a" stroke-width="2" fill="#b9f4e3"><circle cx="7" cy="8" r="4.8"/><circle cx="7" cy="28" r="4.8"/><circle cx="16" cy="18" r="4.5"/><circle cx="29" cy="18" r="4.8"/></g></svg>`;
-const items=Object.entries(D.catalog).flatMap(([k,arr])=>arr.map((r,i)=>({path:`catalog/${k}/${i}`,label:r.name,hint:D.captions[k]+' · '+r.sub,text:flat(JSON.stringify(r))})));
+const items=Object.entries(D.catalog).flatMap(([k,arr])=>arr.map((r,i)=>({path:`catalog/${k}/${i}`,label:r.name,hint:k==='methods'?r.members[0]+' · '+r.ref:D.captions[k]+' · '+r.sub,text:flat(JSON.stringify(r))})));
 const facts=Object.fromEntries(F.map(g=>[g.id,document.getElementById(g.id).querySelector('.facts')]));
 const records=F.flatMap((g,i)=>[{path:g.id,label:g.title,hint:'Схема '+n(i+1)+' · '+g.group,text:flat(g.title+' '+facts[g.id].textContent+' '+g.lead+' '+g.actors.flat().join(' ')+' '+g.notes.join(' '))},...g.steps.map((s,j)=>({path:g.id+'/'+(j+1),label:s[2],hint:n(i+1)+' / '+n(j+1)+' · '+g.title,text:flat(s.slice(2,6).join(' ')+' '+g.actors[s[0]][1]+' '+g.actors[s[1]][1])}))]);
 const navLink=(dest,no,title)=>`<a class="navlink" data-nav="${dest}" href="#${dest}"><span class="num">${no}</span>${e(title)}</a>`;
 let group='';
-$('#side').innerHTML=`<a class="brand" href="#home">${icon}<div><strong>QwenShoggoth</strong><small>Потоки данных</small></div></a><button type="button" class="searchBtn" id="search"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="5.8"/><path d="m12 12 6 6"/></svg>Поиск по карте <kbd>/</kbd></button>`+navLink('home','◫','Общая схема')+navLink('catalog','≡','Справочник интерфейсов')+F.map((g,i)=>{const head=g.group===group?'':`<div class="navHeading">${e(g.group)}</div>`;group=g.group;return head+navLink(g.id,n(i+1),g.title)}).join('');
+$('#side').innerHTML=`<a class="brand" href="#home">${icon}<div><strong>QwenShoggoth</strong><small>Потоки данных</small></div></a><button type="button" class="searchBtn" id="search"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="5.8"/><path d="m12 12 6 6"/></svg>Поиск по карте <kbd>/</kbd></button>`+navLink('home','◫','Общая схема')+navLink('catalog','≡','Справочник кода')+F.map((g,i)=>{const head=g.group===group?'':`<div class="navHeading">${e(g.group)}</div>`;group=g.group;return head+navLink(g.id,n(i+1),g.title)}).join('');
 const chartNodes=[
 ['turn','Чат и API','SendMessageRequest','ui'],['turn','Сессия','AgentSupervisor','core'],['state','Файлы агента','IAgentStore','store'],
 ['board','Канбан','KanbanService','core'],['loop','Ход агента','AgentLoop','core'],['mcp','Инструменты','IToolRegistry','io'],
@@ -186,7 +186,7 @@ function home(){
  `<div class="layout"><div class="card"><div class="masterTop"><h3>Основные связи</h3><span class="sub">Отправитель → получатель</span></div>
  <div class="overview" id="overview"><svg id="wires" aria-hidden="true"></svg>${chartNodes.map(([id,name,sym,k],i)=>{let [x,y]=point(i);return `<a href="#${id}${i===1?'/4':''}" class="node ${k} ${i===4?'feature':''}" style="left:${x}%;top:${y}%" title="${e(byId[id].title)}"><strong><i class="dot"></i>${e(name)}</strong><code>${e(sym)}</code></a>`}).join('')}</div>
  <div class="capbar">${legend({ui:'Интерфейс',core:'Логика',store:'Хранение',io:'Адаптер',host:'Хост',external:'Внешний процесс'})}<p class="thin" style="margin-top:9px">На общей схеме показаны основные направления. Возврат ответа и условия ветвления раскрыты в отдельных сценариях. Коннектор участвует только при выборе шлюза.</p></div></div>
- <div class="aside"><section class="card pad accent"><div class="overline">Срез системы</div><div class="metrics">${[[F.length,'схем'],[F.reduce((s,g)=>s+g.steps.length,0),'переходов'],[D.catalog.interfaces.length,'интерфейсов C#'],[D.catalog.routes.length,'HTTP и WebSocket']].map(([a,b])=>`<div><b>${a}</b><span>${b}</span></div>`).join('')}</div><a href="#catalog" class="quick"><strong>Справочник интерфейсов</strong></a>
+ <div class="aside"><section class="card pad accent"><div class="overline">Срез системы</div><div class="metrics">${[[F.length,'схем'],[F.reduce((s,g)=>s+g.steps.length,0),'переходов'],[D.catalog.interfaces.length,'интерфейсов C#'],[D.catalog.routes.length,'HTTP и WebSocket']].map(([a,b])=>`<div><b>${a}</b><span>${b}</span></div>`).join('')}</div><a href="#catalog" class="quick"><strong>Справочник кода</strong></a>
     <div class="links"><a href="INDEX.md">Для агентов · Markdown</a><a href="graph.json">Граф JSON</a></div></section>
  <section class="card pad stack"><h3>Что происходит, если…</h3>
  ${quick('attention/9','Отчёт появился после запуска','Сравнить живой буфер с восстановлением из журнала.')}
@@ -201,11 +201,11 @@ const nex=%%nex%%;
 function pair(g,a,b){return `<div class="flowpair"><span class="chip">${e(g.actors[a][0])}</span> → <span class="chip">${e(g.actors[b][0])}</span></div>`}
 function detail(g,i,mini=false){
  const [a,b,t,c,x,r,k]=g.steps[i];
- const inf=`<code class="spec">${e(c)}</code><p class="desc">${e(x)}</p>${link(r)}${stepRefs(g,g.steps[i])}`;
+ const inf=`<code class="spec">${e(c)}</code><p class="desc">${e(x)}</p>${link(r)}${stepRefs(g,i)}`;
  if(mini)return `<div class="inlineD" style="display:none">${pair(g,a,b)}${inf}</div>`;
  return `<div class="inspectStep ${k}" aria-live="polite"><div class="spread"><div class="overline">${D.labels[k]}</div><span class="thin num">${n(i+1)} / ${n(g.steps.length)}</span></div><h2>${e(t)}</h2>${pair(g,a,b)}${inf}<div class="pager"><button class="btn" data-delta="-1" ${i===0?'disabled':''}>← Назад</button><button class="btn" data-delta="1" ${i===g.steps.length-1?'disabled':''}>Далее →</button></div><hr></div>`
 }
-function fullrow(g,i){const [a,b,t,c,x,r,k]=g.steps[i];return `<section class="allrow ${k}" id="step${i}"><div class="num">${n(i+1)} · ${D.labels[k]}</div><h3>${e(t)}</h3>${pair(g,a,b)}<code class="spec">${e(c)}</code><div class="desc">${e(x)}</div>${link(r)}${stepRefs(g,g.steps[i])}</section>`}
+function fullrow(g,i){const [a,b,t,c,x,r,k]=g.steps[i];return `<section class="allrow ${k}" id="step${i}"><div class="num">${n(i+1)} · ${D.labels[k]}</div><h3>${e(t)}</h3>${pair(g,a,b)}<code class="spec">${e(c)}</code><div class="desc">${e(x)}</div>${link(r)}${stepRefs(g,i)}</section>`}
 function seqrow(g,i,active){
  const [a,b,t,c,x,r,k]=g.steps[i],N=g.actors.length,percent=j=>(j+.5)*100/N;
  const left=percent(Math.min(a,b)),width=100*Math.abs(b-a)/N;
@@ -329,14 +329,26 @@ function mentions(g,s,k,r){
  const tokens=new Set(raw.split(/[^A-Za-z0-9._]+/).flatMap(t=>[t,...t.split('.')]));
  return names.some(x=>tokens.has(x))
 }
-function stepRefs(g,s){
+function stepRefs(g,i){
+ const s=g.steps[i];
  const found=[];
  for(const k of ['interfaces','signals','events','routes']){
    D.catalog[k].forEach((r,j)=>{if(mentions(g,s,k,r))found.push('<a class="chip" href="#catalog/'+k+'/'+j+'">'+e(r.name)+' ↗</a>')})
  }
- return found.length?'<div class="links stepRefs">'+found.join('')+'</div>':''
+ const refs=found.length?'<div class="links stepRefs">'+found.join('')+'</div>':'';
+ const methods=[];
+ D.catalog.methods.forEach((r,j)=>{
+   if(r.steps.some(([k,step])=>k===g.id&&step===i+1)){
+     methods.push(`<a class="chip" href="#catalog/methods/${j}" title="${e(r.members[0])}">${e(r.name)} ↗</a>`)
+   }
+ });
+ return refs+(methods.length?`<div class="thin methodLabel">Методы в диапазоне шага</div><div class="links">${methods.join('')}</div>`:'')
 }
 function reverseRefs(k,r){
+ if(k==='methods'){
+   const links=r.steps.map(([flow,number])=>`<a class="chip" href="#${flow}/${number}">${e(byId[flow].title)} · ${n(number)}</a>`);
+   return `<div class="overline methodLabel">Шаги с этим участком кода</div><div class="links">${links.join('')}</div>`
+ }
  const found=[];
  F.forEach((g,i)=>{
   const at=g.steps.findIndex(s=>mentions(g,s,k,r));
@@ -349,7 +361,7 @@ function catalog(kind,index){
  if(!Object.hasOwn(D.captions,kind))kind='interfaces';
  $('#crumb').innerHTML='<a href="#home">Карта</a> / Справочник';
  const rows=D.catalog[kind];
- $('#content').innerHTML=head('Справочник интерфейсов',D.intro[kind])+`<div class="tabs">${Object.entries(D.captions).map(([k,v])=>`<a class="tab ${kind===k?'current':''}" href="#catalog/${k}">${v} · ${D.catalog[k].length}</a>`).join('')}</div>
+ $('#content').innerHTML=head('Справочник кода',D.intro[kind])+`<div class="tabs">${Object.entries(D.captions).map(([k,v])=>`<a class="tab ${kind===k?'current':''}" href="#catalog/${k}">${v} · ${D.catalog[k].length}</a>`).join('')}</div>
  <input id="filter" class="filter" type="search" aria-label="Фильтр справочника" placeholder="Поиск по именам, типам, файлам и параметрам"><div id="count" class="thin"></div><div id="listing"></div>`;
  function draw(q,selected){
   const keep=rows.map((r,j)=>[r,j]).filter(([r])=>flat(JSON.stringify(r)).includes(flat(q.trim())));
@@ -357,7 +369,7 @@ function catalog(kind,index){
   $('#listing').innerHTML=keep.map(([r,j])=>{
    const note=kind==='interfaces'?'Прямые реализации':kind==='routes'?'Типы запросов':'Упоминания в коде';
    const extra=r.links.length?`<div class="overline" style="margin-top:16px">${note} · ${r.links.length}</div><div class="links">${r.links.map(([l,ref])=>link(ref,l,'')).join('')}</div>`:'';
-   const sub=kind==='interfaces'?r.sub+' · '+r.members.length+' членов':kind==='routes'?r.sub:kind==='pages'?r.sub:r.sub+' · '+r.links.length;
+   const sub=kind==='interfaces'?r.sub+' · '+r.members.length+' членов':kind==='routes'?r.sub:kind==='methods'?r.ref.split('/').pop():kind==='pages'?r.sub:r.sub+' · '+r.links.length;
    return `<details class="card" id="entry${j}" ${j===selected?'open':''}><summary><strong>${e(r.name)}</strong><span class="thin">${e(sub)}</span></summary><div class="itembody"><div class="spread"><b>${e(r.sub)}</b>${link(r.ref)}</div>${r.members.map(v=>`<code class="member">${e(v)}</code>`).join('')}${r.results?`<p style="margin-top:12px" class="sub">Результаты · <code>${e(r.results)}</code></p>`:''}${extra}${reverseRefs(kind,r)}<div class="links"><a href="#catalog/${kind}/${j}">Ссылка на запись</a></div></div></details>`
   }).join('')
  }

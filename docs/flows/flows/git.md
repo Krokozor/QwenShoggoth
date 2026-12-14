@@ -88,3 +88,19 @@
 - Повторное создание рабочей копии и старт от настроенной базовой ветки. `tests/Shoggoth.Core.Tests/GitWorkspaceTests.cs:55-81`
 - Проверка обеих веток без сдвига ссылок. При конфликте команда не запускается. `tests/Shoggoth.Core.Tests/ReviewServiceTests.cs:168-209`
 - Изменения в базовой копии блокируют слияние. Ручное слияние закрывает задачу. `tests/Shoggoth.Core.Tests/ReviewServiceTests.cs:431-454`
+
+## Методы C# в диапазонах шагов
+
+- 01 · [Api.MapShoggothApi · 34-810](../catalog/methods-2.md#method-33)
+- 02, 05 · [AgentSupervisor.AssignTask · 2362-2438](../catalog/methods-1.md#method-12)
+- 03 · [GitWorkspace.CheckWorktreeAsync · 91-110](../catalog/methods-4.md#method-62)
+- 04 · [GitWorkspace.EnsureWorktreeAsync · 116-167](../catalog/methods-4.md#method-63)
+- 06 · [GitCommitTool.ExecuteAsync · 153-173](../catalog/methods-4.md#method-61)
+- 07 · [ReviewService.CheckMergeAsync · 87-111](../catalog/methods-6.md#method-124)
+- 07 · [ReviewService.MergeCandidateAsync · 113-122](../catalog/methods-6.md#method-126)
+- 08 · [ReviewService.ReviewAsync · 69-108](../catalog/methods-7.md#method-131)
+- 09 · [ReviewService.RejectAsync · 110-154](../catalog/methods-7.md#method-130)
+- 10, 11, 14 · [ReviewService.MergeReviewedAsync · 197-245](../catalog/methods-7.md#method-129)
+- 12 · [ReviewService.MergeManuallyAsync · 275-317](../catalog/methods-7.md#method-127)
+- 13 · [ReviewService.MergeReservedAsync · 336-381](../catalog/methods-7.md#method-128)
+- 14 · [ReviewService.CleanupDoneTaskAsync · 252-269](../catalog/methods-6.md#method-125)

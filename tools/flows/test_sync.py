@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -47,6 +48,67 @@ class FlowTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0 if ok else 1, proc.stdout + proc.stderr)
         return proc.stdout + proc.stderr
+
+    def test_method_index_tracks_implementations_across_flows(self):
+        manifest = json.loads((self.docs / "graph.json").read_text("utf8"))
+        self.assertIn("methods", manifest["catalog"].keys())
+        pages = manifest["catalog"]["methods"]
+        label = "RetryingLlmClient.StreamAsync"
+        entries = [(p, (self.docs / p).read_text("utf8")) for p in pages]
+        page, text = next((p, t) for p, t in entries if f"## `{label}`" in t)
+        block = text.split(f"## `{label}`")[1].split("\n## ")[0]
+        self.assertIn("IAsyncEnumerable<LlmChunk> StreamAsync(", block)
+        for key, step in [("retry", "03"), ("inference", "13")]:
+            path = manifest["flows"][key]["doc"]
+            self.assertIn(f"[{key} · {step}](../{path})", block)
+            self.assertIn(f"](../{page}#method-", (self.docs / path).read_text("utf8"))
+        html = (self.docs / "index.html").read_text("utf8")
+        raw = html.split('<script id="data" type="application/json">')[1].split("</script>")[0]
+        methods = json.loads(raw)["catalog"]["methods"]
+        method = next(m for m in methods if m["name"] == label)
+        self.assertIn(["retry", 3], method["steps"])
+        self.assertIn(["inference", 13], method["steps"])
+        self.assertIn(
+            ["retry", 5], next(m["steps"] for m in methods if m["name"] == "AgentSupervisor.CanRetryTurn")
+        )
+
+    def test_method_signature_change_outside_anchored_lines(self):
+        path = "src/Shoggoth.Core/Probe.cs"
+        owner = self.root / path
+        source = """class Probe {
+    void Outside() {}
+    int Decide()
+    {
+        return 1;
+    }
+    int Decide(int n) => n;
+    void OutsideAfter() {}
+}"""
+        owner.write_text(source, "utf8")
+        graph = json.loads(self.graph.read_text("utf8"))
+        graph["edges"][0]["source"] = path + ":5-7"
+        self.graph.write_text(json.dumps(graph, ensure_ascii=False), "utf8")
+        self.run_sync("write", "--reviewed", "retry")
+        owner.write_text(source.replace("int Decide()", "long Decide()"), "utf8")
+        msg = self.run_sync("check", ok=False)
+        self.assertIn("catalog/methods-", msg)
+        self.run_sync("write")
+        self.run_sync("check")
+        results = "".join(p.read_text("utf8") for p in (self.docs / "catalog").glob("methods-*.md"))
+        self.assertEqual(results.count("## `Probe.Decide`"), 2)
+        self.assertIn("long Decide()", results)
+        self.assertNotIn("Probe.Outside", results)
+        card = (self.docs / "flows/retry-policy.md").read_text("utf8")
+        links = re.findall(r"\[(Probe\.Decide[^\]]*)\]\(\.\./([^#]+)#(method-\d+)\)", card)
+        self.assertEqual(len(links), 2)
+        self.assertEqual(len({name for name, _, _ in links}), 2)
+        destinations = set()
+        for _, page, anchor in links:
+            doc = (self.docs / page).read_text("utf8")
+            entry = doc.split(f'<a name="{anchor}"></a>')[1].split("<a name=")[0]
+            self.assertIn("Probe.Decide", entry)
+            destinations.add(entry)
+        self.assertEqual(len(destinations), 2)
 
     def test_move_without_accepting_behavior(self):
         before = json.loads(self.graph.read_text("utf8"))["edges"][2]["source"]

@@ -83,3 +83,16 @@
 - После перезапуска из двух конкурирующих ответов доставляется один. `tests/Shoggoth.Core.Tests/AgentSupervisorPersistenceTests.cs:50-78`
 - Ограничение по роли и явный отказ человека. `tests/Shoggoth.Core.Tests/AgentSupervisorPersistenceTests.cs:104-125`
 - Восстановление после сбоя между записью входящих и подтверждением. `tests/Shoggoth.Core.Tests/AgentSupervisorPersistenceTests.cs:128-142`
+
+## Методы C# в диапазонах шагов
+
+- 01 · [ToolPolicy.IsTerminalAllowed · 39-41](../catalog/methods-7.md#method-143)
+- 02, 03 · [AgentLoop.RunAsync · 22-529](../catalog/methods-1.md#method-8)
+- 04 · [TerminalRouter.RouteTerminal · 37-84](../catalog/methods-7.md#method-142)
+- 05 · [KanbanService.AskHuman · 106-123](../catalog/methods-4.md#method-72)
+- 08, 10, 12 · [AgentSupervisor.AnswerDecision · 1288-1312](../catalog/methods-1.md#method-11)
+- 09, 11 · [KanbanService.AnswerDecision · 127-137](../catalog/methods-4.md#method-71)
+- 11 · [KanbanService.ConfirmDecision · 139-144](../catalog/methods-4.md#method-73)
+- 12 · [AgentSupervisor.RunWakeLoopAsync · 1319-1343](../catalog/methods-2.md#method-28)
+- 13 · [AgentInbox.DrainInbox · 258-288](../catalog/methods-1.md#method-1)
+- 14 · [AgentSupervisor.RestoreSessions · 2470-2663](../catalog/methods-2.md#method-22)

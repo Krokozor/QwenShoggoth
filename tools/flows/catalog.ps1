@@ -1,5 +1,6 @@
 #requires -Version 7.5
 using namespace System.Linq
+using namespace Microsoft.CodeAnalysis
 using namespace Microsoft.CodeAnalysis.CSharp
 using namespace Microsoft.CodeAnalysis.CSharp.Syntax
 
@@ -25,6 +26,29 @@ function Get-MemberSignature($member) {
     $body = $member.Body ?? $member.ExpressionBody
     if ($body) { $text = $text.Substring(0, $body.SpanStart - $member.SpanStart) }
     Format-Declaration $text
+}
+
+function Get-MethodSignature($method) {
+    # Remove comments as Roslyn trivia, preserving whitespace inside string literals.
+    $signature = $method.WithAttributeLists([SyntaxFactory]::List[AttributeListSyntax]()).WithBody($null).WithExpressionBody($null)
+    $strip = [Func[SyntaxTrivia,SyntaxTrivia,SyntaxTrivia]]{ [SyntaxTrivia]::new() }
+    $signature = [SyntaxNodeExtensions]::ReplaceTrivia[MethodDeclarationSyntax]($signature, $signature.DescendantTrivia(), $strip)
+    [SyntaxNodeExtensions]::NormalizeWhitespace[MethodDeclarationSyntax]($signature, '', ' ', $false).ToString().TrimEnd(';')
+}
+
+function Get-MethodEntry($method) {
+    $qualified = ($method.ExplicitInterfaceSpecifier?.DescendantTokens().Text -join '') + $method.Identifier.ValueText
+    $space = @()
+    foreach ($owner in $method.Ancestors()) {
+        if ($owner -is [TypeDeclarationSyntax]) {
+            $qualified = $owner.Identifier.ValueText + '.' + $qualified
+        } elseif ($owner -is [BaseNamespaceDeclarationSyntax]) {
+            $space = @($owner.Name.DescendantTokens().Text -join '') + $space
+        }
+    }
+    $scope = if ($space) { $space -join '.' } else { $file.Split('/')[1] }
+    [ordered]@{name=$qualified; sub=$scope; ref=Get-SourceRef $method
+        members=@(Get-MethodSignature $method); links=@()}
 }
 
 function Get-PageEntries([string]$source) {
@@ -116,6 +140,7 @@ $pages = @()
 $signals = @()
 $events = @()
 $routes = @()
+$methodEntries = [Collections.Generic.List[object]]::new()
 $records = @{}
 $implementations = @{}
 $files = [ordered]@{}
@@ -158,11 +183,14 @@ foreach ($file in $paths) {
             }
         }
     }
-    if ($source -cnotmatch '\bapp\s*\.\s*Map') { continue }
     $methods = @{}
     foreach ($method in [Enumerable]::OfType[MethodDeclarationSyntax]($syntax.DescendantNodes())) {
         $methods[$method.Identifier.ValueText] = $method
+        if ($method.Parent -is [TypeDeclarationSyntax] -and ($method.Body -or $method.ExpressionBody)) {
+            $methodEntries.Add((Get-MethodEntry $method))
+        }
     }
+    if ($source -cnotmatch '\bapp\s*\.\s*Map') { continue }
     foreach ($call in [Enumerable]::OfType[InvocationExpressionSyntax]($syntax.DescendantNodes())) {
         if ($call.Expression.ToString() -cmatch '^app\s*\.\s*Map(Get|Post|Delete|Put|Patch)?$') {
             $routes += Get-RouteEntry $call ([string]$Matches[1]).ToUpperInvariant() $methods
@@ -203,5 +231,5 @@ if ($symbols.Count) {
     }
 }
 $catalog = [ordered]@{interfaces=@($interfaces | Sort-Object { $_.name } -Culture en-US)
-    routes=$routes; pages=@($pages | Sort-Object { $_.name } -Culture en-US); events=$events; signals=$signals}
+    routes=$routes; pages=@($pages | Sort-Object { $_.name } -Culture en-US); events=$events; signals=$signals; methods=$methodEntries}
 [Console]::WriteLine(($catalog | ConvertTo-Json -Depth 10 -Compress))

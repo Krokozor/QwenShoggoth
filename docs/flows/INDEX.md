@@ -70,6 +70,14 @@ QwenShoggoth `main` · Shoggoth-Connector `b521594`
   - [decision.asked … agent.renamed](catalog/events-1.md)
   - [agent.reparented … browser.close_failed](catalog/events-2.md)
   - [agent.downloads_archived … system.event_error](catalog/events-3.md)
+- **Методы C#**
+  - [AgentInbox.DrainInbox … AgentSupervisor.PersistHistory](catalog/methods-1.md)
+  - [AgentSupervisor.RecordServerFallback … AttentionService.Snippet](catalog/methods-2.md)
+  - [BackgroundJobQueue.Enqueue … GatewayRedaction.Visit](catalog/methods-3.md)
+  - [GitCommitTool.ExecuteAsync … LiveHub.OnTurnEnded](catalog/methods-4.md)
+  - [McpClient.CallToolAsync … OpenAiLlmClient.TryBuildDataUrl](catalog/methods-5.md)
+  - [PlaywrightBrowserHub.GetOrCreateBrowserAsync … ReviewService.MergeCandidateAsync](catalog/methods-6.md)
+  - [ReviewService.MergeManuallyAsync … WatchdogLoop.RunAsync](catalog/methods-7.md)
 
 ## Проверка актуальности
 

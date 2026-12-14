@@ -9,7 +9,7 @@ body{margin:0;color:var(--ink);font:15px/1.53 'Segoe UI',system-ui,sans-serif;ba
 a{color:var(--teal);text-decoration:none}a:hover{text-decoration:underline}
 button,input{font:inherit;color:inherit}button{background:none;border:0;cursor:pointer;text-align:inherit}button:disabled{opacity:.42;cursor:default}
 button,a,input{outline-offset:3px}button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #347bea}
-code,kbd,.num{font-family:var(--mono);font-variant-numeric:tabular-nums}.links .chip{overflow-wrap:anywhere;color:#00665d;background:#e6f4f0}.links .chip:hover{background:#d6eae4}.links.stepRefs{gap:4px}code{overflow-wrap:anywhere;white-space:normal}
+code,kbd,.num{font-family:var(--mono);font-variant-numeric:tabular-nums}.links .chip{overflow-wrap:anywhere;color:#00665d;background:#e6f4f0}.links .chip:hover{background:#d6eae4}.links.stepRefs{gap:4px}.methodLabel{margin-top:12px}code{overflow-wrap:anywhere;white-space:normal}
 h1,h2,h3,p{margin:0}h1{font-size:clamp(26px,2.4vw,36px);line-height:1.16;letter-spacing:-.035em;font-weight:690}
 h2{font-size:20px;letter-spacing:-.02em;line-height:1.25}h3{font-size:16px;line-height:1.28}
 .menu{display:none}.side{position:fixed;inset:0 auto 0 0;width:var(--side);background:#102e3a;color:#c5d6dc;overflow-y:auto;scrollbar-color:#46606a transparent;scrollbar-width:thin;padding:21px 14px 36px;z-index:7}
@@ -157,7 +157,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <li><a href="#mcp">Внешние инструменты через MCP</a></li>
 <li><a href="#browser">Браузер агента и ручное управление</a></li>
 <li><a href="#build">Самосборка и смена версии хоста</a></li>
-</ol><a href="#catalog">Справочник интерфейсов</a></nav>
+</ol><a href="#catalog">Справочник кода</a></nav>
 <article class="card pad" id="project"><h2>Запуск и смена проекта</h2>
 <p>Host создаёт отдельный набор сервисов для каждого проекта. Реестр выбирает один активный проект и управляет его циклом обработки сообщений.</p><p><a href="flows/project.md">Карточка Markdown</a></p>
 <div class="facts">
@@ -1815,7 +1815,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Код 42 и маркер приводят к чтению нового указателя <code>tests/Shoggoth.Core.Tests/SelfBuildTests.cs:228-255</code></p>
 <p>Возврат последней стабильной версии после ряда сбоев <code>tests/Shoggoth.Core.Tests/SelfBuildTests.cs:297-352</code></p>
 <a href="#home">↑ К оглавлению</a></article>
-<section id="catalog"><h2>Справочник интерфейсов</h2>
+<section id="catalog"><h2>Справочник кода</h2>
 <h3>Интерфейсы C#</h3><p>Публичные интерфейсы в src. Приведены объявления и классы, прямо указывающие интерфейс в списке базовых типов. Присутствие класса в каталоге не означает его регистрацию для каждой роли.</p>
 <section class="card pad"><h3>IAgentStore</h3>
 <p><code>Storage</code> · <code>src/Shoggoth.Core/Storage/IAgentStore.cs:111-192</code></p>
@@ -2675,6 +2675,820 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>AgentLoop.cs · 157 · <code>src/Shoggoth.Core/Agents/AgentLoop.cs:157</code></p>
 <p>AgentSupervisor.cs · 1552 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1552</code></p>
 <p>LiveHub.cs · 234 · <code>src/Shoggoth.Host/LiveHub.cs:234</code></p>
+</section>
+<h3>Методы C#</h3><p>Методы с телом в src, чьи строки пересекаются с шагами сценариев. Ссылка ведёт к определению. Совпадение строк само по себе не доказывает вызов. Для перегрузок сравните параметры и путь.</p>
+<section class="card pad"><h3>AgentInbox.DrainInbox</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentInbox.cs:258-288</code></p>
+<code class="member">public bool DrainInbox(AgentSession session, Action&lt;AgentSession&gt; persistHistory)</code>
+<a href="#turn">turn · 12</a>
+<a href="#state">state · 02</a>
+<a href="#delegation">delegation · 06</a>
+<a href="#human">human · 13</a>
+</section>
+<section class="card pad"><h3>AgentInbox.PersistInbox</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentInbox.cs:322-328</code></p>
+<code class="member">private void PersistInbox(AgentSession session)</code>
+<a href="#state">state · 01</a>
+</section>
+<section class="card pad"><h3>AgentInbox.Send</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentInbox.cs:73-149</code></p>
+<code class="member">public void Send(AgentId id, string text, string from = Actors.Human, bool wake = true, IReadOnlyList&lt;ChatAttachment&gt;? attachments = null)</code>
+<a href="#turn">turn · 05</a>
+<a href="#turn">turn · 06</a>
+<a href="#turn">turn · 07</a>
+<a href="#attachments">attachments · 07</a>
+</section>
+<section class="card pad"><h3>AgentInbox.ToUserChatMessage</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentInbox.cs:334-348</code></p>
+<code class="member">private static ChatMessage ToUserChatMessage(AgentSession session, InboxMessage message)</code>
+<a href="#attachments">attachments · 08</a>
+</section>
+<section class="card pad"><h3>AgentLoop.AddToConversation</h3>
+<p><code>Shoggoth.Core.Agents</code> · <code>src/Shoggoth.Core/Agents/AgentLoop.cs:635-648</code></p>
+<code class="member">private static void AddToConversation(AgentLoopRequest request, ChatMessage message)</code>
+<a href="#loop">loop · 14</a>
+</section>
+<section class="card pad"><h3>AgentLoop.AddToolResponse</h3>
+<p><code>Shoggoth.Core.Agents</code> · <code>src/Shoggoth.Core/Agents/AgentLoop.cs:616-628</code></p>
+<code class="member">private static void AddToolResponse(AgentLoopRequest request, string toolCallId, string content, long? durationMs = null)</code>
+<a href="#loop">loop · 14</a>
+</section>
+<section class="card pad"><h3>AgentLoop.FlushBatch</h3>
+<p><code>Shoggoth.Core.Agents</code> · <code>src/Shoggoth.Core/Agents/AgentLoop.cs:595-604</code></p>
+<code class="member">private static IEnumerable&lt;AgentEvent&gt; FlushBatch(AgentLoopRequest request, List&lt;BatchResult&gt; batch)</code>
+<a href="#loop">loop · 14</a>
+</section>
+<section class="card pad"><h3>AgentLoop.RunAsync</h3>
+<p><code>Shoggoth.Core.Agents</code> · <code>src/Shoggoth.Core/Agents/AgentLoop.cs:22-529</code></p>
+<code class="member">public async IAsyncEnumerable&lt;AgentEvent&gt; RunAsync(AgentLoopRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)</code>
+<a href="#loop">loop · 02</a>
+<a href="#loop">loop · 03</a>
+<a href="#loop">loop · 05</a>
+<a href="#loop">loop · 07</a>
+<a href="#loop">loop · 08</a>
+<a href="#loop">loop · 09</a>
+<a href="#loop">loop · 10</a>
+<a href="#loop">loop · 13</a>
+<a href="#inference">inference · 11</a>
+<a href="#human">human · 02</a>
+<a href="#human">human · 03</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.AcquireOrReuseTurnLease</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2697-2712</code></p>
+<code class="member">private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(AgentSession session)</code>
+<a href="#slot">slot · 01</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.AcquireTurnLeaseForSession</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2746-2754</code></p>
+<code class="member">private SlotManager.TurnSlotLease AcquireTurnLeaseForSession(AgentSession session)</code>
+<a href="#slot">slot · 02</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.AnswerDecision</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1288-1312</code></p>
+<code class="member">public bool AnswerDecision(Guid id, string? answer)</code>
+<a href="#human">human · 08</a>
+<a href="#human">human · 10</a>
+<a href="#human">human · 12</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.AssignTask</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2362-2438</code></p>
+<code class="member">public async Task AssignTask(AgentId id, string taskId, string actor = Actors.Human, bool notify = true, string? taskNote = null, CancellationToken cancellationToken = default)</code>
+<a href="#delegation">delegation · 04</a>
+<a href="#delegation">delegation · 05</a>
+<a href="#git">git · 02</a>
+<a href="#git">git · 05</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.BuildAssignmentMessage</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2446-2462</code></p>
+<code class="member">private static string BuildAssignmentMessage(string taskId, TaskCard card)</code>
+<a href="#delegation">delegation · 05</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.BuildLoopRequest</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3001-3068</code></p>
+<code class="member">private AgentLoopRequest BuildLoopRequest(AgentSession session, ILlmClient llm, string? llmModel, string llmServerId, bool llmVision)</code>
+<a href="#loop">loop · 01</a>
+<a href="#loop">loop · 12</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.CancelTurn</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2213-2230</code></p>
+<code class="member">public bool CancelTurn(AgentId id)</code>
+<a href="#retry">retry · 08</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.CanRetryTurn</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1779-1795</code></p>
+<code class="member">private bool CanRetryTurn(int attempts, DateTimeOffset? startedAt)</code>
+<a href="#retry">retry · 05</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.HasActiveDescendant</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1889-1913</code></p>
+<code class="member">private bool HasActiveDescendant(AgentId id)</code>
+<a href="#attention">attention · 02</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.IsRetryableTurnError</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1769-1771</code></p>
+<code class="member">private static bool IsRetryableTurnError(Exception ex)</code>
+<a href="#retry">retry · 05</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.NotifySpawnerOfFailure</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2042-2101</code></p>
+<code class="member">private void NotifySpawnerOfFailure(AgentSession session, TurnOutcome outcome)</code>
+<a href="#delegation">delegation · 09</a>
+<a href="#attention">attention · 05</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.PersistHistory</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1824-1845</code></p>
+<code class="member">private void PersistHistory(AgentSession session)</code>
+<a href="#state">state · 03</a>
+<a href="#state">state · 04</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.RecordServerFallback</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2761-2792</code></p>
+<code class="member">private void RecordServerFallback(AgentSession session, string? pinned, string actualServerId)</code>
+<a href="#slot">slot · 02</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.RestoreSessions</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2470-2663</code></p>
+<code class="member">public int RestoreSessions()</code>
+<a href="#state">state · 08</a>
+<a href="#state">state · 09</a>
+<a href="#state">state · 11</a>
+<a href="#state">state · 12</a>
+<a href="#state">state · 13</a>
+<a href="#human">human · 14</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.RetryMode</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1797-1802</code></p>
+<code class="member">private RetryModeKind RetryMode()</code>
+<a href="#retry">retry · 05</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.RouteFinalText</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-2015</code></p>
+<code class="member">private FinalTextRoute RouteFinalText(AgentSession session, string text, bool suppressPush, bool isUserTurn)</code>
+<a href="#delegation">delegation · 07</a>
+<a href="#delegation">delegation · 08</a>
+<a href="#retry">retry · 10</a>
+<a href="#attention">attention · 01</a>
+<a href="#attention">attention · 03</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.RunClaimedTurnAsync</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1422-1755</code></p>
+<code class="member">private async Task&lt;TurnOutcome&gt; RunClaimedTurnAsync(AgentSession session, CancellationToken cancellationToken, bool suppressFinalTextRouting)</code>
+<a href="#turn">turn · 11</a>
+<a href="#turn">turn · 13</a>
+<a href="#state">state · 06</a>
+<a href="#loop">loop · 06</a>
+<a href="#slot">slot · 05</a>
+<a href="#slot">slot · 13</a>
+<a href="#retry">retry · 02</a>
+<a href="#retry">retry · 04</a>
+<a href="#retry">retry · 06</a>
+<a href="#retry">retry · 09</a>
+<a href="#retry">retry · 11</a>
+<a href="#retry">retry · 12</a>
+<a href="#retry">retry · 13</a>
+<a href="#live">live · 03</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.RunTurnAsync</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1386-1420</code></p>
+<code class="member">public async Task&lt;TurnOutcome&gt; RunTurnAsync(AgentId id, CancellationToken cancellationToken = default, bool suppressFinalTextRouting = false)</code>
+<a href="#turn">turn · 10</a>
+<a href="#retry">retry · 14</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.RunUntilIdleAsync</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2301-2350</code></p>
+<code class="member">public async Task RunUntilIdleAsync(AgentId id, CancellationToken cancellationToken = default)</code>
+<a href="#turn">turn · 09</a>
+<a href="#turn">turn · 14</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.RunWakeLoopAsync</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1319-1343</code></p>
+<code class="member">public async Task RunWakeLoopAsync(CancellationToken cancellationToken = default)</code>
+<a href="#turn">turn · 08</a>
+<a href="#human">human · 12</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.Send</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1276-1282</code></p>
+<code class="member">public void Send(AgentId id, string text, string from = Actors.Human, bool wake = true, IReadOnlyList&lt;ChatAttachment&gt;? attachments = null)</code>
+<a href="#turn">turn · 04</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.SpawnAndAssignAsync</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:556-588</code></p>
+<code class="member">public async Task&lt;AgentId&gt; SpawnAndAssignAsync(string profileId, string name, bool persistent, string? taskId, string actor, int slotPriority = 0, AgentId? spawnedBy = null, bool notify = false, string? taskNote = null, CancellationToken cancellationToken = default, string? gatewayModel = null)</code>
+<a href="#delegation">delegation · 02</a>
+</section>
+<section class="card pad"><h3>Api.FramePumpAsync</h3>
+<p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/Api.cs:829-851</code></p>
+<code class="member">private static async Task FramePumpAsync(IBrowserHub hub, AgentId id, WebSocket ws, CancellationToken ct)</code>
+<a href="#browser">browser · 09</a>
+</section>
+<section class="card pad"><h3>Api.InputPumpAsync</h3>
+<p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/Api.cs:857-929</code></p>
+<code class="member">private static async Task InputPumpAsync(IBrowserHub hub, AgentId id, WebSocket ws, CancellationToken ct)</code>
+<a href="#browser">browser · 10</a>
+</section>
+<section class="card pad"><h3>Api.MapShoggothApi</h3>
+<p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/Api.cs:34-810</code></p>
+<code class="member">public static void MapShoggothApi(this WebApplication app)</code>
+<a href="#turn">turn · 02</a>
+<a href="#turn">turn · 03</a>
+<a href="#attachments">attachments · 02</a>
+<a href="#attachments">attachments · 04</a>
+<a href="#attachments">attachments · 06</a>
+<a href="#board">board · 03</a>
+<a href="#board">board · 09</a>
+<a href="#git">git · 01</a>
+<a href="#jobs">jobs · 01</a>
+<a href="#browser">browser · 05</a>
+<a href="#browser">browser · 08</a>
+<a href="#browser">browser · 11</a>
+</section>
+<section class="card pad"><h3>AssignTaskTool.ExecuteAsync</h3>
+<p><code>Shoggoth.Core.Tools.Management</code> · <code>src/Shoggoth.Core/Tools/Management/ManagementTools.cs:252-283</code></p>
+<code class="member">public async Task&lt;string&gt; ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)</code>
+<a href="#delegation">delegation · 03</a>
+</section>
+<section class="card pad"><h3>AttentionService.Add</h3>
+<p><code>Shoggoth.Core.Events</code> · <code>src/Shoggoth.Core/Events/AttentionService.cs:114-129</code></p>
+<code class="member">private void Add(string agentId, AttentionSignalKind kind, DateTimeOffset ts, string text, bool notify)</code>
+<a href="#attention">attention · 06</a>
+</section>
+<section class="card pad"><h3>AttentionService.Restore</h3>
+<p><code>Shoggoth.Core.Events</code> · <code>src/Shoggoth.Core/Events/AttentionService.cs:62-112</code></p>
+<code class="member">public void Restore(IEventLog events)</code>
+<a href="#attention">attention · 08</a>
+<a href="#attention">attention · 09</a>
+</section>
+<section class="card pad"><h3>AttentionService.Snippet</h3>
+<p><code>Shoggoth.Core.Events</code> · <code>src/Shoggoth.Core/Events/AttentionService.cs:133-137</code></p>
+<code class="member">private static string Snippet(string text)</code>
+<a href="#attention">attention · 06</a>
+</section>
+<section class="card pad"><h3>BackgroundJobQueue.Enqueue</h3>
+<p><code>Shoggoth.Core.Background</code> · <code>src/Shoggoth.Core/Background/BackgroundJobQueue.cs:26-47</code></p>
+<code class="member">public BackgroundJob Enqueue(string type, string payloadJson, IReadOnlyList&lt;BackgroundJobStep&gt;? steps = null)</code>
+<a href="#jobs">jobs · 02</a>
+</section>
+<section class="card pad"><h3>BackgroundJobQueue.TryDequeue</h3>
+<p><code>Shoggoth.Core.Background</code> · <code>src/Shoggoth.Core/Background/BackgroundJobQueue.cs:53-72</code></p>
+<code class="member">public BackgroundJob? TryDequeue(Func&lt;BackgroundJob, bool&gt;? filter = null)</code>
+<a href="#jobs">jobs · 04</a>
+</section>
+<section class="card pad"><h3>BackgroundJobRunner.CompleteAsync</h3>
+<p><code>Shoggoth.Core.Background</code> · <code>src/Shoggoth.Core/Background/BackgroundJobRunner.cs:205-238</code></p>
+<code class="member">private static async Task&lt;string&gt; CompleteAsync(ILlmClient client, string? model, string systemPrompt, string prompt, CancellationToken cancellationToken)</code>
+<a href="#jobs">jobs · 07</a>
+</section>
+<section class="card pad"><h3>BackgroundJobRunner.IsRunnable</h3>
+<p><code>Shoggoth.Core.Background</code> · <code>src/Shoggoth.Core/Background/BackgroundJobRunner.cs:130-138</code></p>
+<code class="member">private bool IsRunnable(BackgroundJob job)</code>
+<a href="#jobs">jobs · 05</a>
+</section>
+<section class="card pad"><h3>BackgroundJobRunner.ProcessJobAsync</h3>
+<p><code>Shoggoth.Core.Background</code> · <code>src/Shoggoth.Core/Background/BackgroundJobRunner.cs:140-203</code></p>
+<code class="member">private async Task ProcessJobAsync(BackgroundJob job, CancellationToken cancellationToken)</code>
+<a href="#jobs">jobs · 05</a>
+<a href="#jobs">jobs · 10</a>
+<a href="#jobs">jobs · 11</a>
+</section>
+<section class="card pad"><h3>BrowserNavigateTool.ExecuteAsync</h3>
+<p><code>Shoggoth.Core.Tools.Browser</code> · <code>src/Shoggoth.Core/Tools/Browser/BrowserTools.cs:111-136</code></p>
+<code class="member">public async Task&lt;string&gt; ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)</code>
+<a href="#browser">browser · 01</a>
+</section>
+<section class="card pad"><h3>CreateTaskTool.ExecuteAsync</h3>
+<p><code>Shoggoth.Core.Tools.Management</code> · <code>src/Shoggoth.Core/Tools/Management/ManagementTools.cs:60-76</code></p>
+<code class="member">public Task&lt;string&gt; ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)</code>
+<a href="#board">board · 04</a>
+</section>
+<section class="card pad"><h3>DelegateTaskTool.ExecuteAsync</h3>
+<p><code>Shoggoth.Core.Tools.Management</code> · <code>src/Shoggoth.Core/Tools/Management/ManagementTools.cs:827-897</code></p>
+<code class="member">public async Task&lt;string&gt; ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)</code>
+<a href="#delegation">delegation · 10</a>
+<a href="#delegation">delegation · 11</a>
+<a href="#delegation">delegation · 12</a>
+</section>
+<section class="card pad"><h3>FileAgentStore.AppendJsonl</h3>
+<p><code>Shoggoth.Infrastructure.Storage</code> · <code>src/Shoggoth.Infrastructure/Storage/FileAgentStore.cs:392-398</code></p>
+<code class="member">private void AppendJsonl&lt;T&gt;(string relativePath, IReadOnlyList&lt;T&gt; items)</code>
+<a href="#state">state · 05</a>
+</section>
+<section class="card pad"><h3>FileAgentStore.ReadJsonl</h3>
+<p><code>Shoggoth.Infrastructure.Storage</code> · <code>src/Shoggoth.Infrastructure/Storage/FileAgentStore.cs:328-365</code></p>
+<code class="member">private IReadOnlyList&lt;T&gt; ReadJsonl&lt;T&gt;(string relativePath)</code>
+<a href="#state">state · 10</a>
+</section>
+<section class="card pad"><h3>FileAgentStore.SaveState</h3>
+<p><code>Shoggoth.Infrastructure.Storage</code> · <code>src/Shoggoth.Infrastructure/Storage/FileAgentStore.cs:90-96</code></p>
+<code class="member">public void SaveState(AgentStateRecord record)</code>
+<a href="#state">state · 07</a>
+</section>
+<section class="card pad"><h3>FileAgentStore.SaveUpload</h3>
+<p><code>Shoggoth.Infrastructure.Storage</code> · <code>src/Shoggoth.Infrastructure/Storage/FileAgentStore.cs:211-239</code></p>
+<code class="member">public string SaveUpload(string agentId, string fileName, byte[] content)</code>
+<a href="#attachments">attachments · 03</a>
+</section>
+<section class="card pad"><h3>FileAgentStore.WriteJsonl</h3>
+<p><code>Shoggoth.Infrastructure.Storage</code> · <code>src/Shoggoth.Infrastructure/Storage/FileAgentStore.cs:384-390</code></p>
+<code class="member">private void WriteJsonl&lt;T&gt;(string relativePath, IReadOnlyList&lt;T&gt; items)</code>
+<a href="#state">state · 05</a>
+</section>
+<section class="card pad"><h3>GatewayDiscovery.Apply</h3>
+<p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/GatewayDiscovery.cs:260-282</code></p>
+<code class="member">private void Apply(Source source, List&lt;GatewayModel&gt; models)</code>
+<a href="#discovery">discovery · 08</a>
+</section>
+<section class="card pad"><h3>GatewayDiscovery.ConfigureAsync</h3>
+<p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/GatewayDiscovery.cs:78-93</code></p>
+<code class="member">public async Task ConfigureAsync(string url, string key, CancellationToken ct = default)</code>
+<a href="#discovery">discovery · 07</a>
+</section>
+<section class="card pad"><h3>GatewayDiscovery.ExecuteAsync</h3>
+<p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/GatewayDiscovery.cs:131-136</code></p>
+<code class="member">protected override async Task ExecuteAsync(CancellationToken stoppingToken)</code>
+<a href="#discovery">discovery · 14</a>
+</section>
+<section class="card pad"><h3>GatewayDiscovery.FetchAsync</h3>
+<p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/GatewayDiscovery.cs:189-218</code></p>
+<code class="member">private async Task&lt;List&lt;GatewayModel&gt;&gt; FetchAsync(Source source, CancellationToken ct)</code>
+<a href="#discovery">discovery · 04</a>
+<a href="#discovery">discovery · 06</a>
+</section>
+<section class="card pad"><h3>GatewayDiscovery.GetServersAsync</h3>
+<p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/GatewayDiscovery.cs:169-187</code></p>
+<code class="member">public async Task&lt;string&gt; GetServersAsync(CancellationToken ct = default)</code>
+<a href="#discovery">discovery · 13</a>
+</section>
+<section class="card pad"><h3>GatewayDiscovery.RefreshAsync</h3>
+<p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/GatewayDiscovery.cs:138-159</code></p>
+<code class="member">public async Task RefreshAsync(CancellationToken ct)</code>
+<a href="#discovery">discovery · 14</a>
+</section>
+<section class="card pad"><h3>GatewayDiscovery.SwitchAsync</h3>
+<p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/GatewayDiscovery.cs:95-114</code></p>
+<code class="member">public async Task SwitchAsync(ServerRoute route)</code>
+<a href="#discovery">discovery · 07</a>
+</section>
+<section class="card pad"><h3>GatewayDiscovery.Validate</h3>
+<p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/GatewayDiscovery.cs:65-76</code></p>
+<code class="member">private static Source Validate(string url, string key)</code>
+<a href="#discovery">discovery · 03</a>
+</section>
+<section class="card pad"><h3>GatewayRedaction.Scrub</h3>
+<p><code>Shoggoth.Infrastructure.Llm</code> · <code>src/Shoggoth.Infrastructure/Llm/GatewayRedaction.cs:19-29</code></p>
+<code class="member">public static void Scrub(JsonObject payload)</code>
+<a href="#inference">inference · 07</a>
+</section>
+<section class="card pad"><h3>GatewayRedaction.Visit</h3>
+<p><code>Shoggoth.Infrastructure.Llm</code> · <code>src/Shoggoth.Infrastructure/Llm/GatewayRedaction.cs:31-53</code></p>
+<code class="member">private static void Visit(JsonNode? node)</code>
+<a href="#inference">inference · 07</a>
+</section>
+<section class="card pad"><h3>GitCommitTool.ExecuteAsync</h3>
+<p><code>Shoggoth.Core.Tools.Git</code> · <code>src/Shoggoth.Core/Tools/Git/GitTools.cs:153-173</code></p>
+<code class="member">public async Task&lt;string&gt; ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)</code>
+<a href="#git">git · 06</a>
+</section>
+<section class="card pad"><h3>GitWorkspace.CheckWorktreeAsync</h3>
+<p><code>Shoggoth.Core.Git</code> · <code>src/Shoggoth.Core/Git/GitWorkspace.cs:91-110</code></p>
+<code class="member">private async Task&lt;GitResult&gt; CheckWorktreeAsync(RepoConfig repo, string path, string branch, CancellationToken token)</code>
+<a href="#git">git · 03</a>
+</section>
+<section class="card pad"><h3>GitWorkspace.EnsureWorktreeAsync</h3>
+<p><code>Shoggoth.Core.Git</code> · <code>src/Shoggoth.Core/Git/GitWorkspace.cs:116-167</code></p>
+<code class="member">public async Task&lt;GitResult&gt; EnsureWorktreeAsync(RepoConfig repo, string taskId, string agentId, CancellationToken cancellationToken = default)</code>
+<a href="#git">git · 04</a>
+</section>
+<section class="card pad"><h3>InMemoryToolRegistry.ExecuteAsync</h3>
+<p><code>Shoggoth.Core.Tools</code> · <code>src/Shoggoth.Core/Tools/IToolRegistry.cs:153-177</code></p>
+<code class="member">public async Task&lt;string&gt; ExecuteAsync(string name, string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)</code>
+<a href="#loop">loop · 11</a>
+</section>
+<section class="card pad"><h3>JsonProjectStore.Find</h3>
+<p><code>Shoggoth.Infrastructure.Storage</code> · <code>src/Shoggoth.Infrastructure/Storage/JsonProjectStore.cs:33-39</code></p>
+<code class="member">public Project? Find(string projectId)</code>
+<a href="#project">project · 04</a>
+</section>
+<section class="card pad"><h3>JsonProjectStore.LoadAll</h3>
+<p><code>Shoggoth.Infrastructure.Storage</code> · <code>src/Shoggoth.Infrastructure/Storage/JsonProjectStore.cs:25-31</code></p>
+<code class="member">public IReadOnlyList&lt;Project&gt; LoadAll()</code>
+<a href="#project">project · 04</a>
+</section>
+<section class="card pad"><h3>JsonTaskBoard.Load</h3>
+<p><code>Shoggoth.Infrastructure.Storage</code> · <code>src/Shoggoth.Infrastructure/Storage/JsonTaskBoard.cs:26-36</code></p>
+<code class="member">public IReadOnlyList&lt;TaskCard&gt; Load()</code>
+<a href="#board">board · 01</a>
+</section>
+<section class="card pad"><h3>JsonTaskBoard.Save</h3>
+<p><code>Shoggoth.Infrastructure.Storage</code> · <code>src/Shoggoth.Infrastructure/Storage/JsonTaskBoard.cs:38-55</code></p>
+<code class="member">public void Save(TaskCard card)</code>
+<a href="#board">board · 10</a>
+</section>
+<section class="card pad"><h3>KanbanBeautifyJobType.ApplyAsync</h3>
+<p><code>Shoggoth.Core.Background</code> · <code>src/Shoggoth.Core/Background/KanbanBeautifyJobType.cs:83-105</code></p>
+<code class="member">public Task ApplyAsync(BackgroundJob job, string output, string? endpointId = null, CancellationToken cancellationToken = default)</code>
+<a href="#jobs">jobs · 08</a>
+</section>
+<section class="card pad"><h3>KanbanBeautifyJobType.BuildPrompt</h3>
+<p><code>Shoggoth.Core.Background</code> · <code>src/Shoggoth.Core/Background/KanbanBeautifyJobType.cs:33-81</code></p>
+<code class="member">public string BuildPrompt(BackgroundJob job, int stepIndex, BackgroundJobStep step, string previousOutput, BackgroundJobTypeOptions options)</code>
+<a href="#jobs">jobs · 06</a>
+</section>
+<section class="card pad"><h3>KanbanService.AnswerDecision</h3>
+<p><code>Shoggoth.Core.Board</code> · <code>src/Shoggoth.Core/Board/HumanDecisions.cs:127-137</code></p>
+<code class="member">internal bool AnswerDecision(Guid id, Action&lt;HumanDecision&gt; deliver)</code>
+<a href="#human">human · 09</a>
+<a href="#human">human · 11</a>
+</section>
+<section class="card pad"><h3>KanbanService.AskHuman</h3>
+<p><code>Shoggoth.Core.Board</code> · <code>src/Shoggoth.Core/Board/HumanDecisions.cs:106-123</code></p>
+<code class="member">internal void AskHuman(AgentId agent, string json)</code>
+<a href="#attention">attention · 04</a>
+<a href="#human">human · 05</a>
+</section>
+<section class="card pad"><h3>KanbanService.ConfirmDecision</h3>
+<p><code>Shoggoth.Core.Board</code> · <code>src/Shoggoth.Core/Board/HumanDecisions.cs:139-144</code></p>
+<code class="member">internal void ConfirmDecision(Guid id)</code>
+<a href="#human">human · 11</a>
+</section>
+<section class="card pad"><h3>KanbanService.Create</h3>
+<p><code>Shoggoth.Core.Board</code> · <code>src/Shoggoth.Core/Board/KanbanService.cs:104-156</code></p>
+<code class="member">public TaskCard Create(string title, string actor = Actors.Human, string description = &quot;&quot;, string? repo = null, int priority = 0, string acceptanceCriteria = &quot;&quot;, MergePolicy mergePolicy = MergePolicy.Director, IReadOnlyList&lt;string&gt;? dependencies = null)</code>
+<a href="#board">board · 05</a>
+</section>
+<section class="card pad"><h3>KanbanService.IsTransitionAllowed</h3>
+<p><code>Shoggoth.Core.Board</code> · <code>src/Shoggoth.Core/Board/KanbanService.cs:397-411</code></p>
+<code class="member">public static bool IsTransitionAllowed(TaskStatus from, TaskStatus to)</code>
+<a href="#board">board · 08</a>
+</section>
+<section class="card pad"><h3>KanbanService.MoveCore</h3>
+<p><code>Shoggoth.Core.Board</code> · <code>src/Shoggoth.Core/Board/KanbanService.cs:169-212</code></p>
+<code class="member">private TaskCard? MoveCore(string taskId, TaskStatus status, string actor, string? reason, MergeReservation? owner, long? expectedRevision = null)</code>
+<a href="#board">board · 11</a>
+</section>
+<section class="card pad"><h3>LiveHub.AppendStream</h3>
+<p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/LiveHub.cs:301-320</code></p>
+<code class="member">private void AppendStream(AgentId agentId, string text, bool reasoning)</code>
+<a href="#live">live · 06</a>
+</section>
+<section class="card pad"><h3>LiveHub.Attach</h3>
+<p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/LiveHub.cs:103-115</code></p>
+<code class="member">private void Attach(ProjectContainer? container)</code>
+<a href="#project">project · 13</a>
+</section>
+<section class="card pad"><h3>LiveHub.Attach</h3>
+<p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/LiveHub.cs:117-140</code></p>
+<code class="member">private void Attach(AgentSupervisor? supervisor, KanbanService? kanban, TodoService? todos)</code>
+<a href="#live">live · 01</a>
+</section>
+<section class="card pad"><h3>LiveHub.OnActiveChanged</h3>
+<p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/LiveHub.cs:93-101</code></p>
+<code class="member">private void OnActiveChanged()</code>
+<a href="#project">project · 13</a>
+</section>
+<section class="card pad"><h3>LiveHub.OnAgentEvent</h3>
+<p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/LiveHub.cs:231-299</code></p>
+<code class="member">private void OnAgentEvent(AgentId agentId, AgentEvent agentEvent)</code>
+<a href="#live">live · 04</a>
+<a href="#live">live · 05</a>
+<a href="#live">live · 09</a>
+<a href="#live">live · 10</a>
+</section>
+<section class="card pad"><h3>LiveHub.OnSessionsChanged</h3>
+<p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/LiveHub.cs:188-192</code></p>
+<code class="member">private void OnSessionsChanged()</code>
+<a href="#retry">retry · 07</a>
+<a href="#live">live · 11</a>
+</section>
+<section class="card pad"><h3>LiveHub.OnTurnEnded</h3>
+<p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/LiveHub.cs:179-186</code></p>
+<code class="member">private void OnTurnEnded(AgentId agentId)</code>
+<a href="#retry">retry · 07</a>
+<a href="#live">live · 11</a>
+</section>
+<section class="card pad"><h3>McpClient.CallToolAsync</h3>
+<p><code>Shoggoth.Core.Mcp</code> · <code>src/Shoggoth.Core/Mcp/McpClient.cs:209-266</code></p>
+<code class="member">internal async Task&lt;string&gt; CallToolAsync(string toolName, JsonObject? arguments, Func&lt;JsonObject, string&gt;? formatSuccess, CancellationToken cancellationToken)</code>
+<a href="#mcp">mcp · 09</a>
+<a href="#mcp">mcp · 11</a>
+</section>
+<section class="card pad"><h3>McpClient.InitializeAsync</h3>
+<p><code>Shoggoth.Core.Mcp</code> · <code>src/Shoggoth.Core/Mcp/McpClient.cs:118-194</code></p>
+<code class="member">public async Task InitializeAsync(CancellationToken cancellationToken = default)</code>
+<a href="#mcp">mcp · 03</a>
+</section>
+<section class="card pad"><h3>McpClient.RefreshToolsCoreAsync</h3>
+<p><code>Shoggoth.Core.Mcp</code> · <code>src/Shoggoth.Core/Mcp/McpClient.cs:289-344</code></p>
+<code class="member">private async Task RefreshToolsCoreAsync(CancellationToken cancellationToken)</code>
+<a href="#mcp">mcp · 04</a>
+</section>
+<section class="card pad"><h3>McpClient.SendRequestAsync</h3>
+<p><code>Shoggoth.Core.Mcp</code> · <code>src/Shoggoth.Core/Mcp/McpClient.cs:372-375</code></p>
+<code class="member">private async Task&lt;JsonObject?&gt; SendRequestAsync(JsonObject request, CancellationToken cancellationToken)</code>
+<a href="#mcp">mcp · 10</a>
+</section>
+<section class="card pad"><h3>McpClient.SendStdioAsync</h3>
+<p><code>Shoggoth.Core.Mcp</code> · <code>src/Shoggoth.Core/Mcp/McpClient.cs:377-444</code></p>
+<code class="member">private async Task&lt;JsonObject?&gt; SendStdioAsync(JsonObject request, CancellationToken cancellationToken)</code>
+<a href="#mcp">mcp · 10</a>
+</section>
+<section class="card pad"><h3>McpServerManager.CallSelectedAsync</h3>
+<p><code>Shoggoth.Core.Mcp</code> · <code>src/Shoggoth.Core/Mcp/McpServerManager.cs:269-276</code></p>
+<code class="member">internal async Task&lt;string&gt; CallSelectedAsync(string serverName, string toolName, System.Text.Json.Nodes.JsonObject arguments, McpSelection selection, Func&lt;string, string&gt;? save, CancellationToken cancellationToken)</code>
+<a href="#mcp">mcp · 08</a>
+</section>
+<section class="card pad"><h3>McpServerManager.CallToolAsync</h3>
+<p><code>Shoggoth.Core.Mcp</code> · <code>src/Shoggoth.Core/Mcp/McpServerManager.cs:259-267</code></p>
+<code class="member">public async Task&lt;string&gt; CallToolAsync(string serverName, string toolName, System.Text.Json.Nodes.JsonObject? arguments, CancellationToken cancellationToken = default)</code>
+<a href="#mcp">mcp · 08</a>
+</section>
+<section class="card pad"><h3>McpServerManager.ConnectCoreAsync</h3>
+<p><code>Shoggoth.Core.Mcp</code> · <code>src/Shoggoth.Core/Mcp/McpServerManager.cs:126-174</code></p>
+<code class="member">private async Task&lt;McpClient?&gt; ConnectCoreAsync(McpServerConfig config, CancellationToken cancellationToken)</code>
+<a href="#mcp">mcp · 02</a>
+</section>
+<section class="card pad"><h3>McpServerManager.GetOrReconnectAsync</h3>
+<p><code>Shoggoth.Core.Mcp</code> · <code>src/Shoggoth.Core/Mcp/McpServerManager.cs:278-303</code></p>
+<code class="member">private async Task&lt;McpClient&gt; GetOrReconnectAsync(string serverName, CancellationToken cancellationToken)</code>
+<a href="#mcp">mcp · 08</a>
+</section>
+<section class="card pad"><h3>McpTool.ExecuteAsync</h3>
+<p><code>Shoggoth.Core.Mcp</code> · <code>src/Shoggoth.Core/Mcp/McpToolRegistrar.cs:118-160</code></p>
+<code class="member">public async Task&lt;string&gt; ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)</code>
+<a href="#mcp">mcp · 07</a>
+</section>
+<section class="card pad"><h3>McpToolSearch.Available</h3>
+<p><code>Shoggoth.Core.Mcp</code> · <code>src/Shoggoth.Core/Mcp/McpToolSearch.cs:80-82</code></p>
+<code class="member">private bool Available(McpTool tool)</code>
+<a href="#mcp">mcp · 06</a>
+</section>
+<section class="card pad"><h3>McpToolSearch.ForTurn</h3>
+<p><code>Shoggoth.Core.Mcp</code> · <code>src/Shoggoth.Core/Mcp/McpToolSearch.cs:48-74</code></p>
+<code class="member">public static McpToolSearch? ForTurn(AgentLoopRequest request)</code>
+<a href="#mcp">mcp · 06</a>
+</section>
+<section class="card pad"><h3>McpToolSearch.Handles</h3>
+<p><code>Shoggoth.Core.Mcp</code> · <code>src/Shoggoth.Core/Mcp/McpToolSearch.cs:76-76</code></p>
+<code class="member">public bool Handles(string name)</code>
+<a href="#mcp">mcp · 06</a>
+</section>
+<section class="card pad"><h3>MigratingTurnClient.MigrateIfNeeded</h3>
+<p><code>Shoggoth.Core.Slots</code> · <code>src/Shoggoth.Core/Slots/MigratingTurnClient.cs:92-138</code></p>
+<code class="member">private SlotManager.TurnSlotLease MigrateIfNeeded()</code>
+<a href="#slot">slot · 06</a>
+</section>
+<section class="card pad"><h3>MigratingTurnClient.StreamAsync</h3>
+<p><code>Shoggoth.Core.Slots</code> · <code>src/Shoggoth.Core/Slots/MigratingTurnClient.cs:61-83</code></p>
+<code class="member">public async IAsyncEnumerable&lt;LlmChunk&gt; StreamAsync(LlmRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)</code>
+<a href="#slot">slot · 07</a>
+<a href="#inference">inference · 02</a>
+</section>
+<section class="card pad"><h3>MoveTaskTool.ExecuteAsync</h3>
+<p><code>Shoggoth.Core.Tools.Management</code> · <code>src/Shoggoth.Core/Tools/Management/ManagementTools.cs:157-177</code></p>
+<code class="member">public Task&lt;string&gt; ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)</code>
+<a href="#board">board · 07</a>
+</section>
+<section class="card pad"><h3>OpenAiLlmClient.BuildContentParts</h3>
+<p><code>Shoggoth.Infrastructure.Llm</code> · <code>src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:372-404</code></p>
+<code class="member">private JsonArray BuildContentParts(ChatMessage message, bool allowImages)</code>
+<a href="#attachments">attachments · 09</a>
+<a href="#attachments">attachments · 11</a>
+<a href="#inference">inference · 06</a>
+</section>
+<section class="card pad"><h3>OpenAiLlmClient.BuildPayload</h3>
+<p><code>Shoggoth.Infrastructure.Llm</code> · <code>src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:230-292</code></p>
+<code class="member">private JsonObject BuildPayload(LlmRequest request)</code>
+<a href="#inference">inference · 05</a>
+</section>
+<section class="card pad"><h3>OpenAiLlmClient.ParseChunks</h3>
+<p><code>Shoggoth.Infrastructure.Llm</code> · <code>src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:445-557</code></p>
+<code class="member">private static IEnumerable&lt;LlmChunk&gt; ParseChunks(string json)</code>
+<a href="#inference">inference · 10</a>
+</section>
+<section class="card pad"><h3>OpenAiLlmClient.StreamAsync</h3>
+<p><code>Shoggoth.Infrastructure.Llm</code> · <code>src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:67-159</code></p>
+<code class="member">public async IAsyncEnumerable&lt;LlmChunk&gt; StreamAsync(LlmRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)</code>
+<a href="#loop">loop · 04</a>
+<a href="#inference">inference · 08</a>
+<a href="#inference">inference · 09</a>
+<a href="#inference">inference · 12</a>
+</section>
+<section class="card pad"><h3>OpenAiLlmClient.TryBuildDataUrl</h3>
+<p><code>Shoggoth.Infrastructure.Llm</code> · <code>src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:411-434</code></p>
+<code class="member">private string? TryBuildDataUrl(ChatAttachment attachment)</code>
+<a href="#attachments">attachments · 11</a>
+</section>
+<section class="card pad"><h3>PlaywrightBrowserHub.GetOrCreateBrowserAsync</h3>
+<p><code>Shoggoth.Infrastructure.Browser</code> · <code>src/Shoggoth.Infrastructure/Browser/PlaywrightBrowserHub.cs:861-906</code></p>
+<code class="member">private async Task&lt;AgentBrowser&gt; GetOrCreateBrowserAsync(AgentId agentId, CancellationToken ct)</code>
+<a href="#browser">browser · 02</a>
+</section>
+<section class="card pad"><h3>PlaywrightBrowserHub.NavigateAsync</h3>
+<p><code>Shoggoth.Infrastructure.Browser</code> · <code>src/Shoggoth.Infrastructure/Browser/PlaywrightBrowserHub.cs:113-144</code></p>
+<code class="member">public Task&lt;BrowserOutcome&lt;BrowserPageInfo&gt;&gt; NavigateAsync(AgentId agentId, string? url, BrowserNavAction action, CancellationToken cancellationToken = default)</code>
+<a href="#browser">browser · 03</a>
+</section>
+<section class="card pad"><h3>PlaywrightBrowserHub.RunAsync</h3>
+<p><code>Shoggoth.Infrastructure.Browser</code> · <code>src/Shoggoth.Infrastructure/Browser/PlaywrightBrowserHub.cs:1292-1350</code></p>
+<code class="member">private async Task&lt;BrowserOutcome&lt;T&gt;&gt; RunAsync&lt;T&gt;(AgentId agentId, Func&lt;IPage, Task&lt;T&gt;&gt; action, CancellationToken ct)</code>
+<a href="#browser">browser · 04</a>
+</section>
+<section class="card pad"><h3>PriorityGate.AcquireAsync</h3>
+<p><code>Shoggoth.Core.Slots</code> · <code>src/Shoggoth.Core/Slots/PriorityGate.cs:86-124</code></p>
+<code class="member">public async Task AcquireAsync(int priority, CancellationToken cancellationToken = default)</code>
+<a href="#slot">slot · 09</a>
+</section>
+<section class="card pad"><h3>PriorityGate.CompleteNext</h3>
+<p><code>Shoggoth.Core.Slots</code> · <code>src/Shoggoth.Core/Slots/PriorityGate.cs:148-168</code></p>
+<code class="member">private void CompleteNext()</code>
+<a href="#slot">slot · 14</a>
+</section>
+<section class="card pad"><h3>PriorityGate.Release</h3>
+<p><code>Shoggoth.Core.Slots</code> · <code>src/Shoggoth.Core/Slots/PriorityGate.cs:127-142</code></p>
+<code class="member">public void Release()</code>
+<a href="#slot">slot · 14</a>
+</section>
+<section class="card pad"><h3>PriorityGate.UpdateRemoteCapacity</h3>
+<p><code>Shoggoth.Core.Slots</code> · <code>src/Shoggoth.Core/Slots/PriorityGate.cs:43-53</code></p>
+<code class="member">internal void UpdateRemoteCapacity(int total, int free)</code>
+<a href="#discovery">discovery · 10</a>
+</section>
+<section class="card pad"><h3>ProjectContainer.Pause</h3>
+<p><code>Shoggoth.Core.Projects</code> · <code>src/Shoggoth.Core/Projects/ProjectContainer.cs:158-203</code></p>
+<code class="member">public void Pause()</code>
+<a href="#project">project · 11</a>
+</section>
+<section class="card pad"><h3>ProjectContainer.Resume</h3>
+<p><code>Shoggoth.Core.Projects</code> · <code>src/Shoggoth.Core/Projects/ProjectContainer.cs:209-218</code></p>
+<code class="member">public void Resume(CancellationToken hostToken)</code>
+<a href="#project">project · 12</a>
+</section>
+<section class="card pad"><h3>ProjectRegistry.LoadAll</h3>
+<p><code>Shoggoth.Core.Projects</code> · <code>src/Shoggoth.Core/Projects/ProjectRegistry.cs:64-89</code></p>
+<code class="member">public int LoadAll()</code>
+<a href="#project">project · 05</a>
+<a href="#project">project · 07</a>
+</section>
+<section class="card pad"><h3>ProjectRegistry.SetActive</h3>
+<p><code>Shoggoth.Core.Projects</code> · <code>src/Shoggoth.Core/Projects/ProjectRegistry.cs:180-203</code></p>
+<code class="member">public bool SetActive(string projectId)</code>
+<a href="#project">project · 10</a>
+</section>
+<section class="card pad"><h3>ProjectWakeService.ExecuteAsync</h3>
+<p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/ProjectWakeService.cs:13-18</code></p>
+<code class="member">protected override Task ExecuteAsync(CancellationToken stoppingToken)</code>
+<a href="#project">project · 09</a>
+</section>
+<section class="card pad"><h3>RebuildGate.Check</h3>
+<p><code>Shoggoth.Core.SelfBuild</code> · <code>src/Shoggoth.Core/SelfBuild/RebuildGate.cs:17-48</code></p>
+<code class="member">public static GateResult Check(AgentSupervisor supervisor, KanbanService kanban)</code>
+<a href="#build">build · 03</a>
+</section>
+<section class="card pad"><h3>RebuildService.RebuildAsync</h3>
+<p><code>Shoggoth.Core.SelfBuild</code> · <code>src/Shoggoth.Core/SelfBuild/RebuildService.cs:65-86</code></p>
+<code class="member">public async Task&lt;RebuildResult&gt; RebuildAsync(CancellationToken cancellationToken = default)</code>
+<a href="#build">build · 02</a>
+</section>
+<section class="card pad"><h3>RebuildService.RebuildCoreAsync</h3>
+<p><code>Shoggoth.Core.SelfBuild</code> · <code>src/Shoggoth.Core/SelfBuild/RebuildService.cs:125-203</code></p>
+<code class="member">private async Task&lt;RebuildResult&gt; RebuildCoreAsync(CancellationToken cancellationToken)</code>
+<a href="#build">build · 04</a>
+<a href="#build">build · 05</a>
+<a href="#build">build · 07</a>
+<a href="#build">build · 08</a>
+</section>
+<section class="card pad"><h3>RebuildService.RunTestGateAsync</h3>
+<p><code>Shoggoth.Core.SelfBuild</code> · <code>src/Shoggoth.Core/SelfBuild/RebuildService.cs:210-234</code></p>
+<code class="member">private Task&lt;ProcessResult&gt; RunTestGateAsync(CancellationToken cancellationToken, int attempt)</code>
+<a href="#build">build · 06</a>
+</section>
+<section class="card pad"><h3>RebuildTool.ExecuteAsync</h3>
+<p><code>Shoggoth.Core.Tools.SelfBuild</code> · <code>src/Shoggoth.Core/Tools/SelfBuild/RebuildTool.cs:38-70</code></p>
+<code class="member">public async Task&lt;string&gt; ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)</code>
+<a href="#build">build · 01</a>
+<a href="#build">build · 09</a>
+</section>
+<section class="card pad"><h3>RetryingLlmClient.IsRetryable</h3>
+<p><code>Shoggoth.Core.Llm</code> · <code>src/Shoggoth.Core/Llm/RetryingLlmClient.cs:77-88</code></p>
+<code class="member">private static bool IsRetryable(Exception exception, CancellationToken cancellationToken)</code>
+<a href="#retry">retry · 03</a>
+<a href="#inference">inference · 13</a>
+</section>
+<section class="card pad"><h3>RetryingLlmClient.StreamAsync</h3>
+<p><code>Shoggoth.Core.Llm</code> · <code>src/Shoggoth.Core/Llm/RetryingLlmClient.cs:30-75</code></p>
+<code class="member">public async IAsyncEnumerable&lt;LlmChunk&gt; StreamAsync(LlmRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)</code>
+<a href="#retry">retry · 03</a>
+<a href="#inference">inference · 13</a>
+</section>
+<section class="card pad"><h3>ReviewService.CheckMergeAsync</h3>
+<p><code>Shoggoth.Core.Review</code> · <code>src/Shoggoth.Core/Review/MergeCheck.cs:87-111</code></p>
+<code class="member">public async Task&lt;MergeCheckResult&gt; CheckMergeAsync(string taskId, IShellService shell, CancellationToken token = default, RepoConfig? displayedRepo = null)</code>
+<a href="#git">git · 07</a>
+</section>
+<section class="card pad"><h3>ReviewService.CleanupDoneTaskAsync</h3>
+<p><code>Shoggoth.Core.Review</code> · <code>src/Shoggoth.Core/Review/ReviewService.cs:252-269</code></p>
+<code class="member">private async Task CleanupDoneTaskAsync(RepoConfig repo, string taskId, string actor, CancellationToken cancellationToken)</code>
+<a href="#git">git · 14</a>
+</section>
+<section class="card pad"><h3>ReviewService.MergeCandidateAsync</h3>
+<p><code>Shoggoth.Core.Review</code> · <code>src/Shoggoth.Core/Review/MergeCheck.cs:113-122</code></p>
+<code class="member">private async Task&lt;GitResult&gt; MergeCandidateAsync(string dir, MergeInputs inputs, CancellationToken token)</code>
+<a href="#git">git · 07</a>
+</section>
+<section class="card pad"><h3>ReviewService.MergeManuallyAsync</h3>
+<p><code>Shoggoth.Core.Review</code> · <code>src/Shoggoth.Core/Review/ReviewService.cs:275-317</code></p>
+<code class="member">public async Task&lt;ReviewResult&gt; MergeManuallyAsync(string taskId, string actor, CancellationToken cancellationToken = default)</code>
+<a href="#git">git · 12</a>
+</section>
+<section class="card pad"><h3>ReviewService.MergeReservedAsync</h3>
+<p><code>Shoggoth.Core.Review</code> · <code>src/Shoggoth.Core/Review/ReviewService.cs:336-381</code></p>
+<code class="member">private async Task&lt;GitResult&gt; MergeReservedAsync(RepoConfig repo, TaskCard card, string actor, CancellationToken cancellationToken)</code>
+<a href="#git">git · 13</a>
+</section>
+<section class="card pad"><h3>ReviewService.MergeReviewedAsync</h3>
+<p><code>Shoggoth.Core.Review</code> · <code>src/Shoggoth.Core/Review/ReviewService.cs:197-245</code></p>
+<code class="member">private async Task&lt;ReviewResult&gt; MergeReviewedAsync(RepoConfig repo, TaskCard card, AgentId assignee, string actor, bool manual, CancellationToken cancellationToken)</code>
+<a href="#git">git · 10</a>
+<a href="#git">git · 11</a>
+<a href="#git">git · 14</a>
+</section>
+<section class="card pad"><h3>ReviewService.RejectAsync</h3>
+<p><code>Shoggoth.Core.Review</code> · <code>src/Shoggoth.Core/Review/ReviewService.cs:110-154</code></p>
+<code class="member">private async Task&lt;ReviewResult&gt; RejectAsync(TaskCard card, string? comments, string actor, CancellationToken cancellationToken)</code>
+<a href="#git">git · 09</a>
+</section>
+<section class="card pad"><h3>ReviewService.ReviewAsync</h3>
+<p><code>Shoggoth.Core.Review</code> · <code>src/Shoggoth.Core/Review/ReviewService.cs:69-108</code></p>
+<code class="member">public async Task&lt;ReviewResult&gt; ReviewAsync(string taskId, ReviewVerdict verdict, string? comments, string actor, CancellationToken cancellationToken = default, long? expectedRevision = null)</code>
+<a href="#git">git · 08</a>
+</section>
+<section class="card pad"><h3>SlotManager.AcquireTurnLease</h3>
+<p><code>Shoggoth.Core.Slots</code> · <code>src/Shoggoth.Core/Slots/SlotManager.cs:375-397</code></p>
+<code class="member">public TurnSlotLease AcquireTurnLease(string? pinnedServerId, int slotPriority, string? agentId = null)</code>
+<a href="#slot">slot · 04</a>
+</section>
+<section class="card pad"><h3>SlotManager.HasFreeSlot</h3>
+<p><code>Shoggoth.Core.Slots</code> · <code>src/Shoggoth.Core/Slots/SlotManager.cs:341-342</code></p>
+<code class="member">private bool HasFreeSlot(ServerEndpoint endpoint)</code>
+<a href="#slot">slot · 03</a>
+</section>
+<section class="card pad"><h3>SlotManager.ResolveEndpoint</h3>
+<p><code>Shoggoth.Core.Slots</code> · <code>src/Shoggoth.Core/Slots/SlotManager.cs:309-334</code></p>
+<code class="member">public ServerEndpoint ResolveEndpoint(string? pinnedServerId)</code>
+<a href="#slot">slot · 03</a>
+</section>
+<section class="card pad"><h3>SlotManager.SlotLeaseLlmClient.AcquireSlotAsync</h3>
+<p><code>Shoggoth.Core.Slots</code> · <code>src/Shoggoth.Core/Slots/SlotManager.cs:827-841</code></p>
+<code class="member">private async Task AcquireSlotAsync(CancellationToken cancellationToken)</code>
+<a href="#slot">slot · 10</a>
+</section>
+<section class="card pad"><h3>SlotManager.SlotLeaseLlmClient.StreamAsync</h3>
+<p><code>Shoggoth.Core.Slots</code> · <code>src/Shoggoth.Core/Slots/SlotManager.cs:668-821</code></p>
+<code class="member">public async IAsyncEnumerable&lt;LlmChunk&gt; StreamAsync(LlmRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)</code>
+<a href="#slot">slot · 08</a>
+<a href="#slot">slot · 11</a>
+<a href="#slot">slot · 12</a>
+<a href="#inference">inference · 03</a>
+<a href="#inference">inference · 14</a>
+</section>
+<section class="card pad"><h3>SlotManager.SyncGateway</h3>
+<p><code>Shoggoth.Core.Slots</code> · <code>src/Shoggoth.Core/Slots/SlotManager.Gateway.cs:69-121</code></p>
+<code class="member">public void SyncGateway(IReadOnlyList&lt;(ServerEndpoint Endpoint, int Free)&gt; snapshot)</code>
+<a href="#discovery">discovery · 09</a>
+</section>
+<section class="card pad"><h3>SpawnAgentTool.ExecuteAsync</h3>
+<p><code>Shoggoth.Core.Tools.Management</code> · <code>src/Shoggoth.Core/Tools/Management/ManagementTools.cs:316-364</code></p>
+<code class="member">public async Task&lt;string&gt; ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)</code>
+<a href="#delegation">delegation · 01</a>
+</section>
+<section class="card pad"><h3>TaskDependencies.Evaluate</h3>
+<p><code>Shoggoth.Core.Board</code> · <code>src/Shoggoth.Core/Board/TaskDependencies.cs:28-42</code></p>
+<code class="member">public static IReadOnlyDictionary&lt;string, TaskReadiness&gt; Evaluate(IReadOnlyList&lt;TaskCard&gt; cards)</code>
+<a href="#board">board · 12</a>
+</section>
+<section class="card pad"><h3>TaskDescriptionService.Add</h3>
+<p><code>Shoggoth.Core.Board</code> · <code>src/Shoggoth.Core/Board/TaskDescriptionService.cs:94-140</code></p>
+<code class="member">public TaskDescriptionVersion Add(string taskId, string text, DescriptionVersionSource source, string? jobId, string actor, string? author = null, long? expectedRevision = null, string? sourceVersionId = null)</code>
+<a href="#jobs">jobs · 09</a>
+</section>
+<section class="card pad"><h3>TaskHistoryService.ForTask</h3>
+<p><code>Shoggoth.Core.Board</code> · <code>src/Shoggoth.Core/Board/TaskHistoryService.cs:41-59</code></p>
+<code class="member">public IReadOnlyList&lt;TaskHistoryEntry&gt; ForTask(string taskId, int limit = 0)</code>
+<a href="#board">board · 13</a>
+</section>
+<section class="card pad"><h3>TerminalRouter.RouteTerminal</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/TerminalRouter.cs:37-84</code></p>
+<code class="member">public void RouteTerminal(AgentSession session, TerminalToolCalledEvent called)</code>
+<a href="#human">human · 04</a>
+</section>
+<section class="card pad"><h3>ToolPolicy.IsTerminalAllowed</h3>
+<p><code>Shoggoth.Core.Tools</code> · <code>src/Shoggoth.Core/Tools/ToolPolicy.cs:39-41</code></p>
+<code class="member">public static bool IsTerminalAllowed(AgentProfile profile, string toolName)</code>
+<a href="#human">human · 01</a>
+</section>
+<section class="card pad"><h3>WatchdogLoop.RunAsync</h3>
+<p><code>Shoggoth.Core.SelfBuild</code> · <code>src/Shoggoth.Core/SelfBuild/WatchdogLoop.cs:46-187</code></p>
+<code class="member">public async Task&lt;int&gt; RunAsync(CancellationToken cancellationToken = default)</code>
+<a href="#build">build · 11</a>
 </section>
 <p><a href="#home">↑ К оглавлению</a></p></section></div>
 </div>
@@ -8476,6 +9290,2540 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      ]
     ]
    }
+  ],
+  "methods": [
+   {
+    "name": "AgentInbox.DrainInbox",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentInbox.cs:258-288",
+    "members": [
+     "public bool DrainInbox(AgentSession session, Action\u003cAgentSession> persistHistory)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "turn",
+      12
+     ],
+     [
+      "state",
+      2
+     ],
+     [
+      "delegation",
+      6
+     ],
+     [
+      "human",
+      13
+     ]
+    ]
+   },
+   {
+    "name": "AgentInbox.PersistInbox",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentInbox.cs:322-328",
+    "members": [
+     "private void PersistInbox(AgentSession session)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "state",
+      1
+     ]
+    ]
+   },
+   {
+    "name": "AgentInbox.Send",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentInbox.cs:73-149",
+    "members": [
+     "public void Send(AgentId id, string text, string from = Actors.Human, bool wake = true, IReadOnlyList\u003cChatAttachment>? attachments = null)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "turn",
+      5
+     ],
+     [
+      "turn",
+      6
+     ],
+     [
+      "turn",
+      7
+     ],
+     [
+      "attachments",
+      7
+     ]
+    ]
+   },
+   {
+    "name": "AgentInbox.ToUserChatMessage",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentInbox.cs:334-348",
+    "members": [
+     "private static ChatMessage ToUserChatMessage(AgentSession session, InboxMessage message)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "attachments",
+      8
+     ]
+    ]
+   },
+   {
+    "name": "AgentLoop.AddToConversation",
+    "sub": "Shoggoth.Core.Agents",
+    "ref": "src/Shoggoth.Core/Agents/AgentLoop.cs:635-648",
+    "members": [
+     "private static void AddToConversation(AgentLoopRequest request, ChatMessage message)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "loop",
+      14
+     ]
+    ]
+   },
+   {
+    "name": "AgentLoop.AddToolResponse",
+    "sub": "Shoggoth.Core.Agents",
+    "ref": "src/Shoggoth.Core/Agents/AgentLoop.cs:616-628",
+    "members": [
+     "private static void AddToolResponse(AgentLoopRequest request, string toolCallId, string content, long? durationMs = null)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "loop",
+      14
+     ]
+    ]
+   },
+   {
+    "name": "AgentLoop.FlushBatch",
+    "sub": "Shoggoth.Core.Agents",
+    "ref": "src/Shoggoth.Core/Agents/AgentLoop.cs:595-604",
+    "members": [
+     "private static IEnumerable\u003cAgentEvent> FlushBatch(AgentLoopRequest request, List\u003cBatchResult> batch)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "loop",
+      14
+     ]
+    ]
+   },
+   {
+    "name": "AgentLoop.RunAsync",
+    "sub": "Shoggoth.Core.Agents",
+    "ref": "src/Shoggoth.Core/Agents/AgentLoop.cs:22-529",
+    "members": [
+     "public async IAsyncEnumerable\u003cAgentEvent> RunAsync(AgentLoopRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "loop",
+      2
+     ],
+     [
+      "loop",
+      3
+     ],
+     [
+      "loop",
+      5
+     ],
+     [
+      "loop",
+      7
+     ],
+     [
+      "loop",
+      8
+     ],
+     [
+      "loop",
+      9
+     ],
+     [
+      "loop",
+      10
+     ],
+     [
+      "loop",
+      13
+     ],
+     [
+      "inference",
+      11
+     ],
+     [
+      "human",
+      2
+     ],
+     [
+      "human",
+      3
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.AcquireOrReuseTurnLease",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2697-2712",
+    "members": [
+     "private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(AgentSession session)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "slot",
+      1
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.AcquireTurnLeaseForSession",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2746-2754",
+    "members": [
+     "private SlotManager.TurnSlotLease AcquireTurnLeaseForSession(AgentSession session)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "slot",
+      2
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.AnswerDecision",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1288-1312",
+    "members": [
+     "public bool AnswerDecision(Guid id, string? answer)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "human",
+      8
+     ],
+     [
+      "human",
+      10
+     ],
+     [
+      "human",
+      12
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.AssignTask",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2362-2438",
+    "members": [
+     "public async Task AssignTask(AgentId id, string taskId, string actor = Actors.Human, bool notify = true, string? taskNote = null, CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "delegation",
+      4
+     ],
+     [
+      "delegation",
+      5
+     ],
+     [
+      "git",
+      2
+     ],
+     [
+      "git",
+      5
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.BuildAssignmentMessage",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2446-2462",
+    "members": [
+     "private static string BuildAssignmentMessage(string taskId, TaskCard card)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "delegation",
+      5
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.BuildLoopRequest",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3001-3068",
+    "members": [
+     "private AgentLoopRequest BuildLoopRequest(AgentSession session, ILlmClient llm, string? llmModel, string llmServerId, bool llmVision)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "loop",
+      1
+     ],
+     [
+      "loop",
+      12
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.CancelTurn",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2213-2230",
+    "members": [
+     "public bool CancelTurn(AgentId id)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "retry",
+      8
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.CanRetryTurn",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1779-1795",
+    "members": [
+     "private bool CanRetryTurn(int attempts, DateTimeOffset? startedAt)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "retry",
+      5
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.HasActiveDescendant",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1889-1913",
+    "members": [
+     "private bool HasActiveDescendant(AgentId id)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "attention",
+      2
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.IsRetryableTurnError",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1769-1771",
+    "members": [
+     "private static bool IsRetryableTurnError(Exception ex)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "retry",
+      5
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.NotifySpawnerOfFailure",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2042-2101",
+    "members": [
+     "private void NotifySpawnerOfFailure(AgentSession session, TurnOutcome outcome)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "delegation",
+      9
+     ],
+     [
+      "attention",
+      5
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.PersistHistory",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1824-1845",
+    "members": [
+     "private void PersistHistory(AgentSession session)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "state",
+      3
+     ],
+     [
+      "state",
+      4
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.RecordServerFallback",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2761-2792",
+    "members": [
+     "private void RecordServerFallback(AgentSession session, string? pinned, string actualServerId)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "slot",
+      2
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.RestoreSessions",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2470-2663",
+    "members": [
+     "public int RestoreSessions()"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "state",
+      8
+     ],
+     [
+      "state",
+      9
+     ],
+     [
+      "state",
+      11
+     ],
+     [
+      "state",
+      12
+     ],
+     [
+      "state",
+      13
+     ],
+     [
+      "human",
+      14
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.RetryMode",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1797-1802",
+    "members": [
+     "private RetryModeKind RetryMode()"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "retry",
+      5
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.RouteFinalText",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-2015",
+    "members": [
+     "private FinalTextRoute RouteFinalText(AgentSession session, string text, bool suppressPush, bool isUserTurn)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "delegation",
+      7
+     ],
+     [
+      "delegation",
+      8
+     ],
+     [
+      "retry",
+      10
+     ],
+     [
+      "attention",
+      1
+     ],
+     [
+      "attention",
+      3
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.RunClaimedTurnAsync",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1422-1755",
+    "members": [
+     "private async Task\u003cTurnOutcome> RunClaimedTurnAsync(AgentSession session, CancellationToken cancellationToken, bool suppressFinalTextRouting)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "turn",
+      11
+     ],
+     [
+      "turn",
+      13
+     ],
+     [
+      "state",
+      6
+     ],
+     [
+      "loop",
+      6
+     ],
+     [
+      "slot",
+      5
+     ],
+     [
+      "slot",
+      13
+     ],
+     [
+      "retry",
+      2
+     ],
+     [
+      "retry",
+      4
+     ],
+     [
+      "retry",
+      6
+     ],
+     [
+      "retry",
+      9
+     ],
+     [
+      "retry",
+      11
+     ],
+     [
+      "retry",
+      12
+     ],
+     [
+      "retry",
+      13
+     ],
+     [
+      "live",
+      3
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.RunTurnAsync",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1386-1420",
+    "members": [
+     "public async Task\u003cTurnOutcome> RunTurnAsync(AgentId id, CancellationToken cancellationToken = default, bool suppressFinalTextRouting = false)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "turn",
+      10
+     ],
+     [
+      "retry",
+      14
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.RunUntilIdleAsync",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2301-2350",
+    "members": [
+     "public async Task RunUntilIdleAsync(AgentId id, CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "turn",
+      9
+     ],
+     [
+      "turn",
+      14
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.RunWakeLoopAsync",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1319-1343",
+    "members": [
+     "public async Task RunWakeLoopAsync(CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "turn",
+      8
+     ],
+     [
+      "human",
+      12
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.Send",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1276-1282",
+    "members": [
+     "public void Send(AgentId id, string text, string from = Actors.Human, bool wake = true, IReadOnlyList\u003cChatAttachment>? attachments = null)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "turn",
+      4
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.SpawnAndAssignAsync",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:556-588",
+    "members": [
+     "public async Task\u003cAgentId> SpawnAndAssignAsync(string profileId, string name, bool persistent, string? taskId, string actor, int slotPriority = 0, AgentId? spawnedBy = null, bool notify = false, string? taskNote = null, CancellationToken cancellationToken = default, string? gatewayModel = null)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "delegation",
+      2
+     ]
+    ]
+   },
+   {
+    "name": "Api.FramePumpAsync",
+    "sub": "Shoggoth.Host",
+    "ref": "src/Shoggoth.Host/Api.cs:829-851",
+    "members": [
+     "private static async Task FramePumpAsync(IBrowserHub hub, AgentId id, WebSocket ws, CancellationToken ct)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "browser",
+      9
+     ]
+    ]
+   },
+   {
+    "name": "Api.InputPumpAsync",
+    "sub": "Shoggoth.Host",
+    "ref": "src/Shoggoth.Host/Api.cs:857-929",
+    "members": [
+     "private static async Task InputPumpAsync(IBrowserHub hub, AgentId id, WebSocket ws, CancellationToken ct)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "browser",
+      10
+     ]
+    ]
+   },
+   {
+    "name": "Api.MapShoggothApi",
+    "sub": "Shoggoth.Host",
+    "ref": "src/Shoggoth.Host/Api.cs:34-810",
+    "members": [
+     "public static void MapShoggothApi(this WebApplication app)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "turn",
+      2
+     ],
+     [
+      "turn",
+      3
+     ],
+     [
+      "attachments",
+      2
+     ],
+     [
+      "attachments",
+      4
+     ],
+     [
+      "attachments",
+      6
+     ],
+     [
+      "board",
+      3
+     ],
+     [
+      "board",
+      9
+     ],
+     [
+      "git",
+      1
+     ],
+     [
+      "jobs",
+      1
+     ],
+     [
+      "browser",
+      5
+     ],
+     [
+      "browser",
+      8
+     ],
+     [
+      "browser",
+      11
+     ]
+    ]
+   },
+   {
+    "name": "AssignTaskTool.ExecuteAsync",
+    "sub": "Shoggoth.Core.Tools.Management",
+    "ref": "src/Shoggoth.Core/Tools/Management/ManagementTools.cs:252-283",
+    "members": [
+     "public async Task\u003cstring> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "delegation",
+      3
+     ]
+    ]
+   },
+   {
+    "name": "AttentionService.Add",
+    "sub": "Shoggoth.Core.Events",
+    "ref": "src/Shoggoth.Core/Events/AttentionService.cs:114-129",
+    "members": [
+     "private void Add(string agentId, AttentionSignalKind kind, DateTimeOffset ts, string text, bool notify)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "attention",
+      6
+     ]
+    ]
+   },
+   {
+    "name": "AttentionService.Restore",
+    "sub": "Shoggoth.Core.Events",
+    "ref": "src/Shoggoth.Core/Events/AttentionService.cs:62-112",
+    "members": [
+     "public void Restore(IEventLog events)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "attention",
+      8
+     ],
+     [
+      "attention",
+      9
+     ]
+    ]
+   },
+   {
+    "name": "AttentionService.Snippet",
+    "sub": "Shoggoth.Core.Events",
+    "ref": "src/Shoggoth.Core/Events/AttentionService.cs:133-137",
+    "members": [
+     "private static string Snippet(string text)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "attention",
+      6
+     ]
+    ]
+   },
+   {
+    "name": "BackgroundJobQueue.Enqueue",
+    "sub": "Shoggoth.Core.Background",
+    "ref": "src/Shoggoth.Core/Background/BackgroundJobQueue.cs:26-47",
+    "members": [
+     "public BackgroundJob Enqueue(string type, string payloadJson, IReadOnlyList\u003cBackgroundJobStep>? steps = null)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "jobs",
+      2
+     ]
+    ]
+   },
+   {
+    "name": "BackgroundJobQueue.TryDequeue",
+    "sub": "Shoggoth.Core.Background",
+    "ref": "src/Shoggoth.Core/Background/BackgroundJobQueue.cs:53-72",
+    "members": [
+     "public BackgroundJob? TryDequeue(Func\u003cBackgroundJob, bool>? filter = null)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "jobs",
+      4
+     ]
+    ]
+   },
+   {
+    "name": "BackgroundJobRunner.CompleteAsync",
+    "sub": "Shoggoth.Core.Background",
+    "ref": "src/Shoggoth.Core/Background/BackgroundJobRunner.cs:205-238",
+    "members": [
+     "private static async Task\u003cstring> CompleteAsync(ILlmClient client, string? model, string systemPrompt, string prompt, CancellationToken cancellationToken)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "jobs",
+      7
+     ]
+    ]
+   },
+   {
+    "name": "BackgroundJobRunner.IsRunnable",
+    "sub": "Shoggoth.Core.Background",
+    "ref": "src/Shoggoth.Core/Background/BackgroundJobRunner.cs:130-138",
+    "members": [
+     "private bool IsRunnable(BackgroundJob job)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "jobs",
+      5
+     ]
+    ]
+   },
+   {
+    "name": "BackgroundJobRunner.ProcessJobAsync",
+    "sub": "Shoggoth.Core.Background",
+    "ref": "src/Shoggoth.Core/Background/BackgroundJobRunner.cs:140-203",
+    "members": [
+     "private async Task ProcessJobAsync(BackgroundJob job, CancellationToken cancellationToken)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "jobs",
+      5
+     ],
+     [
+      "jobs",
+      10
+     ],
+     [
+      "jobs",
+      11
+     ]
+    ]
+   },
+   {
+    "name": "BrowserNavigateTool.ExecuteAsync",
+    "sub": "Shoggoth.Core.Tools.Browser",
+    "ref": "src/Shoggoth.Core/Tools/Browser/BrowserTools.cs:111-136",
+    "members": [
+     "public async Task\u003cstring> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "browser",
+      1
+     ]
+    ]
+   },
+   {
+    "name": "CreateTaskTool.ExecuteAsync",
+    "sub": "Shoggoth.Core.Tools.Management",
+    "ref": "src/Shoggoth.Core/Tools/Management/ManagementTools.cs:60-76",
+    "members": [
+     "public Task\u003cstring> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "board",
+      4
+     ]
+    ]
+   },
+   {
+    "name": "DelegateTaskTool.ExecuteAsync",
+    "sub": "Shoggoth.Core.Tools.Management",
+    "ref": "src/Shoggoth.Core/Tools/Management/ManagementTools.cs:827-897",
+    "members": [
+     "public async Task\u003cstring> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "delegation",
+      10
+     ],
+     [
+      "delegation",
+      11
+     ],
+     [
+      "delegation",
+      12
+     ]
+    ]
+   },
+   {
+    "name": "FileAgentStore.AppendJsonl",
+    "sub": "Shoggoth.Infrastructure.Storage",
+    "ref": "src/Shoggoth.Infrastructure/Storage/FileAgentStore.cs:392-398",
+    "members": [
+     "private void AppendJsonl\u003cT>(string relativePath, IReadOnlyList\u003cT> items)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "state",
+      5
+     ]
+    ]
+   },
+   {
+    "name": "FileAgentStore.ReadJsonl",
+    "sub": "Shoggoth.Infrastructure.Storage",
+    "ref": "src/Shoggoth.Infrastructure/Storage/FileAgentStore.cs:328-365",
+    "members": [
+     "private IReadOnlyList\u003cT> ReadJsonl\u003cT>(string relativePath)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "state",
+      10
+     ]
+    ]
+   },
+   {
+    "name": "FileAgentStore.SaveState",
+    "sub": "Shoggoth.Infrastructure.Storage",
+    "ref": "src/Shoggoth.Infrastructure/Storage/FileAgentStore.cs:90-96",
+    "members": [
+     "public void SaveState(AgentStateRecord record)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "state",
+      7
+     ]
+    ]
+   },
+   {
+    "name": "FileAgentStore.SaveUpload",
+    "sub": "Shoggoth.Infrastructure.Storage",
+    "ref": "src/Shoggoth.Infrastructure/Storage/FileAgentStore.cs:211-239",
+    "members": [
+     "public string SaveUpload(string agentId, string fileName, byte[] content)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "attachments",
+      3
+     ]
+    ]
+   },
+   {
+    "name": "FileAgentStore.WriteJsonl",
+    "sub": "Shoggoth.Infrastructure.Storage",
+    "ref": "src/Shoggoth.Infrastructure/Storage/FileAgentStore.cs:384-390",
+    "members": [
+     "private void WriteJsonl\u003cT>(string relativePath, IReadOnlyList\u003cT> items)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "state",
+      5
+     ]
+    ]
+   },
+   {
+    "name": "GatewayDiscovery.Apply",
+    "sub": "Shoggoth.Host",
+    "ref": "src/Shoggoth.Host/GatewayDiscovery.cs:260-282",
+    "members": [
+     "private void Apply(Source source, List\u003cGatewayModel> models)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "discovery",
+      8
+     ]
+    ]
+   },
+   {
+    "name": "GatewayDiscovery.ConfigureAsync",
+    "sub": "Shoggoth.Host",
+    "ref": "src/Shoggoth.Host/GatewayDiscovery.cs:78-93",
+    "members": [
+     "public async Task ConfigureAsync(string url, string key, CancellationToken ct = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "discovery",
+      7
+     ]
+    ]
+   },
+   {
+    "name": "GatewayDiscovery.ExecuteAsync",
+    "sub": "Shoggoth.Host",
+    "ref": "src/Shoggoth.Host/GatewayDiscovery.cs:131-136",
+    "members": [
+     "protected override async Task ExecuteAsync(CancellationToken stoppingToken)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "discovery",
+      14
+     ]
+    ]
+   },
+   {
+    "name": "GatewayDiscovery.FetchAsync",
+    "sub": "Shoggoth.Host",
+    "ref": "src/Shoggoth.Host/GatewayDiscovery.cs:189-218",
+    "members": [
+     "private async Task\u003cList\u003cGatewayModel>> FetchAsync(Source source, CancellationToken ct)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "discovery",
+      4
+     ],
+     [
+      "discovery",
+      6
+     ]
+    ]
+   },
+   {
+    "name": "GatewayDiscovery.GetServersAsync",
+    "sub": "Shoggoth.Host",
+    "ref": "src/Shoggoth.Host/GatewayDiscovery.cs:169-187",
+    "members": [
+     "public async Task\u003cstring> GetServersAsync(CancellationToken ct = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "discovery",
+      13
+     ]
+    ]
+   },
+   {
+    "name": "GatewayDiscovery.RefreshAsync",
+    "sub": "Shoggoth.Host",
+    "ref": "src/Shoggoth.Host/GatewayDiscovery.cs:138-159",
+    "members": [
+     "public async Task RefreshAsync(CancellationToken ct)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "discovery",
+      14
+     ]
+    ]
+   },
+   {
+    "name": "GatewayDiscovery.SwitchAsync",
+    "sub": "Shoggoth.Host",
+    "ref": "src/Shoggoth.Host/GatewayDiscovery.cs:95-114",
+    "members": [
+     "public async Task SwitchAsync(ServerRoute route)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "discovery",
+      7
+     ]
+    ]
+   },
+   {
+    "name": "GatewayDiscovery.Validate",
+    "sub": "Shoggoth.Host",
+    "ref": "src/Shoggoth.Host/GatewayDiscovery.cs:65-76",
+    "members": [
+     "private static Source Validate(string url, string key)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "discovery",
+      3
+     ]
+    ]
+   },
+   {
+    "name": "GatewayRedaction.Scrub",
+    "sub": "Shoggoth.Infrastructure.Llm",
+    "ref": "src/Shoggoth.Infrastructure/Llm/GatewayRedaction.cs:19-29",
+    "members": [
+     "public static void Scrub(JsonObject payload)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "inference",
+      7
+     ]
+    ]
+   },
+   {
+    "name": "GatewayRedaction.Visit",
+    "sub": "Shoggoth.Infrastructure.Llm",
+    "ref": "src/Shoggoth.Infrastructure/Llm/GatewayRedaction.cs:31-53",
+    "members": [
+     "private static void Visit(JsonNode? node)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "inference",
+      7
+     ]
+    ]
+   },
+   {
+    "name": "GitCommitTool.ExecuteAsync",
+    "sub": "Shoggoth.Core.Tools.Git",
+    "ref": "src/Shoggoth.Core/Tools/Git/GitTools.cs:153-173",
+    "members": [
+     "public async Task\u003cstring> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "git",
+      6
+     ]
+    ]
+   },
+   {
+    "name": "GitWorkspace.CheckWorktreeAsync",
+    "sub": "Shoggoth.Core.Git",
+    "ref": "src/Shoggoth.Core/Git/GitWorkspace.cs:91-110",
+    "members": [
+     "private async Task\u003cGitResult> CheckWorktreeAsync(RepoConfig repo, string path, string branch, CancellationToken token)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "git",
+      3
+     ]
+    ]
+   },
+   {
+    "name": "GitWorkspace.EnsureWorktreeAsync",
+    "sub": "Shoggoth.Core.Git",
+    "ref": "src/Shoggoth.Core/Git/GitWorkspace.cs:116-167",
+    "members": [
+     "public async Task\u003cGitResult> EnsureWorktreeAsync(RepoConfig repo, string taskId, string agentId, CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "git",
+      4
+     ]
+    ]
+   },
+   {
+    "name": "InMemoryToolRegistry.ExecuteAsync",
+    "sub": "Shoggoth.Core.Tools",
+    "ref": "src/Shoggoth.Core/Tools/IToolRegistry.cs:153-177",
+    "members": [
+     "public async Task\u003cstring> ExecuteAsync(string name, string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "loop",
+      11
+     ]
+    ]
+   },
+   {
+    "name": "JsonProjectStore.Find",
+    "sub": "Shoggoth.Infrastructure.Storage",
+    "ref": "src/Shoggoth.Infrastructure/Storage/JsonProjectStore.cs:33-39",
+    "members": [
+     "public Project? Find(string projectId)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "project",
+      4
+     ]
+    ]
+   },
+   {
+    "name": "JsonProjectStore.LoadAll",
+    "sub": "Shoggoth.Infrastructure.Storage",
+    "ref": "src/Shoggoth.Infrastructure/Storage/JsonProjectStore.cs:25-31",
+    "members": [
+     "public IReadOnlyList\u003cProject> LoadAll()"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "project",
+      4
+     ]
+    ]
+   },
+   {
+    "name": "JsonTaskBoard.Load",
+    "sub": "Shoggoth.Infrastructure.Storage",
+    "ref": "src/Shoggoth.Infrastructure/Storage/JsonTaskBoard.cs:26-36",
+    "members": [
+     "public IReadOnlyList\u003cTaskCard> Load()"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "board",
+      1
+     ]
+    ]
+   },
+   {
+    "name": "JsonTaskBoard.Save",
+    "sub": "Shoggoth.Infrastructure.Storage",
+    "ref": "src/Shoggoth.Infrastructure/Storage/JsonTaskBoard.cs:38-55",
+    "members": [
+     "public void Save(TaskCard card)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "board",
+      10
+     ]
+    ]
+   },
+   {
+    "name": "KanbanBeautifyJobType.ApplyAsync",
+    "sub": "Shoggoth.Core.Background",
+    "ref": "src/Shoggoth.Core/Background/KanbanBeautifyJobType.cs:83-105",
+    "members": [
+     "public Task ApplyAsync(BackgroundJob job, string output, string? endpointId = null, CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "jobs",
+      8
+     ]
+    ]
+   },
+   {
+    "name": "KanbanBeautifyJobType.BuildPrompt",
+    "sub": "Shoggoth.Core.Background",
+    "ref": "src/Shoggoth.Core/Background/KanbanBeautifyJobType.cs:33-81",
+    "members": [
+     "public string BuildPrompt(BackgroundJob job, int stepIndex, BackgroundJobStep step, string previousOutput, BackgroundJobTypeOptions options)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "jobs",
+      6
+     ]
+    ]
+   },
+   {
+    "name": "KanbanService.AnswerDecision",
+    "sub": "Shoggoth.Core.Board",
+    "ref": "src/Shoggoth.Core/Board/HumanDecisions.cs:127-137",
+    "members": [
+     "internal bool AnswerDecision(Guid id, Action\u003cHumanDecision> deliver)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "human",
+      9
+     ],
+     [
+      "human",
+      11
+     ]
+    ]
+   },
+   {
+    "name": "KanbanService.AskHuman",
+    "sub": "Shoggoth.Core.Board",
+    "ref": "src/Shoggoth.Core/Board/HumanDecisions.cs:106-123",
+    "members": [
+     "internal void AskHuman(AgentId agent, string json)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "attention",
+      4
+     ],
+     [
+      "human",
+      5
+     ]
+    ]
+   },
+   {
+    "name": "KanbanService.ConfirmDecision",
+    "sub": "Shoggoth.Core.Board",
+    "ref": "src/Shoggoth.Core/Board/HumanDecisions.cs:139-144",
+    "members": [
+     "internal void ConfirmDecision(Guid id)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "human",
+      11
+     ]
+    ]
+   },
+   {
+    "name": "KanbanService.Create",
+    "sub": "Shoggoth.Core.Board",
+    "ref": "src/Shoggoth.Core/Board/KanbanService.cs:104-156",
+    "members": [
+     "public TaskCard Create(string title, string actor = Actors.Human, string description = \"\", string? repo = null, int priority = 0, string acceptanceCriteria = \"\", MergePolicy mergePolicy = MergePolicy.Director, IReadOnlyList\u003cstring>? dependencies = null)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "board",
+      5
+     ]
+    ]
+   },
+   {
+    "name": "KanbanService.IsTransitionAllowed",
+    "sub": "Shoggoth.Core.Board",
+    "ref": "src/Shoggoth.Core/Board/KanbanService.cs:397-411",
+    "members": [
+     "public static bool IsTransitionAllowed(TaskStatus from, TaskStatus to)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "board",
+      8
+     ]
+    ]
+   },
+   {
+    "name": "KanbanService.MoveCore",
+    "sub": "Shoggoth.Core.Board",
+    "ref": "src/Shoggoth.Core/Board/KanbanService.cs:169-212",
+    "members": [
+     "private TaskCard? MoveCore(string taskId, TaskStatus status, string actor, string? reason, MergeReservation? owner, long? expectedRevision = null)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "board",
+      11
+     ]
+    ]
+   },
+   {
+    "name": "LiveHub.AppendStream",
+    "sub": "Shoggoth.Host",
+    "ref": "src/Shoggoth.Host/LiveHub.cs:301-320",
+    "members": [
+     "private void AppendStream(AgentId agentId, string text, bool reasoning)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "live",
+      6
+     ]
+    ]
+   },
+   {
+    "name": "LiveHub.Attach",
+    "sub": "Shoggoth.Host",
+    "ref": "src/Shoggoth.Host/LiveHub.cs:103-115",
+    "members": [
+     "private void Attach(ProjectContainer? container)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "project",
+      13
+     ]
+    ]
+   },
+   {
+    "name": "LiveHub.Attach",
+    "sub": "Shoggoth.Host",
+    "ref": "src/Shoggoth.Host/LiveHub.cs:117-140",
+    "members": [
+     "private void Attach(AgentSupervisor? supervisor, KanbanService? kanban, TodoService? todos)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "live",
+      1
+     ]
+    ]
+   },
+   {
+    "name": "LiveHub.OnActiveChanged",
+    "sub": "Shoggoth.Host",
+    "ref": "src/Shoggoth.Host/LiveHub.cs:93-101",
+    "members": [
+     "private void OnActiveChanged()"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "project",
+      13
+     ]
+    ]
+   },
+   {
+    "name": "LiveHub.OnAgentEvent",
+    "sub": "Shoggoth.Host",
+    "ref": "src/Shoggoth.Host/LiveHub.cs:231-299",
+    "members": [
+     "private void OnAgentEvent(AgentId agentId, AgentEvent agentEvent)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "live",
+      4
+     ],
+     [
+      "live",
+      5
+     ],
+     [
+      "live",
+      9
+     ],
+     [
+      "live",
+      10
+     ]
+    ]
+   },
+   {
+    "name": "LiveHub.OnSessionsChanged",
+    "sub": "Shoggoth.Host",
+    "ref": "src/Shoggoth.Host/LiveHub.cs:188-192",
+    "members": [
+     "private void OnSessionsChanged()"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "retry",
+      7
+     ],
+     [
+      "live",
+      11
+     ]
+    ]
+   },
+   {
+    "name": "LiveHub.OnTurnEnded",
+    "sub": "Shoggoth.Host",
+    "ref": "src/Shoggoth.Host/LiveHub.cs:179-186",
+    "members": [
+     "private void OnTurnEnded(AgentId agentId)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "retry",
+      7
+     ],
+     [
+      "live",
+      11
+     ]
+    ]
+   },
+   {
+    "name": "McpClient.CallToolAsync",
+    "sub": "Shoggoth.Core.Mcp",
+    "ref": "src/Shoggoth.Core/Mcp/McpClient.cs:209-266",
+    "members": [
+     "internal async Task\u003cstring> CallToolAsync(string toolName, JsonObject? arguments, Func\u003cJsonObject, string>? formatSuccess, CancellationToken cancellationToken)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "mcp",
+      9
+     ],
+     [
+      "mcp",
+      11
+     ]
+    ]
+   },
+   {
+    "name": "McpClient.InitializeAsync",
+    "sub": "Shoggoth.Core.Mcp",
+    "ref": "src/Shoggoth.Core/Mcp/McpClient.cs:118-194",
+    "members": [
+     "public async Task InitializeAsync(CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "mcp",
+      3
+     ]
+    ]
+   },
+   {
+    "name": "McpClient.RefreshToolsCoreAsync",
+    "sub": "Shoggoth.Core.Mcp",
+    "ref": "src/Shoggoth.Core/Mcp/McpClient.cs:289-344",
+    "members": [
+     "private async Task RefreshToolsCoreAsync(CancellationToken cancellationToken)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "mcp",
+      4
+     ]
+    ]
+   },
+   {
+    "name": "McpClient.SendRequestAsync",
+    "sub": "Shoggoth.Core.Mcp",
+    "ref": "src/Shoggoth.Core/Mcp/McpClient.cs:372-375",
+    "members": [
+     "private async Task\u003cJsonObject?> SendRequestAsync(JsonObject request, CancellationToken cancellationToken)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "mcp",
+      10
+     ]
+    ]
+   },
+   {
+    "name": "McpClient.SendStdioAsync",
+    "sub": "Shoggoth.Core.Mcp",
+    "ref": "src/Shoggoth.Core/Mcp/McpClient.cs:377-444",
+    "members": [
+     "private async Task\u003cJsonObject?> SendStdioAsync(JsonObject request, CancellationToken cancellationToken)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "mcp",
+      10
+     ]
+    ]
+   },
+   {
+    "name": "McpServerManager.CallSelectedAsync",
+    "sub": "Shoggoth.Core.Mcp",
+    "ref": "src/Shoggoth.Core/Mcp/McpServerManager.cs:269-276",
+    "members": [
+     "internal async Task\u003cstring> CallSelectedAsync(string serverName, string toolName, System.Text.Json.Nodes.JsonObject arguments, McpSelection selection, Func\u003cstring, string>? save, CancellationToken cancellationToken)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "mcp",
+      8
+     ]
+    ]
+   },
+   {
+    "name": "McpServerManager.CallToolAsync",
+    "sub": "Shoggoth.Core.Mcp",
+    "ref": "src/Shoggoth.Core/Mcp/McpServerManager.cs:259-267",
+    "members": [
+     "public async Task\u003cstring> CallToolAsync(string serverName, string toolName, System.Text.Json.Nodes.JsonObject? arguments, CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "mcp",
+      8
+     ]
+    ]
+   },
+   {
+    "name": "McpServerManager.ConnectCoreAsync",
+    "sub": "Shoggoth.Core.Mcp",
+    "ref": "src/Shoggoth.Core/Mcp/McpServerManager.cs:126-174",
+    "members": [
+     "private async Task\u003cMcpClient?> ConnectCoreAsync(McpServerConfig config, CancellationToken cancellationToken)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "mcp",
+      2
+     ]
+    ]
+   },
+   {
+    "name": "McpServerManager.GetOrReconnectAsync",
+    "sub": "Shoggoth.Core.Mcp",
+    "ref": "src/Shoggoth.Core/Mcp/McpServerManager.cs:278-303",
+    "members": [
+     "private async Task\u003cMcpClient> GetOrReconnectAsync(string serverName, CancellationToken cancellationToken)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "mcp",
+      8
+     ]
+    ]
+   },
+   {
+    "name": "McpTool.ExecuteAsync",
+    "sub": "Shoggoth.Core.Mcp",
+    "ref": "src/Shoggoth.Core/Mcp/McpToolRegistrar.cs:118-160",
+    "members": [
+     "public async Task\u003cstring> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "mcp",
+      7
+     ]
+    ]
+   },
+   {
+    "name": "McpToolSearch.Available",
+    "sub": "Shoggoth.Core.Mcp",
+    "ref": "src/Shoggoth.Core/Mcp/McpToolSearch.cs:80-82",
+    "members": [
+     "private bool Available(McpTool tool)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "mcp",
+      6
+     ]
+    ]
+   },
+   {
+    "name": "McpToolSearch.ForTurn",
+    "sub": "Shoggoth.Core.Mcp",
+    "ref": "src/Shoggoth.Core/Mcp/McpToolSearch.cs:48-74",
+    "members": [
+     "public static McpToolSearch? ForTurn(AgentLoopRequest request)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "mcp",
+      6
+     ]
+    ]
+   },
+   {
+    "name": "McpToolSearch.Handles",
+    "sub": "Shoggoth.Core.Mcp",
+    "ref": "src/Shoggoth.Core/Mcp/McpToolSearch.cs:76-76",
+    "members": [
+     "public bool Handles(string name)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "mcp",
+      6
+     ]
+    ]
+   },
+   {
+    "name": "MigratingTurnClient.MigrateIfNeeded",
+    "sub": "Shoggoth.Core.Slots",
+    "ref": "src/Shoggoth.Core/Slots/MigratingTurnClient.cs:92-138",
+    "members": [
+     "private SlotManager.TurnSlotLease MigrateIfNeeded()"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "slot",
+      6
+     ]
+    ]
+   },
+   {
+    "name": "MigratingTurnClient.StreamAsync",
+    "sub": "Shoggoth.Core.Slots",
+    "ref": "src/Shoggoth.Core/Slots/MigratingTurnClient.cs:61-83",
+    "members": [
+     "public async IAsyncEnumerable\u003cLlmChunk> StreamAsync(LlmRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "slot",
+      7
+     ],
+     [
+      "inference",
+      2
+     ]
+    ]
+   },
+   {
+    "name": "MoveTaskTool.ExecuteAsync",
+    "sub": "Shoggoth.Core.Tools.Management",
+    "ref": "src/Shoggoth.Core/Tools/Management/ManagementTools.cs:157-177",
+    "members": [
+     "public Task\u003cstring> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "board",
+      7
+     ]
+    ]
+   },
+   {
+    "name": "OpenAiLlmClient.BuildContentParts",
+    "sub": "Shoggoth.Infrastructure.Llm",
+    "ref": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:372-404",
+    "members": [
+     "private JsonArray BuildContentParts(ChatMessage message, bool allowImages)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "attachments",
+      9
+     ],
+     [
+      "attachments",
+      11
+     ],
+     [
+      "inference",
+      6
+     ]
+    ]
+   },
+   {
+    "name": "OpenAiLlmClient.BuildPayload",
+    "sub": "Shoggoth.Infrastructure.Llm",
+    "ref": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:230-292",
+    "members": [
+     "private JsonObject BuildPayload(LlmRequest request)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "inference",
+      5
+     ]
+    ]
+   },
+   {
+    "name": "OpenAiLlmClient.ParseChunks",
+    "sub": "Shoggoth.Infrastructure.Llm",
+    "ref": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:445-557",
+    "members": [
+     "private static IEnumerable\u003cLlmChunk> ParseChunks(string json)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "inference",
+      10
+     ]
+    ]
+   },
+   {
+    "name": "OpenAiLlmClient.StreamAsync",
+    "sub": "Shoggoth.Infrastructure.Llm",
+    "ref": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:67-159",
+    "members": [
+     "public async IAsyncEnumerable\u003cLlmChunk> StreamAsync(LlmRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "loop",
+      4
+     ],
+     [
+      "inference",
+      8
+     ],
+     [
+      "inference",
+      9
+     ],
+     [
+      "inference",
+      12
+     ]
+    ]
+   },
+   {
+    "name": "OpenAiLlmClient.TryBuildDataUrl",
+    "sub": "Shoggoth.Infrastructure.Llm",
+    "ref": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:411-434",
+    "members": [
+     "private string? TryBuildDataUrl(ChatAttachment attachment)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "attachments",
+      11
+     ]
+    ]
+   },
+   {
+    "name": "PlaywrightBrowserHub.GetOrCreateBrowserAsync",
+    "sub": "Shoggoth.Infrastructure.Browser",
+    "ref": "src/Shoggoth.Infrastructure/Browser/PlaywrightBrowserHub.cs:861-906",
+    "members": [
+     "private async Task\u003cAgentBrowser> GetOrCreateBrowserAsync(AgentId agentId, CancellationToken ct)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "browser",
+      2
+     ]
+    ]
+   },
+   {
+    "name": "PlaywrightBrowserHub.NavigateAsync",
+    "sub": "Shoggoth.Infrastructure.Browser",
+    "ref": "src/Shoggoth.Infrastructure/Browser/PlaywrightBrowserHub.cs:113-144",
+    "members": [
+     "public Task\u003cBrowserOutcome\u003cBrowserPageInfo>> NavigateAsync(AgentId agentId, string? url, BrowserNavAction action, CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "browser",
+      3
+     ]
+    ]
+   },
+   {
+    "name": "PlaywrightBrowserHub.RunAsync",
+    "sub": "Shoggoth.Infrastructure.Browser",
+    "ref": "src/Shoggoth.Infrastructure/Browser/PlaywrightBrowserHub.cs:1292-1350",
+    "members": [
+     "private async Task\u003cBrowserOutcome\u003cT>> RunAsync\u003cT>(AgentId agentId, Func\u003cIPage, Task\u003cT>> action, CancellationToken ct)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "browser",
+      4
+     ]
+    ]
+   },
+   {
+    "name": "PriorityGate.AcquireAsync",
+    "sub": "Shoggoth.Core.Slots",
+    "ref": "src/Shoggoth.Core/Slots/PriorityGate.cs:86-124",
+    "members": [
+     "public async Task AcquireAsync(int priority, CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "slot",
+      9
+     ]
+    ]
+   },
+   {
+    "name": "PriorityGate.CompleteNext",
+    "sub": "Shoggoth.Core.Slots",
+    "ref": "src/Shoggoth.Core/Slots/PriorityGate.cs:148-168",
+    "members": [
+     "private void CompleteNext()"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "slot",
+      14
+     ]
+    ]
+   },
+   {
+    "name": "PriorityGate.Release",
+    "sub": "Shoggoth.Core.Slots",
+    "ref": "src/Shoggoth.Core/Slots/PriorityGate.cs:127-142",
+    "members": [
+     "public void Release()"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "slot",
+      14
+     ]
+    ]
+   },
+   {
+    "name": "PriorityGate.UpdateRemoteCapacity",
+    "sub": "Shoggoth.Core.Slots",
+    "ref": "src/Shoggoth.Core/Slots/PriorityGate.cs:43-53",
+    "members": [
+     "internal void UpdateRemoteCapacity(int total, int free)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "discovery",
+      10
+     ]
+    ]
+   },
+   {
+    "name": "ProjectContainer.Pause",
+    "sub": "Shoggoth.Core.Projects",
+    "ref": "src/Shoggoth.Core/Projects/ProjectContainer.cs:158-203",
+    "members": [
+     "public void Pause()"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "project",
+      11
+     ]
+    ]
+   },
+   {
+    "name": "ProjectContainer.Resume",
+    "sub": "Shoggoth.Core.Projects",
+    "ref": "src/Shoggoth.Core/Projects/ProjectContainer.cs:209-218",
+    "members": [
+     "public void Resume(CancellationToken hostToken)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "project",
+      12
+     ]
+    ]
+   },
+   {
+    "name": "ProjectRegistry.LoadAll",
+    "sub": "Shoggoth.Core.Projects",
+    "ref": "src/Shoggoth.Core/Projects/ProjectRegistry.cs:64-89",
+    "members": [
+     "public int LoadAll()"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "project",
+      5
+     ],
+     [
+      "project",
+      7
+     ]
+    ]
+   },
+   {
+    "name": "ProjectRegistry.SetActive",
+    "sub": "Shoggoth.Core.Projects",
+    "ref": "src/Shoggoth.Core/Projects/ProjectRegistry.cs:180-203",
+    "members": [
+     "public bool SetActive(string projectId)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "project",
+      10
+     ]
+    ]
+   },
+   {
+    "name": "ProjectWakeService.ExecuteAsync",
+    "sub": "Shoggoth.Host",
+    "ref": "src/Shoggoth.Host/ProjectWakeService.cs:13-18",
+    "members": [
+     "protected override Task ExecuteAsync(CancellationToken stoppingToken)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "project",
+      9
+     ]
+    ]
+   },
+   {
+    "name": "RebuildGate.Check",
+    "sub": "Shoggoth.Core.SelfBuild",
+    "ref": "src/Shoggoth.Core/SelfBuild/RebuildGate.cs:17-48",
+    "members": [
+     "public static GateResult Check(AgentSupervisor supervisor, KanbanService kanban)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "build",
+      3
+     ]
+    ]
+   },
+   {
+    "name": "RebuildService.RebuildAsync",
+    "sub": "Shoggoth.Core.SelfBuild",
+    "ref": "src/Shoggoth.Core/SelfBuild/RebuildService.cs:65-86",
+    "members": [
+     "public async Task\u003cRebuildResult> RebuildAsync(CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "build",
+      2
+     ]
+    ]
+   },
+   {
+    "name": "RebuildService.RebuildCoreAsync",
+    "sub": "Shoggoth.Core.SelfBuild",
+    "ref": "src/Shoggoth.Core/SelfBuild/RebuildService.cs:125-203",
+    "members": [
+     "private async Task\u003cRebuildResult> RebuildCoreAsync(CancellationToken cancellationToken)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "build",
+      4
+     ],
+     [
+      "build",
+      5
+     ],
+     [
+      "build",
+      7
+     ],
+     [
+      "build",
+      8
+     ]
+    ]
+   },
+   {
+    "name": "RebuildService.RunTestGateAsync",
+    "sub": "Shoggoth.Core.SelfBuild",
+    "ref": "src/Shoggoth.Core/SelfBuild/RebuildService.cs:210-234",
+    "members": [
+     "private Task\u003cProcessResult> RunTestGateAsync(CancellationToken cancellationToken, int attempt)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "build",
+      6
+     ]
+    ]
+   },
+   {
+    "name": "RebuildTool.ExecuteAsync",
+    "sub": "Shoggoth.Core.Tools.SelfBuild",
+    "ref": "src/Shoggoth.Core/Tools/SelfBuild/RebuildTool.cs:38-70",
+    "members": [
+     "public async Task\u003cstring> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "build",
+      1
+     ],
+     [
+      "build",
+      9
+     ]
+    ]
+   },
+   {
+    "name": "RetryingLlmClient.IsRetryable",
+    "sub": "Shoggoth.Core.Llm",
+    "ref": "src/Shoggoth.Core/Llm/RetryingLlmClient.cs:77-88",
+    "members": [
+     "private static bool IsRetryable(Exception exception, CancellationToken cancellationToken)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "retry",
+      3
+     ],
+     [
+      "inference",
+      13
+     ]
+    ]
+   },
+   {
+    "name": "RetryingLlmClient.StreamAsync",
+    "sub": "Shoggoth.Core.Llm",
+    "ref": "src/Shoggoth.Core/Llm/RetryingLlmClient.cs:30-75",
+    "members": [
+     "public async IAsyncEnumerable\u003cLlmChunk> StreamAsync(LlmRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "retry",
+      3
+     ],
+     [
+      "inference",
+      13
+     ]
+    ]
+   },
+   {
+    "name": "ReviewService.CheckMergeAsync",
+    "sub": "Shoggoth.Core.Review",
+    "ref": "src/Shoggoth.Core/Review/MergeCheck.cs:87-111",
+    "members": [
+     "public async Task\u003cMergeCheckResult> CheckMergeAsync(string taskId, IShellService shell, CancellationToken token = default, RepoConfig? displayedRepo = null)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "git",
+      7
+     ]
+    ]
+   },
+   {
+    "name": "ReviewService.CleanupDoneTaskAsync",
+    "sub": "Shoggoth.Core.Review",
+    "ref": "src/Shoggoth.Core/Review/ReviewService.cs:252-269",
+    "members": [
+     "private async Task CleanupDoneTaskAsync(RepoConfig repo, string taskId, string actor, CancellationToken cancellationToken)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "git",
+      14
+     ]
+    ]
+   },
+   {
+    "name": "ReviewService.MergeCandidateAsync",
+    "sub": "Shoggoth.Core.Review",
+    "ref": "src/Shoggoth.Core/Review/MergeCheck.cs:113-122",
+    "members": [
+     "private async Task\u003cGitResult> MergeCandidateAsync(string dir, MergeInputs inputs, CancellationToken token)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "git",
+      7
+     ]
+    ]
+   },
+   {
+    "name": "ReviewService.MergeManuallyAsync",
+    "sub": "Shoggoth.Core.Review",
+    "ref": "src/Shoggoth.Core/Review/ReviewService.cs:275-317",
+    "members": [
+     "public async Task\u003cReviewResult> MergeManuallyAsync(string taskId, string actor, CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "git",
+      12
+     ]
+    ]
+   },
+   {
+    "name": "ReviewService.MergeReservedAsync",
+    "sub": "Shoggoth.Core.Review",
+    "ref": "src/Shoggoth.Core/Review/ReviewService.cs:336-381",
+    "members": [
+     "private async Task\u003cGitResult> MergeReservedAsync(RepoConfig repo, TaskCard card, string actor, CancellationToken cancellationToken)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "git",
+      13
+     ]
+    ]
+   },
+   {
+    "name": "ReviewService.MergeReviewedAsync",
+    "sub": "Shoggoth.Core.Review",
+    "ref": "src/Shoggoth.Core/Review/ReviewService.cs:197-245",
+    "members": [
+     "private async Task\u003cReviewResult> MergeReviewedAsync(RepoConfig repo, TaskCard card, AgentId assignee, string actor, bool manual, CancellationToken cancellationToken)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "git",
+      10
+     ],
+     [
+      "git",
+      11
+     ],
+     [
+      "git",
+      14
+     ]
+    ]
+   },
+   {
+    "name": "ReviewService.RejectAsync",
+    "sub": "Shoggoth.Core.Review",
+    "ref": "src/Shoggoth.Core/Review/ReviewService.cs:110-154",
+    "members": [
+     "private async Task\u003cReviewResult> RejectAsync(TaskCard card, string? comments, string actor, CancellationToken cancellationToken)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "git",
+      9
+     ]
+    ]
+   },
+   {
+    "name": "ReviewService.ReviewAsync",
+    "sub": "Shoggoth.Core.Review",
+    "ref": "src/Shoggoth.Core/Review/ReviewService.cs:69-108",
+    "members": [
+     "public async Task\u003cReviewResult> ReviewAsync(string taskId, ReviewVerdict verdict, string? comments, string actor, CancellationToken cancellationToken = default, long? expectedRevision = null)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "git",
+      8
+     ]
+    ]
+   },
+   {
+    "name": "SlotManager.AcquireTurnLease",
+    "sub": "Shoggoth.Core.Slots",
+    "ref": "src/Shoggoth.Core/Slots/SlotManager.cs:375-397",
+    "members": [
+     "public TurnSlotLease AcquireTurnLease(string? pinnedServerId, int slotPriority, string? agentId = null)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "slot",
+      4
+     ]
+    ]
+   },
+   {
+    "name": "SlotManager.HasFreeSlot",
+    "sub": "Shoggoth.Core.Slots",
+    "ref": "src/Shoggoth.Core/Slots/SlotManager.cs:341-342",
+    "members": [
+     "private bool HasFreeSlot(ServerEndpoint endpoint)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "slot",
+      3
+     ]
+    ]
+   },
+   {
+    "name": "SlotManager.ResolveEndpoint",
+    "sub": "Shoggoth.Core.Slots",
+    "ref": "src/Shoggoth.Core/Slots/SlotManager.cs:309-334",
+    "members": [
+     "public ServerEndpoint ResolveEndpoint(string? pinnedServerId)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "slot",
+      3
+     ]
+    ]
+   },
+   {
+    "name": "SlotManager.SlotLeaseLlmClient.AcquireSlotAsync",
+    "sub": "Shoggoth.Core.Slots",
+    "ref": "src/Shoggoth.Core/Slots/SlotManager.cs:827-841",
+    "members": [
+     "private async Task AcquireSlotAsync(CancellationToken cancellationToken)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "slot",
+      10
+     ]
+    ]
+   },
+   {
+    "name": "SlotManager.SlotLeaseLlmClient.StreamAsync",
+    "sub": "Shoggoth.Core.Slots",
+    "ref": "src/Shoggoth.Core/Slots/SlotManager.cs:668-821",
+    "members": [
+     "public async IAsyncEnumerable\u003cLlmChunk> StreamAsync(LlmRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "slot",
+      8
+     ],
+     [
+      "slot",
+      11
+     ],
+     [
+      "slot",
+      12
+     ],
+     [
+      "inference",
+      3
+     ],
+     [
+      "inference",
+      14
+     ]
+    ]
+   },
+   {
+    "name": "SlotManager.SyncGateway",
+    "sub": "Shoggoth.Core.Slots",
+    "ref": "src/Shoggoth.Core/Slots/SlotManager.Gateway.cs:69-121",
+    "members": [
+     "public void SyncGateway(IReadOnlyList\u003c(ServerEndpoint Endpoint, int Free)> snapshot)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "discovery",
+      9
+     ]
+    ]
+   },
+   {
+    "name": "SpawnAgentTool.ExecuteAsync",
+    "sub": "Shoggoth.Core.Tools.Management",
+    "ref": "src/Shoggoth.Core/Tools/Management/ManagementTools.cs:316-364",
+    "members": [
+     "public async Task\u003cstring> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "delegation",
+      1
+     ]
+    ]
+   },
+   {
+    "name": "TaskDependencies.Evaluate",
+    "sub": "Shoggoth.Core.Board",
+    "ref": "src/Shoggoth.Core/Board/TaskDependencies.cs:28-42",
+    "members": [
+     "public static IReadOnlyDictionary\u003cstring, TaskReadiness> Evaluate(IReadOnlyList\u003cTaskCard> cards)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "board",
+      12
+     ]
+    ]
+   },
+   {
+    "name": "TaskDescriptionService.Add",
+    "sub": "Shoggoth.Core.Board",
+    "ref": "src/Shoggoth.Core/Board/TaskDescriptionService.cs:94-140",
+    "members": [
+     "public TaskDescriptionVersion Add(string taskId, string text, DescriptionVersionSource source, string? jobId, string actor, string? author = null, long? expectedRevision = null, string? sourceVersionId = null)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "jobs",
+      9
+     ]
+    ]
+   },
+   {
+    "name": "TaskHistoryService.ForTask",
+    "sub": "Shoggoth.Core.Board",
+    "ref": "src/Shoggoth.Core/Board/TaskHistoryService.cs:41-59",
+    "members": [
+     "public IReadOnlyList\u003cTaskHistoryEntry> ForTask(string taskId, int limit = 0)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "board",
+      13
+     ]
+    ]
+   },
+   {
+    "name": "TerminalRouter.RouteTerminal",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/TerminalRouter.cs:37-84",
+    "members": [
+     "public void RouteTerminal(AgentSession session, TerminalToolCalledEvent called)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "human",
+      4
+     ]
+    ]
+   },
+   {
+    "name": "ToolPolicy.IsTerminalAllowed",
+    "sub": "Shoggoth.Core.Tools",
+    "ref": "src/Shoggoth.Core/Tools/ToolPolicy.cs:39-41",
+    "members": [
+     "public static bool IsTerminalAllowed(AgentProfile profile, string toolName)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "human",
+      1
+     ]
+    ]
+   },
+   {
+    "name": "WatchdogLoop.RunAsync",
+    "sub": "Shoggoth.Core.SelfBuild",
+    "ref": "src/Shoggoth.Core/SelfBuild/WatchdogLoop.cs:46-187",
+    "members": [
+     "public async Task\u003cint> RunAsync(CancellationToken cancellationToken = default)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "build",
+      11
+     ]
+    ]
+   }
   ]
  },
  "labels": {
@@ -8490,14 +11838,16 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
   "routes": "HTTP и WebSocket",
   "pages": "Страницы Blazor",
   "events": "События журнала",
-  "signals": "События агента"
+  "signals": "События агента",
+  "methods": "Методы C#"
  },
  "intro": {
   "interfaces": "Публичные интерфейсы в src. Приведены объявления и классы, прямо указывающие интерфейс в списке базовых типов. Присутствие класса в каталоге не означает его регистрацию для каждой роли.",
   "routes": "Явные маршруты Host. Приведены параметры обработчика, записи входных данных и результаты из его кода. Проверки промежуточного ПО выполняются отдельно. Для /api при настроенном ключе действует проверка X-API-Key или api-key.",
   "pages": "Маршруты @page. Ниже перечислены явные зависимости @inject в файле страницы. Вложенные компоненты могут запрашивать другие службы.",
   "events": "Имена событий DomainEventTypes для events.jsonl. Поля оболочки — Seq, Timestamp, Type, PayloadJson и Actor. Показаны прямые упоминания констант в src, включая запись и чтение. Наличие константы не гарантирует, что событие возникает в каждом сценарии.",
-  "signals": "Производные AgentEvent. Это типизированные события цикла генерации. Часть фрагментов живёт только в оперативной памяти. Ссылки ведут к прямым упоминаниям в src."
+  "signals": "Производные AgentEvent. Это типизированные события цикла генерации. Часть фрагментов живёт только в оперативной памяти. Ссылки ведут к прямым упоминаниям в src.",
+  "methods": "Методы с телом в src, чьи строки пересекаются с шагами сценариев. Ссылка ведёт к определению. Совпадение строк само по себе не доказывает вызов. Для перегрузок сравните параметры и путь."
  }
 }
 </script>
@@ -8512,12 +11862,12 @@ const link=(ref,label='',cls='source')=>`<a class="${cls}" target="_blank" rel="
 const tag=(c,v)=>`<span class="key ${c}"><i class="dot"></i>${e(v)}</span>`;
 const legend=obj=>`<div class="legend">${Object.entries(obj).map(a=>tag(...a)).join('')}</div>`;
 const icon=`<svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true"><g fill="none" stroke="#8bdcc5" stroke-width="2.1" stroke-linejoin="round"><path d="M7 8h13l9 10-9 10H7l9-10z"/><path d="M16 18h13"/></g><g stroke="#102e3a" stroke-width="2" fill="#b9f4e3"><circle cx="7" cy="8" r="4.8"/><circle cx="7" cy="28" r="4.8"/><circle cx="16" cy="18" r="4.5"/><circle cx="29" cy="18" r="4.8"/></g></svg>`;
-const items=Object.entries(D.catalog).flatMap(([k,arr])=>arr.map((r,i)=>({path:`catalog/${k}/${i}`,label:r.name,hint:D.captions[k]+' · '+r.sub,text:flat(JSON.stringify(r))})));
+const items=Object.entries(D.catalog).flatMap(([k,arr])=>arr.map((r,i)=>({path:`catalog/${k}/${i}`,label:r.name,hint:k==='methods'?r.members[0]+' · '+r.ref:D.captions[k]+' · '+r.sub,text:flat(JSON.stringify(r))})));
 const facts=Object.fromEntries(F.map(g=>[g.id,document.getElementById(g.id).querySelector('.facts')]));
 const records=F.flatMap((g,i)=>[{path:g.id,label:g.title,hint:'Схема '+n(i+1)+' · '+g.group,text:flat(g.title+' '+facts[g.id].textContent+' '+g.lead+' '+g.actors.flat().join(' ')+' '+g.notes.join(' '))},...g.steps.map((s,j)=>({path:g.id+'/'+(j+1),label:s[2],hint:n(i+1)+' / '+n(j+1)+' · '+g.title,text:flat(s.slice(2,6).join(' ')+' '+g.actors[s[0]][1]+' '+g.actors[s[1]][1])}))]);
 const navLink=(dest,no,title)=>`<a class="navlink" data-nav="${dest}" href="#${dest}"><span class="num">${no}</span>${e(title)}</a>`;
 let group='';
-$('#side').innerHTML=`<a class="brand" href="#home">${icon}<div><strong>QwenShoggoth</strong><small>Потоки данных</small></div></a><button type="button" class="searchBtn" id="search"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="5.8"/><path d="m12 12 6 6"/></svg>Поиск по карте <kbd>/</kbd></button>`+navLink('home','◫','Общая схема')+navLink('catalog','≡','Справочник интерфейсов')+F.map((g,i)=>{const head=g.group===group?'':`<div class="navHeading">${e(g.group)}</div>`;group=g.group;return head+navLink(g.id,n(i+1),g.title)}).join('');
+$('#side').innerHTML=`<a class="brand" href="#home">${icon}<div><strong>QwenShoggoth</strong><small>Потоки данных</small></div></a><button type="button" class="searchBtn" id="search"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="5.8"/><path d="m12 12 6 6"/></svg>Поиск по карте <kbd>/</kbd></button>`+navLink('home','◫','Общая схема')+navLink('catalog','≡','Справочник кода')+F.map((g,i)=>{const head=g.group===group?'':`<div class="navHeading">${e(g.group)}</div>`;group=g.group;return head+navLink(g.id,n(i+1),g.title)}).join('');
 const chartNodes=[
 ['turn','Чат и API','SendMessageRequest','ui'],['turn','Сессия','AgentSupervisor','core'],['state','Файлы агента','IAgentStore','store'],
 ['board','Канбан','KanbanService','core'],['loop','Ход агента','AgentLoop','core'],['mcp','Инструменты','IToolRegistry','io'],
@@ -8546,7 +11896,7 @@ function home(){
  `<div class="layout"><div class="card"><div class="masterTop"><h3>Основные связи</h3><span class="sub">Отправитель → получатель</span></div>
  <div class="overview" id="overview"><svg id="wires" aria-hidden="true"></svg>${chartNodes.map(([id,name,sym,k],i)=>{let [x,y]=point(i);return `<a href="#${id}${i===1?'/4':''}" class="node ${k} ${i===4?'feature':''}" style="left:${x}%;top:${y}%" title="${e(byId[id].title)}"><strong><i class="dot"></i>${e(name)}</strong><code>${e(sym)}</code></a>`}).join('')}</div>
  <div class="capbar">${legend({ui:'Интерфейс',core:'Логика',store:'Хранение',io:'Адаптер',host:'Хост',external:'Внешний процесс'})}<p class="thin" style="margin-top:9px">На общей схеме показаны основные направления. Возврат ответа и условия ветвления раскрыты в отдельных сценариях. Коннектор участвует только при выборе шлюза.</p></div></div>
- <div class="aside"><section class="card pad accent"><div class="overline">Срез системы</div><div class="metrics">${[[F.length,'схем'],[F.reduce((s,g)=>s+g.steps.length,0),'переходов'],[D.catalog.interfaces.length,'интерфейсов C#'],[D.catalog.routes.length,'HTTP и WebSocket']].map(([a,b])=>`<div><b>${a}</b><span>${b}</span></div>`).join('')}</div><a href="#catalog" class="quick"><strong>Справочник интерфейсов</strong></a>
+ <div class="aside"><section class="card pad accent"><div class="overline">Срез системы</div><div class="metrics">${[[F.length,'схем'],[F.reduce((s,g)=>s+g.steps.length,0),'переходов'],[D.catalog.interfaces.length,'интерфейсов C#'],[D.catalog.routes.length,'HTTP и WebSocket']].map(([a,b])=>`<div><b>${a}</b><span>${b}</span></div>`).join('')}</div><a href="#catalog" class="quick"><strong>Справочник кода</strong></a>
     <div class="links"><a href="INDEX.md">Для агентов · Markdown</a><a href="graph.json">Граф JSON</a></div></section>
  <section class="card pad stack"><h3>Что происходит, если…</h3>
  ${quick('attention/9','Отчёт появился после запуска','Сравнить живой буфер с восстановлением из журнала.')}
@@ -8582,11 +11932,11 @@ const nex={
 function pair(g,a,b){return `<div class="flowpair"><span class="chip">${e(g.actors[a][0])}</span> → <span class="chip">${e(g.actors[b][0])}</span></div>`}
 function detail(g,i,mini=false){
  const [a,b,t,c,x,r,k]=g.steps[i];
- const inf=`<code class="spec">${e(c)}</code><p class="desc">${e(x)}</p>${link(r)}${stepRefs(g,g.steps[i])}`;
+ const inf=`<code class="spec">${e(c)}</code><p class="desc">${e(x)}</p>${link(r)}${stepRefs(g,i)}`;
  if(mini)return `<div class="inlineD" style="display:none">${pair(g,a,b)}${inf}</div>`;
  return `<div class="inspectStep ${k}" aria-live="polite"><div class="spread"><div class="overline">${D.labels[k]}</div><span class="thin num">${n(i+1)} / ${n(g.steps.length)}</span></div><h2>${e(t)}</h2>${pair(g,a,b)}${inf}<div class="pager"><button class="btn" data-delta="-1" ${i===0?'disabled':''}>← Назад</button><button class="btn" data-delta="1" ${i===g.steps.length-1?'disabled':''}>Далее →</button></div><hr></div>`
 }
-function fullrow(g,i){const [a,b,t,c,x,r,k]=g.steps[i];return `<section class="allrow ${k}" id="step${i}"><div class="num">${n(i+1)} · ${D.labels[k]}</div><h3>${e(t)}</h3>${pair(g,a,b)}<code class="spec">${e(c)}</code><div class="desc">${e(x)}</div>${link(r)}${stepRefs(g,g.steps[i])}</section>`}
+function fullrow(g,i){const [a,b,t,c,x,r,k]=g.steps[i];return `<section class="allrow ${k}" id="step${i}"><div class="num">${n(i+1)} · ${D.labels[k]}</div><h3>${e(t)}</h3>${pair(g,a,b)}<code class="spec">${e(c)}</code><div class="desc">${e(x)}</div>${link(r)}${stepRefs(g,i)}</section>`}
 function seqrow(g,i,active){
  const [a,b,t,c,x,r,k]=g.steps[i],N=g.actors.length,percent=j=>(j+.5)*100/N;
  const left=percent(Math.min(a,b)),width=100*Math.abs(b-a)/N;
@@ -8731,14 +12081,26 @@ function mentions(g,s,k,r){
  const tokens=new Set(raw.split(/[^A-Za-z0-9._]+/).flatMap(t=>[t,...t.split('.')]));
  return names.some(x=>tokens.has(x))
 }
-function stepRefs(g,s){
+function stepRefs(g,i){
+ const s=g.steps[i];
  const found=[];
  for(const k of ['interfaces','signals','events','routes']){
    D.catalog[k].forEach((r,j)=>{if(mentions(g,s,k,r))found.push('<a class="chip" href="#catalog/'+k+'/'+j+'">'+e(r.name)+' ↗</a>')})
  }
- return found.length?'<div class="links stepRefs">'+found.join('')+'</div>':''
+ const refs=found.length?'<div class="links stepRefs">'+found.join('')+'</div>':'';
+ const methods=[];
+ D.catalog.methods.forEach((r,j)=>{
+   if(r.steps.some(([k,step])=>k===g.id&&step===i+1)){
+     methods.push(`<a class="chip" href="#catalog/methods/${j}" title="${e(r.members[0])}">${e(r.name)} ↗</a>`)
+   }
+ });
+ return refs+(methods.length?`<div class="thin methodLabel">Методы в диапазоне шага</div><div class="links">${methods.join('')}</div>`:'')
 }
 function reverseRefs(k,r){
+ if(k==='methods'){
+   const links=r.steps.map(([flow,number])=>`<a class="chip" href="#${flow}/${number}">${e(byId[flow].title)} · ${n(number)}</a>`);
+   return `<div class="overline methodLabel">Шаги с этим участком кода</div><div class="links">${links.join('')}</div>`
+ }
  const found=[];
  F.forEach((g,i)=>{
   const at=g.steps.findIndex(s=>mentions(g,s,k,r));
@@ -8751,7 +12113,7 @@ function catalog(kind,index){
  if(!Object.hasOwn(D.captions,kind))kind='interfaces';
  $('#crumb').innerHTML='<a href="#home">Карта</a> / Справочник';
  const rows=D.catalog[kind];
- $('#content').innerHTML=head('Справочник интерфейсов',D.intro[kind])+`<div class="tabs">${Object.entries(D.captions).map(([k,v])=>`<a class="tab ${kind===k?'current':''}" href="#catalog/${k}">${v} · ${D.catalog[k].length}</a>`).join('')}</div>
+ $('#content').innerHTML=head('Справочник кода',D.intro[kind])+`<div class="tabs">${Object.entries(D.captions).map(([k,v])=>`<a class="tab ${kind===k?'current':''}" href="#catalog/${k}">${v} · ${D.catalog[k].length}</a>`).join('')}</div>
  <input id="filter" class="filter" type="search" aria-label="Фильтр справочника" placeholder="Поиск по именам, типам, файлам и параметрам"><div id="count" class="thin"></div><div id="listing"></div>`;
  function draw(q,selected){
   const keep=rows.map((r,j)=>[r,j]).filter(([r])=>flat(JSON.stringify(r)).includes(flat(q.trim())));
@@ -8759,7 +12121,7 @@ function catalog(kind,index){
   $('#listing').innerHTML=keep.map(([r,j])=>{
    const note=kind==='interfaces'?'Прямые реализации':kind==='routes'?'Типы запросов':'Упоминания в коде';
    const extra=r.links.length?`<div class="overline" style="margin-top:16px">${note} · ${r.links.length}</div><div class="links">${r.links.map(([l,ref])=>link(ref,l,'')).join('')}</div>`:'';
-   const sub=kind==='interfaces'?r.sub+' · '+r.members.length+' членов':kind==='routes'?r.sub:kind==='pages'?r.sub:r.sub+' · '+r.links.length;
+   const sub=kind==='interfaces'?r.sub+' · '+r.members.length+' членов':kind==='routes'?r.sub:kind==='methods'?r.ref.split('/').pop():kind==='pages'?r.sub:r.sub+' · '+r.links.length;
    return `<details class="card" id="entry${j}" ${j===selected?'open':''}><summary><strong>${e(r.name)}</strong><span class="thin">${e(sub)}</span></summary><div class="itembody"><div class="spread"><b>${e(r.sub)}</b>${link(r.ref)}</div>${r.members.map(v=>`<code class="member">${e(v)}</code>`).join('')}${r.results?`<p style="margin-top:12px" class="sub">Результаты · <code>${e(r.results)}</code></p>`:''}${extra}${reverseRefs(kind,r)}<div class="links"><a href="#catalog/${kind}/${j}">Ссылка на запись</a></div></div></details>`
   }).join('')
  }

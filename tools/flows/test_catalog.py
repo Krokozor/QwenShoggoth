@@ -26,8 +26,60 @@ class CatalogTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
         data = json.loads(result.stdout.decode("utf-8"))
-        self.assertEqual(set(data), {"interfaces", "routes", "pages", "events", "signals"})
+        self.assertEqual(set(data), {"interfaces", "routes", "pages", "events", "signals", "methods"})
         return data
+
+    def test_method_declarations_and_spans(self):
+        path = self.src / "Sample.cs"
+        source = """namespace Example /* hidden */ . Services;
+interface IReader { string Read(); }
+class Outer {
+    class Nested : IReader {
+        [Obsolete("metadata")]
+        private string Read(
+            /* hidden */ string key = "a  // b", // comment
+            int limit = 5)
+        {
+            string Local() => "body";
+            return Local();
+        }
+        private string Read(int id) => "other body";
+        string IReader /* comment */ . Read() => Read(0);
+    }
+}
+"""
+        path.write_text(source, encoding="utf-8", newline="\r\n")
+        methods = self.catalog()["methods"]
+        self.assertEqual(len(methods), 3)
+        first, second, explicit = methods
+        self.assertEqual(
+            first,
+            {
+                "name": "Outer.Nested.Read",
+                "sub": "Example.Services",
+                "ref": "src/Example/Sample.cs:5-12",
+                "members": ['private string Read(string key = "a  // b", int limit = 5)'],
+                "links": [],
+            },
+        )
+        self.assertEqual(second["name"], first["name"])
+        self.assertEqual(second["members"], ["private string Read(int id)"])
+        self.assertEqual(second["ref"], "src/Example/Sample.cs:13-13")
+        self.assertEqual(explicit["name"], "Outer.Nested.IReader.Read")
+        self.assertEqual(explicit["members"], ["string IReader.Read()"])
+        path.write_text(source, encoding="utf-8", newline="\n")
+        self.assertEqual(self.catalog()["methods"], methods)
+
+    def test_implementation_signature_changes_and_no_namespace(self):
+        file = self.src / "Worker.cs"
+        source = "class Worker { public T Fetch<T>(T value) where T : class => value; }"
+        file.write_text(source, encoding="utf-8")
+        (method,) = self.catalog()["methods"]
+        self.assertEqual(method["sub"], "Example")
+        self.assertEqual(method["members"], ["public T Fetch<T>(T value) where T : class"])
+        file.write_text(source.replace("(T value)", "(T value, int count)"), encoding="utf-8")
+        (changed,) = self.catalog()["methods"]
+        self.assertEqual(changed["members"], ["public T Fetch<T>(T value, int count) where T : class"])
 
     def test_api_change_and_new_interface(self):
         api = self.src / "Api.cs"

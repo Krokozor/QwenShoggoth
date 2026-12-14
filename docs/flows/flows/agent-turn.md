@@ -84,3 +84,14 @@
 - Сообщение во время генерации попадает в следующий ход. `tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:137-171`
 - Сохранённая очередь очищается после переноса в историю. `tests/Shoggoth.Core.Tests/AgentSupervisorPersistenceTests.cs:311-327`
 - Продолжение с пустой очередью завершает ход без ошибки. `tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:122-135`
+
+## Методы C# в диапазонах шагов
+
+- 02, 03 · [Api.MapShoggothApi · 34-810](../catalog/methods-2.md#method-33)
+- 04 · [AgentSupervisor.Send · 1276-1282](../catalog/methods-2.md#method-29)
+- 05, 06, 07 · [AgentInbox.Send · 73-149](../catalog/methods-1.md#method-3)
+- 08 · [AgentSupervisor.RunWakeLoopAsync · 1319-1343](../catalog/methods-2.md#method-28)
+- 09, 14 · [AgentSupervisor.RunUntilIdleAsync · 2301-2350](../catalog/methods-2.md#method-27)
+- 10 · [AgentSupervisor.RunTurnAsync · 1386-1420](../catalog/methods-2.md#method-26)
+- 11, 13 · [AgentSupervisor.RunClaimedTurnAsync · 1422-1755](../catalog/methods-2.md#method-25)
+- 12 · [AgentInbox.DrainInbox · 258-288](../catalog/methods-1.md#method-1)

@@ -80,3 +80,15 @@
 - Восстановление незавершённых заданий после перезапуска `tests/Shoggoth.Core.Tests/BackgroundJobTests.cs:71-84`
 - Предел попыток и ожидание доступного сервера `tests/Shoggoth.Core.Tests/BackgroundJobTests.cs:181-229`
 - Устаревший ответ сохраняется рядом с ручной правкой `tests/Shoggoth.Core.Tests/CoreReviewTests.cs:538-560`
+
+## Методы C# в диапазонах шагов
+
+- 01 · [Api.MapShoggothApi · 34-810](../catalog/methods-2.md#method-33)
+- 02 · [BackgroundJobQueue.Enqueue · 26-47](../catalog/methods-3.md#method-38)
+- 04 · [BackgroundJobQueue.TryDequeue · 53-72](../catalog/methods-3.md#method-39)
+- 05 · [BackgroundJobRunner.IsRunnable · 130-138](../catalog/methods-3.md#method-41)
+- 05, 10, 11 · [BackgroundJobRunner.ProcessJobAsync · 140-203](../catalog/methods-3.md#method-42)
+- 06 · [KanbanBeautifyJobType.BuildPrompt · 33-81](../catalog/methods-4.md#method-70)
+- 07 · [BackgroundJobRunner.CompleteAsync · 205-238](../catalog/methods-3.md#method-40)
+- 08 · [KanbanBeautifyJobType.ApplyAsync · 83-105](../catalog/methods-4.md#method-69)
+- 09 · [TaskDescriptionService.Add · 94-140](../catalog/methods-7.md#method-140)

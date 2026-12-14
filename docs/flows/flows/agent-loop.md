@@ -85,3 +85,14 @@
 - Обычный вызов возвращает результат модели до завершения хода. `tests/Shoggoth.Core.Tests/AgentLoopTests.cs:94-120`
 - Запрещённый терминальный вызов не маршрутизируется. `tests/Shoggoth.Core.Tests/AgentLoopTests.cs:146-177`
 - Повторный фрагмент начала вызова сохраняет накопленные аргументы. `tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:273-293`
+
+## Методы C# в диапазонах шагов
+
+- 01, 12 · [AgentSupervisor.BuildLoopRequest · 3001-3068](../catalog/methods-1.md#method-14)
+- 02, 03, 05, 07, 08, 09, 10, 13 · [AgentLoop.RunAsync · 22-529](../catalog/methods-1.md#method-8)
+- 04 · [OpenAiLlmClient.StreamAsync · 67-159](../catalog/methods-5.md#method-103)
+- 06 · [AgentSupervisor.RunClaimedTurnAsync · 1422-1755](../catalog/methods-2.md#method-25)
+- 11 · [InMemoryToolRegistry.ExecuteAsync · 153-177](../catalog/methods-4.md#method-64)
+- 14 · [AgentLoop.AddToConversation · 635-648](../catalog/methods-1.md#method-5)
+- 14 · [AgentLoop.AddToolResponse · 616-628](../catalog/methods-1.md#method-6)
+- 14 · [AgentLoop.FlushBatch · 595-604](../catalog/methods-1.md#method-7)

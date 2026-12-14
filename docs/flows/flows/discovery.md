@@ -78,3 +78,16 @@ QwenShoggoth получает снимок слотов и решает, ско�
 - Горячая смена лимитов и моделей без записи в servers.json `tests/Shoggoth.Host.Tests/GatewayDiscoveryTests.cs:165-193`
 - Потеря связи, восстановление и отзыв доступа `tests/Shoggoth.Host.Tests/GatewayDiscoveryTests.cs:231-247`
 - Изолированный запрос подробностей и прямой режим `tests/Shoggoth.Host.Tests/GatewayDiscoveryTests.cs:97-111`
+
+## Методы C# в диапазонах шагов
+
+- 03 · [GatewayDiscovery.Validate · 65-76](../catalog/methods-3.md#method-58)
+- 04, 06 · [GatewayDiscovery.FetchAsync · 189-218](../catalog/methods-3.md#method-54)
+- 07 · [GatewayDiscovery.ConfigureAsync · 78-93](../catalog/methods-3.md#method-52)
+- 07 · [GatewayDiscovery.SwitchAsync · 95-114](../catalog/methods-3.md#method-57)
+- 08 · [GatewayDiscovery.Apply · 260-282](../catalog/methods-3.md#method-51)
+- 09 · [SlotManager.SyncGateway · 69-121](../catalog/methods-7.md#method-137)
+- 10 · [PriorityGate.UpdateRemoteCapacity · 43-53](../catalog/methods-6.md#method-111)
+- 13 · [GatewayDiscovery.GetServersAsync · 169-187](../catalog/methods-3.md#method-55)
+- 14 · [GatewayDiscovery.ExecuteAsync · 131-136](../catalog/methods-3.md#method-53)
+- 14 · [GatewayDiscovery.RefreshAsync · 138-159](../catalog/methods-3.md#method-56)

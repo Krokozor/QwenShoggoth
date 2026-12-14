@@ -74,3 +74,19 @@
 - HTTP, передача типов аргументов и разбор SSE `tests/Shoggoth.Core.Tests/McpClientTests.cs:54-96`
 - Процесс stdio, таймаут и захват stderr `tests/Shoggoth.Core.Tests/McpClientTests.cs:345-405`
 - Поиск и вызов только разрешённых операций `tests/Shoggoth.Core.Tests/McpServerTests.cs:172-204`
+
+## Методы C# в диапазонах шагов
+
+- 02 · [McpServerManager.ConnectCoreAsync · 126-174](../catalog/methods-5.md#method-91)
+- 03 · [McpClient.InitializeAsync · 118-194](../catalog/methods-5.md#method-85)
+- 04 · [McpClient.RefreshToolsCoreAsync · 289-344](../catalog/methods-5.md#method-86)
+- 06 · [McpToolSearch.Available · 80-82](../catalog/methods-5.md#method-94)
+- 06 · [McpToolSearch.ForTurn · 48-74](../catalog/methods-5.md#method-95)
+- 06 · [McpToolSearch.Handles · 76-76](../catalog/methods-5.md#method-96)
+- 07 · [McpTool.ExecuteAsync · 118-160](../catalog/methods-5.md#method-93)
+- 08 · [McpServerManager.CallSelectedAsync · 269-276](../catalog/methods-5.md#method-89)
+- 08 · [McpServerManager.CallToolAsync · 259-267](../catalog/methods-5.md#method-90)
+- 08 · [McpServerManager.GetOrReconnectAsync · 278-303](../catalog/methods-5.md#method-92)
+- 09, 11 · [McpClient.CallToolAsync · 209-266](../catalog/methods-5.md#method-84)
+- 10 · [McpClient.SendRequestAsync · 372-375](../catalog/methods-5.md#method-87)
+- 10 · [McpClient.SendStdioAsync · 377-444](../catalog/methods-5.md#method-88)

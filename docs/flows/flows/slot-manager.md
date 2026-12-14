@@ -83,3 +83,20 @@
 - Смена закрепления освобождает старый слот до следующего потока. `tests/Shoggoth.Core.Tests/HotServerSwitchTests.cs:148-174`
 - Отмена в очереди не занимает слот. `tests/Shoggoth.Core.Tests/SlotPrioritizationTests.cs:88-111`
 - Несколько потоков хода делят одну аренду до явного освобождения. `tests/Shoggoth.Core.Tests/SlotLifetimeTests.cs:59-79`
+
+## Методы C# в диапазонах шагов
+
+- 01 · [AgentSupervisor.AcquireOrReuseTurnLease · 2697-2712](../catalog/methods-1.md#method-9)
+- 02 · [AgentSupervisor.AcquireTurnLeaseForSession · 2746-2754](../catalog/methods-1.md#method-10)
+- 02 · [AgentSupervisor.RecordServerFallback · 2761-2792](../catalog/methods-2.md#method-21)
+- 03 · [SlotManager.HasFreeSlot · 341-342](../catalog/methods-7.md#method-133)
+- 03 · [SlotManager.ResolveEndpoint · 309-334](../catalog/methods-7.md#method-134)
+- 04 · [SlotManager.AcquireTurnLease · 375-397](../catalog/methods-7.md#method-132)
+- 05, 13 · [AgentSupervisor.RunClaimedTurnAsync · 1422-1755](../catalog/methods-2.md#method-25)
+- 06 · [MigratingTurnClient.MigrateIfNeeded · 92-138](../catalog/methods-5.md#method-97)
+- 07 · [MigratingTurnClient.StreamAsync · 61-83](../catalog/methods-5.md#method-98)
+- 08, 11, 12 · [SlotManager.SlotLeaseLlmClient.StreamAsync · 668-821](../catalog/methods-7.md#method-136)
+- 09 · [PriorityGate.AcquireAsync · 86-124](../catalog/methods-6.md#method-108)
+- 10 · [SlotManager.SlotLeaseLlmClient.AcquireSlotAsync · 827-841](../catalog/methods-7.md#method-135)
+- 14 · [PriorityGate.CompleteNext · 148-168](../catalog/methods-6.md#method-109)
+- 14 · [PriorityGate.Release · 127-142](../catalog/methods-6.md#method-110)

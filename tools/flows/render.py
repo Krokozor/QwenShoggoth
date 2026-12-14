@@ -59,12 +59,15 @@ def step_table(g, D):
         yield ""
 
 
-def cat_rows(section, item):
+def cat_rows(section, item, paths):
     rows = [f"## `{item['name']}`", "", f"`{item['sub']}` · `{item['ref']}`", ""]
     if item.get("results"):
         rows.extend([f"Результаты · `{item['results']}`", ""])
     if item["members"]:
-        rows.extend(["```", *item["members"], "```", ""])
+        rows.extend(["```csharp" if section == "methods" else "```", *item["members"], "```", ""])
+    if section == "methods":
+        rows[:0] = [f'<a name="{item["anchor"]}"></a>', ""]
+        rows.extend(f"- [{k} · {step:02}](../{paths[k]})" for k, step in item["steps"])
     rows.extend(f"- {label} · `{ref}`" for label, ref in item["links"])
     return rows + [""]
 
@@ -102,6 +105,7 @@ def render(D, meta):
     interfaces = {i["name"]: "interfaces/" + i["name"] + ".md" for i in cat["interfaces"]}
     revs = " · ".join(f"{name.split('/')[-1]} `{sha[:7]}`" for name, sha in srcs.items())
     catalog_titles = {}
+    method_pages = {key: [] for key in flows}
 
     def save(path, text):
         if path in files:
@@ -140,9 +144,11 @@ def render(D, meta):
             link("Пояснения и условия", doc[0]),
             *[link("JSON " + str(i), p) for i, p in enumerate(doc[1:], 1)],
         ]
+        pages = method_pages[k]
         related = [link(flows[f]["title"], Path(paths[f]).name) for f in m["related"]]
         contracts = [link(n, "../" + interfaces[n]) for n in m["interfaces"]]
-        lines = [heading(g), "", navigation(k), "", " · ".join(refs), "", g["lead"], ""]
+        lines = [heading(g), "", navigation(k), "", " · ".join(refs), ""]
+        lines.extend([g["lead"], ""])
         lines.extend(f"- **{label}** — {inline(m[f])}" for f, label in FIELDS.items())
         if contracts:
             lines.extend(["", "**Интерфейсы**", "", *["- " + v for v in contracts]])
@@ -168,6 +174,11 @@ def render(D, meta):
         )
         for title, ref in g["tests"]:
             lines.append("- " + title + " " + source(ref))
+        if pages:
+            lines.extend(["", "## Методы C# в диапазонах шагов", ""])
+            for steps, name, path in sorted(pages):
+                numbers = ", ".join(f"{n:02}" for n in steps)
+                lines.append(f"- {numbers} · " + link(name, "../" + path))
         return md(lines)
 
     def make_flows():
@@ -217,22 +228,23 @@ def render(D, meta):
         return md(lines)
 
     def cat_groups():
-        names = {"routes": "routes", "pages": "pages", "signals": "signals", "events": "events"}
-        for section, key in names.items():
+        for section in ("routes", "pages", "signals", "events", "methods"):
             rows = []
             size = 0
             part_no = 1
-            for item in cat[section]:
-                weight = len(md(cat_rows(section, item)).encode("utf-8")) + 3
+            for i, item in enumerate(cat[section], 1):
+                if section == "methods":
+                    item = {**item, "anchor": f"method-{i}"}
+                weight = len(md(cat_rows(section, item, paths)).encode("utf-8")) + 3
                 if rows and size + weight > 6750:
-                    yield section, f"{key}-{part_no}", f"Часть {part_no}", rows
+                    yield section, f"{section}-{part_no}", f"Часть {part_no}", rows
                     rows = []
                     part_no += 1
                     size = 0
                 rows.append(item)
                 size += weight
             if rows:
-                yield section, f"{key}-{part_no}", f"Часть {part_no}", rows
+                yield section, f"{section}-{part_no}", f"Часть {part_no}", rows
 
     def catalog_pages():
         for i, item in enumerate(cat["interfaces"]):
@@ -251,7 +263,13 @@ def render(D, meta):
                 "",
             ]
             for item in entries:
-                lines.extend(cat_rows(section, item))
+                by_flow = {}
+                for flow, step in item.get("steps", []):
+                    by_flow.setdefault(flow, []).append(step)
+                for flow, steps in by_flow.items():
+                    label = f"{item['name']} · {item['ref'].split(':')[-1]}"
+                    method_pages[flow].append((steps, label, path + "#" + item["anchor"]))
+                lines.extend(cat_rows(section, item, paths))
             save(path, md(lines))
         return groups
 
@@ -348,10 +366,10 @@ def render(D, meta):
         yield '<nav aria-label="Сценарии"><ol>'
         for k, g in flows.items():
             yield f'<li><a href="#{k}">{h(g["title"])}</a></li>'
-        yield '</ol><a href="#catalog">Справочник интерфейсов</a></nav>'
+        yield '</ol><a href="#catalog">Справочник кода</a></nav>'
         for g in flows.values():
             yield from static_flow(g)
-        yield '<section id="catalog"><h2>Справочник интерфейсов</h2>'
+        yield '<section id="catalog"><h2>Справочник кода</h2>'
         for key, items in cat.items():
             yield f"<h3>{D['captions'][key]}</h3><p>{h(D['intro'][key])}</p>"
             for item in items:
@@ -361,6 +379,8 @@ def render(D, meta):
                     yield f"<p>{h(item['results'])}</p>"
                 for s in item["members"]:
                     yield f'<code class="member">{h(s)}</code>'
+                for flow, step in item.get("steps", []):
+                    yield f'<a href="#{flow}">{flow} · {step:02}</a>'
                 for n, r in item["links"]:
                     yield f"<p>{h(n)} · <code>{h(r)}</code></p>"
                 yield "</section>"
@@ -404,8 +424,8 @@ def render(D, meta):
             lines.append(f"- `{ref}` → " + link(k, paths[k]))
         return md(lines)
 
-    index = make_flows()
     groups = catalog_pages()
+    index = make_flows()
     save("graph.json", manifest(index, groups))
     save("INDEX.md", index_page(groups))
     save("TESTS.md", test_index())

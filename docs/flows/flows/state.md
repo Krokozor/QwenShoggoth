@@ -79,3 +79,15 @@
 - Повторный старт и дозапись без дублей `tests/Shoggoth.Core.Tests/AgentSupervisorPersistenceTests.cs:288-309`
 - Сбой между сохранением и подтверждением решения `tests/Shoggoth.Core.Tests/AgentSupervisorPersistenceTests.cs:128-145`
 - Пропуск повреждённой строки `tests/Shoggoth.Core.Tests/FileAgentStoreTests.cs:124-141`
+
+## Методы C# в диапазонах шагов
+
+- 01 · [AgentInbox.PersistInbox · 322-328](../catalog/methods-1.md#method-2)
+- 02 · [AgentInbox.DrainInbox · 258-288](../catalog/methods-1.md#method-1)
+- 03, 04 · [AgentSupervisor.PersistHistory · 1824-1845](../catalog/methods-1.md#method-20)
+- 05 · [FileAgentStore.AppendJsonl · 392-398](../catalog/methods-3.md#method-46)
+- 05 · [FileAgentStore.WriteJsonl · 384-390](../catalog/methods-3.md#method-50)
+- 06 · [AgentSupervisor.RunClaimedTurnAsync · 1422-1755](../catalog/methods-2.md#method-25)
+- 07 · [FileAgentStore.SaveState · 90-96](../catalog/methods-3.md#method-48)
+- 08, 09, 11, 12, 13 · [AgentSupervisor.RestoreSessions · 2470-2663](../catalog/methods-2.md#method-22)
+- 10 · [FileAgentStore.ReadJsonl · 328-365](../catalog/methods-3.md#method-47)

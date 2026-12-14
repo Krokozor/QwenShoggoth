@@ -85,3 +85,16 @@
 - Терминальный статус Done и переход из Review. `tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:298-314`
 - Фильтр готовности, неизвестная зависимость и цикл. `tests/Shoggoth.Core.Tests/TaskDependenciesTests.cs:12-46`
 - Причина переноса в записи журнала. `tests/Shoggoth.Core.Tests/KanbanServiceTests.cs:64-78`
+
+## Методы C# в диапазонах шагов
+
+- 01 · [JsonTaskBoard.Load · 26-36](../catalog/methods-4.md#method-67)
+- 03, 09 · [Api.MapShoggothApi · 34-810](../catalog/methods-2.md#method-33)
+- 04 · [CreateTaskTool.ExecuteAsync · 60-76](../catalog/methods-3.md#method-44)
+- 05 · [KanbanService.Create · 104-156](../catalog/methods-4.md#method-74)
+- 07 · [MoveTaskTool.ExecuteAsync · 157-177](../catalog/methods-5.md#method-99)
+- 08 · [KanbanService.IsTransitionAllowed · 397-411](../catalog/methods-4.md#method-75)
+- 10 · [JsonTaskBoard.Save · 38-55](../catalog/methods-4.md#method-68)
+- 11 · [KanbanService.MoveCore · 169-212](../catalog/methods-4.md#method-76)
+- 12 · [TaskDependencies.Evaluate · 28-42](../catalog/methods-7.md#method-139)
+- 13 · [TaskHistoryService.ForTask · 41-59](../catalog/methods-7.md#method-141)

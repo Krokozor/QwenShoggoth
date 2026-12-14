@@ -82,3 +82,13 @@
 - Живой путь при отсутствии, простое и занятости исполнителя. `tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:173-223`
 - Отдельная проверка восстановления из искусственного журнала с повреждённой записью. `tests/Shoggoth.Core.Tests/AttentionServiceTests.cs:49-90`
 - Сохранённый пример карточки воспроизводит результат TaskAttention отдельно от буфера. `tests/Shoggoth.Host.Tests/AttentionCaseTests.cs:42-56`
+
+## Методы C# в диапазонах шагов
+
+- 01, 03 · [AgentSupervisor.RouteFinalText · 1930-2015](../catalog/methods-2.md#method-24)
+- 02 · [AgentSupervisor.HasActiveDescendant · 1889-1913](../catalog/methods-1.md#method-17)
+- 04 · [KanbanService.AskHuman · 106-123](../catalog/methods-4.md#method-72)
+- 05 · [AgentSupervisor.NotifySpawnerOfFailure · 2042-2101](../catalog/methods-1.md#method-19)
+- 06 · [AttentionService.Add · 114-129](../catalog/methods-2.md#method-35)
+- 06 · [AttentionService.Snippet · 133-137](../catalog/methods-2.md#method-37)
+- 08, 09 · [AttentionService.Restore · 62-112](../catalog/methods-2.md#method-36)

@@ -57,6 +57,7 @@
   "routes": ["catalog/routes-1.md","catalog/routes-2.md"],
   "pages": ["catalog/pages-1.md"],
   "signals": ["catalog/signals-1.md"],
-  "events": ["catalog/events-1.md","catalog/events-2.md","catalog/events-3.md"]
+  "events": ["catalog/events-1.md","catalog/events-2.md","catalog/events-3.md"],
+  "methods": ["catalog/methods-1.md","catalog/methods-2.md","catalog/methods-3.md","catalog/methods-4.md","catalog/methods-5.md","catalog/methods-6.md","catalog/methods-7.md"]
  }
 }

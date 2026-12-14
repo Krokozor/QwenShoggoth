@@ -10,7 +10,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
-from anchors import inspect_refs
+from anchors import inspect_refs, parse_ref
 from render import FIELDS, render
 
 HERE = Path(__file__).resolve().parent
@@ -86,11 +86,35 @@ def git_paths(*args):
     return set(raw.decode("utf8").strip("\0").split("\0")) - {""}
 
 
-def extract():
+def methods_for_steps(groups, methods):
+    """Match source spans, not call names. One step can cover several declarations."""
+    spans = defaultdict(list)
+    for flow, parts in groups.items():
+        for part in parts:
+            for edge in part["edges"]:
+                external, path, start, stop = parse_ref(edge["source"])
+                if not external and path.endswith(".cs"):
+                    spans[path].append((start, stop, flow, edge["step"]))
+
+    selected = []
+    for method in methods:
+        path = method["ref"].split(":")[0]
+        if path not in spans:
+            continue
+        _, _, start, stop = parse_ref(method["ref"])
+        steps = [[flow, step] for a, b, flow, step in spans[path] if start < b and a < stop]
+        if steps:
+            selected.append({**method, "steps": steps})
+    return sorted(selected, key=lambda m: (m["name"].casefold(), m["sub"], m["ref"]))
+
+
+def extract(groups):
     raw = subprocess.check_output(
         ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(HERE / "catalog.ps1"), "-Root", str(ROOT)]
     )
-    return json.loads(raw.decode("utf-8-sig"))
+    catalog = json.loads(raw.decode("utf-8-sig"))
+    catalog["methods"] = methods_for_steps(groups, catalog["methods"])
+    return catalog
 
 
 def impact(base, groups, catalog):
@@ -269,14 +293,14 @@ def validate(files):
 def sync(args):
     groups = graphs()
     if args.command == "impact":
-        impact(args.base, groups, extract())
+        impact(args.base, groups, extract(groups))
         return
     reviewed = set(getattr(args, "reviewed", []))
     require(reviewed <= groups.keys(), f"Нет сценариев {reviewed - groups.keys()}")
     settings = read(HERE / "settings.json")
     require(re.fullmatch("[0-9a-f]{40}", settings["connector"]), "Ожидается SHA коннектора")
     lock = refresh(groups, args.connector, reviewed, settings["connector"])
-    files = assemble(groups, extract(), settings)
+    files = assemble(groups, extract(groups), settings)
     validate(files)
     for folder in ("catalog", "details", "flows", "interfaces"):
         for p in (DOCS / folder).glob("*.md"):
