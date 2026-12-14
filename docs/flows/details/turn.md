@@ -8,25 +8,25 @@
 
 Во время хода отправка заблокирована. Нужен текст или вложение и живая сессия. Чат копирует список ссылок и после вызова очищает черновик.
 
-`src/Shoggoth.Host/Components/Pages/AgentChat.razor:1223-1253`
+`src/Shoggoth.Host/Components/Pages/AgentChat.razor:1227-1257`
 
 ## 02 · B → B · Вход через API
 
 Обработчик ищет агента в активном проекте. Нет проекта — 409, неизвестен агент — 404. Пустой текст, путь вне uploads агента или недопустимый отправитель дают 400. Допустимы human и действующий агент.
 
-`src/Shoggoth.Host/Api.cs:583-635`
+`src/Shoggoth.Host/Api.cs:587-639`
 
 ## 03 · B → C · Передать проверенное сообщение
 
 Ответ подтверждает приём сообщения. Генерация происходит отдельно. Если агент исчез до отправки, обработчик возвращает 404.
 
-`src/Shoggoth.Host/Api.cs:637-652`
+`src/Shoggoth.Host/Api.cs:641-656`
 
 ## 04 · C → D · Передать в очередь
 
 По умолчанию wake включён. Внутренние отправители могут отключить немедленное пробуждение.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1276-1282`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1284-1290`
 
 ## 05 · D → E · Сохранить входящее
 
@@ -50,25 +50,25 @@
 
 Для каждого сигнала запускается отдельная задача. Отмена штатна, прочие исключения обрабатывает ReportWakeFailure.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1319-1343`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1327-1351`
 
 ## 09 · C → E · Проверить очередь под защитой
 
 Пробуждения одного агента выполняются по очереди. Под InboxGate читается число сообщений. Если сессия исчезла или очередь пуста, цикл завершается.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2301-2328`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2309-2336`
 
 ## 10 · C → E · Начать ход один раз
 
 При заранее отменённом токене возвращается Canceled. TryBeginTurn атомарно занимает сессию. Если прямой вызов уже работает, возвращается Busy.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1386-1410`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1394-1418`
 
 ## 11 · C → D · Забрать пакет на старте
 
 После проверки рабочего каталога супервайзер запрашивает весь накопленный пакет. Наличие хотя бы одного нечеловеческого источника определяет автономный режим ответа.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1473-1493`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1481-1501`
 
 ## 12 · D → E · Перенести в историю
 
@@ -80,13 +80,13 @@
 
 Ход получает аренду. В AgentLoopRequest попадают клиент, модель, идентификатор сервера и признак поддержки изображений.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1495-1521`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1503-1529`
 
 ## 14 · C → C · После возврата из хода
 
 При Busy цикл ждёт и проверяет очередь заново. Ошибка и отмена останавливают эту обработку, при успехе цикл читает оставшиеся сообщения. Семафор освобождается в finally.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2328-2349`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2336-2357`
 
 ## Условия и наблюдения
 

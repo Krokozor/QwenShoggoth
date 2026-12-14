@@ -62,7 +62,7 @@
    "label": "Из чата",
    "contract": "Send(AgentId, string, \"human\", attachments: IReadOnlyList<ChatAttachment>?)",
    "description": "Во время хода отправка заблокирована. Нужен текст или вложение и живая сессия. Чат копирует список ссылок и после вызова очищает черновик.",
-   "source": "src/Shoggoth.Host/Components/Pages/AgentChat.razor:1223-1253"
+   "source": "src/Shoggoth.Host/Components/Pages/AgentChat.razor:1227-1257"
   },
   {
    "step": 2,
@@ -72,7 +72,7 @@
    "label": "Вход через API",
    "contract": "POST /api/agents/{id}/messages · SendMessageRequest(Text, From, Attachments)",
    "description": "Обработчик ищет агента в активном проекте. Нет проекта — 409, неизвестен агент — 404. Пустой текст, путь вне uploads агента или недопустимый отправитель дают 400. Допустимы human и действующий агент.",
-   "source": "src/Shoggoth.Host/Api.cs:583-635"
+   "source": "src/Shoggoth.Host/Api.cs:587-639"
   },
   {
    "step": 3,
@@ -82,7 +82,7 @@
    "label": "Передать проверенное сообщение",
    "contract": "Supervisor.Send(session.Agent.Id, request.Text, from, attachments: attachments) → HTTP 200 { ok = true }",
    "description": "Ответ подтверждает приём сообщения. Генерация происходит отдельно. Если агент исчез до отправки, обработчик возвращает 404.",
-   "source": "src/Shoggoth.Host/Api.cs:637-652"
+   "source": "src/Shoggoth.Host/Api.cs:641-656"
   },
   {
    "step": 4,
@@ -92,7 +92,7 @@
    "label": "Передать в очередь",
    "contract": "AgentInbox.Send(AgentId id, string text, string from, bool wake, IReadOnlyList<ChatAttachment>? attachments)",
    "description": "По умолчанию wake включён. Внутренние отправители могут отключить немедленное пробуждение.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1276-1282"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1284-1290"
   },
   {
    "step": 5,

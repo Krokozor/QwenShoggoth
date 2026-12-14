@@ -43,7 +43,7 @@
    "label": "Определить адресата ответа",
    "contract": "RouteFinalText(AgentSession, string text, bool suppressPush, bool isUserTurn) → FinalTextRoute",
    "description": "Чистовой текст становится LastReport и событием AgentFinalReport. При подавлении доставки он остаётся результатом инструмента. Настройка FinalAnswerToUser применима к ходу человека. Без живого руководителя ответ остаётся в чате.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-1993"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1938-2001"
   },
   {
    "step": 8,
@@ -53,7 +53,7 @@
    "label": "Вернуть отчёт через входящие",
    "contract": "BuildSubordinateStatus(spawner) → EnqueueToAgent(spawner, InboxMessage) → Wake(spawner)",
    "description": "Для живого руководителя добавляются сведения о подчинённых и, если у исполнителя есть задача, её текущий статус. Обновляется связь агентов. Руководитель читает входящие в следующем ходе.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1995-2015"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2003-2023"
   },
   {
    "step": 9,
@@ -63,7 +63,7 @@
    "label": "Если исполнитель сообщил сбой",
    "contract": "NotifySpawnerOfFailure(session, outcome) → AgentTurnFailed · AttentionSignalKind.Failure · InboxMessage",
    "description": "При ошибке живого исполнителя с доступным руководителем передаётся сводка с задачей, последним действием и прогрессом. Отмена, остановка агента и синхронное делегирование исключены из этой ветки.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2042-2101"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2050-2109"
   },
   {
    "step": 10,
@@ -73,7 +73,7 @@
    "label": "Отдельная ветка делегирования",
    "contract": "delegate_task · task, profile, name, slot_priority → Send(id, task, context.Actor, wake: false) → RunTurnAsync(id, cancellationToken, suppressFinalTextRouting: true)",
    "description": "Инструмент создаёт исполнителя на один ход, кладёт задание без фонового пробуждения и запускает ход напрямую. Флаг подавляет вторую доставку результата во входящие руководителя.",
-   "source": "src/Shoggoth.Core/Tools/Management/ManagementTools.cs:827-865"
+   "source": "src/Shoggoth.Core/Tools/Management/ManagementTools.cs:832-870"
   },
   {
    "step": 11,
@@ -83,7 +83,7 @@
    "label": "Получить исход и отчёт",
    "contract": "TurnOutcome · FindSession(id)?.LastReport ?? outcome.FinalText · Kill(id)",
    "description": "До остановки исполнителя инструмент читает отчёт. В finally закрывает сессию. Руководитель получает текст результата, ошибки или отмены со статистикой. Для Busy возвращается отдельная ошибка.",
-   "source": "src/Shoggoth.Core/Tools/Management/ManagementTools.cs:862-897"
+   "source": "src/Shoggoth.Core/Tools/Management/ManagementTools.cs:867-902"
   },
   {
    "step": 12,
@@ -93,7 +93,7 @@
    "label": "Вернуть ответ руководителю",
    "contract": "DelegateTaskTool.ExecuteAsync(…) → Task<string>",
    "description": "Результат попадает в ответ инструмента в разговоре руководителя. При отмене, ошибке или занятой сессии текст результата отличается.",
-   "source": "src/Shoggoth.Core/Tools/Management/ManagementTools.cs:873-897"
+   "source": "src/Shoggoth.Core/Tools/Management/ManagementTools.cs:878-902"
   }
  ],
  "notes": [

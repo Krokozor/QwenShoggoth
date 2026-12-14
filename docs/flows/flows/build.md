@@ -77,9 +77,9 @@
 
 ## Методы C# в диапазонах шагов
 
-- 01, 09 · [RebuildTool.ExecuteAsync · 38-70](../catalog/methods-6.md#method-121)
-- 02 · [RebuildService.RebuildAsync · 65-86](../catalog/methods-6.md#method-118)
-- 03 · [RebuildGate.Check · 17-48](../catalog/methods-6.md#method-117)
-- 04, 05, 07, 08 · [RebuildService.RebuildCoreAsync · 125-203](../catalog/methods-6.md#method-119)
-- 06 · [RebuildService.RunTestGateAsync · 210-234](../catalog/methods-6.md#method-120)
-- 11 · [WatchdogLoop.RunAsync · 46-187](../catalog/methods-7.md#method-144)
+- 01, 09 · [RebuildTool.ExecuteAsync · 38-70](../catalog/methods-7.md#method-128)
+- 02 · [RebuildService.RebuildAsync · 65-86](../catalog/methods-6.md#method-125)
+- 03 · [RebuildGate.Check · 17-48](../catalog/methods-6.md#method-124)
+- 04, 05, 07, 08 · [RebuildService.RebuildCoreAsync · 125-203](../catalog/methods-6.md#method-126)
+- 06 · [RebuildService.RunTestGateAsync · 210-234](../catalog/methods-6.md#method-127)
+- 11 · [WatchdogLoop.RunAsync · 46-187](../catalog/methods-8.md#method-156)

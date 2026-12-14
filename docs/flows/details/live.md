@@ -6,81 +6,81 @@
 
 ## 01 · B → A · Подписаться на сессии
 
-LiveHub привязывается к активному контейнеру. Дополнительно наблюдает изменения канбана и TODO.
+LiveHub привязывается к активному контейнеру. Дополнительно наблюдает изменения канбана и TODO. При изменении позиции агента обновляет представления через Changed, без добавления сообщений в чат.
 
-`src/Shoggoth.Host/LiveHub.cs:117-140`
+`src/Shoggoth.Host/LiveHub.cs:117-141`
 
 ## 02 · D → B · Открыть чат
 
 Компонент получает начальное состояние и подписывается на два вида обновлений.
 
-`src/Shoggoth.Host/Components/Pages/AgentChat.razor:510-524`
+`src/Shoggoth.Host/Components/Pages/AgentChat.razor:514-528`
 
 ## 03 · A → B · Передать событие
 
 До рассылки обработчик супервизора обновляет показатели хода. События модели и инструментов поступают с идентификатором агента.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1540-1571`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1548-1579`
 
 ## 04 · B → C · Дописать фрагмент
 
 Для текста и рассуждений используются разные накопители. TokenUsageEvent здесь отбрасывается.
 
-`src/Shoggoth.Host/LiveHub.cs:231-247`
+`src/Shoggoth.Host/LiveHub.cs:233-249`
 
 ## 05 · B → C · Отследить инструмент
 
 Название и аргументы относятся к текущему инструменту. Вывод накапливается до окончания вызова.
 
-`src/Shoggoth.Host/LiveHub.cs:248-260`
+`src/Shoggoth.Host/LiveHub.cs:250-262`
 
 ## 06 · B → D · Сообщить о фрагменте
 
 Буфер пополняется при каждом фрагменте, а частота извещений ограничена для каждого агента.
 
-`src/Shoggoth.Host/LiveHub.cs:301-320`
+`src/Shoggoth.Host/LiveHub.cs:303-322`
 
 ## 07 · D → E · Перерисовать нужный чат
 
 При другом AgentId обработчик сразу возвращается. Перерисовка выполняется в контексте компонента.
 
-`src/Shoggoth.Host/Components/Pages/AgentChat.razor:987-995`
+`src/Shoggoth.Host/Components/Pages/AgentChat.razor:991-999`
 
 ## 08 · B → D · Получить снимок
 
 При отрисовке чат получает текущие буферы. Для отображения скорости отдельно вызывается GetGenerationRate.
 
-`src/Shoggoth.Host/Components/Pages/AgentChat.razor:220-231`
+`src/Shoggoth.Host/Components/Pages/AgentChat.razor:224-235`
 
 ## 09 · B → C · При фиксации очистить
 
 Зафиксированный текст больше не должен дублироваться во временной строке. Завершение очищает весь поток.
 
-`src/Shoggoth.Host/LiveHub.cs:261-274`
+`src/Shoggoth.Host/LiveHub.cs:263-276`
 
 ## 10 · B → D · Обновить список событий
 
 В краткую историю событий не включаются отдельные фрагменты токенов, рассуждений и вывода инструментов. Переполнение удаляет старейший элемент.
 
-`src/Shoggoth.Host/LiveHub.cs:276-298`
+`src/Shoggoth.Host/LiveHub.cs:278-300`
 
 ## 11 · A → B · Завершить даже при отмене
 
 Очистка работает и при отсутствии AgentDoneEvent. В этот момент финальное состояние сессии ещё может обновляться.
 
-`src/Shoggoth.Host/LiveHub.cs:179-192`
+`src/Shoggoth.Host/LiveHub.cs:181-194`
 
 ## 12 · D → E · Перечитать диалог
 
 Полное обновление заново получает сессию. При новом сообщении и закреплённой прокрутке чат переходит вниз.
 
-`src/Shoggoth.Host/Components/Pages/AgentChat.razor:1002-1038`
+`src/Shoggoth.Host/Components/Pages/AgentChat.razor:1006-1042`
 
 ## 13 · D → B · Закрыть компонент
 
 Удаление подписок прекращает доставку обновлений закрытому компоненту.
 
-`src/Shoggoth.Host/Components/Pages/AgentChat.razor:1364-1368`
+`src/Shoggoth.Host/Components/Pages/AgentChat.razor:1368-1372`
 
 ## Условия и наблюдения
 

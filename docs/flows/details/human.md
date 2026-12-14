@@ -50,7 +50,7 @@
 
 Сеанс отклоняет ответ на закрытый опросник, при отсутствии автора, его остановке или смене роли. Пустая строка и ответ длиннее 12 000 символов также отклоняются.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1287-1297`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1295-1305`
 
 ## 09 · B → C · Исключить повторный ответ
 
@@ -62,7 +62,7 @@
 
 Если ID уже есть в очереди, сообщение не добавляется повторно. Иначе сохранение обновлённого inbox.jsonl предшествует добавлению сообщения в память.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1297-1306`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1305-1314`
 
 ## 11 · C → D · Подтвердить доставку
 
@@ -74,7 +74,7 @@
 
 После подтверждения и освобождения блокировок среда уведомляет подписчиков и ставит автора в очередь пробуждения.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1306-1323`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1314-1331`
 
 ## 13 · B → F · В начале хода прочесть очередь
 
@@ -86,7 +86,7 @@
 
 При запуске сохранённый ответ на всё ещё открытый вопрос завершает подтверждение. Для сообщений с DeliveryId выполняется сверка с историей.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2576-2593`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2584-2601`
 
 ## Условия и наблюдения
 

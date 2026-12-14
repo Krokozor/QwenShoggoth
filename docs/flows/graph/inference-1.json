@@ -80,8 +80,8 @@
    "kind": "call",
    "label": "Дождаться слота",
    "contract": "AcquireSlotAsync(cancellationToken) · RouteAllows(_serverId) · _inner.StreamAsync(request, cancellationToken)",
-   "description": "Клиент занимает слот или использует уже удерживаемый в этом ходу. Перед обращением к сети снова проверяет маршрут. Запрещённый маршрут прерывает попытку.",
-   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:680-730"
+   "description": "Клиент занимает слот или использует уже удерживаемый в этом ходу. Перед обращением к сети снова проверяет маршрут. Запрещённый маршрут прерывает попытку. Для агента на шлюзе обёртка передаёт обработчик позиции в копии LlmRequest.",
+   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:680-738"
   },
   {
    "step": 4,
@@ -101,7 +101,7 @@
    "label": "Собрать тело запроса",
    "contract": "BuildPayload(LlmRequest request) → JsonObject · stream=true · stream_options.include_usage=true",
    "description": "Клиент добавляет messages, параметры генерации и при наличии model, tools и chat_template_kwargs. Он кодирует определения инструментов отдельно от истории.",
-   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:230-291"
+   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:229-290"
   },
   {
    "step": 6,
@@ -111,7 +111,7 @@
    "label": "При наличии вложений",
    "contract": "BuildContentParts(ChatMessage message, bool allowImages) → JsonArray",
    "description": "Для модели со зрением доступные изображения становятся частями image_url с данными Base64. Без зрения клиент не открывает файл и отправляет текстовую заглушку.",
-   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:372-403"
+   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:371-402"
   },
   {
    "step": 7,

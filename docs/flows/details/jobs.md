@@ -8,7 +8,7 @@
 
 API проверяет активный проект, наличие карточки и инструкции. После EnsureOriginal передаёт тип kanban-beautify, JSON с taskId, instruction, selection, reroll, baseVersionId и первый шаг. Интерфейс Blazor вызывает очередь напрямую.
 
-`src/Shoggoth.Host/Api.cs:236-269`
+`src/Shoggoth.Host/Api.cs:237-270`
 
 ## 02 · B → C · Сохранить задание
 

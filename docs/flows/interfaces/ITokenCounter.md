@@ -15,7 +15,7 @@ Task<int?> CountTokensAsync(string text, CancellationToken cancellationToken = d
 ## Прямые реализации
 
 - `RetryingLlmClient` · `src/Shoggoth.Core/Llm/RetryingLlmClient.cs:11`
-- `SlotLeaseLlmClient` · `src/Shoggoth.Core/Slots/SlotManager.cs:619`
+- `SlotLeaseLlmClient` · `src/Shoggoth.Core/Slots/SlotManager.cs:621`
 - `ScriptedLlmClient` · `src/Shoggoth.Core/Testing/ScriptedLlmClient.cs:13`
 - `OpenAiLlmClient` · `src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:16`
 

@@ -6,14 +6,14 @@
 
 ## `GET /api/agents/{id}/todo`
 
-`(string id)` · `src/Shoggoth.Host/Api.cs:758-766`
+`(string id)` · `src/Shoggoth.Host/Api.cs:762-770`
 
 Результаты · `Conflict, NotFound, Ok`
 
 
 ## `POST /api/agents/{id}/todo`
 
-`(string id, TodoWriteRequest request)` · `src/Shoggoth.Host/Api.cs:768-809`
+`(string id, TodoWriteRequest request)` · `src/Shoggoth.Host/Api.cs:772-813`
 
 Результаты · `BadRequest, Conflict, NotFound, Ok`
 
@@ -22,8 +22,8 @@ TodoWriteRequest(List<TodoItemDto>? Todos)
 TodoItemDto(string Content, string? Status)
 ```
 
-- TodoWriteRequest · `src/Shoggoth.Host/Api.cs:1040-1040`
-- TodoItemDto · `src/Shoggoth.Host/Api.cs:1042-1042`
+- TodoWriteRequest · `src/Shoggoth.Host/Api.cs:1044-1044`
+- TodoItemDto · `src/Shoggoth.Host/Api.cs:1046-1046`
 
 ## `GET /health`
 

@@ -18,9 +18,9 @@
 
 ## 03 · C → D · Дождаться слота
 
-Клиент занимает слот или использует уже удерживаемый в этом ходу. Перед обращением к сети снова проверяет маршрут. Запрещённый маршрут прерывает попытку.
+Клиент занимает слот или использует уже удерживаемый в этом ходу. Перед обращением к сети снова проверяет маршрут. Запрещённый маршрут прерывает попытку. Для агента на шлюзе обёртка передаёт обработчик позиции в копии LlmRequest.
 
-`src/Shoggoth.Core/Slots/SlotManager.cs:680-730`
+`src/Shoggoth.Core/Slots/SlotManager.cs:680-738`
 
 ## 04 · D → E · Начать попытку
 
@@ -32,13 +32,13 @@
 
 Клиент добавляет messages, параметры генерации и при наличии model, tools и chat_template_kwargs. Он кодирует определения инструментов отдельно от истории.
 
-`src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:230-291`
+`src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:229-290`
 
 ## 06 · E → E · При наличии вложений
 
 Для модели со зрением доступные изображения становятся частями image_url с данными Base64. Без зрения клиент не открывает файл и отправляет текстовую заглушку.
 
-`src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:372-403`
+`src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:371-402`
 
 ## 07 · E → E · Для шлюза скрыть секреты
 
@@ -48,21 +48,21 @@
 
 ## 08 · E → F · Отправить JSON
 
-У прямого сервера свой BaseUrl. Для шлюза используется путь /p/{модель в base64url}/v1. При наличии ключа клиент добавляет Bearer. Для шлюза автоматические перенаправления выключены.
+У прямого сервера свой BaseUrl. Для шлюза используется путь /p/{модель в base64url}/v1. При наличии ключа клиент добавляет Bearer. Для шлюза автоматические перенаправления выключены. Пока нет заголовков ответа, обработчик позиции может параллельно читать статус попытки. См. шаги 4–6 сценария queue.
 
-`src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:43-80`
+`src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:43-79`
 
 ## 09 · F → E · Прочитать строки SSE
 
 Клиент читает поток после получения заголовков. Таймер ожидания обновляется для каждой строки. Истечение таймера вызывает LlmStreamTimeoutException, внешняя отмена распространяется отдельно.
 
-`src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:92-137`
+`src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:91-136`
 
 ## 10 · E → E · Разобрать ответ и вызовы
 
 Клиент выдаёт фрагменты текста и рассуждений. Для каждого вызова передаёт индекс, начало и части аргументов. Завершающий фрагмент может содержать finish_reason и usage.
 
-`src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:492-556`
+`src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:491-555`
 
 ## 11 · E → A · По мере чтения вернуть события
 
@@ -74,7 +74,7 @@
 
 Клиент принимает метку завершения либо завершающий фрагмент с причиной. Окончание соединения без обоих признаков считается обрывом. Отдельный кадр usage без choices даёт Final с причиной stop.
 
-`src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:132-158`
+`src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:131-157`
 
 ## 13 · D → E · При сбое до первого фрагмента
 
@@ -86,7 +86,7 @@
 
 В finally освобождается аренда отдельного потока. Аренда хода остаётся до TurnSlotLease.Release. Отмена пользователем и клиентские ошибки категории IsClientError не ухудшают состояние сервера.
 
-`src/Shoggoth.Core/Slots/SlotManager.cs:774-804`
+`src/Shoggoth.Core/Slots/SlotManager.cs:782-812`
 
 ## Условия и наблюдения
 
