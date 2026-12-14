@@ -127,6 +127,7 @@ public sealed class LiveHub : IDisposable
 
         supervisor.OnAgentEvent += OnAgentEvent;
         supervisor.SessionsChanged += OnSessionsChanged;
+        supervisor.SlotQueueChanged += RaiseChanged;
         supervisor.TurnEnded += OnTurnEnded;
         supervisor.CompactionChanged += OnCompactionChanged;
         // Хирургия истории (правка/откат/реролл): страницы перерисовываются —
@@ -145,6 +146,7 @@ public sealed class LiveHub : IDisposable
         {
             _supervisor.OnAgentEvent -= OnAgentEvent;
             _supervisor.SessionsChanged -= OnSessionsChanged;
+            _supervisor.SlotQueueChanged -= RaiseChanged;
             _supervisor.TurnEnded -= OnTurnEnded;
             _supervisor.CompactionChanged -= OnCompactionChanged;
             _supervisor.HistoryChanged -= OnHistoryChanged;

@@ -63,7 +63,7 @@
    "label": "Собрать входы хода",
    "contract": "AgentLoopRequest { Conversation, ConversationGate, MessageIds, Llm, Tools, Profile, Context }",
    "description": "Сессия передаёт общий список истории, его блокировку и счётчик идентификаторов. Активные группы инструментов копируются, параметры генерации и лимиты цикла берутся из профиля; потолок tool-вызовов — из глобальных лимитов.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3001-3059"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3009-3067"
   },
   {
    "step": 2,
@@ -92,9 +92,9 @@
    "to": "D",
    "kind": "return",
    "label": "Прочитать ответ сервера",
-   "contract": "OpenAiLlmClient.StreamAsync → POST chat/completions → SSE data → ParseChunks(string json)",
+   "contract": "OpenAiLlmClient.StreamAsync → SendForStreamAsync → POST chat/completions → SSE data → ParseChunks(string json)",
    "description": "HTTP-ошибка даёт LlmHttpStatusException. Таймаут контролируется при чтении строки. Конец потока без [DONE] и finish_reason приводит к LlmStreamTruncatedException.",
-   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:67-157"
+   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:67-158"
   },
   {
    "step": 5,
@@ -114,7 +114,7 @@
    "label": "Передать события по мере чтения",
    "contract": "AgentLoop.RunAsync(request, linkedCts.Token) → IAsyncEnumerable<AgentEvent> → OnAgentEvent(id, agentEvent)",
    "description": "Супервайзер суммирует Usage в ходе и сессии, учитывает сообщения и запуски инструментов, принимает финальный текст или ошибку. Каждое полученное событие передаёт подписчикам.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1541-1571"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1549-1579"
   },
   {
    "step": 7,

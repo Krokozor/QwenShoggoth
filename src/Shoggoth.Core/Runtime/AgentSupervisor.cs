@@ -430,6 +430,14 @@ public sealed class AgentSupervisor
     /// <summary>Состав сессий изменился (spawn/kill/send/assign/конец хода) — для live-UI.</summary>
     public event Action? SessionsChanged;
 
+    public SlotWait? QueueFor(AgentId id) => _slots.QueueFor(id.Value);
+
+    public event Action? SlotQueueChanged
+    {
+        add => _slots.QueueChanged += value;
+        remove => _slots.QueueChanged -= value;
+    }
+
     /// <summary>
     /// Агент убит (kill_agent/UI). Хук для пост-уборки, привязанной к личности
     /// агента, а не к его вкладке: архивация скачиваний (BROWSER.md §4.4 —

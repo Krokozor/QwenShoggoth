@@ -20,7 +20,7 @@
   "attachments": {"title":"От изображения до запроса модели","doc":"flows/attachments.md","details":"details/attachments.md","steps":11,"parts":["graph/attachments-1.json","graph/attachments-2.json"],"related":["turn","loop","inference"],"interfaces":["IAgentStore","ILlmClient"]},
   "loop": {"title":"Генерация и выполнение инструментов","doc":"flows/agent-loop.md","details":"details/loop.md","steps":14,"parts":["graph/loop-1.json","graph/loop-2.json"],"related":["slot","live","mcp","browser"],"interfaces":["ILlmClient","IToolRegistry","ITool"]},
   "delegation": {"title":"Поручение и возврат отчёта","doc":"flows/delegation.md","details":"details/delegation.md","steps":12,"parts":["graph/delegation-1.json","graph/delegation-2.json"],"related":["turn","board","git"],"interfaces":["ITool","IAgentStore","ITaskBoard","IEventLog","IGitService"]},
-  "slot": {"title":"Выбор модели и срок аренды слота","doc":"flows/slot-manager.md","details":"details/slot.md","steps":14,"parts":["graph/slot-1.json","graph/slot-2.json"],"related":["inference","discovery","retry"],"interfaces":["ILlmClient","IEventLog"]},
+  "slot": {"title":"Выбор модели и срок аренды слота","doc":"flows/slot-manager.md","details":"details/slot.md","steps":14,"parts":["graph/slot-1.json","graph/slot-2.json"],"related":["inference","discovery","retry","queue"],"interfaces":["ILlmClient","IEventLog"]},
   "retry": {"title":"Повтор, отмена и завершение хода","doc":"flows/retry-policy.md","details":"details/retry.md","steps":14,"parts":["graph/retry-1.json","graph/retry-2.json"],"related":["slot","inference","live"],"interfaces":["ILlmClient","IAgentStore","IEventLog"]},
   "live": {"title":"Поток ответа в чате","doc":"flows/live.md","details":"details/live.md","steps":13,"parts":["graph/live-1.json","graph/live-2.json"],"related":["loop","retry","attention"],"interfaces":[]},
   "attention": {"title":"Сигналы внимания и восстановление","doc":"flows/attention.md","details":"details/attention.md","steps":14,"parts":["graph/attention-1.json","graph/attention-2.json"],"related":["delegation","retry","human"],"interfaces":["IEventLog"]},
@@ -33,7 +33,8 @@
   "jobs": {"title":"Фоновая переработка описания задачи","doc":"flows/jobs.md","details":"details/jobs.md","steps":11,"parts":["graph/jobs-1.json","graph/jobs-2.json"],"related":["board","slot","inference"],"interfaces":["IBackgroundJobStore","IBackgroundJobType","ILlmClient","ITaskDescriptionStore","ITaskBoard","IEventLog"]},
   "mcp": {"title":"Внешние инструменты через MCP","doc":"flows/mcp.md","details":"details/mcp.md","steps":11,"parts":["graph/mcp-1.json","graph/mcp-2.json"],"related":["loop","turn","project"],"interfaces":["ITool","IToolRegistry"]},
   "browser": {"title":"Браузер агента и ручное управление","doc":"flows/browser.md","details":"details/browser.md","steps":11,"parts":["graph/browser-1.json","graph/browser-2.json"],"related":["loop","live","attachments"],"interfaces":["IBrowserHub","ITool"]},
-  "build": {"title":"Самосборка и смена версии хоста","doc":"flows/build.md","details":"details/build.md","steps":11,"parts":["graph/build-1.json","graph/build-2.json"],"related":["project","board","turn"],"interfaces":["ITool","IProcessRunner"]}
+  "build": {"title":"Самосборка и смена версии хоста","doc":"flows/build.md","details":"details/build.md","steps":11,"parts":["graph/build-1.json","graph/build-2.json"],"related":["project","board","turn"],"interfaces":["ITool","IProcessRunner"]},
+  "queue": {"title":"Место агента в очереди","doc":"flows/slot-queue.md","details":"details/queue.md","steps":9,"parts":["graph/queue-1.json","graph/queue-2.json"],"related":["slot","inference","live","retry"],"interfaces":["ILlmClient"]}
  },
  "interfaces": {
   "IAgentStore": "interfaces/IAgentStore.md",
@@ -58,6 +59,6 @@
   "pages": ["catalog/pages-1.md"],
   "signals": ["catalog/signals-1.md"],
   "events": ["catalog/events-1.md","catalog/events-2.md","catalog/events-3.md"],
-  "methods": ["catalog/methods-1.md","catalog/methods-2.md","catalog/methods-3.md","catalog/methods-4.md","catalog/methods-5.md","catalog/methods-6.md","catalog/methods-7.md"]
+  "methods": ["catalog/methods-1.md","catalog/methods-2.md","catalog/methods-3.md","catalog/methods-4.md","catalog/methods-5.md","catalog/methods-6.md","catalog/methods-7.md","catalog/methods-8.md"]
  }
 }

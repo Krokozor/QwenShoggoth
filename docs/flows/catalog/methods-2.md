@@ -6,9 +6,21 @@
 
 <a name="method-21"></a>
 
+## `AgentSupervisor.QueueFor`
+
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:433-433`
+
+```csharp
+public SlotWait? QueueFor(AgentId id)
+```
+
+- [queue · 09](../flows/slot-queue.md)
+
+<a name="method-22"></a>
+
 ## `AgentSupervisor.RecordServerFallback`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2761-2792`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2769-2800`
 
 ```csharp
 private void RecordServerFallback(AgentSession session, string? pinned, string actualServerId)
@@ -16,11 +28,11 @@ private void RecordServerFallback(AgentSession session, string? pinned, string a
 
 - [slot · 02](../flows/slot-manager.md)
 
-<a name="method-22"></a>
+<a name="method-23"></a>
 
 ## `AgentSupervisor.RestoreSessions`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2470-2663`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2478-2671`
 
 ```csharp
 public int RestoreSessions()
@@ -33,11 +45,11 @@ public int RestoreSessions()
 - [state · 13](../flows/state.md)
 - [human · 14](../flows/human.md)
 
-<a name="method-23"></a>
+<a name="method-24"></a>
 
 ## `AgentSupervisor.RetryMode`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1797-1802`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1805-1810`
 
 ```csharp
 private RetryModeKind RetryMode()
@@ -45,11 +57,11 @@ private RetryModeKind RetryMode()
 
 - [retry · 05](../flows/retry-policy.md)
 
-<a name="method-24"></a>
+<a name="method-25"></a>
 
 ## `AgentSupervisor.RouteFinalText`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-2015`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1938-2023`
 
 ```csharp
 private FinalTextRoute RouteFinalText(AgentSession session, string text, bool suppressPush, bool isUserTurn)
@@ -61,11 +73,11 @@ private FinalTextRoute RouteFinalText(AgentSession session, string text, bool su
 - [attention · 01](../flows/attention.md)
 - [attention · 03](../flows/attention.md)
 
-<a name="method-25"></a>
+<a name="method-26"></a>
 
 ## `AgentSupervisor.RunClaimedTurnAsync`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1422-1755`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1430-1763`
 
 ```csharp
 private async Task<TurnOutcome> RunClaimedTurnAsync(AgentSession session, CancellationToken cancellationToken, bool suppressFinalTextRouting)
@@ -86,11 +98,11 @@ private async Task<TurnOutcome> RunClaimedTurnAsync(AgentSession session, Cancel
 - [retry · 13](../flows/retry-policy.md)
 - [live · 03](../flows/live.md)
 
-<a name="method-26"></a>
+<a name="method-27"></a>
 
 ## `AgentSupervisor.RunTurnAsync`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1386-1420`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1394-1428`
 
 ```csharp
 public async Task<TurnOutcome> RunTurnAsync(AgentId id, CancellationToken cancellationToken = default, bool suppressFinalTextRouting = false)
@@ -99,11 +111,11 @@ public async Task<TurnOutcome> RunTurnAsync(AgentId id, CancellationToken cancel
 - [turn · 10](../flows/agent-turn.md)
 - [retry · 14](../flows/retry-policy.md)
 
-<a name="method-27"></a>
+<a name="method-28"></a>
 
 ## `AgentSupervisor.RunUntilIdleAsync`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2301-2350`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2309-2358`
 
 ```csharp
 public async Task RunUntilIdleAsync(AgentId id, CancellationToken cancellationToken = default)
@@ -112,11 +124,11 @@ public async Task RunUntilIdleAsync(AgentId id, CancellationToken cancellationTo
 - [turn · 09](../flows/agent-turn.md)
 - [turn · 14](../flows/agent-turn.md)
 
-<a name="method-28"></a>
+<a name="method-29"></a>
 
 ## `AgentSupervisor.RunWakeLoopAsync`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1319-1343`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1327-1351`
 
 ```csharp
 public async Task RunWakeLoopAsync(CancellationToken cancellationToken = default)
@@ -125,11 +137,11 @@ public async Task RunWakeLoopAsync(CancellationToken cancellationToken = default
 - [turn · 08](../flows/agent-turn.md)
 - [human · 12](../flows/human.md)
 
-<a name="method-29"></a>
+<a name="method-30"></a>
 
 ## `AgentSupervisor.Send`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1276-1282`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1284-1290`
 
 ```csharp
 public void Send(AgentId id, string text, string from = Actors.Human, bool wake = true, IReadOnlyList<ChatAttachment>? attachments = null)
@@ -137,11 +149,11 @@ public void Send(AgentId id, string text, string from = Actors.Human, bool wake 
 
 - [turn · 04](../flows/agent-turn.md)
 
-<a name="method-30"></a>
+<a name="method-31"></a>
 
 ## `AgentSupervisor.SpawnAndAssignAsync`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:556-588`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:564-596`
 
 ```csharp
 public async Task<AgentId> SpawnAndAssignAsync(string profileId, string name, bool persistent, string? taskId, string actor, int slotPriority = 0, AgentId? spawnedBy = null, bool notify = false, string? taskNote = null, CancellationToken cancellationToken = default, string? gatewayModel = null)
@@ -149,11 +161,11 @@ public async Task<AgentId> SpawnAndAssignAsync(string profileId, string name, bo
 
 - [delegation · 02](../flows/delegation.md)
 
-<a name="method-31"></a>
+<a name="method-32"></a>
 
 ## `Api.FramePumpAsync`
 
-`Shoggoth.Host` · `src/Shoggoth.Host/Api.cs:829-851`
+`Shoggoth.Host` · `src/Shoggoth.Host/Api.cs:833-855`
 
 ```csharp
 private static async Task FramePumpAsync(IBrowserHub hub, AgentId id, WebSocket ws, CancellationToken ct)
@@ -161,11 +173,11 @@ private static async Task FramePumpAsync(IBrowserHub hub, AgentId id, WebSocket 
 
 - [browser · 09](../flows/browser.md)
 
-<a name="method-32"></a>
+<a name="method-33"></a>
 
 ## `Api.InputPumpAsync`
 
-`Shoggoth.Host` · `src/Shoggoth.Host/Api.cs:857-929`
+`Shoggoth.Host` · `src/Shoggoth.Host/Api.cs:861-933`
 
 ```csharp
 private static async Task InputPumpAsync(IBrowserHub hub, AgentId id, WebSocket ws, CancellationToken ct)
@@ -173,11 +185,11 @@ private static async Task InputPumpAsync(IBrowserHub hub, AgentId id, WebSocket 
 
 - [browser · 10](../flows/browser.md)
 
-<a name="method-33"></a>
+<a name="method-34"></a>
 
 ## `Api.MapShoggothApi`
 
-`Shoggoth.Host` · `src/Shoggoth.Host/Api.cs:34-810`
+`Shoggoth.Host` · `src/Shoggoth.Host/Api.cs:35-814`
 
 ```csharp
 public static void MapShoggothApi(this WebApplication app)
@@ -196,7 +208,7 @@ public static void MapShoggothApi(this WebApplication app)
 - [browser · 08](../flows/browser.md)
 - [browser · 11](../flows/browser.md)
 
-<a name="method-34"></a>
+<a name="method-35"></a>
 
 ## `AssignTaskTool.ExecuteAsync`
 
@@ -208,7 +220,7 @@ public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context
 
 - [delegation · 03](../flows/delegation.md)
 
-<a name="method-35"></a>
+<a name="method-36"></a>
 
 ## `AttentionService.Add`
 
@@ -220,7 +232,7 @@ private void Add(string agentId, AttentionSignalKind kind, DateTimeOffset ts, st
 
 - [attention · 06](../flows/attention.md)
 
-<a name="method-36"></a>
+<a name="method-37"></a>
 
 ## `AttentionService.Restore`
 
@@ -232,15 +244,3 @@ public void Restore(IEventLog events)
 
 - [attention · 08](../flows/attention.md)
 - [attention · 09](../flows/attention.md)
-
-<a name="method-37"></a>
-
-## `AttentionService.Snippet`
-
-`Shoggoth.Core.Events` · `src/Shoggoth.Core/Events/AttentionService.cs:133-137`
-
-```csharp
-private static string Snippet(string text)
-```
-
-- [attention · 06](../flows/attention.md)

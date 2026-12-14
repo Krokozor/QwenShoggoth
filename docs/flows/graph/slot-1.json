@@ -6,7 +6,8 @@
  "related": [
   "inference",
   "discovery",
-  "retry"
+  "retry",
+  "queue"
  ],
  "interfaces": [
   "ILlmClient",
@@ -61,7 +62,7 @@
    "label": "Проверить прошлую аренду",
    "contract": "AcquireOrReuseTurnLease(AgentSession) → SlotManager.TurnSlotLease",
    "description": "Ход забирает HeldSlotLease у сессии. Если клиент пригоден и совпадает с закреплённым или резервным сервером либо включён автоматический выбор, он используется повторно. Иначе старая аренда освобождается.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2697-2712"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2705-2720"
   },
   {
    "step": 2,
@@ -71,7 +72,7 @@
    "label": "Если нужна новая аренда",
    "contract": "AcquireTurnLease(string? pinnedServerId, int slotPriority, string? agentId) → TurnSlotLease",
    "description": "Закрепление в чате приоритетнее сервера профиля. Приоритет агента и его идентификатор передаются отдельно. Супервайзер запоминает фактический сервер и отмечает смену резервного в журнале.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2746-2791"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2754-2799"
   },
   {
    "step": 3,
@@ -89,9 +90,9 @@
    "to": "A",
    "kind": "return",
    "label": "Вернуть клиент с арендой",
-   "contract": "SlotLeaseLlmClient(client, endpoint.Id, gate, slotPriority, agentId, owner, holdSlot: true) → TurnSlotLease",
+   "contract": "SlotLeaseLlmClient(client, endpoint.Id, endpoint.GatewayManaged, gate, slotPriority, agentId, owner, holdSlot: true) → TurnSlotLease",
    "description": "Менеджер проверяет наличие очереди после выбора сервера и создаёт обёртку над клиентом. Если сервер успели удалить, ход получает ошибку. В этот момент новая аренда ещё не заняла слот.",
-   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:375-396"
+   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:375-398"
   },
   {
    "step": 5,
@@ -101,7 +102,7 @@
    "label": "Установить клиент хода",
    "contract": "MigratingTurnClient(slots, turnLease, pinProvider, slotPriority, agentId) · OnMigrated",
    "description": "Поставщик закрепления читает текущий выбор чата и профиля. При смене сервера callback обновляет привязку ответа к серверу в AgentLoopRequest.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1498-1521"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1506-1529"
   },
   {
    "step": 6,

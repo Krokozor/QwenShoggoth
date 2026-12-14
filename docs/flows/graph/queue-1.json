@@ -1,0 +1,107 @@
+{
+ "order": 21,
+ "group": "Ход агента",
+ "slug": "slot-queue",
+ "lead": "У локальной очереди и шлюза разный состав ожидающих. Карточка показывает подтверждённое место на текущем этапе.",
+ "related": [
+  "slot",
+  "inference",
+  "live",
+  "retry"
+ ],
+ "interfaces": [
+  "ILlmClient"
+ ],
+ "flow": "queue",
+ "part": 1,
+ "title": "Место агента в очереди",
+ "owner": "PriorityGate задаёт порядок в Shoggoth. Шлюз рассчитывает позицию на удалённом сервере. SlotManager связывает её с агентом.",
+ "input": "Запрос агента с выбранным сервером и приоритетом.",
+ "output": "Место с единицы и число запросов впереди либо отсутствие подтверждённой позиции.",
+ "invariant": "Получение позиции не создаёт новую генерацию и не резервирует слот.",
+ "error": "При сбое опроса клиент снимает индикатор и продолжает читать исходный ответ.",
+ "nodes": {
+  "A": {
+   "name": "Супервайзер",
+   "type": "AgentSupervisor",
+   "kind": "core"
+  },
+  "B": {
+   "name": "Выбор сервера",
+   "type": "SlotManager",
+   "kind": "core"
+  },
+  "C": {
+   "name": "Аренда",
+   "type": "SlotLeaseLlmClient",
+   "kind": "core"
+  },
+  "D": {
+   "name": "Очередь",
+   "type": "PriorityGate",
+   "kind": "core"
+  },
+  "E": {
+   "name": "Клиент сервера",
+   "type": "ILlmClient",
+   "kind": "io"
+  },
+  "F": {
+   "name": "Шлюз",
+   "type": "GET /v1/queue",
+   "kind": "io"
+  }
+ },
+ "edges": [
+  {
+   "step": 1,
+   "from": "B",
+   "to": "D",
+   "kind": "call",
+   "label": "Связать ожидание с агентом",
+   "contract": "AcquireForRouteAsync → gate.AcquireAsync(priority, agentId, token)",
+   "description": "Проверка маршрута и регистрация в очереди проходят под одной блокировкой. Смена маршрута может снять ожидание.",
+   "source": "src/Shoggoth.Core/Slots/SlotManager.Gateway.cs:56-66"
+  },
+  {
+   "step": 2,
+   "from": "B",
+   "to": "D",
+   "kind": "call",
+   "label": "Найти локальное место",
+   "contract": "PositionOf(agentId) → int?",
+   "description": "Пока запрос ждёт, считаем более ранние заявки того же приоритета и заявки с большим приоритетом. Занятые слоты в счётчик не входят.",
+   "source": "src/Shoggoth.Core/Slots/PriorityGate.cs:174-189"
+  },
+  {
+   "step": 3,
+   "from": "C",
+   "to": "E",
+   "kind": "call",
+   "label": "Передать обработчик позиции",
+   "contract": "LlmRequest.ReportGatewayPosition → GatewayWait.Update",
+   "description": "После локального допуска клиент связывает обновления с текущим потоком агента на шлюзе. Обработчик не сериализуется.",
+   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:721-724"
+  },
+  {
+   "step": 4,
+   "from": "E",
+   "to": "F",
+   "kind": "call",
+   "label": "Пометить попытку генерации",
+   "contract": "SendForStreamAsync → X-Shoggoth-Queue-Id",
+   "description": "Новый билет получает только POST к шлюзу с наблюдателем. Прямой сервер пропускает наблюдение. Заголовки ответа или отмена завершают опрос.",
+   "source": "src/Shoggoth.Infrastructure/Llm/GatewayQueue.cs:13-33"
+  },
+  {
+   "step": 5,
+   "from": "E",
+   "to": "F",
+   "kind": "call",
+   "label": "Проверить место на шлюзе",
+   "contract": "ReadQueueAsync → GET queue",
+   "description": "Используются тот же клиент, ключ, префикс маршрута и билет. Лимит чтения составляет 1 КиБ за две секунды. Проверяются диапазон позиции и число ожидающих впереди.",
+   "source": "src/Shoggoth.Infrastructure/Llm/GatewayQueue.cs:71-90"
+  }
+ ]
+}

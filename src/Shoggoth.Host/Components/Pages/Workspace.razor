@@ -132,6 +132,7 @@
             else
             {
                 var ui = Ui(node.Id);
+                var wait = Slots.QueueFor(node.Id);
                 @* CHAT_STYLE_EDGES: цвет рамки ноды = цвет профиля (волна 3);
                    data-flow-in — рёбра-потоки «кто писал в эту ноду» (волна 4,
                    формат "fromId:epochMs,...", свежесть считает workspace.js). *@
@@ -170,7 +171,7 @@
                            трудится сейчас». Живая аренда (агент держит слот) —
                            пульс; пин — точка Up/Down. Нет пина и аренды — чипа
                            нет (селект в хедере показывает «— (авто)»). *@
-                        @if (SlotChip(node) is { } chip)
+                        @if (wait is null && SlotChip(node) is { } chip)
                         {
                             <span class="badge ws-slot-chip" title="@chip.Title">
                                 <span class="ws-slot-dot @chip.DotClass"></span>🖥 @chip.ServerId @chip.Slot
@@ -317,6 +318,12 @@
                            ноды не конфликтует. *@
                         <button class="ws-attention-marker" hidden
                                 title="Агент закончил и дал финальный ответ — открыть чат"></button>
+                        @if (wait is not null)
+                        {
+                            <div class="ws-node-meta">
+                                <span class="badge state-Waiting" role="status" title="Сервер @wait.ServerId · занятые слоты в число ожидающих не входят">@wait.Label</span>
+                            </div>
+                        }
                         @if (node.Session is { } session)
                         {
                             // План TODO читаем один раз на рендер ноды (файл

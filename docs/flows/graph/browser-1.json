@@ -101,7 +101,7 @@
    "label": "Показать превью по HTTP",
    "contract": "GET /api/agents/{id}/browser/thumb → image/png · IBrowserHub.GetPageInfoAsync(AgentId)",
    "description": "Окно загружает PNG через thumb. Сведения о странице получает прямо через сервис с интервалом 1,5 с. GET /api/agents/{id}/browser/state доступен отдельно внешним клиентам.",
-   "source": "src/Shoggoth.Host/Api.cs:373-428"
+   "source": "src/Shoggoth.Host/Api.cs:374-429"
   }
  ]
 }

@@ -8,13 +8,13 @@
 
 Blazor Server проверяет заявленный MIME и размер. При успехе сохраняет файл напрямую и добавляет ChatAttachment в локальный список pendingAttachments.
 
-`src/Shoggoth.Host/Components/Pages/AgentChat.razor:1077-1115`
+`src/Shoggoth.Host/Components/Pages/AgentChat.razor:1081-1119`
 
 ## 02 · B → C · Или загрузить по HTTP
 
 API проверяет активный проект и агента, берёт первый файл формы. Отсутствующий или пустой файл, недопустимый MIME и превышение MaxUploadBytes дают 400.
 
-`src/Shoggoth.Host/Api.cs:658-702`
+`src/Shoggoth.Host/Api.cs:662-706`
 
 ## 03 · C → C · Записать байты под новым именем
 
@@ -26,19 +26,19 @@ API проверяет активный проект и агента, берёт
 
 Для показа изображения сервер проверяет путь в каталоге загрузок данного агента и читает файл. При недопустимом пути или отсутствии данных возвращает 404.
 
-`src/Shoggoth.Host/Api.cs:707-724`
+`src/Shoggoth.Host/Api.cs:711-728`
 
 ## 05 · A → D · Отправить из чата
 
 При наличии вложений разрешено сообщение без текста. Чат копирует список ссылок и после успешного вызова очищает черновик и список ожидающих отправки файлов.
 
-`src/Shoggoth.Host/Components/Pages/AgentChat.razor:1223-1253`
+`src/Shoggoth.Host/Components/Pages/AgentChat.razor:1227-1257`
 
 ## 06 · B → D · Или передать ссылки через API
 
 API требует текст, проверяет каждый путь через IsWithinUploads и переносит MIME и размер из запроса. При ошибке пути отклоняется всё сообщение.
 
-`src/Shoggoth.Host/Api.cs:597-644`
+`src/Shoggoth.Host/Api.cs:601-648`
 
 ## 07 · D → D · Сохранить ссылки в очереди
 
@@ -56,7 +56,7 @@ API требует текст, проверяет каждый путь чере
 
 При наличии вложений клиент строит массив частей. Без поддержки изображений сразу добавляет текстовую заглушку, пропуская чтение файла.
 
-`src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:372-403`
+`src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:371-402`
 
 ## 10 · E → F · Если изображения разрешены
 
@@ -68,7 +68,7 @@ API требует текст, проверяет каждый путь чере
 
 Полученные байты кодируются в Base64 с MIME вложения. Пустой результат или ошибка чтения дают текстовую часть с путём и размером. В истории кодированная копия не создаётся.
 
-`src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:381-434`
+`src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:380-433`
 
 ## Условия и наблюдения
 

@@ -63,7 +63,7 @@
    "label": "Проверить право управления",
    "contract": "IBrowserHub.HasPage(id) → TryBeginTakeover(id) → bool",
    "description": "Нужна живая вкладка. Без неё запрос получает 404. При повторном захвате сервер принимает второе соединение только для отправки сообщения об ошибке. Ограничение относится к конкретному AgentId.",
-   "source": "src/Shoggoth.Host/Api.cs:459-497"
+   "source": "src/Shoggoth.Host/Api.cs:460-498"
   },
   {
    "step": 9,
@@ -73,7 +73,7 @@
    "label": "Передавать кадры человеку",
    "contract": "FramePumpAsync → ScreenshotFrameAsync(id, quality: 70, ct) → WebSocketMessageType.Binary",
    "description": "Сервер отправляет JPEG текущей видимой области и ждёт 200 мс между кадрами. При исчезновении страницы или ошибке снимка цикл завершается.",
-   "source": "src/Shoggoth.Host/Api.cs:829-851"
+   "source": "src/Shoggoth.Host/Api.cs:833-855"
   },
   {
    "step": 10,
@@ -83,7 +83,7 @@
    "label": "Передавать ввод через API",
    "contract": "InputPumpAsync → BrowserInputMessage.Kind → SendMouseAsync, ScrollAsync, SendKeyAsync",
    "description": "Сервер собирает полное сообщение WebSocket и разбирает JSON. Некорректный JSON пропускается. События мыши, прокрутки и клавиатуры направляются в сервис для этого агента.",
-   "source": "src/Shoggoth.Host/Api.cs:857-929"
+   "source": "src/Shoggoth.Host/Api.cs:861-933"
   },
   {
    "step": 11,
@@ -93,7 +93,7 @@
    "label": "Вернуть управление агенту",
    "contract": "Task.WhenAny(frames, input) → linked.Cancel() → EndTakeover(id)",
    "description": "После завершения одного направления сервер останавливает другое и снимает блокировку в finally. Сбой принятия соединения также освобождает управление.",
-   "source": "src/Shoggoth.Host/Api.cs:499-542"
+   "source": "src/Shoggoth.Host/Api.cs:500-543"
   }
  ],
  "notes": [

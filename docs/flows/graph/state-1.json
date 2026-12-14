@@ -76,7 +76,7 @@
    "label": "Снять список сообщений",
    "contract": "ConversationSnapshot() · HistoryPersistedCount",
    "description": "Супервизор сравнивает длину снимка с числом уже записанных сообщений. Равная длина завершает эту операцию.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1824-1831"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1832-1839"
   },
   {
    "step": 4,
@@ -86,7 +86,7 @@
    "label": "Записать разницу",
    "contract": "AppendHistory(agentId, snapshot.Skip(persisted).ToList()) или SaveHistory(agentId, snapshot)",
    "description": "При росте дописывается хвост, при уменьшении переписывается весь список. Счётчик меняется после записи.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1833-1844"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1841-1852"
   },
   {
    "step": 5,
@@ -106,7 +106,7 @@
    "label": "Сохранить итог хода",
    "contract": "PersistHistory(session) → SaveState(ToRecord(session))",
    "description": "В конце хода состояние пишется под блокировкой сессии после истории. Для убитого агента повторная запись состояния пропускается.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1723-1734"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1731-1742"
   }
  ]
 }

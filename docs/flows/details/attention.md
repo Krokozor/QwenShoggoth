@@ -8,19 +8,19 @@
 
 Для успешного хода с непустым финальным текстом сохраняются LastReport и событие agent.final_report. Решение о показе сигнала в событие не входит.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-1944`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1938-1952`
 
 ## 02 · A → A · Проверить активность потомков
 
 Для каждой сессии проверяется цепочка SpawnedBy. Если найден работающий потомок, директор ещё может получить продолжение. Простаивающий исполнитель не мешает сигналу.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1889-1913`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1897-1921`
 
 ## 03 · A → C · Если потомки свободны
 
 Живой путь добавляет сигнал об отчёте только при отсутствии активного потомка. Иначе в журнале остаётся отчёт без уведомления.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1945-1954`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1953-1962`
 
 ## 04 · A → C · Если задан вопрос человеку
 
@@ -32,7 +32,7 @@
 
 При уведомлении живого родителя среда записывает ошибку хода, добавляет сигнал и ставит сообщение во входящие родителя. Отмена и остановка этот путь пропускают.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2080-2101`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2088-2109`
 
 ## 06 · C → C · Обновить буфер проекта
 

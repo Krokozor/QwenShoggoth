@@ -387,6 +387,7 @@ public sealed partial class SlotManager
             var client = new SlotLeaseLlmClient(
                 _clientFactory(endpoint),
                 endpoint.Id,
+                endpoint.GatewayManaged,
                 gate,
                 slotPriority,
                 agentId,
@@ -534,6 +535,7 @@ public sealed partial class SlotManager
             return new SlotLeaseLlmClient(
                 _clientFactory(endpoint),
                 endpoint.Id,
+                endpoint.GatewayManaged,
                 gate,
                 slotPriority,
                 agentId,
@@ -631,6 +633,7 @@ public sealed partial class SlotManager
         /// holdSlot=false (дефолт): аренда на время одного стрима (старое поведение).
         /// </summary>
         private readonly bool _holdSlot;
+        private readonly bool _gateway;
 
         /// <summary>0 — слот не удерживается, 1 — удерживается (Interlocked).</summary>
         private int _slotHeld;
@@ -644,6 +647,7 @@ public sealed partial class SlotManager
         public SlotLeaseLlmClient(
             ILlmClient inner,
             string serverId,
+            bool gateway,
             PriorityGate gate,
             int slotPriority,
             string? agentId,
@@ -657,6 +661,7 @@ public sealed partial class SlotManager
             _agentId = agentId;
             _manager = manager;
             _holdSlot = holdSlot;
+            _gateway = gateway;
         }
 
         /// <summary>Счёт токенов — прозрачно внутреннему клиенту (если умеет).</summary>
@@ -714,6 +719,9 @@ public sealed partial class SlotManager
             // репортим после полного стрима, отмену (токен) считаем нейтральной.
             // Создание enumerator'а — ТОЖЕ в try: клиент может бросить
             // синхронно на вызове StreamAsync (тогда finally обязан отработать).
+            using var remoteWait = _gateway && _agentId is not null
+                ? new GatewayWait(_manager, _serverId, _agentId) : null;
+            if (remoteWait is not null) request = request with { ReportGatewayPosition = remoteWait.Update };
             var completed = false;
             Exception? streamError = null;
             IAsyncEnumerator<LlmChunk>? enumerator = null;
@@ -830,7 +838,13 @@ public sealed partial class SlotManager
             waitCts.CancelAfter(_manager.SlotWaitTimeout);
             try
             {
-                await _manager.AcquireForRouteAsync(_serverId, _gate, _slotPriority, waitCts.Token);
+                var admission = _manager.AcquireForRouteAsync(_serverId, _gate, _slotPriority, _agentId, waitCts.Token);
+                // Регистрация синхронна. Уведомляем UI вне обоих локов и только
+                // при реальном ожидании, включая снятие по отмене или тайм-ауту.
+                bool queued = !admission.IsCompleted;
+                if (queued) _manager.NotifyQueueChanged();
+                try { await admission; }
+                finally { if (queued) _manager.NotifyQueueChanged(); }
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {

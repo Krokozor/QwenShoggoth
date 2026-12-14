@@ -61,7 +61,7 @@
    "label": "Выбрать файл в чате",
    "contract": "OnAttachmentSelected(InputFileChangeEventArgs) → Store.SaveUpload(agentId, file.Name, bytes)",
    "description": "Blazor Server проверяет заявленный MIME и размер. При успехе сохраняет файл напрямую и добавляет ChatAttachment в локальный список pendingAttachments.",
-   "source": "src/Shoggoth.Host/Components/Pages/AgentChat.razor:1077-1115"
+   "source": "src/Shoggoth.Host/Components/Pages/AgentChat.razor:1081-1119"
   },
   {
    "step": 2,
@@ -71,7 +71,7 @@
    "label": "Или загрузить по HTTP",
    "contract": "POST /api/agents/{id}/attachments · multipart → HTTP 201 { path, mime, size, name }",
    "description": "API проверяет активный проект и агента, берёт первый файл формы. Отсутствующий или пустой файл, недопустимый MIME и превышение MaxUploadBytes дают 400.",
-   "source": "src/Shoggoth.Host/Api.cs:658-702"
+   "source": "src/Shoggoth.Host/Api.cs:662-706"
   },
   {
    "step": 3,
@@ -91,7 +91,7 @@
    "label": "Отдельно показать превью",
    "contract": "GET /api/agents/{id}/data?path=… → ReadDataFile(path) → Results.Bytes",
    "description": "Для показа изображения сервер проверяет путь в каталоге загрузок данного агента и читает файл. При недопустимом пути или отсутствии данных возвращает 404.",
-   "source": "src/Shoggoth.Host/Api.cs:707-724"
+   "source": "src/Shoggoth.Host/Api.cs:711-728"
   },
   {
    "step": 5,
@@ -101,7 +101,7 @@
    "label": "Отправить из чата",
    "contract": "Supervisor.Send(session.Agent.Id, draft, \"human\", attachments: pendingAttachments.Count > 0 ? [.. pendingAttachments] : null)",
    "description": "При наличии вложений разрешено сообщение без текста. Чат копирует список ссылок и после успешного вызова очищает черновик и список ожидающих отправки файлов.",
-   "source": "src/Shoggoth.Host/Components/Pages/AgentChat.razor:1223-1253"
+   "source": "src/Shoggoth.Host/Components/Pages/AgentChat.razor:1227-1257"
   }
  ]
 }

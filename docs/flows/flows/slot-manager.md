@@ -22,6 +22,7 @@
 - [От запроса агента до ответа модели](inference.md)
 - [Как шлюз обновляет список моделей](discovery.md)
 - [Повтор, отмена и завершение хода](retry-policy.md)
+- [Место агента в очереди](slot-queue.md)
 
 ## Участники
 
@@ -37,19 +38,19 @@
 Шаги с условиями обозначают ветви. Пути начинаются в QwenShoggoth, `@` указывает на Shoggoth-Connector.
 
 **01 · A → A** · Вызов · Проверить прошлую аренду\
-`AcquireOrReuseTurnLease(AgentSession) → SlotManager.TurnSlotLease` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2697-2712`
+`AcquireOrReuseTurnLease(AgentSession) → SlotManager.TurnSlotLease` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2705-2720`
 
 **02 · A → B** · Вызов · Если нужна новая аренда\
-`AcquireTurnLease(string? pinnedServerId, int slotPriority, string? agentId) → TurnSlotLease` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2746-2791`
+`AcquireTurnLease(string? pinnedServerId, int slotPriority, string? agentId) → TurnSlotLease` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2754-2799`
 
 **03 · B → B** · Вызов · Выбрать доступный сервер\
 `ResolveEndpoint(string? pinnedServerId) → ServerEndpoint · HasFreeSlot(endpoint)` · `src/Shoggoth.Core/Slots/SlotManager.cs:309-342`
 
 **04 · B → A** · Ответ · Вернуть клиент с арендой\
-`SlotLeaseLlmClient(client, endpoint.Id, gate, slotPriority, agentId, owner, holdSlot: true) → TurnSlotLease` · `src/Shoggoth.Core/Slots/SlotManager.cs:375-396`
+`SlotLeaseLlmClient(client, endpoint.Id, endpoint.GatewayManaged, gate, slotPriority, agentId, owner, holdSlot: true) → TurnSlotLease` · `src/Shoggoth.Core/Slots/SlotManager.cs:375-398`
 
 **05 · A → C** · Вызов · Установить клиент хода\
-`MigratingTurnClient(slots, turnLease, pinProvider, slotPriority, agentId) · OnMigrated` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1498-1521`
+`MigratingTurnClient(slots, turnLease, pinProvider, slotPriority, agentId) · OnMigrated` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1506-1529`
 
 **06 · C → B** · Вызов · Перед каждым запросом\
 `MigrateIfNeeded() → ResolveEndpoint(pin) → AcquireTurnLease(pin, slotPriority, agentId)` · `src/Shoggoth.Core/Slots/MigratingTurnClient.cs:92-138`
@@ -58,25 +59,25 @@
 `ModelProfiles.Find(lease.Endpoint) → profile.Apply(request, lease.Endpoint, SessionReasoningEffort) → lease.Client.StreamAsync(...)` · `src/Shoggoth.Core/Slots/MigratingTurnClient.cs:61-82`
 
 **08 · D → E** · Вызов · Занять слот при первом запросе\
-`Interlocked.CompareExchange(ref _slotHeld, 1, 0) → AcquireSlotAsync(token) → Usage.Acquire(...)` · `src/Shoggoth.Core/Slots/SlotManager.cs:672-702`
+`Interlocked.CompareExchange(ref _slotHeld, 1, 0) → AcquireSlotAsync(token) → Usage.Acquire(...)` · `src/Shoggoth.Core/Slots/SlotManager.cs:677-707`
 
 **09 · E → E** · Вызов · Если свободных мест нет\
-`PriorityGate.AcquireAsync(int priority, CancellationToken) → Task · Waiter(priority, seq)` · `src/Shoggoth.Core/Slots/PriorityGate.cs:86-124`
+`PriorityGate.AcquireAsync(int priority, string? agentId, CancellationToken) → Task · Waiter(priority, seq, agentId)` · `src/Shoggoth.Core/Slots/PriorityGate.cs:86-127`
 
 **10 · E → D** · Особый случай · Если истёк срок ожидания\
-`OperationCanceledException → SlotLeaseLlmClient.AcquireSlotAsync → SlotWaitTimeoutException при таймауте` · `src/Shoggoth.Core/Slots/SlotManager.cs:827-841`
+`OperationCanceledException → SlotLeaseLlmClient.AcquireSlotAsync → SlotWaitTimeoutException при таймауте` · `src/Shoggoth.Core/Slots/SlotManager.cs:835-855`
 
 **11 · D → F** · Вызов · После выдачи слота\
-`RouteAllows(serverId) → _inner.StreamAsync(request, cancellationToken) → IAsyncEnumerable<LlmChunk>` · `src/Shoggoth.Core/Slots/SlotManager.cs:722-762`
+`RouteAllows(serverId) → _inner.StreamAsync(request, cancellationToken) → IAsyncEnumerable<LlmChunk>` · `src/Shoggoth.Core/Slots/SlotManager.cs:730-770`
 
 **12 · D → B** · Вызов · Когда поток завершён\
-`Usage.Release(agentId, serverId) при !_holdSlot · ReportSuccess(serverId) или ReportFailure(serverId)` · `src/Shoggoth.Core/Slots/SlotManager.cs:774-805`
+`Usage.Release(agentId, serverId) при !_holdSlot · ReportSuccess(serverId) или ReportFailure(serverId)` · `src/Shoggoth.Core/Slots/SlotManager.cs:782-813`
 
 **13 · A → D** · Вызов · В конце хода\
-`migrator.CurrentLease → session.HeldSlotLease или lease.Release()` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1665-1684`
+`migrator.CurrentLease → session.HeldSlotLease или lease.Release()` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1673-1692`
 
 **14 · D → E** · Ответ · Передать освободившееся место\
-`ReleaseHeldSlot() → PriorityGate.Release() → CompleteNext() → TaskSource.TrySetResult()` · `src/Shoggoth.Core/Slots/PriorityGate.cs:127-168`
+`ReleaseHeldSlot() → PriorityGate.Release() → CompleteNext() → TaskSource.TrySetResult()` · `src/Shoggoth.Core/Slots/PriorityGate.cs:130-170`
 
 ## Связанные тесты
 
@@ -86,17 +87,18 @@
 
 ## Методы C# в диапазонах шагов
 
-- 01 · [AgentSupervisor.AcquireOrReuseTurnLease · 2697-2712](../catalog/methods-1.md#method-9)
-- 02 · [AgentSupervisor.AcquireTurnLeaseForSession · 2746-2754](../catalog/methods-1.md#method-10)
-- 02 · [AgentSupervisor.RecordServerFallback · 2761-2792](../catalog/methods-2.md#method-21)
-- 03 · [SlotManager.HasFreeSlot · 341-342](../catalog/methods-7.md#method-133)
-- 03 · [SlotManager.ResolveEndpoint · 309-334](../catalog/methods-7.md#method-134)
-- 04 · [SlotManager.AcquireTurnLease · 375-397](../catalog/methods-7.md#method-132)
-- 05, 13 · [AgentSupervisor.RunClaimedTurnAsync · 1422-1755](../catalog/methods-2.md#method-25)
-- 06 · [MigratingTurnClient.MigrateIfNeeded · 92-138](../catalog/methods-5.md#method-97)
-- 07 · [MigratingTurnClient.StreamAsync · 61-83](../catalog/methods-5.md#method-98)
-- 08, 11, 12 · [SlotManager.SlotLeaseLlmClient.StreamAsync · 668-821](../catalog/methods-7.md#method-136)
-- 09 · [PriorityGate.AcquireAsync · 86-124](../catalog/methods-6.md#method-108)
-- 10 · [SlotManager.SlotLeaseLlmClient.AcquireSlotAsync · 827-841](../catalog/methods-7.md#method-135)
-- 14 · [PriorityGate.CompleteNext · 148-168](../catalog/methods-6.md#method-109)
-- 14 · [PriorityGate.Release · 127-142](../catalog/methods-6.md#method-110)
+- 01 · [AgentSupervisor.AcquireOrReuseTurnLease · 2705-2720](../catalog/methods-1.md#method-9)
+- 02 · [AgentSupervisor.AcquireTurnLeaseForSession · 2754-2762](../catalog/methods-1.md#method-10)
+- 02 · [AgentSupervisor.RecordServerFallback · 2769-2800](../catalog/methods-2.md#method-22)
+- 03 · [SlotManager.HasFreeSlot · 341-342](../catalog/methods-7.md#method-143)
+- 03 · [SlotManager.ResolveEndpoint · 309-334](../catalog/methods-7.md#method-146)
+- 04 · [SlotManager.AcquireTurnLease · 375-398](../catalog/methods-7.md#method-140)
+- 05, 13 · [AgentSupervisor.RunClaimedTurnAsync · 1430-1763](../catalog/methods-2.md#method-26)
+- 06 · [MigratingTurnClient.MigrateIfNeeded · 92-138](../catalog/methods-5.md#method-98)
+- 07 · [MigratingTurnClient.StreamAsync · 61-83](../catalog/methods-5.md#method-99)
+- 08, 11, 12 · [SlotManager.SlotLeaseLlmClient.StreamAsync · 673-829](../catalog/methods-7.md#method-148)
+- 09 · [PriorityGate.AcquireAsync · 86-87](../catalog/methods-6.md#method-112)
+- 09 · [PriorityGate.AcquireAsync · 89-127](../catalog/methods-6.md#method-113)
+- 10 · [SlotManager.SlotLeaseLlmClient.AcquireSlotAsync · 835-855](../catalog/methods-7.md#method-147)
+- 14 · [PriorityGate.CompleteNext · 151-170](../catalog/methods-6.md#method-114)
+- 14 · [PriorityGate.Release · 130-145](../catalog/methods-6.md#method-116)

@@ -12,6 +12,7 @@ using Shoggoth.Core.Git;
 using Shoggoth.Core.Projects;
 using Shoggoth.Core.Review;
 using Shoggoth.Core.Runtime;
+using Shoggoth.Core.Slots;
 using Shoggoth.Core.Storage;
 using Shoggoth.Core.Todo;
 using Shoggoth.Core.Tools;
@@ -549,7 +550,10 @@ public static class Api
             var p = projects.Active;
             return p is null
                 ? NoProject()
-                : Results.Ok(p.Supervisor.Sessions.Select(AgentView.From).ToList());
+                : Results.Ok(p.Supervisor.Sessions.Select(session => AgentView.From(session) with
+                {
+                    SlotWait = p.Supervisor.QueueFor(session.Agent.Id)
+                }).ToList());
         });
 
         app.MapPost("/api/agents", async (SpawnAgentRequest request, CancellationToken token) =>
@@ -1063,6 +1067,9 @@ public sealed record AgentView(
     int InboxCount,
     bool Running)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SlotWait? SlotWait { get; init; }
+
     public static AgentView From(AgentSession session) => new(
         session.Agent.Id.Value,
         session.Agent.Name,

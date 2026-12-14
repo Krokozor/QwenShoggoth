@@ -77,7 +77,7 @@
    "label": "Начать попытку",
    "contract": "_loop.RunAsync(request, linkedCts.Token) → IAsyncEnumerable<AgentEvent>",
    "description": "Счётчик повторов и время первого повтора принадлежат ходу. Каждая попытка снова запускает цикл с тем же AgentLoopRequest, накопленной историей и связанным токеном.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1535-1543"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1543-1551"
   },
   {
    "step": 3,
@@ -97,7 +97,7 @@
    "label": "При переполнении контекста",
    "contract": "LlmHttpStatusException.IsContextOverflow → ForceCompactAsync(session, linkedCts.Token, migrator)",
    "description": "Первая такая ошибка запускает принудительное сжатие на клиенте хода и повтор цикла. Флаг overflowRetried исключает второе принудительное сжатие в том же ходе.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1575-1585"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1583-1593"
   },
   {
    "step": 5,
@@ -107,7 +107,7 @@
    "label": "Можно ли повторить ход",
    "contract": "IsRetryableTurnError(Exception) → CanRetryTurn(int attempts, DateTimeOffset? startedAt)",
    "description": "Для таймаута слота и HTTP с IsClientError=false режим читается заново. Failfast запрещает повторы, bounded ограничивает их число, persistent проверяет время с первого повтора, когда решает, разрешать ли очередную попытку.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1769-1802"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1777-1810"
   },
   {
    "step": 6,
@@ -117,7 +117,7 @@
    "label": "Если повтор разрешён",
    "contract": "SetWaitingForSlot(true) → SessionsChanged → Task.Delay(TurnRetryBackoff(serverRetries), linkedCts.Token)",
    "description": "Супервайзер увеличивает счётчик и включает флаг на время задержки. В finally снимает его и повторно уведомляет подписчиков даже при отмене. После штатного ожидания начинается новая попытка.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1583-1611"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1591-1619"
   },
   {
    "step": 7,
@@ -127,7 +127,7 @@
    "label": "Что доступно интерфейсу",
    "contract": "SessionsChanged → LiveHub.OnSessionsChanged() → RaiseChanged()",
    "description": "Оповещение вызывает обновление представления. В самом событии нет идентификатора попытки или причины ожидания. Один и тот же флаг используется после таймаута слота и ошибки HTTP 500.",
-   "source": "src/Shoggoth.Host/LiveHub.cs:179-192"
+   "source": "src/Shoggoth.Host/LiveHub.cs:181-194"
   }
  ]
 }

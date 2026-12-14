@@ -43,7 +43,7 @@
    "label": "Если отвечать уже некому",
    "contract": "HumanDecision.Pending → AgentId · AnswerDecision → false",
    "description": "Сеанс отклоняет ответ на закрытый опросник, при отсутствии автора, его остановке или смене роли. Пустая строка и ответ длиннее 12 000 символов также отклоняются.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1287-1297"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1295-1305"
   },
   {
    "step": 9,
@@ -63,7 +63,7 @@
    "label": "При доставке сохранить входящее",
    "contract": "SaveInbox(agentId, messages) · InboxMessage.DecisionId",
    "description": "Если ID уже есть в очереди, сообщение не добавляется повторно. Иначе сохранение обновлённого inbox.jsonl предшествует добавлению сообщения в память.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1297-1306"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1305-1314"
   },
   {
    "step": 11,
@@ -83,7 +83,7 @@
    "label": "Разбудить автора",
    "contract": "SessionsChanged → Wake(session.Agent.Id)",
    "description": "После подтверждения и освобождения блокировок среда уведомляет подписчиков и ставит автора в очередь пробуждения.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1306-1323"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1314-1331"
   },
   {
    "step": 13,
@@ -103,7 +103,7 @@
    "label": "После сбоя сверить входящие",
    "contract": "LoadInbox(record.Id) · DecisionId → ConfirmDecision(id)",
    "description": "При запуске сохранённый ответ на всё ещё открытый вопрос завершает подтверждение. Для сообщений с DeliveryId выполняется сверка с историей.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2576-2593"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2584-2601"
   }
  ],
  "notes": [

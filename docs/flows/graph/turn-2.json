@@ -43,7 +43,7 @@
    "label": "Прочитать сигнал",
    "contract": "RunWakeLoopAsync(CancellationToken) → RunUntilIdleAsync(id, cancellationToken)",
    "description": "Для каждого сигнала запускается отдельная задача. Отмена штатна, прочие исключения обрабатывает ReportWakeFailure.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1319-1343"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1327-1351"
   },
   {
    "step": 9,
@@ -53,7 +53,7 @@
    "label": "Проверить очередь под защитой",
    "contract": "_turnGates.AcquireAsync(id.Value, cancellationToken) → session.Inbox.Count",
    "description": "Пробуждения одного агента выполняются по очереди. Под InboxGate читается число сообщений. Если сессия исчезла или очередь пуста, цикл завершается.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2301-2328"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2309-2336"
   },
   {
    "step": 10,
@@ -63,7 +63,7 @@
    "label": "Начать ход один раз",
    "contract": "RunTurnAsync(AgentId, CancellationToken, bool suppressFinalTextRouting) → Task<TurnOutcome>",
    "description": "При заранее отменённом токене возвращается Canceled. TryBeginTurn атомарно занимает сессию. Если прямой вызов уже работает, возвращается Busy.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1386-1410"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1394-1418"
   },
   {
    "step": 11,
@@ -73,7 +73,7 @@
    "label": "Забрать пакет на старте",
    "contract": "DrainInbox(AgentSession session, Action<AgentSession> persistHistory) → bool hasNonHumanSource",
    "description": "После проверки рабочего каталога супервайзер запрашивает весь накопленный пакет. Наличие хотя бы одного нечеловеческого источника определяет автономный режим ответа.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1473-1493"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1481-1501"
   },
   {
    "step": 12,
@@ -93,7 +93,7 @@
    "label": "Подготовить вызов модели",
    "contract": "AcquireOrReuseTurnLease(session) → MigratingTurnClient → BuildLoopRequest(session, migrator, llmModel, llmServerId, llmVision)",
    "description": "Ход получает аренду. В AgentLoopRequest попадают клиент, модель, идентификатор сервера и признак поддержки изображений.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1495-1521"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1503-1529"
   },
   {
    "step": 14,
@@ -103,7 +103,7 @@
    "label": "После возврата из хода",
    "contract": "TurnOutcome.Busy · TurnOutcome.Error · TurnOutcome.Canceled · _turnGates.Release",
    "description": "При Busy цикл ждёт и проверяет очередь заново. Ошибка и отмена останавливают эту обработку, при успехе цикл читает оставшиеся сообщения. Семафор освобождается в finally.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2328-2349"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2336-2357"
   }
  ],
  "notes": [

@@ -51,9 +51,9 @@
    "to": "A",
    "kind": "call",
    "label": "Подписаться на сессии",
-   "contract": "OnAgentEvent · SessionsChanged · TurnEnded · CompactionChanged · HistoryChanged",
-   "description": "LiveHub привязывается к активному контейнеру. Дополнительно наблюдает изменения канбана и TODO.",
-   "source": "src/Shoggoth.Host/LiveHub.cs:117-140"
+   "contract": "OnAgentEvent · SessionsChanged · TurnEnded · CompactionChanged · HistoryChanged · SlotQueueChanged",
+   "description": "LiveHub привязывается к активному контейнеру. Дополнительно наблюдает изменения канбана и TODO. При изменении позиции агента обновляет представления через Changed, без добавления сообщений в чат.",
+   "source": "src/Shoggoth.Host/LiveHub.cs:117-141"
   },
   {
    "step": 2,
@@ -63,7 +63,7 @@
    "label": "Открыть чат",
    "contract": "Hub.RecentEvents(AgentId) · Changed += OnChanged · StreamChanged += OnStreamChanged",
    "description": "Компонент получает начальное состояние и подписывается на два вида обновлений.",
-   "source": "src/Shoggoth.Host/Components/Pages/AgentChat.razor:510-524"
+   "source": "src/Shoggoth.Host/Components/Pages/AgentChat.razor:514-528"
   },
   {
    "step": 3,
@@ -73,7 +73,7 @@
    "label": "Передать событие",
    "contract": "SafeEvents.Invoke(OnAgentEvent, id, agentEvent, OnEventError)",
    "description": "До рассылки обработчик супервизора обновляет показатели хода. События модели и инструментов поступают с идентификатором агента.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1540-1571"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1548-1579"
   },
   {
    "step": 4,
@@ -83,7 +83,7 @@
    "label": "Дописать фрагмент",
    "contract": "TokenEvent | ReasoningEvent → AppendStream(AgentId, string, bool)",
    "description": "Для текста и рассуждений используются разные накопители. TokenUsageEvent здесь отбрасывается.",
-   "source": "src/Shoggoth.Host/LiveHub.cs:231-247"
+   "source": "src/Shoggoth.Host/LiveHub.cs:233-249"
   },
   {
    "step": 5,
@@ -93,7 +93,7 @@
    "label": "Отследить инструмент",
    "contract": "ToolCallStartedEvent → SetCurrentTool · ToolOutputEvent → AppendToolOutput · ToolCallFinishedEvent → ClearCurrentTool",
    "description": "Название и аргументы относятся к текущему инструменту. Вывод накапливается до окончания вызова.",
-   "source": "src/Shoggoth.Host/LiveHub.cs:248-260"
+   "source": "src/Shoggoth.Host/LiveHub.cs:250-262"
   },
   {
    "step": 6,
@@ -103,7 +103,7 @@
    "label": "Сообщить о фрагменте",
    "contract": "StreamChanged(AgentId) · StreamThrottle = 100 ms",
    "description": "Буфер пополняется при каждом фрагменте, а частота извещений ограничена для каждого агента.",
-   "source": "src/Shoggoth.Host/LiveHub.cs:301-320"
+   "source": "src/Shoggoth.Host/LiveHub.cs:303-322"
   }
  ]
 }

@@ -37,11 +37,13 @@ public sealed class GatewaySlotTests
         await gate.AcquireAsync(1);
         var request = new LlmRequest { Messages = [new ChatMessage { Role = ChatRole.User, Content = "test" }] };
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await using var stream = slots.Resolve(sourceId).StreamAsync(request, timeout.Token).GetAsyncEnumerator();
+        await using var stream = slots.Resolve(sourceId, 0, "agent").StreamAsync(request, timeout.Token).GetAsyncEnumerator();
         var pending = stream.MoveNextAsync().AsTask();
         Assert.Equal(1, gate.WaitCount);
+        Assert.Equal(new SlotWait(sourceId, false, 1), slots.QueueFor("agent"));
         slots.SetRoute(destination);
         await Assert.ThrowsAsync<InvalidOperationException>(() => pending);
+        Assert.Null(slots.QueueFor("agent"));
         Assert.Equal(0, gate.WaitCount);
         Assert.Equal(1, gate.Active);
         gate.Release();

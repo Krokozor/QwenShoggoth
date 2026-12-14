@@ -43,7 +43,7 @@
 Шаги с условиями обозначают ветви. Пути начинаются в QwenShoggoth, `@` указывает на Shoggoth-Connector.
 
 **01 · A → B** · Вызов · Поставить задание в очередь\
-`POST /api/board/{id}/beautify · BeautifyRequest → HTTP 202 {jobId}` · `src/Shoggoth.Host/Api.cs:236-269`
+`POST /api/board/{id}/beautify · BeautifyRequest → HTTP 202 {jobId}` · `src/Shoggoth.Host/Api.cs:237-270`
 
 **02 · B → C** · Запись · Сохранить задание\
 `Enqueue(type, payloadJson, steps) → BackgroundJob · IBackgroundJobStore.Save(job)` · `src/Shoggoth.Core/Background/BackgroundJobQueue.cs:25-47`
@@ -83,12 +83,12 @@
 
 ## Методы C# в диапазонах шагов
 
-- 01 · [Api.MapShoggothApi · 34-810](../catalog/methods-2.md#method-33)
-- 02 · [BackgroundJobQueue.Enqueue · 26-47](../catalog/methods-3.md#method-38)
-- 04 · [BackgroundJobQueue.TryDequeue · 53-72](../catalog/methods-3.md#method-39)
-- 05 · [BackgroundJobRunner.IsRunnable · 130-138](../catalog/methods-3.md#method-41)
-- 05, 10, 11 · [BackgroundJobRunner.ProcessJobAsync · 140-203](../catalog/methods-3.md#method-42)
-- 06 · [KanbanBeautifyJobType.BuildPrompt · 33-81](../catalog/methods-4.md#method-70)
-- 07 · [BackgroundJobRunner.CompleteAsync · 205-238](../catalog/methods-3.md#method-40)
-- 08 · [KanbanBeautifyJobType.ApplyAsync · 83-105](../catalog/methods-4.md#method-69)
-- 09 · [TaskDescriptionService.Add · 94-140](../catalog/methods-7.md#method-140)
+- 01 · [Api.MapShoggothApi · 35-814](../catalog/methods-2.md#method-34)
+- 02 · [BackgroundJobQueue.Enqueue · 26-47](../catalog/methods-3.md#method-39)
+- 04 · [BackgroundJobQueue.TryDequeue · 53-72](../catalog/methods-3.md#method-40)
+- 05 · [BackgroundJobRunner.IsRunnable · 130-138](../catalog/methods-3.md#method-42)
+- 05, 10, 11 · [BackgroundJobRunner.ProcessJobAsync · 140-203](../catalog/methods-3.md#method-43)
+- 06 · [KanbanBeautifyJobType.BuildPrompt · 33-81](../catalog/methods-4.md#method-71)
+- 07 · [BackgroundJobRunner.CompleteAsync · 205-238](../catalog/methods-3.md#method-41)
+- 08 · [KanbanBeautifyJobType.ApplyAsync · 83-105](../catalog/methods-4.md#method-70)
+- 09 · [TaskDescriptionService.Add · 94-140](../catalog/methods-8.md#method-152)
