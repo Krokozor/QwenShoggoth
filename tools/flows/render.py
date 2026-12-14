@@ -310,7 +310,7 @@ def render(D, meta):
             "",
             "**Разобрать сбой** · [Смена режима повтора внутри хода](details/retry.md) · [Сигнал после перезапуска](details/attention.md) · [Запись истории и восстановление](details/state.md).",
             "",
-            "[Схемы в браузере](index.html) · [Граф JSON](graph.json) · [Формат и чтение](FORMAT.md) · [Тесты по файлам](TESTS.md) · [Проверки](CHECKS.md)\n\n[Инструкция для Qwen](../../QWEN.md) · [Синхронизация с кодом](SYNC.md) · [Покрытие в PR](COVERAGE.md)",
+            "[Схемы в браузере](index.html) · [Граф JSON](graph.json) · [Формат и чтение](FORMAT.md) · [Тесты по файлам](TESTS.md) · [Проверки](CHECKS.md)\n\n[Инструкция для Qwen](../../QWEN.md) · [Синхронизация с кодом](SYNC.md) · [Покрытие в PR](COVERAGE.md) · [Ревью ботом](SEMANTIC.md)",
             "",
             "Пути в ссылках отсчитываются от открытого файла. В ссылках на код `src/` и `tests/` начинаются в QwenShoggoth. Начальный `@` указывает на корень Shoggoth-Connector.",
             "",
