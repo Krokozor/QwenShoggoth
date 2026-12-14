@@ -1,0 +1,128 @@
+{
+ "flow": "connector",
+ "part": 2,
+ "title": "Как задание проходит через коннектор",
+ "nodes": {
+  "A": {
+   "name": "Клиент агента",
+   "type": "OpenAiLlmClient",
+   "kind": "io"
+  },
+  "B": {
+   "name": "Шлюз",
+   "type": "gateway",
+   "kind": "external"
+  },
+  "C": {
+   "name": "Пул заданий",
+   "type": "scheduler",
+   "kind": "core"
+  },
+  "D": {
+   "name": "Коннектор",
+   "type": "connect / generate",
+   "kind": "io"
+  },
+  "E": {
+   "name": "Адаптер",
+   "type": "chatResponse",
+   "kind": "io"
+  },
+  "F": {
+   "name": "Движок",
+   "type": "OpenAI/Ollama/Anthropic",
+   "kind": "external"
+  }
+ },
+ "edges": [
+  {
+   "step": 8,
+   "from": "D",
+   "to": "E",
+   "kind": "call",
+   "label": "Перепроверить задание",
+   "contract": "generate(base, key, local, job, signal) → chatResponse(local, job.request, signal)",
+   "description": "Коннектор сверяет модель с локальным списком и повторяет проверку chatError. Он принимает успешный ответ только с ожидаемым типом содержимого для JSON или SSE.",
+   "source": "@connector.mjs:111-125"
+  },
+  {
+   "step": 9,
+   "from": "E",
+   "to": "F",
+   "kind": "call",
+   "label": "Выбрать протокол движка",
+   "contract": "POST /v1/chat/completions | /api/chat | /v1/messages · local.headers · AbortSignal",
+   "description": "Адаптер отправляет исходное тело OpenAI или преобразует его для Ollama и Anthropic. Заголовки берутся из локальной конфигурации движка. Перенаправления запрещены.",
+   "source": "@providers.mjs:187-196"
+  },
+  {
+   "step": 10,
+   "from": "F",
+   "to": "E",
+   "kind": "return",
+   "label": "Вернуть ответ через адаптер",
+   "contract": "streamChat(stream, model, ollama) → chat.completion.chunk · usage · [DONE]",
+   "description": "Ответ OpenAI передаётся напрямую. Для потоков Ollama и Anthropic адаптер переводит текст, рассуждения, вызовы и расход токенов в SSE. Обрыв до финального события вызывает ошибку.",
+   "source": "@providers.mjs:134-184"
+  },
+  {
+   "step": 11,
+   "from": "D",
+   "to": "B",
+   "kind": "call",
+   "label": "Отправить результат задания",
+   "contract": "POST /worker/result · X-Job-Id · X-Engine-Status · X-Engine-Field",
+   "description": "Адаптер передаёт ответ коннектору. Только статус 200 допускает передачу тела движка. Для ошибки тело пустое. При 400 коннектор может передать проверенное имя поля без текста ошибки.",
+   "source": "@connector.mjs:123-134"
+  },
+  {
+   "step": 12,
+   "from": "B",
+   "to": "A",
+   "kind": "return",
+   "label": "Передать поток и освободить слот",
+   "contract": "result(req, res, w) · pipeline(req, limit, job.client) · pool.advance()",
+   "description": "Неизвестный, просроченный или повторный результат отклоняется с 409. Успешный поток проходит с лимитом 32 МиБ. В finally шлюз освобождает задание и проверяет очередь.",
+   "source": "@server.mjs:177-203"
+  },
+  {
+   "step": 13,
+   "from": "A",
+   "to": "C",
+   "kind": "error",
+   "label": "При отмене снять задание",
+   "contract": "job.client.once('close', …) · w.job = null",
+   "description": "Разрыв клиентского соединения снимает назначение. Если задание уже отправлено и загрузка ответа ещё не началась, исполнитель пока считается занятым. Для ожидающего задания закрытие удаляет его из очереди.",
+   "source": "@pool.mjs:52-63"
+  },
+  {
+   "step": 14,
+   "from": "B",
+   "to": "D",
+   "kind": "event",
+   "label": "При несовпадении ID отменить",
+   "contract": "POST /worker/poll {running} → {cancel} · current.abort.abort()",
+   "description": "Если running не совпадает с текущим заданием шлюза, ответ опроса требует отмены. Коннектор прерывает локальный запрос через AbortController и очищает running при завершении.",
+   "source": "@connector.mjs:160-172"
+  }
+ ],
+ "notes": [
+  "Один исполнитель может объявлять несколько моделей. У них общий физический слот и общие места ожидания. Дополнительные места не увеличивают число одновременных генераций.",
+  "По умолчанию очередь ограничена 32 запросами и 24 МиБ. Ожидание ограничено 75 секундами, назначенная генерация — 600 секундами. Через 25 секунд без связи шлюз исключает исполнителя.",
+  "Ключ харнеса, ключ устройства и ключ движка принадлежат разным соединениям. Исполнитель получает содержимое задания. При выходе коннектор прерывает генерацию и пытается отправить /worker/leave."
+ ],
+ "tests": [
+  {
+   "label": "Очередь FIFO, четвёртый запрос и разделение ответов",
+   "source": "@gateway.test.mjs:212-237"
+  },
+  {
+   "label": "Отмена до ответа и отклонение позднего результата",
+   "source": "@gateway.test.mjs:128-158"
+  },
+  {
+   "label": "Поток, вызовы инструментов и разделение ключей",
+   "source": "@gateway.test.mjs:330-358"
+  }
+ ]
+}

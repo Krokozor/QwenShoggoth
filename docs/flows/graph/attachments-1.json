@@ -1,0 +1,107 @@
+{
+ "order": 4,
+ "group": "Проект и сессия",
+ "slug": "attachments",
+ "lead": "Файл сохраняется до отправки сообщения. В очереди и истории остаются путь и метаданные. Клиент читает байты при подготовке запроса к модели с поддержкой изображений.",
+ "related": [
+  "turn",
+  "loop",
+  "inference"
+ ],
+ "interfaces": [
+  "IAgentStore",
+  "ILlmClient"
+ ],
+ "flow": "attachments",
+ "part": 1,
+ "title": "От изображения до запроса модели",
+ "owner": "FileAgentStore хранит файл в каталоге агента, а AgentChat управляет списком вложений до отправки.",
+ "input": "Blazor или HTTP принимает файл, после проверки типа и размера SaveUpload сохраняет байты и возвращает путь.",
+ "output": "OpenAiLlmClient формирует для модели часть image_url с данными Base64 либо текст с путём и размером файла.",
+ "invariant": "ChatAttachment хранит ссылку на файл, при выключенном AllowImages клиент пропускает чтение байтов.",
+ "error": "Если файл отсутствует или чтение завершилось ошибкой, TryBuildDataUrl возвращает null и в запрос попадает текстовая заглушка.",
+ "nodes": {
+  "A": {
+   "name": "Чат",
+   "type": "AgentChat.razor",
+   "kind": "ui"
+  },
+  "B": {
+   "name": "HTTP API",
+   "type": "Api",
+   "kind": "host"
+  },
+  "C": {
+   "name": "Файлы агента",
+   "type": "FileAgentStore",
+   "kind": "store"
+  },
+  "D": {
+   "name": "Входящие",
+   "type": "AgentInbox",
+   "kind": "core"
+  },
+  "E": {
+   "name": "Клиент модели",
+   "type": "OpenAiLlmClient",
+   "kind": "io"
+  },
+  "F": {
+   "name": "Чтение файла",
+   "type": "ResolveAttachment",
+   "kind": "host"
+  }
+ },
+ "edges": [
+  {
+   "step": 1,
+   "from": "A",
+   "to": "C",
+   "kind": "call",
+   "label": "Выбрать файл в чате",
+   "contract": "OnAttachmentSelected(InputFileChangeEventArgs) → Store.SaveUpload(agentId, file.Name, bytes)",
+   "description": "Blazor Server проверяет заявленный MIME и размер. При успехе сохраняет файл напрямую и добавляет ChatAttachment в локальный список pendingAttachments.",
+   "source": "src/Shoggoth.Host/Components/Pages/AgentChat.razor:1077-1115"
+  },
+  {
+   "step": 2,
+   "from": "B",
+   "to": "C",
+   "kind": "call",
+   "label": "Или загрузить по HTTP",
+   "contract": "POST /api/agents/{id}/attachments · multipart → HTTP 201 { path, mime, size, name }",
+   "description": "API проверяет активный проект и агента, берёт первый файл формы. Отсутствующий или пустой файл, недопустимый MIME и превышение MaxUploadBytes дают 400.",
+   "source": "src/Shoggoth.Host/Api.cs:658-702"
+  },
+  {
+   "step": 3,
+   "from": "C",
+   "to": "C",
+   "kind": "write",
+   "label": "Записать байты под новым именем",
+   "contract": "FileAgentStore.SaveUpload(string agentId, string fileName, byte[] content) → string",
+   "description": "Под блокировкой хранилище очищает имя, добавляет временную метку и часть GUID. Пишет в agents/{id}/uploads и возвращает относительный путь. Если хранилище закрыто, выбрасывает IOException.",
+   "source": "src/Shoggoth.Infrastructure/Storage/FileAgentStore.cs:211-238"
+  },
+  {
+   "step": 4,
+   "from": "B",
+   "to": "C",
+   "kind": "call",
+   "label": "Отдельно показать превью",
+   "contract": "GET /api/agents/{id}/data?path=… → ReadDataFile(path) → Results.Bytes",
+   "description": "Для показа изображения сервер проверяет путь в каталоге загрузок данного агента и читает файл. При недопустимом пути или отсутствии данных возвращает 404.",
+   "source": "src/Shoggoth.Host/Api.cs:707-724"
+  },
+  {
+   "step": 5,
+   "from": "A",
+   "to": "D",
+   "kind": "call",
+   "label": "Отправить из чата",
+   "contract": "Supervisor.Send(session.Agent.Id, draft, \"human\", attachments: pendingAttachments.Count > 0 ? [.. pendingAttachments] : null)",
+   "description": "При наличии вложений разрешено сообщение без текста. Чат копирует список ссылок и после успешного вызова очищает черновик и список ожидающих отправки файлов.",
+   "source": "src/Shoggoth.Host/Components/Pages/AgentChat.razor:1223-1253"
+  }
+ ]
+}

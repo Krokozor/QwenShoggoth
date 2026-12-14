@@ -1,0 +1,128 @@
+{
+ "flow": "loop",
+ "part": 2,
+ "title": "Генерация и выполнение инструментов",
+ "nodes": {
+  "A": {
+   "name": "Супервайзер",
+   "type": "AgentSupervisor",
+   "kind": "core"
+  },
+  "B": {
+   "name": "Цикл",
+   "type": "AgentLoop",
+   "kind": "core"
+  },
+  "C": {
+   "name": "История сессии",
+   "type": "List<ChatMessage>",
+   "kind": "core"
+  },
+  "D": {
+   "name": "Клиент модели",
+   "type": "ILlmClient",
+   "kind": "io"
+  },
+  "E": {
+   "name": "Реестр",
+   "type": "IToolRegistry",
+   "kind": "core"
+  },
+  "F": {
+   "name": "Инструмент",
+   "type": "ITool",
+   "kind": "core"
+  }
+ },
+ "edges": [
+  {
+   "step": 8,
+   "from": "B",
+   "to": "C",
+   "kind": "write",
+   "label": "Добавить ответ ассистента",
+   "contract": "ChatMessage { Role = ChatRole.Assistant, ToolCalls, Usage, ServerId, Model } → AssistantMessageEvent",
+   "description": "Цикл присваивает идентификатор и сохраняет ответ перед исполнением вызовов. Без вызовов он выдаёт AgentDoneEvent с текстом и завершает ход.",
+   "source": "src/Shoggoth.Core/Agents/AgentLoop.cs:187-215"
+  },
+  {
+   "step": 9,
+   "from": "B",
+   "to": "A",
+   "kind": "event",
+   "label": "Если вызов терминальный",
+   "contract": "ToolPolicy.IsTerminalAllowed → TerminalToolCalledEvent(Name, ArgumentsJson) → AgentDoneEvent(null)",
+   "description": "Применяется политика профиля, для ask_human проверяется анкета. При успехе предыдущие результаты сохраняются, остальные вызовы получают заглушки, маршрутизацию выполняет супервайзер.",
+   "source": "src/Shoggoth.Core/Agents/AgentLoop.cs:242-304"
+  },
+  {
+   "step": 10,
+   "from": "B",
+   "to": "E",
+   "kind": "call",
+   "label": "Если вызов обычный",
+   "contract": "IToolRegistry.ExecuteAsync(string name, string argumentsJson, ToolContext context, CancellationToken) → Task<string>",
+   "description": "После проверки лимита цикл выдаёт ToolCallStartedEvent и проверяет профиль и активную группу. Отказ возвращается текстом без исполнения. Вызовы поиска MCP обрабатываются отдельно.",
+   "source": "src/Shoggoth.Core/Agents/AgentLoop.cs:306-389"
+  },
+  {
+   "step": 11,
+   "from": "E",
+   "to": "F",
+   "kind": "call",
+   "label": "Найти и выполнить по имени",
+   "contract": "ITool.ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken) → Task<string>",
+   "description": "Реестр ищет реализацию по имени. Неизвестный инструмент или обычное исключение превращается в текст ошибки. OperationCanceledException передаётся вызывающему коду.",
+   "source": "src/Shoggoth.Core/Tools/IToolRegistry.cs:153-177"
+  },
+  {
+   "step": 12,
+   "from": "F",
+   "to": "A",
+   "kind": "event",
+   "label": "Во время исполнения",
+   "contract": "ToolContext.ReportOutput → ToolOutputSink(callId, chunk) → ToolOutputEvent",
+   "description": "Инструмент может передавать вывод через супервайзер до возврата из ExecuteAsync. Канал привязан к идентификатору конкретного вызова.",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3061-3067"
+  },
+  {
+   "step": 13,
+   "from": "B",
+   "to": "C",
+   "kind": "error",
+   "label": "При отмене инструмента",
+   "contract": "OperationCanceledException → AddToolResponse(request, call.Id, content) → throw",
+   "description": "Цикл записывает уже накопленные результаты, помечает текущий и последующие вызовы отменёнными и пробрасывает отмену. В этой ветке нет событий ToolCallFinishedEvent.",
+   "source": "src/Shoggoth.Core/Agents/AgentLoop.cs:390-409"
+  },
+  {
+   "step": 14,
+   "from": "B",
+   "to": "C",
+   "kind": "write",
+   "label": "Записать результаты и продолжить",
+   "contract": "FlushBatch(AgentLoopRequest, List<BatchResult>) → ChatMessage { Role = ChatRole.Tool, ToolCallId, DurationMs } → ToolCallFinishedEvent",
+   "description": "В штатной ветке цикл ограничивает вывод и записывает ответы по идентификаторам вызовов под ConversationGate. После каждого ответа выдаётся событие завершения. Обновлённая история поступает на следующую итерацию.",
+   "source": "src/Shoggoth.Core/Agents/AgentLoop.cs:595-647"
+  }
+ ],
+ "notes": [
+  "Для вызовов из одного ответа цикл сохраняет порядок. Пропущенные из-за лимита вызовы получают заглушки, чтобы следующий запрос содержал ответы на все идентификаторы.",
+  "После штатной группы вызовов отложенные изображения передаются одним сообщением роли User. Если ход завершается раньше, этот шаг пропускается.",
+  "История в памяти меняется во время генерации. За её сохранение отвечает супервайзер."
+ ],
+ "tests": [
+  {
+   "label": "Обычный вызов возвращает результат модели до завершения хода.",
+   "source": "tests/Shoggoth.Core.Tests/AgentLoopTests.cs:94-120"
+  },
+  {
+   "label": "Запрещённый терминальный вызов не маршрутизируется.",
+   "source": "tests/Shoggoth.Core.Tests/AgentLoopTests.cs:146-177"
+  },
+  {
+   "label": "Повторный фрагмент начала вызова сохраняет накопленные аргументы.",
+   "source": "tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:273-293"
+  }
+ ]
+}

@@ -1,0 +1,128 @@
+{
+ "flow": "human",
+ "part": 2,
+ "title": "Вопрос директора и ответ человека",
+ "nodes": {
+  "A": {
+   "name": "Ход директора",
+   "type": "AgentLoop",
+   "kind": "core"
+  },
+  "B": {
+   "name": "Сеанс",
+   "type": "AgentSupervisor",
+   "kind": "core"
+  },
+  "C": {
+   "name": "Решения",
+   "type": "KanbanService",
+   "kind": "core"
+  },
+  "D": {
+   "name": "Журнал",
+   "type": "FileEventLog",
+   "kind": "store"
+  },
+  "E": {
+   "name": "Опросник",
+   "type": "DecisionInbox.razor",
+   "kind": "ui"
+  },
+  "F": {
+   "name": "Почта агента",
+   "type": "FileAgentStore",
+   "kind": "store"
+  }
+ },
+ "edges": [
+  {
+   "step": 8,
+   "from": "B",
+   "to": "E",
+   "kind": "error",
+   "label": "Если отвечать уже некому",
+   "contract": "HumanDecision.Pending → AgentId · AnswerDecision → false",
+   "description": "Сеанс отклоняет ответ на закрытый опросник, при отсутствии автора, его остановке или смене роли. Пустая строка и ответ длиннее 12 000 символов также отклоняются.",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1287-1297"
+  },
+  {
+   "step": 9,
+   "from": "B",
+   "to": "C",
+   "kind": "call",
+   "label": "Исключить повторный ответ",
+   "contract": "AnswerDecision(Guid id, Action<HumanDecision> deliver) → bool",
+   "description": "Пока удерживаются блокировки входящих и сеанса, доска под своим замком снова проверяет ID в открытых вопросах. Только затем выполняется доставка.",
+   "source": "src/Shoggoth.Core/Board/HumanDecisions.cs:125-137"
+  },
+  {
+   "step": 10,
+   "from": "B",
+   "to": "F",
+   "kind": "write",
+   "label": "При доставке сохранить входящее",
+   "contract": "SaveInbox(agentId, messages) · InboxMessage.DecisionId",
+   "description": "Если ID уже есть в очереди, сообщение не добавляется повторно. Иначе сохранение обновлённого inbox.jsonl предшествует добавлению сообщения в память.",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1297-1306"
+  },
+  {
+   "step": 11,
+   "from": "C",
+   "to": "D",
+   "kind": "event",
+   "label": "Подтвердить доставку",
+   "contract": "ConfirmDecision(Guid id) → DecisionAnswered · {id}",
+   "description": "После возврата из функции доставки доска добавляет в журнал ID решения и автора human. Текст ответа хранится у агента.",
+   "source": "src/Shoggoth.Core/Board/HumanDecisions.cs:131-144"
+  },
+  {
+   "step": 12,
+   "from": "B",
+   "to": "A",
+   "kind": "event",
+   "label": "Разбудить автора",
+   "contract": "SessionsChanged → Wake(session.Agent.Id)",
+   "description": "После подтверждения и освобождения блокировок среда уведомляет подписчиков и ставит автора в очередь пробуждения.",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1306-1323"
+  },
+  {
+   "step": 13,
+   "from": "B",
+   "to": "F",
+   "kind": "write",
+   "label": "В начале хода прочесть очередь",
+   "contract": "AgentInbox.DrainInbox(session, persistHistory) → bool",
+   "description": "Входящие попадают в историю как сообщения пользователя. При ошибке записи истории новые сообщения удаляются из текущего разговора, очередь остаётся. После успеха очередь очищается.",
+   "source": "src/Shoggoth.Core/Runtime/AgentInbox.cs:258-285"
+  },
+  {
+   "step": 14,
+   "from": "F",
+   "to": "B",
+   "kind": "return",
+   "label": "После сбоя сверить входящие",
+   "contract": "LoadInbox(record.Id) · DecisionId → ConfirmDecision(id)",
+   "description": "При запуске сохранённый ответ на всё ещё открытый вопрос завершает подтверждение. Для сообщений с DeliveryId выполняется сверка с историей.",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2576-2593"
+  }
+ ],
+ "notes": [
+  "Запрос содержит от одного до пяти вопросов, в каждом от двух до шести разных вариантов. Поддерживаются одиночный выбор, несколько ответов и свой текст.",
+  "Вопрос завершает ход и освобождает слот. Карточка канбана автоматически не меняется. Ответ не переадресуется другому директору.",
+  "Подтверждается постановка во входящие. Выполнение следующего хода и решение модели этим подтверждением не гарантируются. Восстановление ограничено сохранённым журналом."
+ ],
+ "tests": [
+  {
+   "label": "После перезапуска из двух конкурирующих ответов доставляется один.",
+   "source": "tests/Shoggoth.Core.Tests/AgentSupervisorPersistenceTests.cs:50-78"
+  },
+  {
+   "label": "Ограничение по роли и явный отказ человека.",
+   "source": "tests/Shoggoth.Core.Tests/AgentSupervisorPersistenceTests.cs:104-125"
+  },
+  {
+   "label": "Восстановление после сбоя между записью входящих и подтверждением.",
+   "source": "tests/Shoggoth.Core.Tests/AgentSupervisorPersistenceTests.cs:128-142"
+  }
+ ]
+}

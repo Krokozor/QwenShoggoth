@@ -41,6 +41,7 @@ hangstack.txt
 
 # Tool caches
 .ruff_cache/
+/tools/flows/__pycache__/
 
 # Local bug-hunting artifacts
 reports/

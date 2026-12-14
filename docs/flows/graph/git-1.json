@@ -1,0 +1,136 @@
+{
+ "order": 16,
+ "group": "Совместная работа",
+ "slug": "git",
+ "lead": "У задачи и каждого исполнителя свои ветки. Пробная проверка не меняет ветки, а одобрение и ручное слияние работают с реальными коммитами.",
+ "related": [
+  "board",
+  "delegation",
+  "project"
+ ],
+ "interfaces": [
+  "IGitService",
+  "IShellService",
+  "IEventLog",
+  "IAgentStore",
+  "ITaskBoard",
+  "ITool"
+ ],
+ "flow": "git",
+ "part": 1,
+ "title": "От назначения задачи до слияния",
+ "owner": "GitWorkspace управляет рабочими копиями, а KanbanService резервирует карточку для слияния.",
+ "input": "AssignTaskRequest задаёт исполнителя, ReviewService получает ID задачи, вердикт и комментарии.",
+ "output": "После слияния в базовую ветку ReviewService возвращает успешный ReviewResult и переводит TaskCard в Done.",
+ "invariant": "Перед слиянием в базовую ветку ReviewService проверяет чистоту рабочей копии и совпадение текущей ветки с RepoConfig.BaseBranch.",
+ "error": "При сбое слияния в базовую ветку ReviewResult сообщает об ошибке, задача остаётся в Review.",
+ "nodes": {
+  "A": {
+   "name": "Карточка и API",
+   "type": "TaskDetails.razor · Api",
+   "kind": "host"
+  },
+  "B": {
+   "name": "Агент",
+   "type": "AgentSupervisor",
+   "kind": "core"
+  },
+  "C": {
+   "name": "Доска",
+   "type": "KanbanService",
+   "kind": "core"
+  },
+  "D": {
+   "name": "Ревью",
+   "type": "ReviewService",
+   "kind": "core"
+  },
+  "E": {
+   "name": "Рабочие копии",
+   "type": "GitWorkspace",
+   "kind": "io"
+  },
+  "F": {
+   "name": "Репозиторий",
+   "type": "IGitService",
+   "kind": "external"
+  },
+  "G": {
+   "name": "Коммит",
+   "type": "GitCommitTool",
+   "kind": "core"
+  }
+ },
+ "edges": [
+  {
+   "step": 1,
+   "from": "A",
+   "to": "B",
+   "kind": "call",
+   "label": "Назначить исполнителя",
+   "contract": "POST /api/board/{id}/assign · AssignTaskRequest → AssignTask",
+   "description": "API ищет задачу и сеанс в активном проекте. Пустое имя снимает назначение через доску. При указанном агенте управление получает среда исполнения.",
+   "source": "src/Shoggoth.Host/Api.cs:145-185"
+  },
+  {
+   "step": 2,
+   "from": "B",
+   "to": "E",
+   "kind": "call",
+   "label": "Зарезервировать сеанс",
+   "contract": "TryBeginTurn() → ResolveRepo(card.Repo) → EnsureWorktreeAsync",
+   "description": "Занятый агент или неизвестное явное имя репозитория прерывают назначение. Результат подготовки рабочей копии фиксируется как worktree.ready или worktree.failed.",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2370-2402"
+  },
+  {
+   "step": 3,
+   "from": "E",
+   "to": "F",
+   "kind": "call",
+   "label": "Проверить существующую копию",
+   "contract": "CheckWorktreeAsync(repo, path, branch, token) → GitResult",
+   "description": "Если каталог уже есть, Git сверяет общую папку репозитория и текущую ветку. При несовпадении назначение прерывается без замены файлов.",
+   "source": "src/Shoggoth.Core/Git/GitWorkspace.cs:91-109"
+  },
+  {
+   "step": 4,
+   "from": "E",
+   "to": "F",
+   "kind": "write",
+   "label": "Для новой копии создать ветки",
+   "contract": "BaseBranch → task/{projectId}/{taskId} → agents/{projectId}/{taskId}/{agentId}",
+   "description": "От локальной базовой ветки создаётся недостающая ветка задачи, от неё ветка агента. WorktreeAddAsync подключает каталог в области проекта. При гонке проверяется наличие ветки.",
+   "source": "src/Shoggoth.Core/Git/GitWorkspace.cs:122-166"
+  },
+  {
+   "step": 5,
+   "from": "B",
+   "to": "C",
+   "kind": "write",
+   "label": "Зафиксировать назначение",
+   "contract": "Assign(taskId, id, actor) → TaskCard · SaveState(ToRecord(session))",
+   "description": "После подготовки проверяются отмена и остановка. Сеанс сохраняет WorkDir и CurrentTaskId. При notify агент получает описание задания. Подготовка Git и сохранение выполняются отдельно.",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2409-2437"
+  },
+  {
+   "step": 6,
+   "from": "G",
+   "to": "F",
+   "kind": "write",
+   "label": "Зафиксировать правки агента",
+   "contract": "git_commit(message, paths) → CommitAsync(context.WorkDir, message, paths, cancellationToken)",
+   "description": "Инструмент требует рабочий каталог и непустое сообщение. Коммит создаётся в рабочей копии исполнителя.",
+   "source": "src/Shoggoth.Core/Tools/Git/GitTools.cs:153-173"
+  },
+  {
+   "step": 7,
+   "from": "A",
+   "to": "D",
+   "kind": "call",
+   "label": "По запросу проверить кандидата",
+   "contract": "CheckMergeAsync(taskId, shell, token, displayedRepo) → MergeCheckResult",
+   "description": "Под семафором задачи фиксируются три исходных коммита. Обе стадии проверяются в отдельной копии на detached HEAD. Событие MergeChecked сохраняет информационный результат.",
+   "source": "src/Shoggoth.Core/Review/MergeCheck.cs:86-121"
+  }
+ ]
+}

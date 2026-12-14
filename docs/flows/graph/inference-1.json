@@ -1,0 +1,127 @@
+{
+ "order": 12,
+ "group": "Модели и шлюз",
+ "slug": "inference",
+ "lead": "Один интерфейс ILlmClient обслуживает прямые подключения и шлюз. Модель и правила отправки определяются перед каждым шагом генерации.",
+ "related": [
+  "loop",
+  "slot",
+  "connector"
+ ],
+ "interfaces": [
+  "ILlmClient"
+ ],
+ "flow": "inference",
+ "part": 1,
+ "title": "От запроса агента до ответа модели",
+ "owner": "MigratingTurnClient хранит текущую аренду, OpenAiLlmClient отслеживает завершение отдельного потока SSE.",
+ "input": "ILlmClient.StreamAsync принимает LlmRequest с сообщениями, инструментами и параметрами модели вместе с CancellationToken.",
+ "output": "AgentLoop получает IAsyncEnumerable<LlmChunk> с фрагментами ответа, вызовами инструментов и данными об использовании токенов.",
+ "invariant": "После первого выданного LlmChunk клиент RetryingLlmClient больше не повторяет этот запрос.",
+ "error": "Если поток закончился без [DONE] и без finish_reason, OpenAiLlmClient выбрасывает LlmStreamTruncatedException.",
+ "nodes": {
+  "A": {
+   "name": "Цикл агента",
+   "type": "AgentLoop",
+   "kind": "core"
+  },
+  "B": {
+   "name": "Клиент хода",
+   "type": "MigratingTurnClient",
+   "kind": "core"
+  },
+  "C": {
+   "name": "Аренда",
+   "type": "SlotLeaseLlmClient",
+   "kind": "core"
+  },
+  "D": {
+   "name": "Повтор запроса",
+   "type": "RetryingLlmClient",
+   "kind": "core"
+  },
+  "E": {
+   "name": "HTTP-клиент",
+   "type": "OpenAiLlmClient",
+   "kind": "io"
+  },
+  "F": {
+   "name": "Сервер или шлюз",
+   "type": "chat/completions",
+   "kind": "external"
+  }
+ },
+ "edges": [
+  {
+   "step": 1,
+   "from": "A",
+   "to": "B",
+   "kind": "call",
+   "label": "Запросить поток",
+   "contract": "ILlmClient.StreamAsync(LlmRequest request, CancellationToken cancellationToken = default) → IAsyncEnumerable<LlmChunk>",
+   "description": "Цикл передаёт историю сообщений, определения инструментов, настройки генерации и токен отмены. Получатель читает фрагменты асинхронно.",
+   "source": "src/Shoggoth.Core/Llm/ILlmClient.cs:10-15",
+   "member": "ILlmClient.StreamAsync"
+  },
+  {
+   "step": 2,
+   "from": "B",
+   "to": "C",
+   "kind": "call",
+   "label": "Уточнить модель и профиль",
+   "contract": "MigrateIfNeeded() → TurnSlotLease · profile.Apply(request, lease.Endpoint, SessionReasoningEffort)",
+   "description": "Клиент сверяет закрепление сервера и при необходимости меняет аренду. В копии запроса выставляет Model и AllowImages для выбранной модели. Затем применяет её профиль.",
+   "source": "src/Shoggoth.Core/Slots/MigratingTurnClient.cs:61-82"
+  },
+  {
+   "step": 3,
+   "from": "C",
+   "to": "D",
+   "kind": "call",
+   "label": "Дождаться слота",
+   "contract": "AcquireSlotAsync(cancellationToken) · RouteAllows(_serverId) · _inner.StreamAsync(request, cancellationToken)",
+   "description": "Клиент занимает слот или использует уже удерживаемый в этом ходу. Перед обращением к сети снова проверяет маршрут. Запрещённый маршрут прерывает попытку.",
+   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:680-730"
+  },
+  {
+   "step": 4,
+   "from": "D",
+   "to": "E",
+   "kind": "call",
+   "label": "Начать попытку",
+   "contract": "RetryingLlmClient → OpenAiLlmClient(endpoint.BaseUrl, attachmentResolver: ResolveAttachment, apiKey: endpoint.ApiKey, gateway: endpoint.GatewayManaged, idleTimeout: …)",
+   "description": "Хост оборачивает HTTP-клиент в политику повторов. В ключ кеша входят адрес, учётные данные, признак GatewayManaged и таймаут чтения.",
+   "source": "src/Shoggoth.Host/Program.cs:233-255"
+  },
+  {
+   "step": 5,
+   "from": "E",
+   "to": "E",
+   "kind": "write",
+   "label": "Собрать тело запроса",
+   "contract": "BuildPayload(LlmRequest request) → JsonObject · stream=true · stream_options.include_usage=true",
+   "description": "Клиент добавляет messages, параметры генерации и при наличии model, tools и chat_template_kwargs. Он кодирует определения инструментов отдельно от истории.",
+   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:230-291"
+  },
+  {
+   "step": 6,
+   "from": "E",
+   "to": "E",
+   "kind": "write",
+   "label": "При наличии вложений",
+   "contract": "BuildContentParts(ChatMessage message, bool allowImages) → JsonArray",
+   "description": "Для модели со зрением доступные изображения становятся частями image_url с данными Base64. Без зрения клиент не открывает файл и отправляет текстовую заглушку.",
+   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:372-403"
+  },
+  {
+   "step": 7,
+   "from": "E",
+   "to": "E",
+   "kind": "write",
+   "label": "Для шлюза скрыть секреты",
+   "contract": "GatewayRedaction.Scrub(JsonObject payload) · Visit(JsonNode?)",
+   "description": "Фильтр обходит копии messages, tools и chat_template_kwargs. Заменяет зарегистрированные секреты и известные шаблоны в строках. История и кеш схем остаются прежними.",
+   "source": "src/Shoggoth.Infrastructure/Llm/GatewayRedaction.cs:19-52"
+  }
+ ]
+}

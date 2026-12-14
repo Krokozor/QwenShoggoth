@@ -1,0 +1,133 @@
+{
+ "order": 8,
+ "group": "Ход агента",
+ "slug": "retry-policy",
+ "lead": "Клиент повторяет отдельный запрос при сбое до первых данных. Супервайзер отдельно решает, запускать ли цикл заново после ошибки сервера или таймаута аренды.",
+ "related": [
+  "slot",
+  "inference",
+  "live"
+ ],
+ "interfaces": [
+  "ILlmClient",
+  "IAgentStore",
+  "IEventLog"
+ ],
+ "flow": "retry",
+ "part": 1,
+ "title": "Повтор, отмена и завершение хода",
+ "owner": "AgentSupervisor ведёт счётчик повторов хода, AgentSession хранит флаг WaitingForSlot и последнюю ошибку.",
+ "input": "CanRetryTurn сверяет число повторов и время первого повтора с текущими HostRuntimeOptions.",
+ "output": "RunTurnAsync возвращает TurnOutcome с результатом хода, статистикой, ошибкой или признаком отмены.",
+ "invariant": "При каждом решении о повторе AgentSupervisor заново читает RetryMode, поэтому его смена может повлиять на текущий ход.",
+ "error": "При отмене во время паузы WaitingForSlot сбрасывается, а TurnOutcome.Canceled получает значение true.",
+ "nodes": {
+  "A": {
+   "name": "Настройки",
+   "type": "Settings.razor",
+   "kind": "ui"
+  },
+  "B": {
+   "name": "Параметры хоста",
+   "type": "HostRuntimeOptions",
+   "kind": "host"
+  },
+  "C": {
+   "name": "Супервайзер",
+   "type": "AgentSupervisor",
+   "kind": "core"
+  },
+  "D": {
+   "name": "Цикл",
+   "type": "AgentLoop",
+   "kind": "core"
+  },
+  "E": {
+   "name": "Сессия",
+   "type": "AgentSession",
+   "kind": "core"
+  },
+  "F": {
+   "name": "Подписчики",
+   "type": "LiveHub",
+   "kind": "host"
+  },
+  "G": {
+   "name": "Повтор запроса",
+   "type": "RetryingLlmClient",
+   "kind": "core"
+  }
+ },
+ "edges": [
+  {
+   "step": 1,
+   "from": "A",
+   "to": "B",
+   "kind": "write",
+   "label": "Сохранить политику",
+   "contract": "HostOptions.RetryMode, RetryMaxAttempts, RetryBackoffBaseMs, RetryBackoffMaxMs, PersistentRetryMaxMinutes",
+   "description": "Интерфейс меняет общий объект и сохраняет его в файл. Отдельно обновляет Slots.SlotWaitTimeout. Подтверждение в интерфейсе обещает применение со следующего хода.",
+   "source": "src/Shoggoth.Host/Components/Pages/Settings.razor:2768-2781"
+  },
+  {
+   "step": 2,
+   "from": "C",
+   "to": "D",
+   "kind": "call",
+   "label": "Начать попытку",
+   "contract": "_loop.RunAsync(request, linkedCts.Token) → IAsyncEnumerable<AgentEvent>",
+   "description": "Счётчик повторов и время первого повтора принадлежат ходу. Каждая попытка снова запускает цикл с тем же AgentLoopRequest, накопленной историей и связанным токеном.",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1535-1543"
+  },
+  {
+   "step": 3,
+   "from": "G",
+   "to": "G",
+   "kind": "error",
+   "label": "При сетевом сбое до данных",
+   "contract": "RetryingLlmClient.StreamAsync → MoveNextAsync() · IsRetryable(exception, cancellationToken)",
+   "description": "Внутри вызова модели клиент может повторить запрос при сетевом сбое, обрыве или таймауте до первого фрагмента. HTTP-статус, отмена пользователя и сбой после выданного фрагмента проходят выше.",
+   "source": "src/Shoggoth.Core/Llm/RetryingLlmClient.cs:30-87"
+  },
+  {
+   "step": 4,
+   "from": "D",
+   "to": "C",
+   "kind": "error",
+   "label": "При переполнении контекста",
+   "contract": "LlmHttpStatusException.IsContextOverflow → ForceCompactAsync(session, linkedCts.Token, migrator)",
+   "description": "Первая такая ошибка запускает принудительное сжатие на клиенте хода и повтор цикла. Флаг overflowRetried исключает второе принудительное сжатие в том же ходе.",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1575-1585"
+  },
+  {
+   "step": 5,
+   "from": "C",
+   "to": "B",
+   "kind": "call",
+   "label": "Можно ли повторить ход",
+   "contract": "IsRetryableTurnError(Exception) → CanRetryTurn(int attempts, DateTimeOffset? startedAt)",
+   "description": "Для таймаута слота и HTTP с IsClientError=false режим читается заново. Failfast запрещает повторы, bounded ограничивает их число, persistent проверяет время с первого повтора, когда решает, разрешать ли очередную попытку.",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1769-1802"
+  },
+  {
+   "step": 6,
+   "from": "C",
+   "to": "E",
+   "kind": "event",
+   "label": "Если повтор разрешён",
+   "contract": "SetWaitingForSlot(true) → SessionsChanged → Task.Delay(TurnRetryBackoff(serverRetries), linkedCts.Token)",
+   "description": "Супервайзер увеличивает счётчик и включает флаг на время задержки. В finally снимает его и повторно уведомляет подписчиков даже при отмене. После штатного ожидания начинается новая попытка.",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1583-1611"
+  },
+  {
+   "step": 7,
+   "from": "C",
+   "to": "F",
+   "kind": "event",
+   "label": "Что доступно интерфейсу",
+   "contract": "SessionsChanged → LiveHub.OnSessionsChanged() → RaiseChanged()",
+   "description": "Оповещение вызывает обновление представления. В самом событии нет идентификатора попытки или причины ожидания. Один и тот же флаг используется после таймаута слота и ошибки HTTP 500.",
+   "source": "src/Shoggoth.Host/LiveHub.cs:179-192"
+  }
+ ]
+}
