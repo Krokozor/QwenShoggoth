@@ -51,6 +51,33 @@ public sealed class GatewayDiscoveryTests : IDisposable
     }
 
     [Fact]
+    public async Task OwnersAndNotesFollowEachModelWithoutAddingSlots()
+    {
+        using var gateway = Create();
+        _stub.Rows = [Stub.Row("one"), Stub.Row("two")];
+        _stub.Slots = [
+            new { owner = "alex", model = "one", engine = "Basalt", description = "Общий",
+                models = new[] { new { id = "one", description = "C#" }, new { id = "two", description = "QA" } } },
+            new { owner = "sam", model = "two", engine = "Ollama", description = "Тесты" },
+            new { owner = "sam", model = "two", engine = "Ollama", description = "Тесты" },
+            new { owner = (string?)null, model = "one" },
+            new { owner = "<html>", model = "one", description = "a\nb" }
+        ];
+        await gateway.ConfigureAsync(Url, "example");
+        var one = gateway.Status.Models.Single(m => m.Model == "one");
+        var two = gateway.Status.Models.Single(m => m.Model == "two");
+        Assert.Equal("@alex, Без привязки", one.Owners);
+        Assert.Equal("@sam", two.Providers![1].Owner);
+        Assert.Equal("@alex, @sam", two.Owners);
+        Assert.Equal("Basalt · Общий · C#", Assert.Single(one.Servers!));
+        Assert.Equal("@alex · Basalt · Общий · QA", two.Providers[0].Caption);
+        Assert.Equal(2, _slots.RoutedEndpoints.Count(e => e.GatewayManaged));
+        _stub.Slots = [new { model = "one", engine = "Basalt" }];
+        await gateway.RefreshAsync(default);
+        Assert.All(gateway.Status.Models, m => Assert.Empty(m.Owners));
+    }
+
+    [Fact]
     public async Task SameServerDescriptionAppearsOnEachSelectedModel()
     {
         using var gateway = Create();
