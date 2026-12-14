@@ -39,7 +39,7 @@
 Шаги с условиями обозначают ветви. Пути начинаются в QwenShoggoth, `@` указывает на Shoggoth-Connector.
 
 **01 · A → B** · Вызов · Собрать входы хода\
-`AgentLoopRequest { Conversation, ConversationGate, MessageIds, Llm, Tools, Profile, Context }` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3001-3059`
+`AgentLoopRequest { Conversation, ConversationGate, MessageIds, Llm, Tools, Profile, Context }` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3007-3065`
 
 **02 · B → C** · Вызов · Прочитать контекст итерации\
 `IReadOnlyList<ChatMessage> messages · TurnContext · PromptSnapshot.Render(messages)` · `src/Shoggoth.Core/Agents/AgentLoop.cs:45-72`
@@ -72,7 +72,7 @@
 `ITool.ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken) → Task<string>` · `src/Shoggoth.Core/Tools/IToolRegistry.cs:153-177`
 
 **12 · F → A** · Событие · Во время исполнения\
-`ToolContext.ReportOutput → ToolOutputSink(callId, chunk) → ToolOutputEvent` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3053-3059`
+`ToolContext.ReportOutput → ToolOutputSink(callId, chunk) → ToolOutputEvent` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3059-3065`
 
 **13 · B → C** · Особый случай · При отмене инструмента\
 `OperationCanceledException → AddToolResponse(request, call.Id, content) → throw` · `src/Shoggoth.Core/Agents/AgentLoop.cs:390-409`
@@ -88,11 +88,11 @@
 
 ## Методы C# в диапазонах шагов
 
-- 01, 12 · [AgentSupervisor.BuildLoopRequest · 2993-3060](../catalog/methods-1.md#method-14)
+- 01, 12 · [AgentSupervisor.BuildLoopRequest · 2999-3066](../catalog/methods-1.md#method-14)
 - 02, 03, 05, 07, 08, 09, 10, 13 · [AgentLoop.RunAsync · 22-529](../catalog/methods-1.md#method-8)
-- 04 · [OpenAiLlmClient.StreamAsync · 67-159](../catalog/methods-5.md#method-103)
+- 04 · [OpenAiLlmClient.StreamAsync · 67-159](../catalog/methods-5.md#method-104)
 - 06 · [AgentSupervisor.RunClaimedTurnAsync · 1422-1755](../catalog/methods-2.md#method-25)
-- 11 · [InMemoryToolRegistry.ExecuteAsync · 153-177](../catalog/methods-4.md#method-64)
+- 11 · [InMemoryToolRegistry.ExecuteAsync · 153-177](../catalog/methods-4.md#method-65)
 - 14 · [AgentLoop.AddToConversation · 635-648](../catalog/methods-1.md#method-5)
 - 14 · [AgentLoop.AddToolResponse · 616-628](../catalog/methods-1.md#method-6)
 - 14 · [AgentLoop.FlushBatch · 595-604](../catalog/methods-1.md#method-7)

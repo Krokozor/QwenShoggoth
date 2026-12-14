@@ -50,13 +50,13 @@ FileAgentStore удерживает _gate на операции файла. Appe
 
 Порядок задают SpawnOrder, UpdatedAt и Id. Для Dead идентификатор резервируется без создания сессии.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2486-2499`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2492-2505`
 
 ## 09 · C → C · Если профиль отсутствует
 
 Идентификатор резервируется, пропуск попадает в журнал. Восстановление переходит к следующей записи.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2499-2520`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2505-2526`
 
 ## 10 · E → D · Прочитать строки
 
@@ -68,19 +68,19 @@ FileAgentStore удерживает _gate на операции файла. Appe
 
 История копируется в список. При необходимости добавляется системное сообщение. Рассчитывается следующий id. Незавершённый ход восстанавливается как Idle.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2522-2574`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2528-2580`
 
 ## 12 · C → B · Сверить доставку
 
 Совпадение DeliveryId исключает повтор. Для старых сообщений без id создаётся Guid. При необходимости подтверждается решение и перезаписывается очередь.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2576-2593`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2582-2599`
 
 ## 13 · C → B · Вернуть сессию в работу
 
 При наличии входящих запрашивается пробуждение. Выполнение зависит от работающего цикла проекта.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2631-2652`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2637-2658`
 
 ## Условия и наблюдения
 

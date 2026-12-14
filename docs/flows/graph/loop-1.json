@@ -63,7 +63,7 @@
    "label": "Собрать входы хода",
    "contract": "AgentLoopRequest { Conversation, ConversationGate, MessageIds, Llm, Tools, Profile, Context }",
    "description": "Сессия передаёт общий список истории, его блокировку и счётчик идентификаторов. Активные группы инструментов копируются, параметры генерации и лимиты цикла берутся из профиля; потолок tool-вызовов — из глобальных лимитов.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3001-3059"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3007-3065"
   },
   {
    "step": 2,

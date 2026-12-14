@@ -50,9 +50,9 @@
    "from": "C",
    "to": "C",
    "kind": "error",
-   "label": "Расхождение при восстановлении",
-   "contract": "FinalReportPayload(Agent, Report) → Add(…, FinalReport, …)",
-   "description": "В опыте с занятым исполнителем один отчёт дал 0 сигналов сразу и 1 после Restore. Без исполнителя и при его простое было по 1 до и после. Признак подавления не проверяется.",
+   "label": "Подавление сохраняется в событии",
+   "contract": "FinalReportPayload(Agent, Report, Signal) → Add при Signal != false",
+   "description": "Restore пропускает отчёты с signal=false и показывает записи старого журнала без поля. Живой путь и восстановление берут одно и то же время события, поэтому seen-метка браузера не расходятся.",
    "source": "src/Shoggoth.Core/Events/AttentionService.cs:70-80"
   },
   {
@@ -113,7 +113,7 @@
  ],
  "tests": [
   {
-   "label": "Живой путь при отсутствии, простое и занятости исполнителя.",
+   "label": "Живой путь при отсутствии, простое и занятости исполнителя; решение о показе сохраняется в событии.",
    "source": "tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:173-223"
   },
   {

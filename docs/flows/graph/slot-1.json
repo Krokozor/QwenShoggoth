@@ -61,7 +61,7 @@
    "label": "Проверить прошлую аренду",
    "contract": "AcquireOrReuseTurnLease(AgentSession) → SlotManager.TurnSlotLease",
    "description": "Ход забирает HeldSlotLease у сессии. Если клиент пригоден и совпадает с закреплённым или резервным сервером либо включён автоматический выбор, он используется повторно. Иначе старая аренда освобождается.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2697-2712"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2703-2718"
   },
   {
    "step": 2,
@@ -71,7 +71,7 @@
    "label": "Если нужна новая аренда",
    "contract": "AcquireTurnLease(string? pinnedServerId, int slotPriority, string? agentId) → TurnSlotLease",
    "description": "Закрепление в чате приоритетнее сервера профиля. Приоритет агента и его идентификатор передаются отдельно. Супервайзер запоминает фактический сервер и отмечает смену резервного в журнале.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2746-2791"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2752-2797"
   },
   {
    "step": 3,

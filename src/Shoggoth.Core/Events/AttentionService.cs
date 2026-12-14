@@ -51,8 +51,12 @@ public sealed class AttentionService
     }
 
     /// <summary>Записать сигнал (живой путь: хуки супервайзера/канбана).</summary>
-    public void Record(string agentId, AttentionSignalKind kind, string text)
-        => Add(agentId, kind, DateTimeOffset.UtcNow, text, notify: true);
+    /// <param name="timestamp">Время записанного события журнала; по умолчанию «сейчас».
+    /// Живой путь обязан передавать Ts события: клиент сверяет его с seen-меткой,
+    /// а восстановление берёт время из журнала — расхождение в 1 мс переворачивало
+    /// «непрочитано» (issue #51).</param>
+    public void Record(string agentId, AttentionSignalKind kind, string text, DateTimeOffset? timestamp = null)
+        => Add(agentId, kind, timestamp ?? DateTimeOffset.UtcNow, text, notify: true);
 
     /// <summary>
     /// Восстановить буфер из журнала при старте: те же два типа событий, что
@@ -71,7 +75,11 @@ public sealed class AttentionService
                     {
                         var p = JsonSerializer.Deserialize<FinalReportPayload>(
                             ev.PayloadJson, DomainJson.Options);
-                        if (p?.Agent is { } agent)
+                        // Решение «показывать ли сигнал» хранится в самом событии
+                        // (issue #51): restore не может вычислить его заново — к
+                        // моменту восстановления состояние потомков уже другое.
+                        // Старые записи без поля signal показываются как раньше.
+                        if (p?.Agent is { } agent && p.Signal != false)
                         {
                             Add(agent, AttentionSignalKind.FinalReport, ev.Timestamp, p.Report ?? "", notify: false);
                         }
@@ -136,7 +144,7 @@ public sealed class AttentionService
         return line.Length <= SnippetMax ? line : line[..SnippetMax] + "…";
     }
 
-    private sealed record FinalReportPayload(string? Agent, string? Report);
+    private sealed record FinalReportPayload(string? Agent, string? Report, bool? Signal);
 
     private sealed record TurnFailedPayload(string? Agent, string? Error);
 }

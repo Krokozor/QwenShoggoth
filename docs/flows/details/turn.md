@@ -56,7 +56,7 @@
 
 Пробуждения одного агента выполняются по очереди. Под InboxGate читается число сообщений. Если сессия исчезла или очередь пуста, цикл завершается.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2301-2328`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2307-2334`
 
 ## 10 · C → E · Начать ход один раз
 
@@ -86,7 +86,7 @@
 
 При Busy цикл ждёт и проверяет очередь заново. Ошибка и отмена останавливают эту обработку, при успехе цикл читает оставшиеся сообщения. Семафор освобождается в finally.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2328-2349`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2334-2355`
 
 ## Условия и наблюдения
 

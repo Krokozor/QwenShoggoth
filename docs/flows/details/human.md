@@ -56,7 +56,7 @@
 
 Пока удерживаются блокировки входящих и сеанса, доска под своим замком снова проверяет ID в открытых вопросах. Только затем выполняется доставка.
 
-`src/Shoggoth.Core/Board/HumanDecisions.cs:125-137`
+`src/Shoggoth.Core/Board/HumanDecisions.cs:127-139`
 
 ## 10 · B → F · При доставке сохранить входящее
 
@@ -68,7 +68,7 @@
 
 После возврата из функции доставки доска добавляет в журнал ID решения и автора human. Текст ответа хранится у агента.
 
-`src/Shoggoth.Core/Board/HumanDecisions.cs:131-144`
+`src/Shoggoth.Core/Board/HumanDecisions.cs:133-146`
 
 ## 12 · B → A · Разбудить автора
 
@@ -86,7 +86,7 @@
 
 При запуске сохранённый ответ на всё ещё открытый вопрос завершает подтверждение. Для сообщений с DeliveryId выполняется сверка с историей.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2576-2593`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2582-2599`
 
 ## Условия и наблюдения
 

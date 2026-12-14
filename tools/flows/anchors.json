@@ -94,7 +94,7 @@
    "hash": "8d0f97d13c5817fab493a4ccb8948819aa920a59191913c73c02c61847f036cc"
   },
   "turn/step/09": {
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2301-2328",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2307-2334",
    "hash": "47e913bbb8f47a7d19b1400e76269611e86f312230341402b7b0cc3c042ad85b"
   },
   "turn/step/10": {
@@ -114,7 +114,7 @@
    "hash": "e67ad3a6d65fbb3593b801fb0ab7b21eda4fa8adc8edceacc560b922a5463f23"
   },
   "turn/step/14": {
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2328-2349",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2334-2355",
    "hash": "157bc2bb387710e4343f2099107e93832f5dd3581ea93a1268a9ea9e610553e7"
   },
   "turn/test/01": {
@@ -158,11 +158,11 @@
    "hash": "8cdadcf62e2db6ff617bca008312453e4a0953299b84b8457d09d42011d57b0b"
   },
   "state/step/08": {
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2486-2499",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2492-2505",
    "hash": "a82d7cce66b10123eadb59c3cd663963e42390a376c49467fc19ba1fcb3f881c"
   },
   "state/step/09": {
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2499-2520",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2505-2526",
    "hash": "55ca685abd6bbaf70582416c8b560863d7db2c01659b5ea93de40ed6c1905dd9"
   },
   "state/step/10": {
@@ -170,15 +170,15 @@
    "hash": "edf836560b038c397c603fa988e13a2a96053f2236fa7caff9d3894d2e9d7c8f"
   },
   "state/step/11": {
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2522-2574",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2528-2580",
    "hash": "0a7d35ba329ceebd75ca17223b528b67e5a3ed0e63c1d78634e4d6709901bcb0"
   },
   "state/step/12": {
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2576-2593",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2582-2599",
    "hash": "cc0c5dfab60d50143edcd61093868f51caaf4ffb835d9ac39a58fa7f6c6238ea"
   },
   "state/step/13": {
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2631-2652",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2637-2658",
    "hash": "7969c61d30c1a3b139999b56a648cf1cc31a5ab2fbd7aaca47d9633e6dd531cc"
   },
   "state/test/01": {
@@ -250,7 +250,7 @@
    "hash": "a3ff7889b0f1ea9e03743a1da36840f0d3d590b8a897faf1e3d4e31afe9f26ca"
   },
   "loop/step/01": {
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3001-3059",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3007-3065",
    "hash": "8f61be9cc7a888a677899dc5bce95e7d4c03ff18091842527db3c7b0b232a276"
   },
   "loop/step/02": {
@@ -294,7 +294,7 @@
    "hash": "32232fe808f515425e1da01d1fef521895bb9e3bad335cd899909062009847ce"
   },
   "loop/step/12": {
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3053-3059",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3059-3065",
    "hash": "13b3d1baf27755cce0cb9df7a3653b4f608430b055d44a55f599c6d950862b00"
   },
   "loop/step/13": {
@@ -330,11 +330,11 @@
    "hash": "9c96d72732abf4596699296a030b37f1f3b4934186fd5e9dcd7ab313643fbc1d"
   },
   "delegation/step/04": {
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2370-2426",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2376-2432",
    "hash": "811a599c9abac657b8d8c4c4de8181b325e3646332467b38c93a40f974cf2095"
   },
   "delegation/step/05": {
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2428-2462",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2434-2468",
    "hash": "82d26a2e60bc73b092ef570c5cf6593e3d640512071c62d409c92590d6215f9f"
   },
   "delegation/step/06": {
@@ -343,15 +343,15 @@
   },
   "delegation/step/07": {
    "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-1993",
-   "hash": "0bd865bb1a295eecee2f56c789c1cd774a901a4ec4fd7806ec5499ae19ff5b56"
+   "hash": "9314a1c774bb82ebf72e449d489b25bf48352ec39a8a65a15cc49eaa873b050b"
   },
   "delegation/step/08": {
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1995-2015",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1999-2019",
    "hash": "6ec98c388bbb5e12b0a70f12ae3cbaea169b8d5ae04aa56d1d447fa30c720854"
   },
   "delegation/step/09": {
    "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2042-2101",
-   "hash": "37f86c119ac6158d7de2862882f65b81d9a38e66dc098a58d97bc9f2027a86dc"
+   "hash": "66c79df0b0ba31a2eb1616d2d8c113aba28ccd046d7f7add2752b2c7d36e94a1"
   },
   "delegation/step/10": {
    "source": "src/Shoggoth.Core/Tools/Management/ManagementTools.cs:827-865",
@@ -370,7 +370,7 @@
    "hash": "f2c8803ed57c137e5e1c76af96372df5b4fb1b8fc31ea64cb63714f28e51a8a8"
   },
   "delegation/test/02": {
-   "source": "tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:500-519",
+   "source": "tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:538-557",
    "hash": "02e12f9afa768735784b4880d5e6c877150693c1841117369c66fab5de349550"
   },
   "delegation/test/03": {
@@ -378,11 +378,11 @@
    "hash": "c0a51f13c80005d7d585718c6d13fc21efe702ca65afbca095316992ffa99143"
   },
   "slot/step/01": {
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2697-2712",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2703-2718",
    "hash": "e824ca9d45c8a7c55799c4631da44a1fb8ee223df3d196388fd72fbb77474afe"
   },
   "slot/step/02": {
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2746-2791",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2752-2797",
    "hash": "89b62a1cff5981ebf408a1d695daa34f466727a4b992643c7ace7c701e0a6cc7"
   },
   "slot/step/03": {
@@ -474,7 +474,7 @@
    "hash": "42a49b209133265122e14d083118d9104622d9a8f553519eb54e1339b4d422b6"
   },
   "retry/step/08": {
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2213-2230",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2219-2236",
    "hash": "e279aec13c24af0cfc7110538dfed5bf12481c75e6893749105739a2994995f6"
   },
   "retry/step/09": {
@@ -483,7 +483,7 @@
   },
   "retry/step/10": {
    "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-1961",
-   "hash": "7785d96b8c0bd420d454980c461494f92c2c69c68531c4cd9bb115d60d4fad73"
+   "hash": "faf8b9f5fb039e938c07ccc147cf8f68e571fad0bb8aaa200419208197a4db49"
   },
   "retry/step/11": {
    "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1648-1662",
@@ -575,7 +575,7 @@
   },
   "attention/step/01": {
    "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-1944",
-   "hash": "231e400290f9c3f073afbf7cb637c902dd7967d6c018913a6ac319396da7e248"
+   "hash": "de04deb6a28c430a40ead1e746c9df0abb94db4a29f873a1b6c71de6d777c21d"
   },
   "attention/step/02": {
    "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1889-1913",
@@ -583,19 +583,19 @@
   },
   "attention/step/03": {
    "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1945-1954",
-   "hash": "e78bf21782802ffa585f59504cabbfe04cacac5737578e57043e0abd28b8e99d"
+   "hash": "9921f12e1cf43ae0221616995e34a5d87011dab1f590ca7ce1acb1570b611b01"
   },
   "attention/step/04": {
    "source": "src/Shoggoth.Core/Board/HumanDecisions.cs:111-122",
-   "hash": "9defcf0cbf7d6df5388c97b698121bd96fbed1648b8f808743abb1315ec53540"
+   "hash": "02bcb2ecb9bd2a903af000047b03c0dddbab93d3c077474439f34e0186771269"
   },
   "attention/step/05": {
    "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2080-2101",
-   "hash": "c9ab2e230a91d6acee5d0511136ca022c70aea0b41094e88ebdb0586c6feca4b"
+   "hash": "cd80687c4049883fc9cdb88615e962cc592d54207aff9a302e7360f66588351b"
   },
   "attention/step/06": {
-   "source": "src/Shoggoth.Core/Events/AttentionService.cs:114-137",
-   "hash": "4281a726acf517a1f71e43a6859a91f864f34bab5f6f8307f8fc2aa9f7bf44e4"
+   "source": "src/Shoggoth.Core/Events/AttentionService.cs:53-145",
+   "hash": "a14f7a47ddd20bd039d0ef7684fd7770726f1d0b69657934e922f6f335b26228"
   },
   "attention/step/07": {
    "source": "src/Shoggoth.Host/Program.cs:386-399",
@@ -603,11 +603,11 @@
   },
   "attention/step/08": {
    "source": "src/Shoggoth.Core/Events/AttentionService.cs:62-111",
-   "hash": "7a1624a207562d5909f7f94a265fa7932b8f44ba86dfbdc267203dadcf646285"
+   "hash": "005666b296b971db9557883f298aa302a613287214e1437a53db0a73142200ca"
   },
   "attention/step/09": {
    "source": "src/Shoggoth.Core/Events/AttentionService.cs:70-80",
-   "hash": "88af337a52e1f02d8084258e2f2c902d4136ab4c81c4d46a0537f056a674baf0"
+   "hash": "1a95648d3cf7719597cdf7f2f2fe967c9ecee0af77fafe2364c9977525ed8763"
   },
   "attention/step/10": {
    "source": "src/Shoggoth.Host/wwwroot/attention.js:433-441",
@@ -935,7 +935,7 @@
   },
   "human/step/05": {
    "source": "src/Shoggoth.Core/Board/HumanDecisions.cs:106-122",
-   "hash": "b5c139cca5e62e24e62ed5bec5117f43bde289cc17609d843f15fe69b637bfb3"
+   "hash": "2bfc12c228fd3109fb806b6da63c85b9891624d1a87c137e8272911bc5596a08"
   },
   "human/step/06": {
    "source": "src/Shoggoth.Host/Components/DecisionInbox.razor:94-115",
@@ -950,7 +950,7 @@
    "hash": "e5004b83c4a58a1d4e93855994b5f4f01f0028cc0b5a00f83a5f8e21883405cb"
   },
   "human/step/09": {
-   "source": "src/Shoggoth.Core/Board/HumanDecisions.cs:125-137",
+   "source": "src/Shoggoth.Core/Board/HumanDecisions.cs:127-139",
    "hash": "460b7773b24b3a95e50931d4ca7b1be8493efe8779e5cc9d31d031c8ef63d581"
   },
   "human/step/10": {
@@ -958,7 +958,7 @@
    "hash": "ffa7039225064f7ad6a530490568c995b0f722334dfff36cc150b34c6519b38d"
   },
   "human/step/11": {
-   "source": "src/Shoggoth.Core/Board/HumanDecisions.cs:131-144",
+   "source": "src/Shoggoth.Core/Board/HumanDecisions.cs:133-146",
    "hash": "dc1a1e3edbfe317f414d2bae77d948d5b287eb424fbf7dfdd9ab280ae3c16ab2"
   },
   "human/step/12": {
@@ -970,7 +970,7 @@
    "hash": "1bcb59f236a93e1349f999f15c569c873f6e63295f491fc7db1f567eddddabec"
   },
   "human/step/14": {
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2576-2593",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2582-2599",
    "hash": "cc0c5dfab60d50143edcd61093868f51caaf4ffb835d9ac39a58fa7f6c6238ea"
   },
   "human/test/01": {
@@ -990,7 +990,7 @@
    "hash": "505e564a32bc070a2f4b389b9f18a5f3eb3c5a6026ac8a9de813b28f8f2ac054"
   },
   "git/step/02": {
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2370-2402",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2376-2408",
    "hash": "6c714c86e1f215a0445678da8ec97d71faaeda7629e897ebc24fadcdba62f2cf"
   },
   "git/step/03": {
@@ -1002,7 +1002,7 @@
    "hash": "35e9fdb60f1001ce68c3c1513fb12b9b73a1f76833ec6e29695ac98983b52125"
   },
   "git/step/05": {
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2409-2437",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2415-2443",
    "hash": "9e690dffad42efeb3352fe99ba103a9c3a7e1c4cc4bf8528c249e4d1948fa5f2"
   },
   "git/step/06": {

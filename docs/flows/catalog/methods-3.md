@@ -6,6 +6,18 @@
 
 <a name="method-38"></a>
 
+## `AttentionService.Snippet`
+
+`Shoggoth.Core.Events` · `src/Shoggoth.Core/Events/AttentionService.cs:141-145`
+
+```csharp
+private static string Snippet(string text)
+```
+
+- [attention · 06](../flows/attention.md)
+
+<a name="method-39"></a>
+
 ## `BackgroundJobQueue.Enqueue`
 
 `Shoggoth.Core.Background` · `src/Shoggoth.Core/Background/BackgroundJobQueue.cs:26-47`
@@ -16,7 +28,7 @@ public BackgroundJob Enqueue(string type, string payloadJson, IReadOnlyList<Back
 
 - [jobs · 02](../flows/jobs.md)
 
-<a name="method-39"></a>
+<a name="method-40"></a>
 
 ## `BackgroundJobQueue.TryDequeue`
 
@@ -28,7 +40,7 @@ public BackgroundJob? TryDequeue(Func<BackgroundJob, bool>? filter = null)
 
 - [jobs · 04](../flows/jobs.md)
 
-<a name="method-40"></a>
+<a name="method-41"></a>
 
 ## `BackgroundJobRunner.CompleteAsync`
 
@@ -40,7 +52,7 @@ private static async Task<string> CompleteAsync(ILlmClient client, string? model
 
 - [jobs · 07](../flows/jobs.md)
 
-<a name="method-41"></a>
+<a name="method-42"></a>
 
 ## `BackgroundJobRunner.IsRunnable`
 
@@ -52,7 +64,7 @@ private bool IsRunnable(BackgroundJob job)
 
 - [jobs · 05](../flows/jobs.md)
 
-<a name="method-42"></a>
+<a name="method-43"></a>
 
 ## `BackgroundJobRunner.ProcessJobAsync`
 
@@ -66,7 +78,7 @@ private async Task ProcessJobAsync(BackgroundJob job, CancellationToken cancella
 - [jobs · 10](../flows/jobs.md)
 - [jobs · 11](../flows/jobs.md)
 
-<a name="method-43"></a>
+<a name="method-44"></a>
 
 ## `BrowserNavigateTool.ExecuteAsync`
 
@@ -78,7 +90,7 @@ public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context
 
 - [browser · 01](../flows/browser.md)
 
-<a name="method-44"></a>
+<a name="method-45"></a>
 
 ## `CreateTaskTool.ExecuteAsync`
 
@@ -90,7 +102,7 @@ public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, Canc
 
 - [board · 04](../flows/board.md)
 
-<a name="method-45"></a>
+<a name="method-46"></a>
 
 ## `DelegateTaskTool.ExecuteAsync`
 
@@ -104,7 +116,7 @@ public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context
 - [delegation · 11](../flows/delegation.md)
 - [delegation · 12](../flows/delegation.md)
 
-<a name="method-46"></a>
+<a name="method-47"></a>
 
 ## `FileAgentStore.AppendJsonl`
 
@@ -116,7 +128,7 @@ private void AppendJsonl<T>(string relativePath, IReadOnlyList<T> items)
 
 - [state · 05](../flows/state.md)
 
-<a name="method-47"></a>
+<a name="method-48"></a>
 
 ## `FileAgentStore.ReadJsonl`
 
@@ -128,7 +140,7 @@ private IReadOnlyList<T> ReadJsonl<T>(string relativePath)
 
 - [state · 10](../flows/state.md)
 
-<a name="method-48"></a>
+<a name="method-49"></a>
 
 ## `FileAgentStore.SaveState`
 
@@ -140,7 +152,7 @@ public void SaveState(AgentStateRecord record)
 
 - [state · 07](../flows/state.md)
 
-<a name="method-49"></a>
+<a name="method-50"></a>
 
 ## `FileAgentStore.SaveUpload`
 
@@ -152,7 +164,7 @@ public string SaveUpload(string agentId, string fileName, byte[] content)
 
 - [attachments · 03](../flows/attachments.md)
 
-<a name="method-50"></a>
+<a name="method-51"></a>
 
 ## `FileAgentStore.WriteJsonl`
 
@@ -164,7 +176,7 @@ private void WriteJsonl<T>(string relativePath, IReadOnlyList<T> items)
 
 - [state · 05](../flows/state.md)
 
-<a name="method-51"></a>
+<a name="method-52"></a>
 
 ## `GatewayDiscovery.Apply`
 
@@ -176,7 +188,7 @@ private void Apply(Source source, List<GatewayModel> models)
 
 - [discovery · 08](../flows/discovery.md)
 
-<a name="method-52"></a>
+<a name="method-53"></a>
 
 ## `GatewayDiscovery.ConfigureAsync`
 
@@ -188,7 +200,7 @@ public async Task ConfigureAsync(string url, string key, CancellationToken ct = 
 
 - [discovery · 07](../flows/discovery.md)
 
-<a name="method-53"></a>
+<a name="method-54"></a>
 
 ## `GatewayDiscovery.ExecuteAsync`
 
@@ -200,7 +212,7 @@ protected override async Task ExecuteAsync(CancellationToken stoppingToken)
 
 - [discovery · 14](../flows/discovery.md)
 
-<a name="method-54"></a>
+<a name="method-55"></a>
 
 ## `GatewayDiscovery.FetchAsync`
 
@@ -213,7 +225,7 @@ private async Task<List<GatewayModel>> FetchAsync(Source source, CancellationTok
 - [discovery · 04](../flows/discovery.md)
 - [discovery · 06](../flows/discovery.md)
 
-<a name="method-55"></a>
+<a name="method-56"></a>
 
 ## `GatewayDiscovery.GetServersAsync`
 
@@ -225,7 +237,7 @@ public async Task<string> GetServersAsync(CancellationToken ct = default)
 
 - [discovery · 13](../flows/discovery.md)
 
-<a name="method-56"></a>
+<a name="method-57"></a>
 
 ## `GatewayDiscovery.RefreshAsync`
 
@@ -237,7 +249,7 @@ public async Task RefreshAsync(CancellationToken ct)
 
 - [discovery · 14](../flows/discovery.md)
 
-<a name="method-57"></a>
+<a name="method-58"></a>
 
 ## `GatewayDiscovery.SwitchAsync`
 
@@ -249,7 +261,7 @@ public async Task SwitchAsync(ServerRoute route)
 
 - [discovery · 07](../flows/discovery.md)
 
-<a name="method-58"></a>
+<a name="method-59"></a>
 
 ## `GatewayDiscovery.Validate`
 
@@ -261,7 +273,7 @@ private static Source Validate(string url, string key)
 
 - [discovery · 03](../flows/discovery.md)
 
-<a name="method-59"></a>
+<a name="method-60"></a>
 
 ## `GatewayRedaction.Scrub`
 
@@ -269,18 +281,6 @@ private static Source Validate(string url, string key)
 
 ```csharp
 public static void Scrub(JsonObject payload)
-```
-
-- [inference · 07](../flows/inference.md)
-
-<a name="method-60"></a>
-
-## `GatewayRedaction.Visit`
-
-`Shoggoth.Infrastructure.Llm` · `src/Shoggoth.Infrastructure/Llm/GatewayRedaction.cs:31-53`
-
-```csharp
-private static void Visit(JsonNode? node)
 ```
 
 - [inference · 07](../flows/inference.md)

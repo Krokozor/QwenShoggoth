@@ -120,7 +120,7 @@ public async IAsyncEnumerable<AgentEvent> RunAsync(AgentLoopRequest request, [En
 
 ## `AgentSupervisor.AcquireOrReuseTurnLease`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2697-2712`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2703-2718`
 
 ```csharp
 private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(AgentSession session)
@@ -132,7 +132,7 @@ private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(AgentSession session)
 
 ## `AgentSupervisor.AcquireTurnLeaseForSession`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2746-2754`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2752-2760`
 
 ```csharp
 private SlotManager.TurnSlotLease AcquireTurnLeaseForSession(AgentSession session)
@@ -158,7 +158,7 @@ public bool AnswerDecision(Guid id, string? answer)
 
 ## `AgentSupervisor.AssignTask`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2362-2438`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2368-2444`
 
 ```csharp
 public async Task AssignTask(AgentId id, string taskId, string actor = Actors.Human, bool notify = true, string? taskNote = null, CancellationToken cancellationToken = default)
@@ -173,7 +173,7 @@ public async Task AssignTask(AgentId id, string taskId, string actor = Actors.Hu
 
 ## `AgentSupervisor.BuildAssignmentMessage`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2446-2462`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2452-2468`
 
 ```csharp
 private static string BuildAssignmentMessage(string taskId, TaskCard card)
@@ -185,7 +185,7 @@ private static string BuildAssignmentMessage(string taskId, TaskCard card)
 
 ## `AgentSupervisor.BuildLoopRequest`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2993-3060`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2999-3066`
 
 ```csharp
 private AgentLoopRequest BuildLoopRequest(AgentSession session, ILlmClient llm, string? llmModel, string llmServerId, bool llmVision)
@@ -198,7 +198,7 @@ private AgentLoopRequest BuildLoopRequest(AgentSession session, ILlmClient llm, 
 
 ## `AgentSupervisor.CancelTurn`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2213-2230`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2219-2236`
 
 ```csharp
 public bool CancelTurn(AgentId id)
@@ -246,7 +246,7 @@ private static bool IsRetryableTurnError(Exception ex)
 
 ## `AgentSupervisor.NotifySpawnerOfFailure`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2042-2101`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2046-2107`
 
 ```csharp
 private void NotifySpawnerOfFailure(AgentSession session, TurnOutcome outcome)

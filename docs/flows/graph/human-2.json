@@ -53,7 +53,7 @@
    "label": "Исключить повторный ответ",
    "contract": "AnswerDecision(Guid id, Action<HumanDecision> deliver) → bool",
    "description": "Пока удерживаются блокировки входящих и сеанса, доска под своим замком снова проверяет ID в открытых вопросах. Только затем выполняется доставка.",
-   "source": "src/Shoggoth.Core/Board/HumanDecisions.cs:125-137"
+   "source": "src/Shoggoth.Core/Board/HumanDecisions.cs:127-139"
   },
   {
    "step": 10,
@@ -73,7 +73,7 @@
    "label": "Подтвердить доставку",
    "contract": "ConfirmDecision(Guid id) → DecisionAnswered · {id}",
    "description": "После возврата из функции доставки доска добавляет в журнал ID решения и автора human. Текст ответа хранится у агента.",
-   "source": "src/Shoggoth.Core/Board/HumanDecisions.cs:131-144"
+   "source": "src/Shoggoth.Core/Board/HumanDecisions.cs:133-146"
   },
   {
    "step": 12,
@@ -103,7 +103,7 @@
    "label": "После сбоя сверить входящие",
    "contract": "LoadInbox(record.Id) · DecisionId → ConfirmDecision(id)",
    "description": "При запуске сохранённый ответ на всё ещё открытый вопрос завершает подтверждение. Для сообщений с DeliveryId выполняется сверка с историей.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2576-2593"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2582-2599"
   }
  ],
  "notes": [

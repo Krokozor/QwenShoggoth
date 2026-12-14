@@ -60,7 +60,7 @@
 `SessionsChanged → LiveHub.OnSessionsChanged() → RaiseChanged()` · `src/Shoggoth.Host/LiveHub.cs:179-192`
 
 **08 · C → C** · Вызов · Если человек отменил ход\
-`CancelTurn(AgentId id) → bool · CancellationTokenSource.Cancel()` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2213-2230`
+`CancelTurn(AgentId id) → bool · CancellationTokenSource.Cancel()` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2219-2236`
 
 **09 · D → C** · Ответ · Если цикл вернул результат\
 `AgentDoneEvent → TurnOutcome.FinalText · AgentErrorEvent → TurnOutcome.Error` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1557-1573`
@@ -89,13 +89,13 @@
 ## Методы C# в диапазонах шагов
 
 - 02, 04, 06, 09, 11, 12, 13 · [AgentSupervisor.RunClaimedTurnAsync · 1422-1755](../catalog/methods-2.md#method-25)
-- 03 · [RetryingLlmClient.IsRetryable · 77-88](../catalog/methods-6.md#method-122)
-- 03 · [RetryingLlmClient.StreamAsync · 30-75](../catalog/methods-6.md#method-123)
+- 03 · [RetryingLlmClient.IsRetryable · 77-88](../catalog/methods-6.md#method-123)
+- 03 · [RetryingLlmClient.StreamAsync · 30-75](../catalog/methods-6.md#method-124)
 - 05 · [AgentSupervisor.CanRetryTurn · 1779-1795](../catalog/methods-1.md#method-16)
 - 05 · [AgentSupervisor.IsRetryableTurnError · 1769-1771](../catalog/methods-1.md#method-18)
 - 05 · [AgentSupervisor.RetryMode · 1797-1802](../catalog/methods-2.md#method-23)
-- 07 · [LiveHub.OnSessionsChanged · 188-192](../catalog/methods-4.md#method-82)
-- 07 · [LiveHub.OnTurnEnded · 179-186](../catalog/methods-4.md#method-83)
-- 08 · [AgentSupervisor.CancelTurn · 2213-2230](../catalog/methods-1.md#method-15)
-- 10 · [AgentSupervisor.RouteFinalText · 1930-2015](../catalog/methods-2.md#method-24)
+- 07 · [LiveHub.OnSessionsChanged · 188-192](../catalog/methods-4.md#method-83)
+- 07 · [LiveHub.OnTurnEnded · 179-186](../catalog/methods-5.md#method-84)
+- 08 · [AgentSupervisor.CancelTurn · 2219-2236](../catalog/methods-1.md#method-15)
+- 10 · [AgentSupervisor.RouteFinalText · 1930-2019](../catalog/methods-2.md#method-24)
 - 14 · [AgentSupervisor.RunTurnAsync · 1386-1420](../catalog/methods-2.md#method-26)

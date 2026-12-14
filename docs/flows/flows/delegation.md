@@ -49,10 +49,10 @@
 `assign_task(task_id, agent) → AssignTask(session.Agent.Id, taskId, context.Actor, cancellationToken: cancellationToken)` · `src/Shoggoth.Core/Tools/Management/ManagementTools.cs:255-283`
 
 **04 · C → D** · Запись · Связать задачу с исполнителем\
-`TryBeginTurn() → EnsureWorktreeAsync(...) → KanbanService.Assign(taskId, id, actor)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2370-2426`
+`TryBeginTurn() → EnsureWorktreeAsync(...) → KanbanService.Assign(taskId, id, actor)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2376-2432`
 
 **05 · C → F** · Вызов · Отправить одно задание\
-`BuildAssignmentMessage(taskId, TaskCard) → Send(id, message, from: actor)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2428-2462`
+`BuildAssignmentMessage(taskId, TaskCard) → Send(id, message, from: actor)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2434-2468`
 
 **06 · F → E** · Запись · Запустить автономный ход\
 `DrainInbox(session, persistHistory) → bool hasNonHumanSource` · `src/Shoggoth.Core/Runtime/AgentInbox.cs:258-286`
@@ -61,7 +61,7 @@
 `RouteFinalText(AgentSession, string text, bool suppressPush, bool isUserTurn) → FinalTextRoute` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-1993`
 
 **08 · C → A** · Событие · Вернуть отчёт через входящие\
-`BuildSubordinateStatus(spawner) → EnqueueToAgent(spawner, InboxMessage) → Wake(spawner)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1995-2015`
+`BuildSubordinateStatus(spawner) → EnqueueToAgent(spawner, InboxMessage) → Wake(spawner)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1999-2019`
 
 **09 · C → A** · Особый случай · Если исполнитель сообщил сбой\
 `NotifySpawnerOfFailure(session, outcome) → AgentTurnFailed · AttentionSignalKind.Failure · InboxMessage` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2042-2101`
@@ -78,17 +78,17 @@
 ## Связанные тесты
 
 - Уточнение к карточке включается в единое сообщение задания. `tests/Shoggoth.Core.Tests/ManagementToolsTests.cs:416-434`
-- Автономный ход сохраняет доставку руководителю при FinalAnswerToUser. `tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:500-519`
+- Автономный ход сохраняет доставку руководителю при FinalAnswerToUser. `tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:538-557`
 - Синхронное делегирование возвращает отчёт без второго сообщения во входящих. `tests/Shoggoth.Core.Tests/ProtocolToolsTests.cs:70-93`
 
 ## Методы C# в диапазонах шагов
 
-- 01 · [SpawnAgentTool.ExecuteAsync · 316-364](../catalog/methods-7.md#method-138)
+- 01 · [SpawnAgentTool.ExecuteAsync · 316-364](../catalog/methods-7.md#method-139)
 - 02 · [AgentSupervisor.SpawnAndAssignAsync · 556-588](../catalog/methods-2.md#method-30)
 - 03 · [AssignTaskTool.ExecuteAsync · 252-283](../catalog/methods-2.md#method-34)
-- 04, 05 · [AgentSupervisor.AssignTask · 2362-2438](../catalog/methods-1.md#method-12)
-- 05 · [AgentSupervisor.BuildAssignmentMessage · 2446-2462](../catalog/methods-1.md#method-13)
+- 04, 05 · [AgentSupervisor.AssignTask · 2368-2444](../catalog/methods-1.md#method-12)
+- 05 · [AgentSupervisor.BuildAssignmentMessage · 2452-2468](../catalog/methods-1.md#method-13)
 - 06 · [AgentInbox.DrainInbox · 258-288](../catalog/methods-1.md#method-1)
-- 07, 08 · [AgentSupervisor.RouteFinalText · 1930-2015](../catalog/methods-2.md#method-24)
-- 09 · [AgentSupervisor.NotifySpawnerOfFailure · 2042-2101](../catalog/methods-1.md#method-19)
-- 10, 11, 12 · [DelegateTaskTool.ExecuteAsync · 827-897](../catalog/methods-3.md#method-45)
+- 07, 08 · [AgentSupervisor.RouteFinalText · 1930-2019](../catalog/methods-2.md#method-24)
+- 09 · [AgentSupervisor.NotifySpawnerOfFailure · 2046-2107](../catalog/methods-1.md#method-19)
+- 10, 11, 12 · [DelegateTaskTool.ExecuteAsync · 827-897](../catalog/methods-3.md#method-46)

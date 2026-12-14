@@ -103,7 +103,7 @@
 
 `SlotFallback` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:76-76`
 
-- AgentSupervisor.cs · 2780 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2780`
+- AgentSupervisor.cs · 2786 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2786`
 
 ## `context.compacted`
 
@@ -122,13 +122,13 @@
 
 `WorktreeReady` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:83-83`
 
-- AgentSupervisor.cs · 2392 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2392`
+- AgentSupervisor.cs · 2398 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2398`
 
 ## `worktree.failed`
 
 `WorktreeFailed` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:84-84`
 
-- AgentSupervisor.cs · 2392 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2392`
+- AgentSupervisor.cs · 2398 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2398`
 
 ## `worktree.removed`
 

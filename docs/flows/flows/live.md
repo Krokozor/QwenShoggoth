@@ -76,9 +76,9 @@ LiveHub держит временный текст и вывод инструм�
 
 ## Методы C# в диапазонах шагов
 
-- 01 · [LiveHub.Attach · 117-140](../catalog/methods-4.md#method-79)
+- 01 · [LiveHub.Attach · 117-140](../catalog/methods-4.md#method-80)
 - 03 · [AgentSupervisor.RunClaimedTurnAsync · 1422-1755](../catalog/methods-2.md#method-25)
-- 04, 05, 09, 10 · [LiveHub.OnAgentEvent · 231-299](../catalog/methods-4.md#method-81)
-- 06 · [LiveHub.AppendStream · 301-320](../catalog/methods-4.md#method-77)
-- 11 · [LiveHub.OnSessionsChanged · 188-192](../catalog/methods-4.md#method-82)
-- 11 · [LiveHub.OnTurnEnded · 179-186](../catalog/methods-4.md#method-83)
+- 04, 05, 09, 10 · [LiveHub.OnAgentEvent · 231-299](../catalog/methods-4.md#method-82)
+- 06 · [LiveHub.AppendStream · 301-320](../catalog/methods-4.md#method-78)
+- 11 · [LiveHub.OnSessionsChanged · 188-192](../catalog/methods-4.md#method-83)
+- 11 · [LiveHub.OnTurnEnded · 179-186](../catalog/methods-5.md#method-84)

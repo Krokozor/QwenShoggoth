@@ -53,7 +53,7 @@
    "label": "Проверить очередь под защитой",
    "contract": "_turnGates.AcquireAsync(id.Value, cancellationToken) → session.Inbox.Count",
    "description": "Пробуждения одного агента выполняются по очереди. Под InboxGate читается число сообщений. Если сессия исчезла или очередь пуста, цикл завершается.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2301-2328"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2307-2334"
   },
   {
    "step": 10,
@@ -103,7 +103,7 @@
    "label": "После возврата из хода",
    "contract": "TurnOutcome.Busy · TurnOutcome.Error · TurnOutcome.Canceled · _turnGates.Release",
    "description": "При Busy цикл ждёт и проверяет очередь заново. Ошибка и отмена останавливают эту обработку, при успехе цикл читает оставшиеся сообщения. Семафор освобождается в finally.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2328-2349"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2334-2355"
   }
  ],
  "notes": [

@@ -4,7 +4,7 @@
 
 Методы с телом в src, чьи строки пересекаются с шагами сценариев. Ссылка ведёт к определению. Совпадение строк само по себе не доказывает вызов. Для перегрузок сравните параметры и путь.
 
-<a name="method-127"></a>
+<a name="method-128"></a>
 
 ## `ReviewService.MergeManuallyAsync`
 
@@ -16,7 +16,7 @@ public async Task<ReviewResult> MergeManuallyAsync(string taskId, string actor, 
 
 - [git · 12](../flows/git.md)
 
-<a name="method-128"></a>
+<a name="method-129"></a>
 
 ## `ReviewService.MergeReservedAsync`
 
@@ -28,7 +28,7 @@ private async Task<GitResult> MergeReservedAsync(RepoConfig repo, TaskCard card,
 
 - [git · 13](../flows/git.md)
 
-<a name="method-129"></a>
+<a name="method-130"></a>
 
 ## `ReviewService.MergeReviewedAsync`
 
@@ -42,7 +42,7 @@ private async Task<ReviewResult> MergeReviewedAsync(RepoConfig repo, TaskCard ca
 - [git · 11](../flows/git.md)
 - [git · 14](../flows/git.md)
 
-<a name="method-130"></a>
+<a name="method-131"></a>
 
 ## `ReviewService.RejectAsync`
 
@@ -54,7 +54,7 @@ private async Task<ReviewResult> RejectAsync(TaskCard card, string? comments, st
 
 - [git · 09](../flows/git.md)
 
-<a name="method-131"></a>
+<a name="method-132"></a>
 
 ## `ReviewService.ReviewAsync`
 
@@ -66,7 +66,7 @@ public async Task<ReviewResult> ReviewAsync(string taskId, ReviewVerdict verdict
 
 - [git · 08](../flows/git.md)
 
-<a name="method-132"></a>
+<a name="method-133"></a>
 
 ## `SlotManager.AcquireTurnLease`
 
@@ -78,7 +78,7 @@ public TurnSlotLease AcquireTurnLease(string? pinnedServerId, int slotPriority, 
 
 - [slot · 04](../flows/slot-manager.md)
 
-<a name="method-133"></a>
+<a name="method-134"></a>
 
 ## `SlotManager.HasFreeSlot`
 
@@ -90,7 +90,7 @@ private bool HasFreeSlot(ServerEndpoint endpoint)
 
 - [slot · 03](../flows/slot-manager.md)
 
-<a name="method-134"></a>
+<a name="method-135"></a>
 
 ## `SlotManager.ResolveEndpoint`
 
@@ -102,7 +102,7 @@ public ServerEndpoint ResolveEndpoint(string? pinnedServerId)
 
 - [slot · 03](../flows/slot-manager.md)
 
-<a name="method-135"></a>
+<a name="method-136"></a>
 
 ## `SlotManager.SlotLeaseLlmClient.AcquireSlotAsync`
 
@@ -114,7 +114,7 @@ private async Task AcquireSlotAsync(CancellationToken cancellationToken)
 
 - [slot · 10](../flows/slot-manager.md)
 
-<a name="method-136"></a>
+<a name="method-137"></a>
 
 ## `SlotManager.SlotLeaseLlmClient.StreamAsync`
 
@@ -130,7 +130,7 @@ public async IAsyncEnumerable<LlmChunk> StreamAsync(LlmRequest request, [Enumera
 - [inference · 03](../flows/inference.md)
 - [inference · 14](../flows/inference.md)
 
-<a name="method-137"></a>
+<a name="method-138"></a>
 
 ## `SlotManager.SyncGateway`
 
@@ -142,7 +142,7 @@ public void SyncGateway(IReadOnlyList<(ServerEndpoint Endpoint, int Free)> snaps
 
 - [discovery · 09](../flows/discovery.md)
 
-<a name="method-138"></a>
+<a name="method-139"></a>
 
 ## `SpawnAgentTool.ExecuteAsync`
 
@@ -154,7 +154,7 @@ public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context
 
 - [delegation · 01](../flows/delegation.md)
 
-<a name="method-139"></a>
+<a name="method-140"></a>
 
 ## `TaskDependencies.Evaluate`
 
@@ -166,7 +166,7 @@ public static IReadOnlyDictionary<string, TaskReadiness> Evaluate(IReadOnlyList<
 
 - [board · 12](../flows/board.md)
 
-<a name="method-140"></a>
+<a name="method-141"></a>
 
 ## `TaskDescriptionService.Add`
 
@@ -178,7 +178,7 @@ public TaskDescriptionVersion Add(string taskId, string text, DescriptionVersion
 
 - [jobs · 09](../flows/jobs.md)
 
-<a name="method-141"></a>
+<a name="method-142"></a>
 
 ## `TaskHistoryService.ForTask`
 
@@ -190,7 +190,7 @@ public IReadOnlyList<TaskHistoryEntry> ForTask(string taskId, int limit = 0)
 
 - [board · 13](../flows/board.md)
 
-<a name="method-142"></a>
+<a name="method-143"></a>
 
 ## `TerminalRouter.RouteTerminal`
 
@@ -202,7 +202,7 @@ public void RouteTerminal(AgentSession session, TerminalToolCalledEvent called)
 
 - [human · 04](../flows/human.md)
 
-<a name="method-143"></a>
+<a name="method-144"></a>
 
 ## `ToolPolicy.IsTerminalAllowed`
 
@@ -214,7 +214,7 @@ public static bool IsTerminalAllowed(AgentProfile profile, string toolName)
 
 - [human · 01](../flows/human.md)
 
-<a name="method-144"></a>
+<a name="method-145"></a>
 
 ## `WatchdogLoop.RunAsync`
 

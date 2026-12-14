@@ -72,10 +72,10 @@ QwenShoggoth `main` · Shoggoth-Connector `b521594`
   - [agent.downloads_archived … system.event_error](catalog/events-3.md)
 - **Методы C#**
   - [AgentInbox.DrainInbox … AgentSupervisor.PersistHistory](catalog/methods-1.md)
-  - [AgentSupervisor.RecordServerFallback … AttentionService.Snippet](catalog/methods-2.md)
-  - [BackgroundJobQueue.Enqueue … GatewayRedaction.Visit](catalog/methods-3.md)
-  - [GitCommitTool.ExecuteAsync … LiveHub.OnTurnEnded](catalog/methods-4.md)
-  - [McpClient.CallToolAsync … OpenAiLlmClient.TryBuildDataUrl](catalog/methods-5.md)
+  - [AgentSupervisor.RecordServerFallback … AttentionService.Restore](catalog/methods-2.md)
+  - [AttentionService.Snippet … GatewayRedaction.Scrub](catalog/methods-3.md)
+  - [GatewayRedaction.Visit … LiveHub.OnSessionsChanged](catalog/methods-4.md)
+  - [LiveHub.OnTurnEnded … OpenAiLlmClient.TryBuildDataUrl](catalog/methods-5.md)
   - [PlaywrightBrowserHub.GetOrCreateBrowserAsync … ReviewService.MergeCandidateAsync](catalog/methods-6.md)
   - [ReviewService.MergeManuallyAsync … WatchdogLoop.RunAsync](catalog/methods-7.md)
 

@@ -8,7 +8,7 @@
 
 ## `AgentSupervisor.RecordServerFallback`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2761-2792`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2767-2798`
 
 ```csharp
 private void RecordServerFallback(AgentSession session, string? pinned, string actualServerId)
@@ -20,7 +20,7 @@ private void RecordServerFallback(AgentSession session, string? pinned, string a
 
 ## `AgentSupervisor.RestoreSessions`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2470-2663`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2476-2669`
 
 ```csharp
 public int RestoreSessions()
@@ -49,7 +49,7 @@ private RetryModeKind RetryMode()
 
 ## `AgentSupervisor.RouteFinalText`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-2015`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-2019`
 
 ```csharp
 private FinalTextRoute RouteFinalText(AgentSession session, string text, bool suppressPush, bool isUserTurn)
@@ -103,7 +103,7 @@ public async Task<TurnOutcome> RunTurnAsync(AgentId id, CancellationToken cancel
 
 ## `AgentSupervisor.RunUntilIdleAsync`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2301-2350`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2307-2356`
 
 ```csharp
 public async Task RunUntilIdleAsync(AgentId id, CancellationToken cancellationToken = default)
@@ -212,7 +212,7 @@ public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context
 
 ## `AttentionService.Add`
 
-`Shoggoth.Core.Events` · `src/Shoggoth.Core/Events/AttentionService.cs:114-129`
+`Shoggoth.Core.Events` · `src/Shoggoth.Core/Events/AttentionService.cs:122-137`
 
 ```csharp
 private void Add(string agentId, AttentionSignalKind kind, DateTimeOffset ts, string text, bool notify)
@@ -222,25 +222,26 @@ private void Add(string agentId, AttentionSignalKind kind, DateTimeOffset ts, st
 
 <a name="method-36"></a>
 
+## `AttentionService.Record`
+
+`Shoggoth.Core.Events` · `src/Shoggoth.Core/Events/AttentionService.cs:58-59`
+
+```csharp
+public void Record(string agentId, AttentionSignalKind kind, string text, DateTimeOffset? timestamp = null)
+```
+
+- [attention · 06](../flows/attention.md)
+
+<a name="method-37"></a>
+
 ## `AttentionService.Restore`
 
-`Shoggoth.Core.Events` · `src/Shoggoth.Core/Events/AttentionService.cs:62-112`
+`Shoggoth.Core.Events` · `src/Shoggoth.Core/Events/AttentionService.cs:66-120`
 
 ```csharp
 public void Restore(IEventLog events)
 ```
 
+- [attention · 06](../flows/attention.md)
 - [attention · 08](../flows/attention.md)
 - [attention · 09](../flows/attention.md)
-
-<a name="method-37"></a>
-
-## `AttentionService.Snippet`
-
-`Shoggoth.Core.Events` · `src/Shoggoth.Core/Events/AttentionService.cs:133-137`
-
-```csharp
-private static string Snippet(string text)
-```
-
-- [attention · 06](../flows/attention.md)

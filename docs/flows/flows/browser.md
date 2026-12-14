@@ -77,10 +77,10 @@
 
 ## Методы C# в диапазонах шагов
 
-- 01 · [BrowserNavigateTool.ExecuteAsync · 111-136](../catalog/methods-3.md#method-43)
-- 02 · [PlaywrightBrowserHub.GetOrCreateBrowserAsync · 861-906](../catalog/methods-6.md#method-105)
-- 03 · [PlaywrightBrowserHub.NavigateAsync · 113-144](../catalog/methods-6.md#method-106)
-- 04 · [PlaywrightBrowserHub.RunAsync · 1292-1350](../catalog/methods-6.md#method-107)
+- 01 · [BrowserNavigateTool.ExecuteAsync · 111-136](../catalog/methods-3.md#method-44)
+- 02 · [PlaywrightBrowserHub.GetOrCreateBrowserAsync · 861-906](../catalog/methods-6.md#method-106)
+- 03 · [PlaywrightBrowserHub.NavigateAsync · 113-144](../catalog/methods-6.md#method-107)
+- 04 · [PlaywrightBrowserHub.RunAsync · 1292-1350](../catalog/methods-6.md#method-108)
 - 05, 08, 11 · [Api.MapShoggothApi · 34-810](../catalog/methods-2.md#method-33)
 - 09 · [Api.FramePumpAsync · 829-851](../catalog/methods-2.md#method-31)
 - 10 · [Api.InputPumpAsync · 857-929](../catalog/methods-2.md#method-32)

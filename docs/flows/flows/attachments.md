@@ -78,8 +78,8 @@
 ## Методы C# в диапазонах шагов
 
 - 02, 04, 06 · [Api.MapShoggothApi · 34-810](../catalog/methods-2.md#method-33)
-- 03 · [FileAgentStore.SaveUpload · 211-239](../catalog/methods-3.md#method-49)
+- 03 · [FileAgentStore.SaveUpload · 211-239](../catalog/methods-3.md#method-50)
 - 07 · [AgentInbox.Send · 73-149](../catalog/methods-1.md#method-3)
 - 08 · [AgentInbox.ToUserChatMessage · 334-348](../catalog/methods-1.md#method-4)
-- 09, 11 · [OpenAiLlmClient.BuildContentParts · 372-404](../catalog/methods-5.md#method-100)
-- 11 · [OpenAiLlmClient.TryBuildDataUrl · 411-434](../catalog/methods-5.md#method-104)
+- 09, 11 · [OpenAiLlmClient.BuildContentParts · 372-404](../catalog/methods-5.md#method-101)
+- 11 · [OpenAiLlmClient.TryBuildDataUrl · 411-434](../catalog/methods-5.md#method-105)
