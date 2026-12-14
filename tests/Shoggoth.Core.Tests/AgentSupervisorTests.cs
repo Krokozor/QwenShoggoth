@@ -222,6 +222,44 @@ public class AgentSupervisorTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Attention_SuppressedDecision_PersistsInEvent_AndRestoreMatchesLive()
+    {
+        // Issue #51: решение «показывать карточку» хранится в самом событии
+        // agent.final_report, поэтому Restore из журнала воспроизводит живой
+        // буфер, а не пересчитывает его по текущему состоянию потомков.
+        _supervisor.Attention = new AttentionService();
+        var dir = _supervisor.Spawn("director", "Dir");
+        var worker = _supervisor.Spawn("worker", "Worker-1", spawnedBy: dir);
+        var workerSession = _supervisor.GetSession(worker);
+        Assert.True(workerSession.TryBeginTurn());
+
+        try
+        {
+            _llm.EnqueueText("Промежуточный ответ");
+            await _supervisor.RunTurnAsync(dir);
+            Assert.Empty(_supervisor.Attention!.Items);
+        }
+        finally
+        {
+            workerSession.EndTurn();
+        }
+
+        // Воркер теперь простоя: наивный Restore показал бы карточку,
+        // сохранённое решение — нет.
+        var restored = new AttentionService();
+        restored.Restore(_events);
+        Assert.Empty(restored.Items);
+
+        // Настоящий финальный отчёт восстанавливается как обычно.
+        _llm.EnqueueText("Всё готово");
+        await _supervisor.RunTurnAsync(dir);
+        restored = new AttentionService();
+        restored.Restore(_events);
+        Assert.Single(restored.Items);
+        Assert.Equal(dir.Value, restored.Items[0].AgentId);
+    }
+
     /// <summary>Тулз-зонд: выполняет действие во время исполнения тулза (ход идёт).</summary>
     private sealed class MidTurnProbeTool : ITool
     {
