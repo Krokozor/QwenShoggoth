@@ -16,8 +16,14 @@
 
             <div class="field">
                 <label>Системный промпт (оверрайд ноды)</label>
-                <textarea class="field" rows="6" @bind="_prompt" @bind:event="oninput"
+                <textarea class="field" rows="6" value="@_prompt" @oninput="OnPromptEdited"
                           placeholder="@PromptPlaceholder"></textarea>
+                <div style="display:flex;align-items:center;gap:8px;margin:4px 0;">
+                    <button type="button" class="btn btn-xs" disabled="@(!CanCopyFromProfile)"
+                            title="@CopyFromProfileTitle" @onclick="CopyFromProfile">
+                        @CopyFromProfileLabel
+                    </button>
+                </div>
                 <small class="muted">
                     Пусто — промпт из профиля «@ProfileName».
                     @(HasOverride ? "Сейчас задан оверрайд ноды." : "Оверрайд не задан.")
@@ -116,7 +122,43 @@
     private int _slotPriority;
     private string? _initializedFor;
 
+    /// <summary>Первый клик «взять из профиля» при непустом оверрайте — ждём подтверждения.</summary>
+    private bool _confirmOverwrite;
+
     private bool HasOverride => !string.IsNullOrWhiteSpace(SystemPromptOverride);
+
+    private bool CanCopyFromProfile => !string.IsNullOrWhiteSpace(ProfilePrompt);
+
+    private string CopyFromProfileTitle =>
+        CanCopyFromProfile
+            ? "Скопировать системный промпт профиля «" + ProfileName + "» в поле выше — можно поправить под ноду"
+            : "У профиля «" + ProfileName + "» системный промпт не задан";
+
+    private string CopyFromProfileLabel =>
+        _confirmOverwrite
+            ? "Заменить текущий текст?"
+            : "⤓ Скопировать из профиля «" + ProfileName + "»";
+
+    private void CopyFromProfile()
+    {
+        var profile = ProfilePrompt ?? "";
+        // Если в поле уже есть свой текст — не затираем его молча: первый клик
+        // переводит кнопку в режим подтверждения, второй — заменяет.
+        if (!string.IsNullOrWhiteSpace(_prompt) && _prompt != profile && !_confirmOverwrite)
+        {
+            _confirmOverwrite = true;
+            return;
+        }
+
+        _prompt = profile;
+        _confirmOverwrite = false;
+    }
+
+    private void OnPromptEdited(ChangeEventArgs e)
+    {
+        _prompt = e.Value?.ToString() ?? "";
+        _confirmOverwrite = false;
+    }
 
     private string PromptPlaceholder =>
         string.IsNullOrWhiteSpace(ProfilePrompt)
@@ -145,6 +187,7 @@
         _parentId = CurrentParentId ?? "";
         _locked = Locked;
         _slotPriority = SlotPriority;
+        _confirmOverwrite = false;
     }
 
     private Task Save()

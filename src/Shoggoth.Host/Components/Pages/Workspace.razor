@@ -9,6 +9,7 @@
 @inject MultimodalOptions Multimodal
 @inject IJSRuntime JS
 @inject IServiceProvider Services
+@inject NavigationManager Nav
 @implements IDisposable
 
 @code {
@@ -125,7 +126,8 @@
                              AgentId="@node.ParentId"
                              AutoX="@node.AutoX"
                              AutoY="@node.AutoY"
-                             OnOpen="() => OpenBrowserOverlay(node.ParentId)" />
+                             OnOpen="() => OpenBrowserOverlay(node.ParentId)"
+                             OnClose="() => CloseBrowserTab(node.ParentId)" />
             }
             else
             {
@@ -386,6 +388,10 @@
 
                         @if (!Collapsed.Contains(node.Id))
                         {
+                            @* Обёртка лога: контейнер позиционирования для замка
+                               скролла (🔒/🔓) — паритет с .chat-log-wrap на
+                               странице чата агента. *@
+                            <div class="ws-node-log">
                             <div class="ws-node-body" @onclick:stopPropagation="true">
                                 @if (node.Session is { LastCompactedAt: { } compactedAt })
                                 {
@@ -450,11 +456,14 @@
                                         </div>
                                     </div>
                                 }
+                                @* Живой статус тулза (TOOL_VISIBILITY волна 3):
+                                   терминальный пузырёк — команда, живой вывод,
+                                   таймер. Тот же вид, что в чате агента.
+                                   HIDE_TOOLS здесь НЕ применяется: режим «скрыть
+                                   инструменты» — только для чата агента, в
+                                   /workspace тулзы — часть истории ноды. *@
                                 @if (node.CurrentTool is { } tool)
                                 {
-                                    @* Живой статус тулза (TOOL_VISIBILITY волна 3):
-                                       терминальный пузырёк — команда, живой вывод,
-                                       таймер. Тот же вид, что в чате агента. *@
                                     <div class="chat-message role-tool streaming-tool"
                                          title="Тулз исполняется прямо сейчас — по завершении результат появится в разговоре">
                                         <div class="tool-live-head">
@@ -489,6 +498,19 @@
                                 {
                                     <p class="muted ws-empty">Пусто.</p>
                                 }
+                            </div>
+
+                            @* Замок скролла (🔒/🔓): паритет со страницей чата
+                               агента — тот же ключ (shoggoth.chat.lock.<agentId>),
+                               та же семантика. Закрыт — нода тянется к концу на
+                               новые сообщения; открыт — свободный скролл.
+                               Состояние per-agent, живёт в localStorage. *@
+                            <button type="button" class="chat-lock @(IsChatLocked(node.Id) ? "locked" : "")"
+                                    title="@ChatLockTitle(node.Id)"
+                                    aria-pressed="@IsChatLocked(node.Id)"
+                                    @onclick="() => ToggleChatLock(node.Id)">
+                                @(IsChatLocked(node.Id) ? "🔒" : "🔓")
+                            </button>
                             </div>
 
                             @if (ui.TodoOpen || ui.MemoryOpen || ui.FilesOpen || ui.ProcessesOpen || ui.EventsOpen)
@@ -698,16 +720,10 @@
             }
         }
     </div>
-
-    @* SYSTEM_DOCK: системная панель в правом верхнем углу канвы
-       (серверные слоты и прочее) — поверх графа, не ездит с панорамой. *@
-    <SystemDock />
 </div>
 </div>
-@* TEAM_SETUP волна 2: палитра «типов» агентов (драг на канву/ноду). *@
-<AgentPalette Profiles="@PaletteProfiles"
-              OnDragStart="OnPaletteDragStart"
-              OnDragEnd="OnPaletteDragEnd" />
+@* WORKSPACE_RAIL: правый релс — док-виджеты (типы агентов, система). *@
+<RailPanel Widgets="@BuildRailWidgets()" />
 </div>
 
 @* TOOL_VISIBILITY волна 1: ридер — общий компонент ReaderOverlay
@@ -828,6 +844,13 @@
     private readonly Dictionary<string, NodeUi> _uis = [];
 
     /// <summary>
+    /// Замок скролла (🔒/🔓) нод канвы: тот же ключ localStorage, что у страницы
+    /// чата агента (shoggoth.chat.lock.<agentId>) — замок общий между нодой и
+    /// полным чатом. Нет записи — закрыт (дефолт).
+    /// </summary>
+    private readonly Dictionary<string, bool> _chatLocks = [];
+
+    /// <summary>
     /// MULTIMODAL (волна 2, паритет с чатом агента): прикреплённые (ещё не
     /// отправленные) картинки по нодам. Ключ — id агента; чистятся отправкой.
     /// </summary>
@@ -893,6 +916,26 @@
                 }
             }
 
+            // Замок скролла (🔒/🔓): те же ключи, что у страницы чата агента —
+            // замок общий между нодой канвы и полным чатом. Нет записи — закрыт.
+            var loadedLocks = false;
+            foreach (var node in Nodes.Where(n => n.Kind == NodeKind.Agent))
+            {
+                try
+                {
+                    var lockVal = await JS.InvokeAsync<string?>("getItem", ChatLockKey(node.Id));
+                    _chatLocks[node.Id] = lockVal != "0";
+                    if (lockVal == "0")
+                    {
+                        loadedLocks = true; // не-дефолт — перерисовать кнопку замка
+                    }
+                }
+                catch
+                {
+                    // localStorage недоступен — замок остаётся закрытым (дефолт).
+                }
+            }
+
             // CHAT_STYLE_EDGES (волна 3/4): личные настройки (подписи) и стиль
             // рёбер графа. localStorage/JS-модуль недоступны — дефолты
             // (подписи вкл, прямые линии); косметика не убивает circuit.
@@ -900,7 +943,8 @@
             try
             {
                 var prefsJson = await JS.InvokeAsync<string?>("getItem", UiPrefs.StorageKey);
-                ShowSignatures = UiPrefs.Parse(prefsJson).ShowSignatures;
+                var prefs = UiPrefs.Parse(prefsJson);
+                ShowSignatures = prefs.ShowSignatures;
 
                 var style = await JS.InvokeAsync<string?>("workspace.getEdgeStyle");
                 if (!string.IsNullOrEmpty(style))
@@ -922,7 +966,7 @@
                 _autoGrowPending = true;
             }
 
-            if (loadedDraft || loadedPrefs)
+            if (loadedDraft || loadedPrefs || loadedLocks)
             {
                 StateHasChanged();
             }
@@ -975,6 +1019,28 @@
     }
 
     private void CloseBrowserOverlay() => _browserOverlayAgentId = null;
+
+    /// <summary>
+    /// Issue #46: закрыть вкладку браузера агента из интерфейса (✕ на ноде 🌐).
+    /// Нода исчезнет после Rebuild — HasPage станет false; оверлей этого агента
+    /// закрываем сразу, иначе он останется смотреть на мёртвую вкладку.
+    /// </summary>
+    private async Task CloseBrowserTab(string? agentId)
+    {
+        if (agentId is null || _browserHub is null)
+        {
+            return;
+        }
+
+        if (_browserOverlayAgentId == agentId)
+        {
+            CloseBrowserOverlay();
+        }
+
+        await _browserHub.ClosePageAsync(new AgentId(agentId));
+        Rebuild();
+        StateHasChanged();
+    }
 
     private void OnStreamChanged(AgentId agentId) => InvokeAsync(() =>
     {
@@ -1851,6 +1917,38 @@
         }
     }
 
+    /// <summary>
+    /// Ключ замка скролла ноды — тот же, что у страницы чата агента
+    /// (AgentChat.razor.LockKey): замок общий между канвой и полным чатом.
+    /// </summary>
+    private static string ChatLockKey(string agentId) => "shoggoth.chat.lock." + agentId;
+
+    /// <summary>Состояние замка: нет записи — закрыт (дефолт, паритет с чатом).</summary>
+    private bool IsChatLocked(string agentId) =>
+        !_chatLocks.TryGetValue(agentId, out var locked) || locked;
+
+    /// <summary>
+    /// Замок скролла ноды: 🔒 — нода тянется к концу на новые сообщения;
+    /// 🔓 — свободный скролл. Состояние персистится per-agent (localStorage).
+    /// </summary>
+    private async Task ToggleChatLock(string agentId)
+    {
+        var next = !IsChatLocked(agentId);
+        _chatLocks[agentId] = next;
+        try
+        {
+            await JS.InvokeVoidAsync("setItem", ChatLockKey(agentId), next ? "1" : "0");
+        }
+        catch
+        {
+            // localStorage недоступен — состояние живёт до перезагрузки
+        }
+    }
+
+    private string ChatLockTitle(string agentId) => IsChatLocked(agentId)
+        ? "Замок закрыт: нода тянется к концу на новые сообщения. Кликни, чтобы открыть (свободный скролл)."
+        : "Замок открыт: свободный скролл, новые сообщения ноду вниз не тянут. Кликни, чтобы закрыть (перемещение на новое сообщение).";
+
     private void OpenReader(PinnedFile pin, string ownerName)
     {
         string content;
@@ -2010,6 +2108,77 @@
     private void OnPaletteDragStart(string profileId) => _draggingProfileId = profileId;
 
     private void OnPaletteDragEnd() => _draggingProfileId = null;
+
+    // — WORKSPACE_RAIL: правый релс — виджеты —
+
+    /// <summary>Шорткат: настройки → вкладка «Профили агентов» → форма нового профиля.</summary>
+    private void OpenNewProfile() => Nav.NavigateTo("/settings?tab=profiles&new=1");
+
+    /// <summary>
+    /// Виджеты правого релса. Список пересобирается на каждый рендер:
+    /// RenderFragment'ы захватывают актуальное состояние (саммари живые).
+    /// </summary>
+    private List<RailWidgetDescriptor> BuildRailWidgets()
+    {
+        RenderFragment agentsSummary =
+            @<span class="rail-summary">@PaletteProfiles.Count</span>;
+        RenderFragment agentsContent =
+            @<AgentPalette Profiles="PaletteProfiles"
+                           OnDragStart="OnPaletteDragStart"
+                           OnDragEnd="OnPaletteDragEnd" />;
+        RenderFragment agentsActions =
+            @<button class="btn btn-icon" title="Создать новый тип агента (профиль)"
+                     @onclick="OpenNewProfile">+</button>;
+        RenderFragment systemSummary =
+            @<span class="rail-summary">@RailSlotSummary()</span>;
+        RenderFragment systemContent =
+            @<SystemDock />;
+
+        return
+        [
+            new RailWidgetDescriptor("agents", "Типы агентов", "🧩",
+                agentsSummary, agentsContent, agentsActions, DefaultOpen: true),
+            new RailWidgetDescriptor("system", "Система", "🖥",
+                systemSummary, systemContent),
+        ];
+    }
+
+    /// <summary>
+    /// Саммари виджета «Система»: занято/ёмкость слотов + очередь + деградация.
+    /// Живёт на Hub.Changed (страница рендерится на события агентов).
+    /// </summary>
+    private string RailSlotSummary()
+    {
+        var endpoints = Slots.RoutedEndpoints.ToList();
+        if (endpoints.Count == 0)
+        {
+            return "нет серверов";
+        }
+
+        var active = 0;
+        var capacity = 0;
+        var waiting = 0;
+        var down = 0;
+        foreach (var endpoint in endpoints)
+        {
+            var gate = Slots.GetGate(endpoint.Id);
+            active += gate?.Active ?? 0;
+            capacity += gate?.Capacity ?? endpoint.MaxParallel;
+            waiting += gate?.WaitCount ?? 0;
+            if (Slots.GetState(endpoint.Id) != EndpointState.Up)
+            {
+                down++;
+            }
+        }
+
+        var text = $"{active}/{capacity}";
+        if (waiting > 0)
+        {
+            text += $" +{waiting}";
+        }
+
+        return down > 0 ? $"⚠ {text}" : text;
+    }
 
     /// <summary>
     /// Сброс на канву: спавн агента из тянутого профиля. На ноду — ребёнок

@@ -22,7 +22,12 @@
     private AgentSupervisor Supervisor => Proj.Supervisor;
 }
 
-@if (Message.Role == ChatRole.System)
+@if (HiddenInToolMode)
+{
+    @* HIDE_TOOLS: сообщение скрыто режимом «скрыть сообщения с инструментами»
+       (tool-результат либо assistant-сообщение из одних tool-вызовов). *@
+}
+else if (Message.Role == ChatRole.System)
 {
     <details class="chat-message msg-system">
         <summary>system</summary>
@@ -141,25 +146,32 @@ else
                 </div>
             }
         }
-        @foreach (var call in Message.ToolCalls)
+        @* HIDE_TOOLS: в режиме «скрыть сообщения с инструментами» tool-вызовы
+           (и их ссылки «↓ результат» / воркер) не рендерятся — остаётся текст
+           сообщения. Полностью «тулзовое» assistant-сообщение скрыто выше
+           (HiddenInToolMode). *@
+        @if (!HideToolMessages)
         {
-            @* TOOL_VISIBILITY волна 1: читаемый summary (ключевой аргумент
-               вместо голого имени) + ссылка на результат, если он в разговоре. *@
-            <details class="tool-call tool-@call.Name">
-                <summary>@CallSummaryText(call)</summary>
-                <pre>@ToolCallText.UnescapeForDisplay(call.ArgumentsJson)</pre>
-            </details>
-            @if (FindResultForCall(call.Id) is { } result)
+            @foreach (var call in Message.ToolCalls)
             {
-                <button class="tool-link" @onclick="() => FlashAsync(result.Id)"
-                        title="Прокрутить к результату этого вызова">↓ результат</button>
-            }
-            @if (FindSpawnedChild(call) is { } spawned)
-            {
-                <a class="spawn-link" href="@($"/agents/{spawned.Id.Value}/chat")"
-                   title="@($"Открыть чат воркера {spawned.Session.Agent.Name} (состояние: {spawned.Session.Agent.State})")">
-                    воркер @spawned.Session.Agent.Name (@spawned.Session.Agent.State) →
-                </a>
+                @* TOOL_VISIBILITY волна 1: читаемый summary (ключевой аргумент
+                   вместо голого имени) + ссылка на результат, если он в разговоре. *@
+                <details class="tool-call tool-@call.Name">
+                    <summary>@CallSummaryText(call)</summary>
+                    <pre>@ToolCallText.UnescapeForDisplay(call.ArgumentsJson)</pre>
+                </details>
+                @if (FindResultForCall(call.Id) is { } result)
+                {
+                    <button class="tool-link" @onclick="() => FlashAsync(result.Id)"
+                            title="Прокрутить к результату этого вызова">↓ результат</button>
+                }
+                @if (FindSpawnedChild(call) is { } spawned)
+                {
+                    <a class="spawn-link" href="@($"/agents/{spawned.Id.Value}/chat")"
+                       title="@($"Открыть чат воркера {spawned.Session.Agent.Name} (состояние: {spawned.Session.Agent.State})")">
+                        воркер @spawned.Session.Agent.Name (@spawned.Session.Agent.State) →
+                    </a>
+                }
             }
         }
         @if (!Editing)
@@ -221,6 +233,13 @@ else
     /// </summary>
     [Parameter] public bool ShowSignatures { get; set; } = true;
 
+    /// <summary>
+    /// HIDE_TOOLS: режим «скрыть сообщения с инструментами» (настройка
+    /// «Интерфейс», localStorage). Tool-результаты и tool-вызовы не
+    /// рендерятся; assistant-сообщение из одних tool-вызовов скрыто целиком.
+    /// </summary>
+    [Parameter] public bool HideToolMessages { get; set; }
+
     [Parameter] public EventCallback<ChangeEventArgs> OnEditReasoningInput { get; set; }
     [Parameter] public EventCallback<ChangeEventArgs> OnEditContentInput { get; set; }
     [Parameter] public EventCallback OnSaveEdit { get; set; }
@@ -230,6 +249,22 @@ else
     [Parameter] public EventCallback OnReroll { get; set; }
 
     private string RoleClass => Message.Role.ToString().ToLowerInvariant();
+
+    /// <summary>
+    /// HIDE_TOOLS: сообщение полностью скрыто в режиме «без инструментов»:
+    /// tool-результат; либо assistant-сообщение, где нет ни текста, ни мыслей,
+    /// ни вложений — только tool-вызовы (иначе остался бы пустой пузырь).
+    /// Редактируемое сообщение не скрываем: иначе правка «залипает» открытой
+    /// без кнопок сохранить/отмена, пока режим не выключат обратно.
+    /// </summary>
+    private bool HiddenInToolMode => !Editing && HideToolMessages
+        && (Message.Role == ChatRole.Tool
+            || (Message.Role == ChatRole.Assistant
+                && string.IsNullOrWhiteSpace(Message.Content)
+                && string.IsNullOrWhiteSpace(Message.Reasoning)
+                && Message.PromptSnapshot is null
+                && Message.Attachments is not { Count: > 0 }
+                && Message.ToolCalls.Count > 0));
 
     /// <summary>
     /// Цвет рамки assistant-сообщения = цвет профиля. Null — атрибут style не

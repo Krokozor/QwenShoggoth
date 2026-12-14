@@ -63,7 +63,9 @@ public class AttentionServiceTests
             PayloadJson = JsonSerializer.Serialize(
                 new HumanDecision(
                     Guid.NewGuid(), "a2",
-                    new DecisionRequest("задача", "вопрос?", ["да", "нет"], "река", null)),
+                    new DecisionRequest([new SurveyQuestion(
+                        "заголовок", "вопрос?",
+                        [new SurveyOption("да", null), new SurveyOption("нет", null)], false)])),
                 DomainJson.Options),
         });
         // Мусор в журнале не должен ронять восстановление.

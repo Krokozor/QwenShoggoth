@@ -33,7 +33,11 @@ public sealed class ShellTool : ITool
         _detached = detached;
     }
 
-    public ToolDefinition Definition { get; } = new()
+    /// <summary>Описание рендерится лениво ({{shell_timeout_policy}} →
+    /// текущие значения настроек — ToolLimitTemplates).</summary>
+    public ToolDefinition Definition => ToolLimitTemplates.Render(RawDefinition, _limits);
+
+    private static readonly ToolDefinition RawDefinition = new()
     {
         Name = ToolNames.Shell,
         Description =
@@ -45,7 +49,7 @@ public sealed class ShellTool : ITool
             "Set is_build=true for builds and test runs so the host can serialize them. " +
             "With action=list it lists the background processes you launched (pid, command, log).",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"command":{"type":"string","description":"Command to execute"},"timeout_seconds":{"type":"integer","description":"Timeout in seconds; -1 = no timeout (if the settings ceiling allows); default from settings"},"interpreter":{"type":"string","enum":["cmd","powershell"],"description":"Interpreter: 'cmd' (default) or 'powershell'"},"success_exit_code":{"type":"integer","description":"Additional success exit code for a synchronous command (e.g. 1 for diff-like commands). Code 0 is always success."},"is_build":{"type":"boolean","description":"Mark a synchronous build or test run. Incompatible with detach=true."},"detach":{"type":"boolean","description":"Run as a background process (survives the turn; you are notified when it exits)"},"action":{"type":"string","enum":["run","list"],"description":"'run' (default) or 'list' (list your background processes)"}},"required":[]}""",
+            """{"type":"object","properties":{"command":{"type":"string","description":"Command to execute"},"timeout_seconds":{"type":"integer","description":"Timeout in seconds: {{shell_timeout_policy}}"},"interpreter":{"type":"string","enum":["cmd","powershell"],"description":"Interpreter: 'cmd' (default) or 'powershell'"},"success_exit_code":{"type":"integer","description":"Additional success exit code for a synchronous command (e.g. 1 for diff-like commands). Code 0 is always success."},"is_build":{"type":"boolean","description":"Mark a synchronous build or test run. Incompatible with detach=true."},"detach":{"type":"boolean","description":"Run as a background process (survives the turn; you are notified when it exits)"},"action":{"type":"string","enum":["run","list"],"description":"'run' (default) or 'list' (list your background processes)"}},"required":[]}""",
     };
 
     public async Task<string> ExecuteAsync(

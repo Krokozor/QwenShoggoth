@@ -13,11 +13,12 @@ namespace Shoggoth.Host;
 public sealed record LiveTool(string Name, string? ArgumentsJson, string Output, DateTimeOffset StartedAt);
 
 /// <summary>
-/// Живая скорость генерации (счётчик токенов/с в чате): оценочное число токенов
-/// (chars/4 — серверный usage приходит только в Final-чанке, DESIGN §16.5) с
-/// начала текущего сегмента генерации, делённое на прошедшее время.
+/// Живая скорость генерации (счётчик символов/с в чате): честная метрика —
+/// символы за скользящее окно (RateWindow в LiveHub), без оценок. Токены
+/// сервер называет только в Final-чанке, поэтому в реальном времени их
+/// нет — считаем символы, которые реально прилетели.
 /// </summary>
-public sealed record LiveRate(double TokensPerSecond, long EstimatedTokens);
+public sealed record LiveRate(double CharsPerSecond, long CharsInWindow);
 
 /// <summary>
 /// Хаб live-обновлений UI (DESIGN.md §10): агрегирует события канбана, супервайзера
@@ -64,10 +65,11 @@ public sealed class LiveHub : IDisposable
         public DateTimeOffset? ToolStartedAt { get; set; }
 
         /// <summary>
-        /// Момент первого токена текущего сегмента генерации (счётчик токенов/с).
-        /// Сбрасывается на коммите assistant-сообщения: новый сегмент — новый отсчёт.
+        /// Скользящее окно счётчика символов/с: сэмплы (момент, символов) на
+        /// каждый фрагмент генерации, обрезаются до RateWindow (см.
+        /// GetGenerationRate). Чистится вместе с буфером на коммите сообщения.
         /// </summary>
-        public DateTimeOffset? GenerationStartedAt { get; set; }
+        public List<(DateTimeOffset At, int Chars)> RateSamples { get; } = [];
     }
 
     /// <summary>
@@ -303,8 +305,9 @@ public sealed class LiveHub : IDisposable
         {
             state = GetOrCreateStream(agentId);
 
-            // Отсчёт скорости генерации: первый токен сегмента фиксирует старт.
-            state.GenerationStartedAt ??= DateTimeOffset.UtcNow;
+            // Счётчик символов/с: сэмпл на каждый фрагмент + обрезка окна.
+            state.RateSamples.Add((DateTimeOffset.UtcNow, text.Length));
+            TrimRateSamples(state);
             (reasoning ? state.Reasoning : state.Content).Append(text);
 
             if (!TryThrottleStreamRaise(agentId))
@@ -386,8 +389,8 @@ public sealed class LiveHub : IDisposable
                 state.Content.Clear();
                 state.Reasoning.Clear();
 
-                // Новый сегмент генерации — отсчёт скорости начинается заново.
-                state.GenerationStartedAt = null;
+                // Новый сегмент генерации — окно скорости начинается заново.
+                state.RateSamples.Clear();
             }
         }
     }
@@ -462,42 +465,81 @@ public sealed class LiveHub : IDisposable
     }
 
     /// <summary>
-    /// Минимальное окно счётчика токенов/с: первые токены делятся на почти
-    /// нулевое время — скорость взлетала бы до тысяч; до истечения окна
-    /// счётчик скрыт (null).
+    /// Скользящее окно счётчика символов/с: скорость считается по последним
+    /// RateWindow секундам (или по всей генерации, если она короче).
+    /// </summary>
+    private static readonly TimeSpan RateWindow = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// Обрезать сэмплы старше RateWindow. Сэмплы хронологичны — идём с начала,
+    /// пока не попадём в окно; RemoveRange(0, i) — редкий и короткий сдвиг.
+    /// </summary>
+    private static void TrimRateSamples(StreamState state)
+    {
+        var cutoff = DateTimeOffset.UtcNow - RateWindow;
+        var i = 0;
+        while (i < state.RateSamples.Count && state.RateSamples[i].At < cutoff)
+        {
+            i++;
+        }
+
+        if (i > 0)
+        {
+            state.RateSamples.RemoveRange(0, i);
+        }
+    }
+
+    /// <summary>
+    /// Минимальное окно счётчика: первые сэмплы делятся на почти нулевое
+    /// время — скорость взлетала бы до тысяч; до истечения окна счётчик
+    /// скрыт (null).
     /// </summary>
     private static readonly TimeSpan MinRateWindow = TimeSpan.FromMilliseconds(250);
 
     /// <summary>
-    /// Живая скорость генерации (счётчик токенов/с рядом с селектором сервера
-    /// в чате): оценочное число токенов (chars/4 — серверный usage приходит
-    /// только в Final-чанке) с начала текущего сегмента генерации, делённое
-    /// на прошедшее время. Null — генерации нет (простой, исполнение тулза,
-    /// ход закончился).
+    /// Живая скорость генерации (счётчик символов/с рядом с селектором сервера
+    /// в чате): честная метрика — символы за последние RateWindow секунд (или
+    /// за всю генерацию, если она короче). Токены сервер называет только в
+    /// Final-чанке, поэтому в реальном времени их нет — не оцениваем.
+    /// Null — генерации нет (простой, исполнение тулза, ход закончился).
     /// </summary>
     public LiveRate? GetGenerationRate(AgentId agentId)
     {
         lock (_gate)
         {
             if (!_streams.TryGetValue(agentId, out var state)
-                || state?.GenerationStartedAt is not { } startedAt)
+                || state?.RateSamples is not { Count: > 0 } samples)
             {
                 return null;
             }
 
-            var elapsed = DateTimeOffset.UtcNow - startedAt;
-            if (elapsed < MinRateWindow)
+            var now = DateTimeOffset.UtcNow;
+            var cutoff = now - RateWindow;
+            var chars = 0;
+            DateTimeOffset? firstAt = null;
+            foreach (var (at, len) in samples)
+            {
+                if (at < cutoff)
+                {
+                    continue; // сэмпл постарел окна (обрезка — на записи)
+                }
+
+                chars += len;
+                firstAt ??= at; // сэмплы хронологичны — первый валидный самый старый
+            }
+
+            if (chars == 0 || firstAt is not { } start)
             {
                 return null;
             }
 
-            var chars = state.Content.Length + state.Reasoning.Length;
-            if (chars == 0)
+            var span = (now - start).TotalSeconds;
+            if (span < MinRateWindow.TotalSeconds)
             {
                 return null;
             }
 
-            return new LiveRate(chars / 4.0 / elapsed.TotalSeconds, chars / 4);
+            return new LiveRate(chars / span, chars);
         }
     }
 

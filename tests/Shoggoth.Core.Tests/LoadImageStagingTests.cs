@@ -48,7 +48,7 @@ public class LoadImageStagingTests : IDisposable
             _ => _llm);
         var tools = new InMemoryToolRegistry();
         var multimodal = new MultimodalOptions();
-        LoadImageTools.RegisterAll(tools, multimodal);
+        LoadImageTools.RegisterAll(tools, multimodal, new ToolLimitsOptions());
         var supervisor = new AgentSupervisor(
             tools, events, kanban, slots,
             new FileAgentStore(store),

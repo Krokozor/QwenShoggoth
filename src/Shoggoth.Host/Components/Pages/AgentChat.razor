@@ -110,14 +110,15 @@ else
             }
         </select>
 
-        @* Счётчик токенов/с во время генерации (рядом с селектором сервера):
-           оценочная скорость с начала текущего сегмента генерации (chars/4).
-           Скрыт, когда генерации нет — исполнение тулза, простой, конец хода. *@
+        @* Счётчик символов/с во время генерации (рядом с селектором сервера):
+           честная метрика — символы за скользящее окно 3 с (токены сервер
+           называет только в конце, в реальном времени их нет). Скрыт, когда
+           генерации нет — исполнение тулза, простой, конец хода. *@
         @if (Hub.GetGenerationRate(session.Agent.Id) is { } rate)
         {
             <span class="badge badge-rate"
-                  title="Скорость генерации: ≈ @rate.TokensPerSecond.ToString("0.0") ток/с (оценка chars/4 — серверный расход приходит только в конце генерации)">
-                ⚡ @rate.TokensPerSecond.ToString("0.0") ток/с
+                  title="Скорость генерации: ≈ @rate.CharsPerSecond.ToString("0") симв/с за последние 3 секунды (честный счётчик символов — точное число токенов сервер сообщает только в конце генерации)">
+                ⚡ @rate.CharsPerSecond.ToString("0") симв/с
             </span>
         }
 
@@ -208,6 +209,7 @@ else
                          EditReasoning="@editReasoning"
                          CanEditHistory="@(session is { } es && !es.Running && !es.Compacting)"
                          ShowSignatures="ShowSignatures"
+                         HideToolMessages="hideToolMessages"
                          OnEditReasoningInput="OnEditReasoningInput"
                          OnEditContentInput="OnEditContentInput"
                          OnSaveEdit="SaveEdit"
@@ -251,7 +253,9 @@ else
                 </div>
             </div>
         }
-        @if (liveTool is { } tool)
+        @* HIDE_TOOLS: живой статус тулза скрыт вместе с tool-сообщениями —
+           режим «без инструментов» показывает только диалог. *@
+        @if (liveTool is { } tool && !hideToolMessages)
         {
             @* Живой статус тулза (паттерн QP TurnViewViewModel.OnToolStarted +
                TOOL_VISIBILITY волна 3): терминальный пузырёк — команда, живой
@@ -340,9 +344,15 @@ else
             <option value="spawner">Спавнер</option>
             <option value="user">Юзер</option>
         </select>
-        <textarea data-autogrow rows="1" value="@draft" @oninput="OnDraftInput" @onkeydown="OnKeyDown"
+        @* HIDE_TOOLS: тоггл «скрыть сообщения с инструментами» прямо у ввода —
+           для наблюдателей, которым нужен только диалог. Пишет весь UiPrefs
+           обратно (тот же ключ, что у Settings), состояние — до перезагрузки. *@
+        <button type="button" class="btn btn-tools @(hideToolMessages ? "active" : "")"
+                @onclick="ToggleHideTools" title="@HideToolsTitle"
+                aria-pressed="@hideToolMessages">🔧</button>
+        <textarea data-autogrow rows="1" @ref="_pasteInput" value="@draft" @oninput="OnDraftInput" @onkeydown="OnKeyDown"
                   placeholder="Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)"
-                  title="Сообщение агенту. Enter — отправить; Shift+Enter — перенос строки; черновик переживает перезагрузку страницы." />
+                  title="Сообщение агенту. Enter — отправить; Shift+Enter — перенос строки; Ctrl+V — картинка из буфера в вложения; черновик переживает перезагрузку страницы." />
         <button class="btn btn-continue" @onclick="ContinueAsync" disabled="@(!CanContinue)"
                 title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход.">
             ▶
@@ -398,6 +408,13 @@ else
 
     // MULTIMODAL (волна 2): прикреплённые (ещё не отправленные) картинки.
     private readonly List<ChatAttachment> pendingAttachments = [];
+
+    // MULTIMODAL: Ctrl+V — картинка из буфера в вложения. Перехватывает JS
+    // (chatPaste.attach в scroll.js): Blazor-события не несут буфер обмена,
+    // картинка приходит base64-ом в OnPastedImage ([JSInvokable]).
+    private ElementReference _pasteInput;
+    private DotNetObjectReference<AgentChat>? _selfRef;
+    private ElementReference _pasteAttachedTo;
 
     // Файлы агента (UI_PLAN §B4).
     private string? filesRoot;
@@ -457,9 +474,13 @@ else
     private string editContent = "";
     private string editReasoning = "";
 
-    // CHAT_STYLE_EDGES (волна 3): личные настройки отображения (localStorage,
-    // UiPrefs — тот же ключ, что у /workspace и Settings).
-    private bool ShowSignatures = true;
+    // CHAT_STYLE_EDGES (волна 3) + HIDE_TOOLS: личные настройки отображения
+    // (localStorage, UiPrefs — тот же ключ, что у /workspace и Settings).
+    // Хранится весь объект, а не отдельные поля: тоггл «скрыть инструменты»
+    // в тулбаре пишет его обратно целиком, не сбрасывая остальные настройки.
+    private UiPrefs.Prefs _prefs = new();
+    private bool ShowSignatures => _prefs.ShowSignatures;
+    private bool hideToolMessages => _prefs.HideToolMessages;
 
     // Статусная строка: отчёты о действиях (скопировано/сохранено).
     private string statusText = "";
@@ -503,6 +524,10 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        // MULTIMODAL: Ctrl+V — paste-обработчик на поле ввода. Элемент может
+        // быть пересоздан (session null↔не null) — вешаем на новый.
+        await AttachPasteAsync();
+
         if (!firstRender)
         {
             // Драфт отрисован — высота поля подогнана под контент.
@@ -538,12 +563,12 @@ else
             // localStorage недоступен — драфт не критичен.
         }
 
-        // CHAT_STYLE_EDGES (волна 3): подписи сообщений (личные настройки,
-        // localStorage). Недоступен — дефолт (подписи вкл).
+        // CHAT_STYLE_EDGES (волна 3) + HIDE_TOOLS: личные настройки (localStorage).
+        // Недоступен — дефолты (подписи вкл, инструменты видны).
         try
         {
             var prefsJson = await JS.InvokeAsync<string?>("getItem", UiPrefs.StorageKey);
-            ShowSignatures = UiPrefs.Parse(prefsJson).ShowSignatures;
+            _prefs = UiPrefs.Parse(prefsJson);
         }
         catch
         {
@@ -619,6 +644,30 @@ else
     private string ChatLockTitle => chatLocked
         ? "Замок закрыт: чат перемещается вниз на каждом новом сообщении. Кликни, чтобы открыть (свободный скролл)."
         : "Замок открыт: свободный скролл, новые сообщения чат не тянут вниз. Кликни, чтобы закрыть (перемещение на новое сообщение).";
+
+    /// <summary>
+    /// HIDE_TOOLS: тоггл «скрыть сообщения с инструментами» у поля ввода.
+    /// Пишет весь объект UiPrefs обратно (тот же ключ, что у Settings и
+    /// /workspace) — остальные настройки (подписи, анимации, стикер) не
+    /// затираются. Действует ТОЛЬКО на этот чат: /workspace всегда показывает
+    /// полный ход агента, настройка туда не протекает.
+    /// </summary>
+    private async Task ToggleHideTools()
+    {
+        _prefs.HideToolMessages = !_prefs.HideToolMessages;
+        try
+        {
+            await JS.InvokeVoidAsync("setItem", UiPrefs.StorageKey, UiPrefs.Serialize(_prefs));
+        }
+        catch
+        {
+            // localStorage недоступен — состояние живёт до перезагрузки
+        }
+    }
+
+    private string HideToolsTitle => hideToolMessages
+        ? "Tool-вызовы, результаты тулзов и живой статус скрыты — виден только диалог. Кликни, чтобы показать инструменты."
+        : "Скрыть tool-вызовы, результаты тулзов и живой статус — останется только диалог (что отправил / финальный ответ).";
 
     private void ToggleFilesPanel()
     {
@@ -1068,6 +1117,109 @@ else
 
     private void RemoveAttachment(ChatAttachment att) => pendingAttachments.Remove(att);
 
+    /// <summary>
+    /// MULTIMODAL: Ctrl+V — привязать paste-обработчик (chatPaste.attach,
+    /// scroll.js) к полю ввода. Blazor-события не несут буфер обмена, поэтому
+    /// картинку перехватывает JS и шлёт base64 в OnPastedImage. Привязка
+    /// идемпотентна: на том же элементе (ElementReference равен) — no-op;
+    /// пересозданный элемент вешается заново.
+    /// </summary>
+    private async Task AttachPasteAsync()
+    {
+        // Поле ввода рендерится только при найденной сессии; без неё
+        // _pasteInput — устаревшая ссылка, трогать нечего.
+        if (session is null || _pasteInput.Equals(_pasteAttachedTo))
+        {
+            return;
+        }
+
+        _pasteAttachedTo = _pasteInput;
+        _selfRef ??= DotNetObjectReference.Create(this);
+        try
+        {
+            await JS.InvokeVoidAsync("chatPaste.attach", _pasteInput, _selfRef);
+        }
+        catch
+        {
+            // JS недоступен — Ctrl+V не сработает, страница жива.
+        }
+    }
+
+    /// <summary>
+    /// MULTIMODAL: Ctrl+V — картинка из буфера обмена (base64 от chatPaste).
+    /// Валидация (MIME/размер) — та же, что у 📎; байты в uploads/ через
+    /// Store.SaveUpload. В модель файл попадает только после «Отправить»
+    /// (как ChatAttachment-ссылка). Вызывается из JS — на sync-контексте
+    /// цепи, перерисовка явная (паттерн RailPanel.OnRailReorder).
+    /// </summary>
+    [JSInvokable]
+    public void OnPastedImage(string base64, string mime, string fileName)
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        if (!Multimodal.AllowedMimeTypes.Contains(mime, StringComparer.OrdinalIgnoreCase))
+        {
+            statusText = $"Неподдерживаемый тип: {mime}";
+            StateHasChanged();
+            return;
+        }
+
+        byte[] bytes;
+        try
+        {
+            bytes = Convert.FromBase64String(base64);
+        }
+        catch (FormatException)
+        {
+            statusText = "Не удалось прочитать картинку из буфера";
+            StateHasChanged();
+            return;
+        }
+
+        if (bytes.LongLength > Multimodal.MaxUploadBytes)
+        {
+            statusText = $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ)";
+            StateHasChanged();
+            return;
+        }
+
+        try
+        {
+            // Имя из буфера часто «image.png» или пустое — для чипа и
+            // uploads/ генерируем своё, если расширения нет.
+            var name = string.IsNullOrWhiteSpace(fileName)
+                       || Path.GetExtension(fileName).Length == 0
+                ? $"paste-{DateTime.Now:yyyyMMdd-HHmmssfff}.{ExtensionForMime(mime)}"
+                : fileName;
+            var path = Store.SaveUpload(session.Agent.Id.Value, name, bytes);
+            pendingAttachments.Add(new ChatAttachment
+            {
+                Path = path,
+                Mime = mime,
+                SizeBytes = bytes.Length,
+                Caption = name,
+            });
+            statusText = "";
+        }
+        catch (Exception ex)
+        {
+            statusText = $"Не удалось прикрепить: {ex.Message}";
+        }
+
+        StateHasChanged();
+    }
+
+    private static string ExtensionForMime(string mime) => mime.ToLowerInvariant() switch
+    {
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        _ => "png",
+    };
+
     private async Task Send()
     {
         // UI-поглощение ввода (DIRECTOR_PROTOCOL, волна 5): на генерации
@@ -1212,6 +1364,7 @@ else
     {
         Hub.Changed -= OnChanged;
         Hub.StreamChanged -= OnStreamChanged;
+        _selfRef?.Dispose();
 
         // Драфт: сохрани при уходе со страницы (fire-and-forget — Dispose
         // синхронный; IJSRuntime живёт дольше компонента).

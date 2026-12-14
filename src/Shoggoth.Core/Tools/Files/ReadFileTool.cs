@@ -18,17 +18,19 @@ public sealed class ReadFileTool : ITool
 
     public ReadFileTool(ToolLimitsOptions limits) => _limits = limits;
 
-    public ToolDefinition Definition { get; } = new()
+    /// <summary>Описание рендерится лениво ({{read_file_whole_policy}} /
+    /// {{read_file_line_policy}} → текущие значения настроек — ToolLimitTemplates).</summary>
+    public ToolDefinition Definition => ToolLimitTemplates.Render(RawDefinition, _limits);
+
+    private static readonly ToolDefinition RawDefinition = new()
     {
         Name = ToolNames.ReadFile,
         Description =
             "Read a text file (path relative to the agent's working directory, or absolute). " +
-            "Returns numbered lines. Without offset/limit only files up to 8 KB (configurable) are " +
-            "read whole: a bigger file is not read at all - the reply gives its size and line count " +
-            "and asks for a range, so pass offset/limit to read exactly what you need " +
-            "(e.g. offset=1 limit=200). Long lines are capped; when truncated, the reply says which " +
-            "line to continue from. Binary files are refused. Use when you already know the file; " +
-            "to search file contents use grep.",
+            "Returns numbered lines. {{read_file_whole_policy}}. Pass offset/limit to read " +
+            "exactly what you need (e.g. offset=1 limit=200). {{read_file_line_policy}}; when " +
+            "truncated, the reply says which line to continue from. Binary files are refused. " +
+            "Use when you already know the file; to search file contents use grep.",
         ParametersJsonSchema =
             """{"type":"object","properties":{"path":{"type":"string","description":"File path (relative to the agent's working directory, or absolute)"},"offset":{"type":"integer","description":"First line to read (1-based)"},"limit":{"type":"integer","description":"Maximum number of lines to read"}},"required":["path"]}""",
     };

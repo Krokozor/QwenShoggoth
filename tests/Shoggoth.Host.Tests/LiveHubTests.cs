@@ -150,7 +150,7 @@ public class LiveHubTests : IDisposable
     [Fact]
     public void GetGenerationRate_BeforeTurn_Null()
     {
-        // Счётчик токенов/с: до первого хода буфера нет — скорости нет.
+        // Счётчик символов/с: до первого хода буфера нет — скорости нет.
         var id = _supervisor.Spawn("worker", "Worker-7");
         Assert.Null(_hub.GetGenerationRate(id));
     }
@@ -158,10 +158,10 @@ public class LiveHubTests : IDisposable
     [Fact]
     public async Task GenerationRate_VisibleDuringStreaming_ClearedAfterTurn()
     {
-        // Счётчик токенов/с (рядом с селектором сервера в чате): при задержках
+        // Счётчик символов/с (рядом с селектором сервера в чате): при задержках
         // между чанками скорость видна во время стрима (StreamChanged срабатывает
         // после минимального окна MinRateWindow), после конца хода исчезает —
-        // буфер и отсчёт сегмента чистятся вместе с ходом.
+        // буфер и окно скорости чистятся вместе с ходом.
         var inner = new ScriptedLlmClient();
         inner.EnqueueText("раз", "два", "три", "четыре", "пять", "шесть", "семь", "восемь");
         var store = new JsonFileStore(Path.Combine(_root, "rate"));
@@ -204,8 +204,8 @@ public class LiveHubTests : IDisposable
 
         var rate = seen
             ?? throw new InvalidOperationException("скорость не была видна во время стрима");
-        Assert.True(rate.TokensPerSecond > 0);
-        Assert.True(rate.EstimatedTokens > 0);
+        Assert.True(rate.CharsPerSecond > 0);
+        Assert.True(rate.CharsInWindow > 0);
 
         // Ход закончился — буфер снят, счётчик скрыт.
         Assert.Null(hub.GetGenerationRate(id));
@@ -214,8 +214,8 @@ public class LiveHubTests : IDisposable
     [Fact]
     public async Task GenerationRate_NullWhileToolExecuting()
     {
-        // Между сегментами генерации (исполнение тулза) счётчик скрыт: отсчёт
-        // сегмента сбрасывается на коммите assistant-сообщения — скорость
+        // Между сегментами генерации (исполнение тулза) счётчик скрыт: окно
+        // скорости чистится на коммите assistant-сообщения — скорость
         // принадлежит текущей генерации, а не всему ходу.
         var id = _supervisor.Spawn("worker", "Worker-8");
         var probe = new RateProbeTool(() => _hub.GetGenerationRate(id));
@@ -338,8 +338,8 @@ public class LiveHubTests : IDisposable
     }
 
     /// <summary>
-    /// Тулза-зонд счётчика токенов/с: читает скорость в момент исполнения
-    /// (проверка сброса отсчёта между сегментами генерации).
+    /// Тулза-зонд счётчика символов/с: читает скорость в момент исполнения
+    /// (проверка сброса окна между сегментами генерации).
     /// </summary>
     private sealed class RateProbeTool : ITool
     {
@@ -354,7 +354,7 @@ public class LiveHubTests : IDisposable
         public ToolDefinition Definition { get; } = new()
         {
             Name = "rate-probe",
-            Description = "Зонд счётчика токенов/с",
+            Description = "Зонд счётчика символов/с",
         };
 
         public Task<string> ExecuteAsync(
@@ -369,9 +369,9 @@ public class LiveHubTests : IDisposable
     }
 
     /// <summary>
-    /// LLM-клиент с задержкой между чанками: счётчику токенов/с нужно реальное
-    /// время между токенами (окно MinRateWindow измеряется в миллисекундах),
-    /// а ScriptedLlmClient выдаёт чанки мгновенно.
+    /// LLM-клиент с задержкой между чанками: счётчику символов/с нужно реальное
+    /// время между чанками (окна MinRateWindow/RateWindow измеряются в
+    /// миллисекундах/секундах), а ScriptedLlmClient выдаёт чанки мгновенно.
     /// </summary>
     private sealed class DelayedLlmClient : ILlmClient
     {

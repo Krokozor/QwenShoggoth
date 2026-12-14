@@ -177,7 +177,10 @@ builder.Services.AddSingleton(startupNotices);
 // (клиент деградирует вложения в текстовую заглушку, запрос не падает).
 // Аудит: кап на инлайн — гигантский файл не тянем в память и base64; сам файл
 // по-прежнему читается тулзами, а клиент получит заглушку с размером.
-var multimodal = new MultimodalOptions();
+// Лимиты мультимодальности — секция Multimodal в config/tools.json (тот же
+// мутабельный синглтон, тот же UI «Настройки → Инструменты»; backlog-заметка
+// «config-файл — полировка» закрыта): правка действует немедленно.
+var multimodal = toolLimits.Multimodal;
 ProjectRegistry? projectsRef = null; // присваивается на бутстрапе (после Build)
 Func<string, byte[]?> ResolveAttachment = relative =>
 {
@@ -219,27 +222,41 @@ Func<string, byte[]?> ResolveAttachment = relative =>
     }
 };
 
-// Кэш клиентов по (baseUrl, apiKey): один HttpClient на endpoint+ключ. Новый
-// HttpClient на каждый LLM-вызов — исчерпание сокетов (TIME_WAIT) под
-// многоагентной нагрузкой. RetryingLlmClient (stateless): connection-level
-// retry с бэкоффом (DESIGN §5.1, волна 2, P2-5).
+// Кэш клиентов по (baseUrl, apiKey, idle-таймаут): один HttpClient на
+// комбинацию. Новый HttpClient на каждый LLM-вызов — исчерпание сокетов
+// (TIME_WAIT) под многоагентной нагрузкой. RetryingLlmClient (stateless):
+// connection-level retry с бэкоффом (DESIGN §5.1, волна 2, P2-5).
+// Idle-таймаут в ключе (config/settings.json): правка из UI порождает новый
+// клиент на следующих генерациях; записи со СТАРЫМ idle остаются в кэше до
+// вытеснения endpoint'а (onClientEvict ниже) — правки idle редки, утечка
+// ограничена одним HttpClient на правку на endpoint.
 var llmClients = new System.Collections.Concurrent.ConcurrentDictionary<string, OpenAiLlmClient>(
     StringComparer.Ordinal);
 // Один URL может использоваться с разными правилами отправки контекста.
-static string LlmClientCacheKey(ServerEndpoint endpoint) =>
-    endpoint.BaseUrl + "\u0000" + (endpoint.ApiKey ?? string.Empty) + (endpoint.GatewayManaged ? "\u0000gateway" : "");
+static string LlmClientCacheKey(ServerEndpoint endpoint, int idleSeconds) =>
+    endpoint.BaseUrl + "\u0000" + (endpoint.ApiKey ?? string.Empty)
+    + (endpoint.GatewayManaged ? "\u0000gateway" : "") + "\u0000idle:" + idleSeconds;
 var modelProfiles = new ModelProfiles(Path.Combine(configDirectory, "model-profiles.json"));
 if (modelProfiles.LoadError is { } profileError) Notice("model-profiles", profileError);
 builder.Services.AddSingleton<SlotManager>(services => new SlotManager(
     serverEndpoints,
     endpoint => new RetryingLlmClient(
         llmClients.GetOrAdd(
-            LlmClientCacheKey(endpoint),
+            LlmClientCacheKey(endpoint, hostOptions.LlmStreamIdleTimeoutSeconds),
             _ => new OpenAiLlmClient(
                 endpoint.BaseUrl,
                 attachmentResolver: ResolveAttachment,
                 apiKey: endpoint.ApiKey,
-                gateway: endpoint.GatewayManaged))),
+                gateway: endpoint.GatewayManaged,
+                // -1 = без idle-таймаута (TimeSpan.Zero — выключен в клиенте);
+                // валидацию мусора делает HostSettingsStore.Sanitize при загрузке.
+                idleTimeout: hostOptions.LlmStreamIdleTimeoutSeconds < 0
+                    ? TimeSpan.Zero
+                    : TimeSpan.FromSeconds(hostOptions.LlmStreamIdleTimeoutSeconds)))),
+    // Таймаут ожидания слота из config/settings.json (issue #48): насыщенный
+    // endpoint не вешает ход вечно; по исчерпании — SlotWaitTimeoutException,
+    // которую политика ретраев хода решает судьба хода.
+    slotWaitTimeout: TimeSpan.FromSeconds(hostOptions.SlotWaitTimeoutSeconds),
     // W3-9: при удалении endpoint'а / смене его URL или ключа вытеснять записи
     // кэша старого baseUrl. Аудит: вытесненный клиент ДИСПОЗИТСЯ — раньше
     // TryRemove(out _) ронял HttpClient (утечка сокетов на каждое изменение).
@@ -269,8 +286,9 @@ builder.Services.AddSingleton<IProcessRunner>(sp =>
 builder.Services.AddSingleton(toolLimits);
 builder.Services.AddSingleton(hostOptions);
 builder.Services.AddSingleton(roslynOptions);
-// MULTIMODAL (волна 2): лимиты загрузок/компакции. Дефолты; config-файл —
-// полировка (бэклог), сейчас мутабельный синглтон без внешнего источника.
+// MULTIMODAL (волна 2): лимиты загрузок/компакции — секция Multimodal в
+// config/tools.json (ToolLimitsStore уже загрузил toolLimits выше): мутабельный
+// синглтон, правка из UI («Настройки → Инструменты») действует немедленно.
 // Тот же инстанс читает ResolveAttachment (кап инлайн-вложений выше).
 builder.Services.AddSingleton(multimodal);
 builder.Services.AddSingleton<IShellService>(sp =>
@@ -283,7 +301,7 @@ builder.Services.AddSingleton<IPtyService>(sp =>
     var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("shell");
     return new PtyService(msg => log.LogInformation("{Message}", msg));
 });
-builder.Services.AddSingleton<DetachedProcessManager>();
+builder.Services.AddSingleton(sp => new DetachedProcessManager(sp.GetRequiredService<ToolLimitsOptions>()));
 
 // Обзор диска для пикера закреплённых файлов (WORKSPACE_V2): stateless —
 // один экземпляр на хост (PinFileModal/Workspace читают через DI).
@@ -455,7 +473,7 @@ ProjectContainer Factory(
     ReviewTools.RegisterAll(toolRegistry, review);
     FileTools.RegisterAll(toolRegistry, toolLimits);
     toolRegistry.Register(new OutputSearch(agents));
-    LoadImageTools.RegisterAll(toolRegistry, multimodal);
+    LoadImageTools.RegisterAll(toolRegistry, multimodal, toolLimits);
     WebFetchTools.RegisterAll(toolRegistry, toolLimits);
 
     // BROWSER.md волна 1: браузерные тулзы (полка ToolGroup.Browser —
@@ -463,12 +481,12 @@ ProjectContainer Factory(
     // на хост (профиль общий), тулзы — per-project реестр.
     if (browserHub is not null)
     {
-        BrowserTools.RegisterAll(toolRegistry, browserHub);
+        BrowserTools.RegisterAll(toolRegistry, browserHub, toolLimits);
     }
     ShellTools.RegisterAll(toolRegistry, toolLimits, shellService, detachedManager);
     if (OperatingSystem.IsWindows())
     {
-        PtyTools.RegisterAll(toolRegistry, ptyService, detachedManager);
+        PtyTools.RegisterAll(toolRegistry, ptyService, detachedManager, toolLimits);
     }
 
     toolRegistry.Register(new RebuildTool(rebuildService));

@@ -20,6 +20,35 @@ public class HostSettingsStoreTests : IDisposable
 
         // QP-урок: промпт жжёт память — сохранение промптов по умолчанию ВЫКЛ.
         Assert.False(options.SavePrompts);
+        // Idle-таймаут LLM-стрима: 120с дефолт (OpenAiLlmClient.DefaultIdleTimeout).
+        Assert.Equal(120, options.LlmStreamIdleTimeoutSeconds);
+    }
+
+    [Fact]
+    public void Load_MinusOneIdleTimeout_KeptAsNoTimeout()
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "settings.json");
+        File.WriteAllText(path, """{ "llmStreamIdleTimeoutSeconds": -1 }""");
+
+        var options = HostSettingsStore.Load(path);
+
+        // -1 = «без таймаута» — легальное значение (паттерн shell-таймаутов).
+        Assert.Equal(-1, options.LlmStreamIdleTimeoutSeconds);
+    }
+
+    [Fact]
+    public void Load_InvalidIdleTimeout_SanitizedToDefault()
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "settings.json");
+
+        // 0 и значения глубже -1 — мусор ручной правки → дефолт (Sanitize).
+        File.WriteAllText(path, """{ "llmStreamIdleTimeoutSeconds": 0 }""");
+        Assert.Equal(120, HostSettingsStore.Load(path).LlmStreamIdleTimeoutSeconds);
+
+        File.WriteAllText(path, """{ "llmStreamIdleTimeoutSeconds": -7 }""");
+        Assert.Equal(120, HostSettingsStore.Load(path).LlmStreamIdleTimeoutSeconds);
     }
 
     [Fact]

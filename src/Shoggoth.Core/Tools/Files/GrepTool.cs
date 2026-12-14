@@ -16,14 +16,18 @@ public sealed class GrepTool : ITool
 
     public GrepTool(ToolLimitsOptions limits) => _limits = limits;
 
-    public ToolDefinition Definition { get; } = new()
+    /// <summary>Описание рендерится лениво ({{grep_preview_policy}} →
+    /// текущие значения настроек — ToolLimitTemplates).</summary>
+    public ToolDefinition Definition => ToolLimitTemplates.Render(RawDefinition, _limits);
+
+    private static readonly ToolDefinition RawDefinition = new()
     {
         Name = ToolNames.Grep,
         Description =
             "Search file contents with a regex in the agent's working directory. Returns matching " +
             "lines as path:line: text. include is a glob filter for files (*.cs, src/**/*.cs). " +
-            "The preview is capped; when capped, the full match list is saved to a file (its path " +
-            "is in the reply). Searches contents only - there is no filename search, use shell for that.",
+            "{{grep_preview_policy}}. Searches contents only - there is no filename search, " +
+            "use shell for that.",
         ParametersJsonSchema =
             """{"type":"object","properties":{"pattern":{"type":"string","description":"Regex pattern to search for"},"include":{"type":"string","description":"Glob filter for files, e.g. *.cs or src/**/*.cs"}},"required":["pattern"]}""",
     };

@@ -1,0 +1,69 @@
+@*
+    WORKSPACE_RAIL: оболочка виджета — хедер (иконка, заголовок, Actions/саммари,
+    чеврон) + ленивое тело (рендерится только когда виджет открыт). Состояние
+    open/close и персистентность — на релсе (RailPanel); виджет о них не знает.
+*@
+
+<div class="rail-widget @(Open ? "open" : "collapsed")" data-rail-id="@Widget.Id">
+    <div class="rail-widget-head" @onclick="OnToggle"
+         role="button" tabindex="0"
+         aria-expanded="@(Open ? "true" : "false")"
+         aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+         title="@(Open ? "Свернуть" : "Развернуть")"
+         @onkeydown="OnKeydown">
+        @* Реордер (WORKSPACE_RAIL волна 2): rail.js слушает pointerdown на grip;
+           клик по grip не сворачивает виджет (stopPropagation). *@
+        <span class="rail-grip" aria-hidden="true" title="Перетащить — изменить порядок"
+              @onclick:stopPropagation>⠿</span>
+        <span class="rail-widget-icon" aria-hidden="true">@Widget.Icon</span>
+        <span class="rail-widget-title">@Widget.Title</span>
+        @if (Open)
+        {
+            @if (Widget.Actions is not null)
+            {
+                @* keydown тоже гасим: Enter/Space на кнопке Actions иначе всплывает
+                   до хедера и сворачивает виджет поверх клика кнопки. *@
+                <span class="rail-widget-actions"
+                      @onclick:stopPropagation @onkeydown:stopPropagation>
+                    @Widget.Actions
+                </span>
+            }
+            <span class="rail-widget-chevron" aria-hidden="true">▾</span>
+        }
+        else
+        {
+            <span class="rail-widget-summary">@Widget.Summary</span>
+        }
+    </div>
+    @if (Open)
+    {
+        <div class="rail-widget-body">
+            @Widget.Content
+        </div>
+    }
+</div>
+
+@code {
+    /// <summary>Дескриптор виджета (контракт WORKSPACE_RAIL).</summary>
+    [Parameter] public required RailWidgetDescriptor Widget { get; set; }
+
+    /// <summary>Виджет открыт (владеет RailPanel).</summary>
+    [Parameter] public bool Open { get; set; }
+
+    /// <summary>Клик по хедеру — переключить open/close.</summary>
+    [Parameter] public EventCallback OnToggle { get; set; }
+
+    /// <summary>Клавиатурный реордер: -1 вверх, +1 вниз (владеет RailPanel).</summary>
+    [Parameter] public EventCallback<int> OnMove { get; set; }
+
+    private Task OnKeydown(KeyboardEventArgs e)
+    {
+        // Реордер с клавиатуры (волна 3): Alt+↑/↓ двигает виджет в порядке.
+        if (e.AltKey && e.Key is "ArrowUp" or "ArrowDown")
+        {
+            return OnMove.InvokeAsync(e.Key == "ArrowUp" ? -1 : 1);
+        }
+
+        return e.Key is "Enter" or " " ? OnToggle.InvokeAsync() : Task.CompletedTask;
+    }
+}

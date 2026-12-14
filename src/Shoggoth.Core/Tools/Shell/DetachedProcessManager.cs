@@ -57,8 +57,17 @@ public sealed record DetachedProcessRecord(
 /// </summary>
 public sealed class DetachedProcessManager
 {
+    /// <summary>
+    /// Лимиты — мутабельный синглтон (config/tools.json → Shell.MaxDetachedRecords);
+    /// null (тесты, изолированная сборка) — дефолт класса. Читается при вытеснении,
+    /// правка из UI действует немедленно.
+    /// </summary>
+    private readonly ToolLimitsOptions? _limits;
+
+    public DetachedProcessManager(ToolLimitsOptions? limits = null) => _limits = limits;
+
     /// <summary>Потолок записей на агента (QP MaxRecords): вытесняем старые.</summary>
-    private const int MaxRecords = 50;
+    private int MaxRecords => _limits?.Shell.MaxDetachedRecords ?? 50;
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
@@ -440,7 +449,7 @@ public sealed class DetachedProcessManager
     }
 
     /// <summary>Потолок записей: вытесняем старые (сначала мёртвые, потом живые).</summary>
-    private static void PruneLocked(List<ProcessRecord> records)
+    private void PruneLocked(List<ProcessRecord> records)
     {
         if (records.Count <= MaxRecords)
         {

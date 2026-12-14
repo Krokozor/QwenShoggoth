@@ -366,10 +366,17 @@
 
         for (const id of ids) {
             const it = latest[id];
-            const row = document.createElement('button');
+            // Карточка = div с двумя кнопками: .attention-open («открыть чат»)
+            // и .attention-dismiss («✕ — скрыть без перехода»). Вложенные
+            // <button> недопустимы, поэтому внешний элемент — div.
+            const row = document.createElement('div');
             row.className = 'attention-item';
             row.dataset.agent = id;
-            row.title = 'Открыть чат на последнем сообщении';
+
+            const open = document.createElement('button');
+            open.className = 'attention-open';
+            open.type = 'button';
+            open.title = 'Открыть чат на последнем сообщении';
             const name = document.createElement('strong');
             name.textContent = it.name || id;
             const meta = document.createElement('span');
@@ -380,7 +387,16 @@
             const snippet = document.createElement('span');
             snippet.className = 'attention-snippet';
             snippet.textContent = it.snippet || '';
-            row.append(name, meta, snippet);
+            open.append(name, meta, snippet);
+
+            const dismiss = document.createElement('button');
+            dismiss.className = 'attention-dismiss';
+            dismiss.type = 'button';
+            dismiss.textContent = '✕';
+            dismiss.title = 'Скрыть (не открывать чат)';
+            dismiss.setAttribute('aria-label', 'Скрыть оповещение');
+
+            row.append(open, dismiss);
             section.appendChild(row);
         }
     }
@@ -426,7 +442,8 @@
 
     // ── Клики ────────────────────────────────────────────────────────────
     // Маркер и элемент колокольчика — одноразовые кнопки «прочитано + открыть
-    // чат на последнем сообщении» (решение владельца 2026-12-13).
+    // чат на последнем сообщении» (решение владельца 2026-12-13). У карточки
+    // секции «Внимание» есть и ✕ — «прочитано» БЕЗ перехода в чат.
     document.addEventListener('click', (e) => {
         // Колокольчик ноды: открыть/закрыть меню выбора пресета.
         const pick = e.target.closest('.ws-attention-pick');
@@ -448,6 +465,18 @@
                 markSeen(id);
                 refresh();
                 location.href = '/agents/' + encodeURIComponent(id) + '/chat';
+            }
+            return;
+        }
+
+        // ✕ на карточке секции «Внимание»: отметить прочитанным и убрать,
+        // НЕ переходя в чат. Проверка раньше .attention-item — ✕ лежит внутри.
+        const dismiss = e.target.closest('.attention-dismiss');
+        if (dismiss) {
+            const card = dismiss.closest('.attention-item');
+            if (card && card.dataset.agent) {
+                markSeen(card.dataset.agent);
+                refresh();
             }
             return;
         }

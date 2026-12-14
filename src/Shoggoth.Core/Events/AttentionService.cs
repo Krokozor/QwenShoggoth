@@ -84,8 +84,8 @@ public sealed class AttentionService
                             ev.PayloadJson, DomainJson.Options);
                         if (d is not null)
                         {
-                            Add(d.Agent, AttentionSignalKind.Question, ev.Timestamp,
-                                d.Request?.Question ?? "", notify: false);
+                            var snippet = d.Request?.Questions is { Length: > 0 } qs ? qs[0].Question : "";
+                            Add(d.Agent, AttentionSignalKind.Question, ev.Timestamp, snippet, notify: false);
                         }
 
                         break;

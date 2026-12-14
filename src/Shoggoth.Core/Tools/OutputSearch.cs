@@ -14,7 +14,7 @@ public sealed class OutputSearch(IAgentStore store) : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.SearchOutput,
-        Description = "Искать текст без учёта регистра в своём сохранённом выводе. file — путь из <attachment path> или имя файла, context — 0–5 соседних строк. group=false раскрывает повторы. from — первая строка для поиска.",
+        Description = "Search case-insensitively in your own saved output (attachment files). file - path from <attachment path> or the file name. context - 0-5 neighbouring lines. group=false expands repeats. from - first line to search.",
         ParametersJsonSchema = """{"type":"object","properties":{"file":{"type":"string"},"query":{"type":"string"},"group":{"type":"boolean"},"context":{"type":"integer"},"from":{"type":"integer"}},"required":["file","query"]}"""
     };
 

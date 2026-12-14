@@ -10,6 +10,13 @@ namespace Shoggoth.Core.Tools;
 /// Конвенция (DESIGN.md §22): описание тулзы и описания её параметров пишутся
 /// НА АНГЛИЙСКОМ — большинство моделей лучше понимают tool-схемы на английском,
 /// и на нём же меньше токенов. Образец формулировок — builtins QwenPlayground.
+///
+/// Значения, зависящие от настроек (капы, дефолты, таймауты из
+/// config/tools.json), в описании НЕ отсылаются к настройкам размыто
+/// («from settings»), а пишутся плейсхолдером {{tool_смысл}} из каталога
+/// <see cref="ToolLimitTemplates"/>: описание рендерится в актуальные числа
+/// при каждом доступе к Definition (DESIGN.md §22.5). Лимиты и дефолты в
+/// описании явны (§22.3).
 /// </remarks>
 [AttributeUsage(AttributeTargets.Class)]
 public sealed class ToolAttribute : Attribute

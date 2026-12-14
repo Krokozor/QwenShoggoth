@@ -40,9 +40,11 @@ public sealed partial class SlotManager
     /// <summary>
     /// Таймаут ожидания свободного слота (волна 2, P2-6): без него насыщенный
     /// endpoint вешает ходы навсегда (директор стоит в очереди за собственным
-    /// же зависшим стримом).
+    /// же зависшим стримом). Устанавливаемый: политика ретраев хода
+    /// (config/settings.json, HostRuntimeOptions.SlotWaitTimeoutSeconds)
+    /// применяется из UI без рестарта хоста.
     /// </summary>
-    public TimeSpan SlotWaitTimeout { get; }
+    public TimeSpan SlotWaitTimeout { get; set; }
 
     /// <summary>
     /// Учёт аренд слотов (DESIGN.md §16.2): кто из агентов сейчас держит

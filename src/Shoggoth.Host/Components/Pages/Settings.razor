@@ -300,6 +300,10 @@ else if (Tab == TabProfiles)
                     Макс. тулзов за ход
                     <input type="number" class="@InvalidClass(IsUnlimitedCap(ProfileFormMaxToolCalls))" @bind="ProfileFormMaxToolCalls" />
                 </label>
+                <label title="Сколько раз переотправить запрос, если модель вернула пустой ответ (ни текста, ни тулзов). Пустое сообщение в разговор не добавляется. Защита от зацикливания сломанной модели. -1 — рероллы без лимита (зацикливание ловим другими способами).">
+                    Макс. рероллов пустого ответа
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(ProfileFormMaxEmptyRerolls))" @bind="ProfileFormMaxEmptyRerolls" />
+                </label>
                 <label title="Пропустить оставшиеся вызовы этого ответа, включая отправку сообщения. Следующий ответ может исправить ошибку.">
                     <input type="checkbox" @bind="ProfileFormStopOnFailure" />
                     Остановить серию после ошибки edit_file, write_file или shell
@@ -502,12 +506,14 @@ else if (Tab == TabTools)
 {
     <p class="muted">
         Лимиты тулз (config/tools.json): глобальный потолок вызовов за ход, капы
-        строк/совпадений, порог автокаппинга в attachment. Крупная кодовая база —
+        строк/совпадений, порог автокаппинга в attachment, капы load_image/
+        pty_read/browser и лимиты мультимодальных вложений. Крупная кодовая база —
         увеличивайте значения. Сохранение действует немедленно (тулзы читают
         значения при каждом вызове). <b>-1 = без лимита</b> допустим для капов
-        контекста (read_file, grep, бюджет и таймаут webfetch), таймаутов shell
-        и потолка вызовов; memory-страховки (потолки размера файла), ReDoS-таймаут
-        grep и потолок редиректов — только положительные.
+        контекста (read_file, grep, бюджет и таймаут webfetch, load_image,
+        pty_read, browser_extract/browser_wait), таймаутов shell и потолка
+        вызовов; memory-страховки (потолки размера файла, потолок записей
+        detach), ReDoS-таймаут grep и потолок редиректов — только положительные.
     </p>
 
     <div class="panel">
@@ -587,6 +593,10 @@ else if (Tab == TabTools)
                 Потолок таймаута, с (-1 = без потолка)
                 <input type="number" class="@InvalidClass(IsUnlimitedCap(FormShellMaxTimeout))" @bind="FormShellMaxTimeout" />
             </label>
+            <label title="Потолок записей detach-процессов на агента (история для action=list и панели «Процессы»): вытесняем старые. Гигиеническая страховка — только положительное.">
+                Потолок записей detach
+                <input type="number" class="@InvalidClass(IsPositiveLimit(FormShellMaxDetachedRecords))" @bind="FormShellMaxDetachedRecords" />
+            </label>
         </div>
     </div>
 
@@ -608,6 +618,75 @@ else if (Tab == TabTools)
             <label title="Максимальная длина URL (символы).">
                 Макс. длина URL
                 <input type="number" class="@InvalidClass(IsPositiveLimit(FormWebFetchMaxUrlLength))" @bind="FormWebFetchMaxUrlLength" />
+            </label>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2>load_image</h2>
+        <div class="form-grid">
+            <label title="Картинок за один вызов: кап контекста — один вызов не топит модель в картинках. -1 = без лимита.">
+                Макс. картинок за вызов (-1 = без лимита)
+                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormLoadMaxImages))" @bind="FormLoadMaxImages" />
+            </label>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2>pty_read</h2>
+        <div class="form-grid">
+            <label title="Сколько байт нового вывода возвращать, когда модель не передала max_bytes (КиБ). -1 = без лимита: весь новый вывод с прошлого чтения.">
+                Дефолтный вывод, КиБ (-1 = без лимита)
+                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormPtyReadDefaultKb))" @bind="FormPtyReadDefaultKb" />
+            </label>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2>browser</h2>
+        <div class="form-grid">
+            <label title="browser_extract: строк возвращать, когда limit не передан. -1 = все строки до конца страницы.">
+                Строк по умолчанию (-1 = все)
+                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormBrowserExtractDefault))" @bind="FormBrowserExtractDefault" />
+            </label>
+            <label title="browser_extract: потолок limit, который модель может запросить сама. -1 = потолка нет.">
+                Потолок строк (-1 = без потолка)
+                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormBrowserExtractMax))" @bind="FormBrowserExtractMax" />
+            </label>
+            <label title="browser_wait: таймаут ожидания условия, мс, когда модель не передала timeout_ms.">
+                Дефолтное ожидание, мс
+                <input type="number" class="@InvalidClass(IsPositiveLimit(FormBrowserWaitDefaultMs))" @bind="FormBrowserWaitDefaultMs" />
+            </label>
+            <label title="browser_wait: нижняя граница таймаута, который может запросить модель (мс).">
+                Нижняя граница ожидания, мс
+                <input type="number" class="@InvalidClass(IsPositiveLimit(FormBrowserWaitMinMs))" @bind="FormBrowserWaitMinMs" />
+            </label>
+            <label title="browser_wait: потолок таймаута, который может запросить модель (мс). -1 = потолка нет.">
+                Потолок ожидания, мс (-1 = без потолка)
+                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormBrowserWaitMaxMs))" @bind="FormBrowserWaitMaxMs" />
+            </label>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2>Вложения (мультимодальность)</h2>
+        <p class="muted">
+            Лимиты картинок для 📎-вложений чата, load_image и оценки компакции.
+            Whitelist — MIME-типы через запятую или пробел. Сохранение действует
+            немедленно (те же правила, что у капов тулз).
+        </p>
+        <div class="form-grid">
+            <label title="Максимальный размер одной загрузки/картинки load_image (Мибо). Memory-страховка (байты читаются в память) — только положительное.">
+                Лимит загрузки, Мибо
+                <input type="number" class="@InvalidClass(IsPositiveLimit(FormMultimodalUploadMb))" @bind="FormMultimodalUploadMb" />
+            </label>
+            <label title="Оценка токенов на одно вложение-картинку для компакции (ContextCompactor не знает реальный размер картинки в токенах).">
+                Токенов на картинку (компакция)
+                <input type="number" class="@InvalidClass(IsPositiveLimit(FormMultimodalImageTokens))" @bind="FormMultimodalImageTokens" />
+            </label>
+            <label title="Whitelist MIME-типов вложений и load_image. Скоуп — только картинки; прочее отклоняется. Пусто — дефолтный whitelist.">
+                Whitelist MIME (через запятую)
+                <input @bind="FormMultimodalMimes" />
             </label>
         </div>
     </div>
@@ -953,6 +1032,19 @@ else if (Tab == TabUi)
             сообщения различаются цветами рамок. Мета-строка (время · токены)
             остаётся. Действует на /workspace и /agents/{id}/chat.
         </p>
+        <label class="checkbox-row" title="Скрывать tool-вызовы, их результаты и живой статус исполняемых тулзов.">
+            <input type="checkbox" @bind="HideToolMessages" @bind:after="PersistUiPrefs" />
+            Скрывать сообщения с инструментами
+        </label>
+        <p class="muted">
+            Вкл — в чате агента остаётся только диалог: что вы отправили и
+            финальные ответы агентов. Tool-вызовы, результаты тулзов и живой
+            статус исполняемых тулзов скрыты; assistant-сообщение из одних
+            tool-вызовов не показывается вовсе. Для наблюдателей, которым важно
+            «что я отправил» и «что мне ответили», а не как агент работает.
+            Действует только на /agents/{id}/chat: /workspace всегда показывает
+            полный ход агента (tool-вызовы — часть истории ноды).
+        </p>
     </div>
 
     <div class="panel">
@@ -1108,6 +1200,50 @@ else if (Tab == TabUi)
             историю раздувает history.jsonl. Дефолт — выкл. Действует на новые
             сообщения (старые снапшоты не ретроактивны).
         </p>
+        <label title="Сколько секунд LLM-стрим может молчать, прежде чем соединение оборвётся (зависший SSE-стрим не должен вечно держать слот). -1 = без таймаута (ждать сколько нужно; отмена хода всё равно убивает запрос). Действует на новые генерации: закэшированные клиенты подменяются.">
+            Idle-таймаут LLM-стрима, с (-1 = без таймаута)
+            <input type="number" class="@InvalidClass(IsUnlimitedCap(LlmIdleTimeout))"
+                   @bind="LlmIdleTimeout" @bind:after="PersistLlmIdleTimeout" />
+        </label>
+        <label title="Что делать с ходом при серверной ошибке (5xx) или нехватке серверных слотов (issue #48): fail-fast — падение на первой ошибке; bounded — бюджет повторов с бэкоффом; persistent — повторять, пока слот не освободится (с капом по времени).">
+            Политика ретраев хода
+            <select @bind="RetryMode" @bind:after="PersistRetryPolicy">
+                <option value="failfast">fail-fast: падать на первой ошибке</option>
+                <option value="bounded">bounded: бюджет повторов с бэкоффом</option>
+                <option value="persistent">persistent: долбиться, пока слот не освободится</option>
+            </select>
+        </label>
+        @if (RetryMode == "bounded")
+        {
+            <label title="Сколько раз повторить ход при серверной ошибке / нехватке слотов, прежде чем объявить ошибку (0 = без повторов).">
+                Бюджет повторов, шт
+                <input type="number" class="@InvalidClass(RetryMaxAttempts is >= 0 and <= 1000)"
+                       @bind="RetryMaxAttempts" @bind:after="PersistRetryPolicy" />
+            </label>
+        }
+        @if (RetryMode == "persistent")
+        {
+            <label title="Сколько минут ход долбится до освобождения слота, прежде чем объявить ошибку (кап от бесконечных циклов).">
+                Кап persistent-ретраев, мин
+                <input type="number" class="@InvalidClass(PersistentRetryMaxMinutes is >= 1 and <= 1440)"
+                       @bind="PersistentRetryMaxMinutes" @bind:after="PersistRetryPolicy" />
+            </label>
+        }
+        <label title="База экспоненциального бэкоффа между ретраями хода, мс (200 → 400 → 800…).">
+            Бэкофф-база, мс
+            <input type="number" class="@InvalidClass(RetryBackoffBaseMs is >= 1 and <= 60000)"
+                   @bind="RetryBackoffBaseMs" @bind:after="PersistRetryPolicy" />
+        </label>
+        <label title="Кэп экспоненциального бэкоффа между ретраями хода, мс.">
+            Бэкофф-кэп, мс
+            <input type="number" class="@InvalidClass(RetryBackoffMaxMs is >= 1 and <= 600000)"
+                   @bind="RetryBackoffMaxMs" @bind:after="PersistRetryPolicy" />
+        </label>
+        <label title="Сколько секунд одна аренда ждёт свободного серверного слота, прежде чем ход получит SlotWaitTimeoutException (дальше решает политика ретраев).">
+            Таймаут ожидания слота, с
+            <input type="number" class="@InvalidClass(SlotWaitTimeoutSeconds is >= 1 and <= 86400)"
+                   @bind="SlotWaitTimeoutSeconds" @bind:after="PersistRetryPolicy" />
+        </label>
     </div>
 }
 
@@ -1803,6 +1939,7 @@ else if (Tab == TabUi)
     private string ProfileFormColor = "";
     private int ProfileFormMaxTurns = 200;
     private int ProfileFormMaxToolCalls = 50;
+    private int ProfileFormMaxEmptyRerolls = 2;
     private bool ProfileFormStopOnFailure;
     private double ProfileFormTemperature = 0.2;
     private int ProfileFormMaxTokens = 4096;
@@ -1836,6 +1973,7 @@ else if (Tab == TabUi)
         ProfileFormColor = "";
         ProfileFormMaxTurns = 200;
         ProfileFormMaxToolCalls = 50;
+        ProfileFormMaxEmptyRerolls = 2;
         ProfileFormStopOnFailure = false;
         ProfileFormTemperature = 0.2;
         ProfileFormMaxTokens = 4096;
@@ -1892,6 +2030,7 @@ else if (Tab == TabUi)
         ProfileFormColor = profile.Color ?? "";
         ProfileFormMaxTurns = profile.Limits.MaxTurns;
         ProfileFormMaxToolCalls = profile.Limits.MaxToolCallsPerTurn;
+        ProfileFormMaxEmptyRerolls = profile.Limits.MaxEmptyRerolls;
         ProfileFormStopOnFailure = profile.Limits.StopOnToolFailure;
         ProfileFormTemperature = profile.Limits.Temperature;
         ProfileFormMaxTokens = profile.Limits.MaxTokens;
@@ -1954,9 +2093,10 @@ else if (Tab == TabUi)
         // Лимиты цикла: -1 — «без лимита», остальное — положительное. 0 и значения
         // глубже -1 — мусор (поле подсвечено красной рамкой): не сохраняем молча,
         // иначе -5 превратился бы в -1 (профиль стал бы безлимитным).
-        if (ProfileFormMaxTurns is 0 or < -1 || ProfileFormMaxToolCalls is 0 or < -1)
+        if (ProfileFormMaxTurns is 0 or < -1 || ProfileFormMaxToolCalls is 0 or < -1
+            || ProfileFormMaxEmptyRerolls is 0 or < -1)
         {
-            status = "Ошибка: макс. ходов и макс. тулзов — положительные значения или -1 (без лимита).";
+            status = "Ошибка: макс. ходов, макс. тулзов и рероллов — положительные значения или -1 (без лимита).";
             return;
         }
 
@@ -1985,6 +2125,7 @@ else if (Tab == TabUi)
                 // Валидация выше: -1 («без лимита») или положительное.
                 MaxTurns = ProfileFormMaxTurns,
                 MaxToolCallsPerTurn = ProfileFormMaxToolCalls,
+                MaxEmptyRerolls = ProfileFormMaxEmptyRerolls,
                 StopOnToolFailure = ProfileFormStopOnFailure,
                 Temperature = ProfileFormTemperature,
                 MaxTokens = Math.Max(1, ProfileFormMaxTokens),
@@ -2193,10 +2334,21 @@ else if (Tab == TabUi)
     private int FormShellDefaultTimeout;
     private int FormShellMaxTimeout;
     private bool FormSerializeBuilds;
+    private int FormShellMaxDetachedRecords;
     private int FormWebFetchDefaultMb;
     private int FormWebFetchTimeout;
     private int FormWebFetchMaxRedirects;
     private int FormWebFetchMaxUrlLength;
+    private int FormLoadMaxImages;
+    private int FormPtyReadDefaultKb;
+    private int FormBrowserExtractDefault;
+    private int FormBrowserExtractMax;
+    private int FormBrowserWaitDefaultMs;
+    private int FormBrowserWaitMinMs;
+    private int FormBrowserWaitMaxMs;
+    private int FormMultimodalUploadMb;
+    private int FormMultimodalImageTokens;
+    private string FormMultimodalMimes = "";
     private bool FormAutoCapEnabled;
     private int FormAutoCapThresholdKb;
     private int FormAutoCapPreviewKb;
@@ -2207,13 +2359,31 @@ else if (Tab == TabUi)
         LoadBackground();
         // Серверная настройка рантайма (мутабельный синглтон HostRuntimeOptions).
         SavePrompts = HostOptions.SavePrompts;
+        LlmIdleTimeout = HostOptions.LlmStreamIdleTimeoutSeconds;
+        RetryMode = RetryModes.Normalize(HostOptions.RetryMode);
+        RetryMaxAttempts = HostOptions.RetryMaxAttempts;
+        RetryBackoffBaseMs = HostOptions.RetryBackoffBaseMs;
+        RetryBackoffMaxMs = HostOptions.RetryBackoffMaxMs;
+        PersistentRetryMaxMinutes = HostOptions.PersistentRetryMaxMinutes;
+        SlotWaitTimeoutSeconds = HostOptions.SlotWaitTimeoutSeconds;
     }
 
     // ── Интерфейс (CHAT_STYLE_EDGES волна 3) ──────────────────────────────
 
     private bool ShowSignatures = true;
+    private bool HideToolMessages;
     private bool IgnoreReducedMotion;
     private bool SavePrompts;
+    private int LlmIdleTimeout;
+
+    // Политика ретраев хода (issue #48): серверные настройки рантайма
+    // (config/settings.json), write-through в HostOptions + SlotManager.
+    private string RetryMode = "bounded";
+    private int RetryMaxAttempts;
+    private int RetryBackoffBaseMs;
+    private int RetryBackoffMaxMs;
+    private int PersistentRetryMaxMinutes;
+    private int SlotWaitTimeoutSeconds;
 
     // Размер стикера внимания над нодой (/workspace), px. Хранится в UiPrefs
     // (тот же ключ, что у подписей/анимаций); применяет attention.js.
@@ -2485,6 +2655,7 @@ else if (Tab == TabUi)
             var json = await JS.InvokeAsync<string?>("getItem", UiPrefs.StorageKey);
             var prefs = UiPrefs.Parse(json);
             ShowSignatures = prefs.ShowSignatures;
+            HideToolMessages = prefs.HideToolMessages;
             IgnoreReducedMotion = prefs.IgnoreReducedMotion;
             _attentionStickerSize = Math.Clamp(prefs.AttentionStickerSize, 24, 160);
 
@@ -2508,9 +2679,9 @@ else if (Tab == TabUi)
     }
 
     /// <summary>
-    /// Сохраняет весь UiPrefs целиком (ShowSignatures + IgnoreReducedMotion +
-    /// AttentionStickerSize): сериализация идёт по полям, поэтому любой
-    /// контрол пишет все — иначе остальные сбрасывались бы в дефолт.
+    /// Сохраняет весь UiPrefs целиком (ShowSignatures + HideToolMessages +
+    /// IgnoreReducedMotion + AttentionStickerSize): сериализация идёт по полям,
+    /// поэтому любой контрол пишет все — иначе остальные сбрасывались бы в дефолт.
     /// </summary>
     private async Task PersistUiPrefs()
     {
@@ -2520,6 +2691,7 @@ else if (Tab == TabUi)
                 UiPrefs.Serialize(new UiPrefs.Prefs
                 {
                     ShowSignatures = ShowSignatures,
+                    HideToolMessages = HideToolMessages,
                     IgnoreReducedMotion = IgnoreReducedMotion,
                     AttentionStickerSize = _attentionStickerSize,
                 }));
@@ -2540,6 +2712,72 @@ else if (Tab == TabUi)
         status = SavePrompts
             ? "Сохранение промптов включено (действует на новые сообщения)."
             : "Сохранение промптов выключено.";
+    }
+
+    private void PersistLlmIdleTimeout()
+    {
+        if (LlmIdleTimeout is 0 or < -1)
+        {
+            status = "Ошибка: idle-таймаут LLM-стрима — положительное значение (секунды) или -1 (без таймаута).";
+            LlmIdleTimeout = HostOptions.LlmStreamIdleTimeoutSeconds; // откат поля
+            return;
+        }
+
+        // Write-through: мутабельный синглтон + файл. Фабрика клиентов читает
+        // значение при создании клиента (idle — в ключе кэша): правка действует
+        // на новые генерации, закэшированные клиенты подменяются.
+        HostOptions.LlmStreamIdleTimeoutSeconds = LlmIdleTimeout;
+        HostSettingsStore.Save(Paths.SettingsFile, HostOptions);
+        status = LlmIdleTimeout < 0
+            ? "Idle-таймаут LLM-стрима выключен (действует на новые генерации)."
+            : $"Idle-таймаут LLM-стрима: {LlmIdleTimeout}с (действует на новые генерации).";
+    }
+
+    private void PersistRetryPolicy()
+    {
+        var mode = RetryModes.Normalize(RetryMode);
+        if (RetryMaxAttempts is < 0 or > 1000)
+        {
+            status = "Ошибка: бюджет повторов — 0..1000.";
+            RetryMaxAttempts = HostOptions.RetryMaxAttempts; // откат поля
+            return;
+        }
+
+        if (RetryBackoffBaseMs is < 1 or > 60_000 || RetryBackoffMaxMs is < 1 or > 600_000)
+        {
+            status = "Ошибка: бэкофф — база 1..60000 мс, кэп 1..600000 мс.";
+            RetryBackoffBaseMs = HostOptions.RetryBackoffBaseMs;
+            RetryBackoffMaxMs = HostOptions.RetryBackoffMaxMs;
+            return;
+        }
+
+        if (PersistentRetryMaxMinutes is < 1 or > 1440)
+        {
+            status = "Ошибка: кап persistent-ретраев — 1..1440 минут.";
+            PersistentRetryMaxMinutes = HostOptions.PersistentRetryMaxMinutes;
+            return;
+        }
+
+        if (SlotWaitTimeoutSeconds is < 1 or > 86_400)
+        {
+            status = "Ошибка: таймаут ожидания слота — 1..86400 секунд.";
+            SlotWaitTimeoutSeconds = HostOptions.SlotWaitTimeoutSeconds;
+            return;
+        }
+
+        // Write-through: мутабельный синглтон + файл. Супервайзер читает
+        // политику при каждом ходе, SlotManager — при каждой аренде слота:
+        // действует немедленно, без рестарта хоста.
+        HostOptions.RetryMode = mode;
+        HostOptions.RetryMaxAttempts = RetryMaxAttempts;
+        HostOptions.RetryBackoffBaseMs = RetryBackoffBaseMs;
+        HostOptions.RetryBackoffMaxMs = RetryBackoffMaxMs;
+        HostOptions.PersistentRetryMaxMinutes = PersistentRetryMaxMinutes;
+        HostOptions.SlotWaitTimeoutSeconds = SlotWaitTimeoutSeconds;
+        Slots.SlotWaitTimeout = TimeSpan.FromSeconds(SlotWaitTimeoutSeconds);
+        HostSettingsStore.Save(Paths.SettingsFile, HostOptions);
+        RetryMode = mode; // нормализованное имя в select
+        status = $"Политика ретраев хода: {mode} (действует со следующего хода).";
     }
 
     // ── Подсветка некорректного ввода (красная рамка) ────────────────────
@@ -2575,12 +2813,27 @@ else if (Tab == TabUi)
         FormShellDefaultTimeout = Limits.Shell.DefaultTimeoutSeconds;
         FormShellMaxTimeout = Limits.Shell.MaxTimeoutSeconds;
         FormSerializeBuilds = Limits.Shell.SerializeBuilds;
+        FormShellMaxDetachedRecords = Limits.Shell.MaxDetachedRecords;
         FormWebFetchDefaultMb = Limits.WebFetch.DefaultMaxBytes < 0
             ? -1
             : (int)(Limits.WebFetch.DefaultMaxBytes / (1024 * 1024));
         FormWebFetchTimeout = Limits.WebFetch.TimeoutSeconds;
         FormWebFetchMaxRedirects = Limits.WebFetch.MaxRedirects;
         FormWebFetchMaxUrlLength = Limits.WebFetch.MaxUrlLength;
+        FormLoadMaxImages = Limits.LoadImage.MaxImagesPerCall;
+        // -1 (без лимита) не делим на КиБ — иначе в форму приедет 0.
+        FormPtyReadDefaultKb = Limits.Pty.ReadDefaultMaxBytes < 0
+            ? -1
+            : Limits.Pty.ReadDefaultMaxBytes / 1024;
+        FormBrowserExtractDefault = Limits.Browser.ExtractDefaultLines;
+        FormBrowserExtractMax = Limits.Browser.ExtractMaxLines;
+        FormBrowserWaitDefaultMs = Limits.Browser.WaitDefaultTimeoutMs;
+        FormBrowserWaitMinMs = Limits.Browser.WaitMinTimeoutMs;
+        FormBrowserWaitMaxMs = Limits.Browser.WaitMaxTimeoutMs;
+        // Memory-страховка: Sanitize гарантирует положительное — делить можно смело.
+        FormMultimodalUploadMb = (int)(Limits.Multimodal.MaxUploadBytes / (1024 * 1024));
+        FormMultimodalImageTokens = Limits.Multimodal.ImageTokenEstimate;
+        FormMultimodalMimes = string.Join(", ", Limits.Multimodal.AllowedMimeTypes);
         FormAutoCapEnabled = Limits.AutoCap.Enabled;
         FormAutoCapThresholdKb = Limits.AutoCap.ThresholdChars / 1024;
         FormAutoCapPreviewKb = Limits.AutoCap.PreviewChars / 1024;
@@ -2589,16 +2842,23 @@ else if (Tab == TabUi)
     private void SaveToolLimits()
     {
         // Валидация: капы контекста допускают -1 («без лимита»); 0 и значения
-        // < -1 — мусор. Memory-страховки (потолки размера файла), ReDoS-таймаут,
-        // потолок редиректов, длина URL и автокаппинг — только положительные.
+        // < -1 — мусор. Memory-страховки (потолки размера файла, потолок записей
+        // detach), ReDoS-таймаут, потолок редиректов, длина URL, дефолты/границы
+        // browser_wait, мультимодальные лимиты и автокаппинг — только положительные.
         if (FormMaxToolCallsPerTurn is 0 or < -1
             || FormReadMaxLineChars is 0 or < -1 || FormReadMaxOutputChars is 0 or < -1
             || FormReadDefaultLimit is 0 or < -1 || FormReadWholeKb is 0 or < -1
             || FormGrepMaxMatches is 0 or < -1 || FormGrepMaxOutputChars is 0 or < -1
             || FormGrepMaxLineChars is 0 or < -1
             || FormWebFetchDefaultMb is 0 or < -1 || FormWebFetchTimeout is 0 or < -1
+            || FormLoadMaxImages is 0 or < -1 || FormPtyReadDefaultKb is 0 or < -1
+            || FormBrowserExtractDefault is 0 or < -1 || FormBrowserExtractMax is 0 or < -1
+            || FormBrowserWaitMaxMs is 0 or < -1
             || FormReadMaxFileMb <= 0 || FormGrepMaxFileMb <= 0 || FormGrepMatchTimeout <= 0
             || FormWebFetchMaxRedirects <= 0 || FormWebFetchMaxUrlLength <= 0
+            || FormShellMaxDetachedRecords <= 0
+            || FormBrowserWaitDefaultMs <= 0 || FormBrowserWaitMinMs <= 0
+            || FormMultimodalUploadMb <= 0 || FormMultimodalImageTokens <= 0
             || FormAutoCapThresholdKb <= 0 || FormAutoCapPreviewKb <= 0)
         {
             status = "Ошибка: лимиты — положительные значения или -1 (без лимита); " +
@@ -2623,6 +2883,14 @@ else if (Tab == TabUi)
             return;
         }
 
+        // browser_wait: min > max (обе положительные) — Math.Clamp в тулзе
+        // кинул бы исключение; потолок важнее, граница не может его превышать.
+        if (FormBrowserWaitMaxMs > 0 && FormBrowserWaitMinMs > FormBrowserWaitMaxMs)
+        {
+            status = "Ошибка: нижняя граница ожидания browser_wait не может превышать потолок.";
+            return;
+        }
+
         Limits.MaxToolCallsPerTurn = FormMaxToolCallsPerTurn;
         Limits.ReadFile.MaxLineChars = FormReadMaxLineChars;
         Limits.ReadFile.MaxOutputChars = FormReadMaxOutputChars;
@@ -2637,10 +2905,24 @@ else if (Tab == TabUi)
         Limits.Shell.DefaultTimeoutSeconds = FormShellDefaultTimeout;
         Limits.Shell.MaxTimeoutSeconds = FormShellMaxTimeout;
         Limits.Shell.SerializeBuilds = FormSerializeBuilds;
+        Limits.Shell.MaxDetachedRecords = FormShellMaxDetachedRecords;
         Limits.WebFetch.DefaultMaxBytes = FormWebFetchDefaultMb < 0 ? -1 : FormWebFetchDefaultMb * 1024L * 1024L;
         Limits.WebFetch.TimeoutSeconds = FormWebFetchTimeout;
         Limits.WebFetch.MaxRedirects = FormWebFetchMaxRedirects;
         Limits.WebFetch.MaxUrlLength = FormWebFetchMaxUrlLength;
+        Limits.LoadImage.MaxImagesPerCall = FormLoadMaxImages;
+        Limits.Pty.ReadDefaultMaxBytes = FormPtyReadDefaultKb < 0 ? -1 : FormPtyReadDefaultKb * 1024;
+        Limits.Browser.ExtractDefaultLines = FormBrowserExtractDefault;
+        Limits.Browser.ExtractMaxLines = FormBrowserExtractMax;
+        Limits.Browser.WaitDefaultTimeoutMs = FormBrowserWaitDefaultMs;
+        Limits.Browser.WaitMinTimeoutMs = FormBrowserWaitMinMs;
+        Limits.Browser.WaitMaxTimeoutMs = FormBrowserWaitMaxMs;
+        Limits.Multimodal.MaxUploadBytes = FormMultimodalUploadMb * 1024L * 1024L;
+        Limits.Multimodal.ImageTokenEstimate = FormMultimodalImageTokens;
+        Limits.Multimodal.AllowedMimeTypes = ParseToolList(FormMultimodalMimes);
+        // Пустой whitelist/мусор → дефолты («просрать лимиты невозможно»):
+        // синглтон в памяти не должен остаться с пустым списком до рестарта.
+        Limits.Multimodal.Sanitize();
         Limits.AutoCap.Enabled = FormAutoCapEnabled;
         Limits.AutoCap.ThresholdChars = FormAutoCapThresholdKb * 1024;
         Limits.AutoCap.PreviewChars = FormAutoCapPreviewKb * 1024;

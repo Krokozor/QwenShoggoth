@@ -12,6 +12,10 @@
                CssClass="ws-node ws-node-browser">
     <Header>
         <span class="ws-node-title">🌐 Браузер</span>
+        @* Issue #46: закрытие вкладки из интерфейса — без него нода жила
+           вечно (единственный способ убить вкладку был через агента). *@
+        <button class="ws-node-close" title="Закрыть вкладку браузера"
+                @onclick="CloseClicked">✕</button>
     </Header>
     <Body>
         <div class="ws-node-body">
@@ -31,6 +35,7 @@
     [Parameter] public double AutoX { get; init; }
     [Parameter] public double AutoY { get; init; }
     [Parameter] public EventCallback OnOpen { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
 
     private int _epoch;
     private Timer? _timer;
@@ -74,4 +79,6 @@
     }
 
     private Task OpenClicked() => OnOpen.InvokeAsync();
+
+    private Task CloseClicked() => OnClose.InvokeAsync();
 }

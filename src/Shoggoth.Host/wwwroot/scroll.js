@@ -104,6 +104,71 @@ window.downloadFile = function (filename, content) {
     URL.revokeObjectURL(url);
 };
 
+// ── Вставка картинки из буфера в поле ввода чата (Ctrl+V) ────────────────────
+//
+// Blazor-события не несут данные буфера обмена, поэтому paste перехватывается
+// здесь: картинка кодируется в base64 и уходит на сервер ([JSInvokable]
+// OnPastedImage на странице чата). Валидация (MIME/размер) и сохранение в
+// uploads/ — на сервере, те же, что у 📎. Текст/не-картинки не трогаем —
+// обычная вставка работает как обычно.
+//
+// Слушатель — делегированный (document), как autogrow/Enter выше: элемент
+// поля пересоздаётся при перерисовке страницы, ссылка на него не живуча.
+// Привязка (attach) идемпотентна — страница чата вызывает её после рендера.
+
+window.chatPaste = {
+    attach(el, dotNetRef) {
+        if (el) {
+            el.__chatPasteRef = dotNetRef;
+        }
+    },
+};
+
+document.addEventListener('paste', async (e) => {
+    const el = e.target;
+    if (!(el instanceof HTMLTextAreaElement) || !el.__chatPasteRef) {
+        return;
+    }
+
+    const items = e.clipboardData ? e.clipboardData.items : null;
+    if (!items) {
+        return;
+    }
+
+    // Картинки из буфера (файлы-картинки; скриншоты тоже приходят как file).
+    const images = [];
+    for (const item of items) {
+        if (item.kind !== 'file') {
+            continue;
+        }
+        const file = item.getAsFile();
+        if (file && file.type && file.type.startsWith('image/')) {
+            images.push(file);
+        }
+    }
+    if (images.length === 0) {
+        return;
+    }
+
+    // Картинка — в вложения, не в текст: гасим дефолтную вставку.
+    e.preventDefault();
+
+    for (const file of images) {
+        try {
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            let binary = '';
+            const chunk = 0x8000; // стек-безопасно для больших картинок
+            for (let i = 0; i < bytes.length; i += chunk) {
+                binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+            }
+            await el.__chatPasteRef.invokeMethodAsync(
+                'OnPastedImage', btoa(binary), file.type, file.name || '');
+        } catch {
+            // сервер/компонент недоступны — best-effort
+        }
+    }
+});
+
 // ── Автовысота поля ввода сообщения ──────────────────────────────────────────
 // textarea растит высоту по контенту (перенос строк вместо горизонтального
 // скролла). Поле стоит внизу ноды/чата — когда растёт, «съедает» область

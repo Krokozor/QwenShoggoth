@@ -1,3 +1,5 @@
+using Shoggoth.Core.Chat;
+
 namespace Shoggoth.Core.Tools;
 
 /// <summary>
@@ -34,6 +36,22 @@ public sealed class ToolLimitsOptions
     /// <summary>Автокаппинг вывода тулз в AgentLoop (&gt;порога → attachment + превью).</summary>
     public AutoCapLimits AutoCap { get; set; } = new();
 
+    /// <summary>load_image: картинок за вызов (кап контекста).</summary>
+    public LoadImageLimits LoadImage { get; set; } = new();
+
+    /// <summary>pty_read: дефолт max_bytes, когда модель его не передала.</summary>
+    public PtyLimits Pty { get; set; } = new();
+
+    /// <summary>browser_extract (пагинация строк) и browser_wait (таймауты ожидания).</summary>
+    public BrowserLimits Browser { get; set; } = new();
+
+    /// <summary>
+    /// Лимиты мультимодальности (вложения 📎, load_image, оценка компакции).
+    /// Тот же файл и тот же UI («Настройки → Инструменты»): хост берёт мутабельный
+    /// синглтон MultimodalOptions отсюда — правка действует немедленно.
+    /// </summary>
+    public MultimodalOptions Multimodal { get; set; } = new();
+
     /// <summary>
     /// W5-10 (волна 5): значения из config/tools.json могли быть правки руками
     /// (отрицательные/нулевые) — UI их не пропускает, файл — да. Нелегитимные
@@ -43,8 +61,11 @@ public sealed class ToolLimitsOptions
     /// и таймаут webfetch) — тулзы не режут вывод, ответственность на юзере.
     /// Не легален для memory-страховок (MaxFileBytes: ReadAllLines держит файл
     /// в памяти), ReDoS-таймаута grep (хэнг не отменяется токеном), потолка
-    /// редиректов и длины URL — там 0 и значения &lt; -1 тоже в дефолты.
-    /// Таймауты shell: -1 легален («без таймаута»).
+    /// редиректов и длины URL, потолка записей detach — там 0 и значения &lt; -1
+    /// тоже в дефолты.
+    /// Таймауты shell и idle-таймаут LLM-стрима: -1 легален («без таймаута»).
+    /// Лимиты load_image/pty_read/browser_extract/browser_wait следуют той же
+    /// развилке: капы контекста допускают -1, страховки — только положительные.
     /// </summary>
     public void Sanitize()
     {
@@ -84,6 +105,35 @@ public sealed class ToolLimitsOptions
         // Потолок редиректов — страховка от циклов: -1 не разрешён.
         if (WebFetch.MaxRedirects <= 0) { WebFetch.MaxRedirects = defaults.WebFetch.MaxRedirects; }
         if (WebFetch.MaxUrlLength <= 0) { WebFetch.MaxUrlLength = defaults.WebFetch.MaxUrlLength; }
+
+        // load_image: кап контекста — -1 (без лимита) легален.
+        if (LoadImage.MaxImagesPerCall is 0 or < -1) { LoadImage.MaxImagesPerCall = defaults.LoadImage.MaxImagesPerCall; }
+
+        // pty_read: дефолт вывода — -1 («без лимита», читать весь новый вывод) легален.
+        if (Pty.ReadDefaultMaxBytes is 0 or < -1) { Pty.ReadDefaultMaxBytes = defaults.Pty.ReadDefaultMaxBytes; }
+
+        // browser: extract — капы контекста (-1 = все строки/без потолка легальны);
+        // wait — дефолт и нижняя граница только положительные, потолок -1 = без потолка.
+        if (Browser.ExtractDefaultLines is 0 or < -1) { Browser.ExtractDefaultLines = defaults.Browser.ExtractDefaultLines; }
+        if (Browser.ExtractMaxLines is 0 or < -1) { Browser.ExtractMaxLines = defaults.Browser.ExtractMaxLines; }
+        if (Browser.WaitDefaultTimeoutMs <= 0) { Browser.WaitDefaultTimeoutMs = defaults.Browser.WaitDefaultTimeoutMs; }
+        if (Browser.WaitMinTimeoutMs <= 0) { Browser.WaitMinTimeoutMs = defaults.Browser.WaitMinTimeoutMs; }
+        if (Browser.WaitMaxTimeoutMs is 0 or < -1) { Browser.WaitMaxTimeoutMs = defaults.Browser.WaitMaxTimeoutMs; }
+        // min выше max (обе положительные — рассинхрон ручной правки): потолок
+        // — страховка, граница подстраивается под него (Math.Clamp в тулзе при
+        // min > max кинул бы исключение; UI-валидация SaveToolLimits тоже режет).
+        if (Browser.WaitMaxTimeoutMs > 0 && Browser.WaitMinTimeoutMs > Browser.WaitMaxTimeoutMs)
+        {
+            Browser.WaitMinTimeoutMs = Browser.WaitMaxTimeoutMs;
+        }
+
+        // shell: потолок записей detach — гигиеническая страховка (история в
+        // памяти и processes.json), -1 не разрешён.
+        if (Shell.MaxDetachedRecords <= 0) { Shell.MaxDetachedRecords = defaults.Shell.MaxDetachedRecords; }
+
+        // Мультимодальность: свой Sanitize (MaxUploadBytes/ImageTokenEstimate —
+        // только положительные, whitelist не может быть пустым).
+        Multimodal.Sanitize();
     }
 }
 
@@ -154,6 +204,56 @@ public sealed class ShellLimits
 
     /// <summary>Одна сборка или проверка за раз на весь хост. Обычные команды идут параллельно.</summary>
     public bool SerializeBuilds { get; set; }
+    /// <summary>
+    /// Потолок записей detach-процессов на агента (история для action=list и
+    /// панели «Процессы»): вытесняем старые. Гигиеническая страховка (записи
+    /// живут в памяти и processes.json) — только положительное.
+    /// </summary>
+    public int MaxDetachedRecords { get; set; } = 50;
+}
+
+/// <summary>
+/// load_image: кап количества картинок за один вызов. Кап контекста:
+/// -1 = «без лимита» (ответственность на юзере — один вызов может утонуть
+/// в картинках), 0 и значения &lt; -1 — мусор → дефолты.
+/// </summary>
+public sealed class LoadImageLimits
+{
+    public int MaxImagesPerCall { get; set; } = 8;
+}
+
+/// <summary>
+/// pty_read: дефолт max_bytes, когда модель не передала параметр.
+/// -1 = «без лимита» (читать весь новый вывод с прошлого чтения); модель
+/// всё равно может передать свой max_bytes на вызов.
+/// </summary>
+public sealed class PtyLimits
+{
+    public int ReadDefaultMaxBytes { get; set; } = 64 * 1024;
+}
+
+/// <summary>
+/// browser_extract (пагинация строк) и browser_wait (таймаут ожидания).
+/// Капы extract — капы контекста: -1 = «без лимита»/«все строки» легальны.
+/// Таймауты wait: дефолт и нижняя граница только положительные; потолок
+/// -1 = потолка нет (модель может запросить любой таймаут).
+/// </summary>
+public sealed class BrowserLimits
+{
+    /// <summary>Строк browser_extract, когда limit не передан. -1 = все строки до конца страницы.</summary>
+    public int ExtractDefaultLines { get; set; } = 100;
+
+    /// <summary>Потолок limit, который модель может запросить сама. -1 = потолка нет.</summary>
+    public int ExtractMaxLines { get; set; } = 500;
+
+    /// <summary>Таймаут browser_wait по умолчанию (мс), когда модель не передала timeout_ms.</summary>
+    public int WaitDefaultTimeoutMs { get; set; } = 10_000;
+
+    /// <summary>Нижняя граница таймаута, который может запросить модель (мс).</summary>
+    public int WaitMinTimeoutMs { get; set; } = 100;
+
+    /// <summary>Потолок таймаута browser_wait (мс). -1 = потолка нет.</summary>
+    public int WaitMaxTimeoutMs { get; set; } = 120_000;
 }
 
 /// <summary>

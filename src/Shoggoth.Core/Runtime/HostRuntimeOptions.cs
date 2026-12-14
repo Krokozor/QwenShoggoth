@@ -17,4 +17,116 @@ public sealed class HostRuntimeOptions
     /// реально видела»). Дефолт — false.
     /// </summary>
     public bool SavePrompts { get; set; }
+
+    /// <summary>
+    /// Idle-таймаут LLM-стрима (секунды): нет данных от сервера столько —
+    /// соединение обрывается (OpenAiLlmClient; зависший SSE-стрим висел бы
+    /// вечно, удерживая слот). -1 = без таймаута (ждать сколько нужно; отмена
+    /// хода всё равно убивает запрос). 0 и значения &lt; -1 — мусор (ручная
+    /// правка файла) → дефолт при загрузке (Sanitize).
+    /// </summary>
+    public int LlmStreamIdleTimeoutSeconds { get; set; } = 120;
+
+    /// <summary>
+    /// Политика ретраев хода при серверных ошибках (5xx) и нехватке слотов
+    /// (issue #48): «failfast» — ход падает на первой ошибке; «bounded» —
+    /// бюджет <see cref="RetryMaxAttempts"/> повторов с бэкоффом (дефолт,
+    /// прежнее поведение); «persistent» — повторять, пока не освободится слот
+    /// или не исчерпается <see cref="PersistentRetryMaxMinutes"/> (кап от
+    /// бесконечных циклов). Неизвестное значение → «bounded» (Sanitize).
+    /// </summary>
+    public string RetryMode { get; set; } = RetryModes.Bounded;
+
+    /// <summary>Бюджет повторов хода для режима «bounded» (0 = без повторов).</summary>
+    public int RetryMaxAttempts { get; set; } = 3;
+
+    /// <summary>База экспоненциального бэкоффа ретраев хода, мс.</summary>
+    public int RetryBackoffBaseMs { get; set; } = 200;
+
+    /// <summary>Кэп экспоненциального бэкоффа ретраев хода, мс.</summary>
+    public int RetryBackoffMaxMs { get; set; } = 2000;
+
+    /// <summary>
+    /// Кап суммарного ожидания для режима «persistent», минуты: сколько ход
+    /// долбится до слота, прежде чем объявить ошибку (защита от бесконечных
+    /// циклов — критерий приёмки issue #48).
+    /// </summary>
+    public int PersistentRetryMaxMinutes { get; set; } = 30;
+
+    /// <summary>
+    /// Таймаут ожидания свободного серверного слота на одну аренду, секунды
+    /// (SlotManager.SlotWaitTimeout): насыщенный endpoint не вешает ход вечно.
+    /// По исчерпании — SlotWaitTimeoutException, которую политика ретраев
+    /// решает судьбу хода (см. <see cref="RetryMode"/>).
+    /// </summary>
+    public int SlotWaitTimeoutSeconds { get; set; } = 300;
+
+    /// <summary>Клампинг мусорных значений из конфига (паттерн ToolLimitsOptions.Sanitize).</summary>
+    public void Sanitize()
+    {
+        if (LlmStreamIdleTimeoutSeconds is 0 or < -1)
+        {
+            LlmStreamIdleTimeoutSeconds = 120;
+        }
+
+        RetryMode = RetryModes.Normalize(RetryMode);
+        if (RetryMaxAttempts is < 0 or > 1000)
+        {
+            RetryMaxAttempts = 3;
+        }
+
+        if (RetryBackoffBaseMs is < 1 or > 60_000)
+        {
+            RetryBackoffBaseMs = 200;
+        }
+
+        if (RetryBackoffMaxMs is < 1 or > 600_000)
+        {
+            RetryBackoffMaxMs = 2000;
+        }
+
+        if (RetryBackoffMaxMs < RetryBackoffBaseMs)
+        {
+            RetryBackoffMaxMs = RetryBackoffBaseMs;
+        }
+
+        if (PersistentRetryMaxMinutes is < 1 or > 1440)
+        {
+            PersistentRetryMaxMinutes = 30;
+        }
+
+        if (SlotWaitTimeoutSeconds is < 1 or > 86_400)
+        {
+            SlotWaitTimeoutSeconds = 300;
+        }
+    }
+}
+
+/// <summary>
+/// Имена режимов политики ретраев хода (<see cref="HostRuntimeOptions.RetryMode"/>).
+/// Строки, а не enum: settings.json правят руками и через UI, строка прощает
+/// регистр/пробелы; неизвестное значение нормализуется в bounded.
+/// </summary>
+public static class RetryModes
+{
+    /// <summary>Ход падает на первой серверной ошибке / нехватке слота.</summary>
+    public const string FailFast = "failfast";
+
+    /// <summary>Бюджет повторов с бэкоффом (прежнее поведение, дефолт).</summary>
+    public const string Bounded = "bounded";
+
+    /// <summary>Повторять до освобождения слота, с капом по времени.</summary>
+    public const string Persistent = "persistent";
+
+    /// <summary>Нормализовать имя режима: регистр/пробелы/дефисы → канон; мусор → bounded.</summary>
+    public static string Normalize(string? mode)
+    {
+        var raw = (mode ?? string.Empty).Trim().ToLowerInvariant().Replace('-', '_').Replace(' ', '_');
+        return raw switch
+        {
+            FailFast or "fail_fast" => FailFast,
+            Persistent => Persistent,
+            _ => Bounded,
+        };
+    }
 }

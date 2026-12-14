@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text;
+using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Llm;
@@ -254,6 +255,21 @@ public sealed class AgentLoop
                             CallId = call.Id,
                             CallName = call.Name,
                             Result = $"Error: tool '{call.Name}' не разрешена профилем '{deniedProfile.Id}'",
+                        });
+                        continue;
+                    }
+
+                    // Кривые аргументы ask_human — ошибка как результат тулзы (модель
+                    // увидит её и исправится), а не смерть хода: терминал маршрутизируется
+                    // только с валидным опросником. Тот же паттерн, что и denial выше.
+                    if (call.Name == ToolNames.AskHuman
+                        && AskHumanPayload.Validate(call.ArgumentsJson) is { } invalid)
+                    {
+                        batch.Add(new BatchResult
+                        {
+                            CallId = call.Id,
+                            CallName = call.Name,
+                            Result = $"Error: {invalid}",
                         });
                         continue;
                     }

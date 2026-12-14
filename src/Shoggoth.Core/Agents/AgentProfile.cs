@@ -177,6 +177,14 @@ public sealed class AgentLimits
     /// </summary>
     public int MaxTurns { get; set; } = 200;
 
+    /// <summary>
+    /// Потолок рероллов пустого ответа модели за ход (AgentLoop.MaxEmptyRerolls):
+    /// модель не дала ни текста, ни тулзов — запрос рероллится (пустое
+    /// assistant-сообщение в разговор не добавляется). -1 — рероллы без лимита
+    /// (профиль отвечает за то, чем зацикливание ловят вместо потолка).
+    /// </summary>
+    public int MaxEmptyRerolls { get; set; } = 2;
+
     public double Temperature { get; set; } = 0.2;
 
     public int MaxTokens { get; set; } = 4096;

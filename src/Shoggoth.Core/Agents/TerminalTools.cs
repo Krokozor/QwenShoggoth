@@ -31,21 +31,42 @@ public static class TerminalTools
         new()
         {
             Name = ToolNames.AskHuman,
-            Description = "Director only. Ask the human for a decision on the active card. " +
-                "Include the task id, the question, 2-5 options, your recommendation and the " +
-                "consequences. The turn ends. The answer or refusal arrives in your inbox. " +
-                "Do not treat the decision as made until the answer arrives.",
+            Description = "Director only. Ask the human one or more questions (a survey). " +
+                "Each question has a short header, the question text, and 2-6 options with a label " +
+                "and an optional description; set multiple=true to allow picking several options. " +
+                "Put your recommendation and the consequences into the question text or option " +
+                "descriptions. The turn ends. The answers - or an explicit refusal - arrive in your " +
+                "inbox; use them to plan (create/update cards as needed). Do not treat the decision " +
+                "as made until the answer arrives.",
             ParametersJsonSchema = """
                 {
                   "type":"object",
                   "properties":{
-                    "task":{"type":"string"},
-                    "question":{"type":"string","maxLength":1000},
-                    "options":{"type":"array","minItems":2,"maxItems":5,"items":{"type":"string","maxLength":300}},
-                    "recommendation":{"type":"string","maxLength":500},
-                    "impact":{"type":"string","maxLength":1000}
+                    "questions":{
+                      "type":"array","minItems":1,"maxItems":5,
+                      "items":{
+                        "type":"object",
+                        "properties":{
+                          "header":{"type":"string","maxLength":60},
+                          "question":{"type":"string","maxLength":1000},
+                          "options":{
+                            "type":"array","minItems":2,"maxItems":6,
+                            "items":{
+                              "type":"object",
+                              "properties":{
+                                "label":{"type":"string","maxLength":80},
+                                "description":{"type":"string","maxLength":300}
+                              },
+                              "required":["label"]
+                            }
+                          },
+                          "multiple":{"type":"boolean"}
+                        },
+                        "required":["header","question","options"]
+                      }
+                    }
                   },
-                  "required":["task","question","options","recommendation","impact"]
+                  "required":["questions"]
                 }
                 """,
         },

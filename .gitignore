@@ -31,6 +31,8 @@ src/Shoggoth.Host/config/repos.json
 /config/roslyn.json
 # Runtime-порядок тулз (оверрайды Order из UI, ROLE_TOOL_ACCESS §4) — user-конфиг.
 /config/tools-order.json
+# Лимиты тулз (правятся в «Настройки → Инструменты», DESIGN §18.4) — user-конфиг.
+/config/tools.json
 
 # Logs and debug artifacts
 *.log

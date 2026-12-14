@@ -27,11 +27,12 @@ public static class PtyTools
     public static void RegisterAll(
         InMemoryToolRegistry registry,
         IPtyService pty,
-        DetachedProcessManager detached)
+        DetachedProcessManager detached,
+        ToolLimitsOptions limits)
     {
         registry.Register(new PtyStartTool(pty, detached));
         registry.Register(new PtySendTool(pty));
-        registry.Register(new PtyReadTool(pty));
+        registry.Register(new PtyReadTool(pty, limits));
     }
 }
 
@@ -288,9 +289,22 @@ public sealed class PtyReadTool : ITool
 {
     private readonly IPtyService _pty;
 
-    public PtyReadTool(IPtyService pty) => _pty = pty;
+    /// <summary>Дефолт max_bytes читается из настроек (config/tools.json →
+    /// Pty.ReadDefaultMaxBytes; -1 = без лимита). Null (тесты) — дефолт класса.</summary>
+    private readonly ToolLimitsOptions? _limits;
+    private static readonly PtyLimits DefaultLimits = new();
 
-    public ToolDefinition Definition { get; } = new()
+    public PtyReadTool(IPtyService pty, ToolLimitsOptions? limits = null)
+    {
+        _pty = pty;
+        _limits = limits;
+    }
+
+    /// <summary>Описание рендерится лениво ({{pty_read_default_bytes}} →
+    /// текущее значение настроек — ToolLimitTemplates).</summary>
+    public ToolDefinition Definition => ToolLimitTemplates.Render(RawDefinition, _limits);
+
+    private static readonly ToolDefinition RawDefinition = new()
     {
         Name = ToolNames.PtyRead,
         Description =
@@ -299,7 +313,7 @@ public sealed class PtyReadTool : ITool
             "loop is self-delimiting: send → read → send → read. Returns '(no new output)' when " +
             "nothing new. The full history is in the log file (read_file).",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"pid":{"type":"integer","description":"PID of the process from pty_start"},"max_bytes":{"type":"integer","description":"Maximum bytes to return in one call (default 65536)"}},"required":["pid"]}""",
+            """{"type":"object","properties":{"pid":{"type":"integer","description":"PID of the process from pty_start"},"max_bytes":{"type":"integer","description":"Maximum bytes to return in one call (default: {{pty_read_default_bytes}})"}},"required":["pid"]}""",
     };
 
     public Task<string> ExecuteAsync(
@@ -314,7 +328,12 @@ public sealed class PtyReadTool : ITool
             return Task.FromResult("Error: обязателен pid (из pty_start)");
         }
 
-        var maxBytes = ToolArguments.GetInt(document, "max_bytes", 65536);
+        // Дефолт из настроек; -1 (без лимита) → int.MaxValue: ReadLog прочитает
+        // весь доступный хвост (Math.Min(available, max)). Явный max_bytes модели
+        // приоритетнее дефолта — как и раньше.
+        var configured = _limits?.Pty.ReadDefaultMaxBytes ?? DefaultLimits.ReadDefaultMaxBytes;
+        var maxBytes = ToolArguments.GetInt(
+            document, "max_bytes", configured < 0 ? int.MaxValue : configured);
         try
         {
             var text = _pty.ReadNew(pid, context.AgentId, maxBytes);

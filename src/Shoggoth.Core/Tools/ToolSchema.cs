@@ -19,9 +19,14 @@ public static class ToolSchema
     /// [Tool], схема — из [ToolParameter]-свойств вложенного <c>Args</c>.
     /// Без [Tool] или без Args — исключение (ошибка регистрации, не тихий default).
     /// </summary>
-    public static ToolDefinition From<TTool>()
+    public static ToolDefinition From<TTool>() => From(typeof(TTool));
+
+    /// <summary>
+    /// Неgeneric-форма <see cref="From{TTool}"/>: обход всех [Tool]-тулз
+    /// рефлексией (guard-тесты конвенции описаний, документация).
+    /// </summary>
+    public static ToolDefinition From(Type toolType)
     {
-        var toolType = typeof(TTool);
         var tool = toolType.GetCustomAttribute<ToolAttribute>()
             ?? throw new InvalidOperationException($"тулза {toolType.Name} без атрибута [Tool]");
         var argsType = toolType.GetNestedType("Args")

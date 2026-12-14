@@ -31,9 +31,15 @@
             cls: 'ws-edge ws-edge--line',
             path: (a, b) => `M ${a.x} ${a.y} L ${b.x} ${b.y}`,
         },
+        // Статичное щупальце: ЗАЛИТЫЙ сужающийся конус (tentacleOutline по
+        // сэмплированной Безье со статичным изгибом) — тот же язык формы,
+        // что у squirm, но без физики. flowPath: рёбра-потоки остаются
+        // тонкими штрихами — конус только для иерархии.
         tentacle: {
             cls: 'ws-edge ws-edge--tentacle',
-            path: tentaclePath,
+            path: staticTentacle,
+            flowPath: tentaclePath,
+            filled: true,
         },
         pulse: {
             cls: 'ws-edge ws-edge--pulse',
@@ -311,7 +317,11 @@
             // скачков. «Толстые ленивые щупальца», пресет задаёт форму пути.
             // Стрелка (marker-end) — от родителя к ребёнку (TEAM_SETUP).
             const hier = edgeBetween(rects[parentId], rects[n.dataset.agentId]);
-            addEdge(style, hier.from, hier.to, null, true);
+            // Залитый пресет: marker-end не ставим (на замкнутом контуре
+            // маркер сел бы в основание и смотрел бы назад) — вместо него
+            // жало-стрелка на кончике.
+            addEdge(style, hier.from, hier.to, null, !style.filled);
+            if (style.filled) addStinger(hier.from, hier.to);
             // Рёбра-потоки (CHAT_STYLE_EDGES волна 4): data-flow-in=
             // "fromId:epochMs,..." — кто писал в эту ноду. Тоже от границы
             // к границе (не из центра в центр — линия не режет ноды).
@@ -331,7 +341,10 @@
 
     function addEdge(style, from, to, cls, marker) {
         const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        path.setAttribute('d', style.path(from, to));
+        // Залитые пресеты (tentacle) рисуют иерархию конусом; рёбра-потоки
+        // остаются тонкими штрихами (flowPath).
+        const pathFn = cls && style.flowPath ? style.flowPath : style.path;
+        path.setAttribute('d', pathFn(from, to));
         path.setAttribute('class', cls || style.cls);
         if (marker) path.setAttribute('marker-end', 'url(#ws-arrow)');
         edgesSvg.appendChild(path);
@@ -583,10 +596,13 @@
     // сужение делает ребро похожим на щупальце, а не на червя равной толщины.
     // Конструкция: нормали к цепочке → левый/правый края → Catmull-Rom по
     // краям + крышки у основания и кончика.
-    function tentacleOutline(pts) {
+    // base/tip — ширина у основания/кончика: у squirm родные 6/0.5, у
+    // статичного пресета тело толще и кончик тупее (иначе на обычном зуме
+    // конус читается как волосок, а не как щупальце).
+    function tentacleOutline(pts, base = 6, tip = 0.5) {
         const n = pts.length;
-        const BASE = 6;   // px — ширина у основания
-        const TIP = 0.5;  // px — ширина у кончика
+        const BASE = base;   // px — ширина у основания
+        const TIP = tip;     // px — ширина у кончика
         const left = [];
         const right = [];
         for (let i = 0; i < n; i++) {
@@ -611,24 +627,68 @@
         return d + ' Z';
     }
 
-    // Статичное щупальце для prefers-reduced-motion: кубическая Безье (те же
-    // управляющие точки, что у tentaclePath) сэмплируется в цепочку и
-    // прогоняется через контур — получается тот же конус без физики.
-    function staticTentacle(a, b) {
+    // Сэмплинг цепочки щупальца: кубическая Безье (те же управляющие точки,
+    // что у tentaclePath) + статичный перпендикулярный изгиб (sin t·π,
+    // амплитуда как в makeSquirmEdge). Изгиб не даёт кривой выродиться в
+    // палку, когда ноды выстроены в линию, и не требует физики.
+    function sampleTentacle(a, b) {
         const k = Math.min(130, Math.max(26, Math.hypot(b.x - a.x, b.y - a.y) * 0.42));
         const c1 = { x: a.x + a.dx * k, y: a.y + a.dy * k };
         const c2 = { x: b.x + b.dx * k, y: b.y + b.dy * k };
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const px = -dy / len;
+        const py = dx / len;
+        const bend = Math.min(10, len * 0.06);
         const pts = [];
         const N = 12;
         for (let i = 0; i < N; i++) {
             const t = i / (N - 1);
             const mt = 1 - t;
+            const w = Math.sin(t * Math.PI) * bend;
             pts.push({
-                x: mt * mt * mt * a.x + 3 * mt * mt * t * c1.x + 3 * mt * t * t * c2.x + t * t * t * b.x,
-                y: mt * mt * mt * a.y + 3 * mt * mt * t * c1.y + 3 * mt * t * t * c2.y + t * t * t * b.y,
+                x: mt * mt * mt * a.x + 3 * mt * mt * t * c1.x + 3 * mt * t * t * c2.x + t * t * t * b.x + px * w,
+                y: mt * mt * mt * a.y + 3 * mt * mt * t * c1.y + 3 * mt * t * t * c2.y + t * t * t * b.y + py * w,
             });
         }
-        return tentacleOutline(pts);
+        return pts;
+    }
+
+    // Статичное щупальце (залитый конус): язык формы squirm-а без физики —
+    // пресет tentacle и prefers-reduced-motion. Тело толще squirm-овского
+    // (11px у основания) и кончик тупой (2.5px): на обычном зуме тонкий конус
+    // (6/0.5) читается как кривая линия, а не как щупальце.
+    function staticTentacle(a, b) {
+        return tentacleOutline(sampleTentacle(a, b), 11, 2.5);
+    }
+
+    // «Жвало» — наконечник стрелки на кончике залитого щупальца. SVG-маркер
+    // (marker-end) на замкнутом контуре сел бы в его последнюю вершину
+    // (основание) и смотрел бы назад, поэтому стрелка — отдельный треугольник
+    // по касательной к кончику.
+    function addStinger(a, b) {
+        const pts = sampleTentacle(a, b);
+        const p = pts[pts.length - 1];
+        const q = pts[pts.length - 2];
+        let dx = p.x - q.x;
+        let dy = p.y - q.y;
+        const len = Math.hypot(dx, dy) || 1;
+        dx /= len;
+        dy /= len;
+        const size = 9;
+        const bx = p.x - dx * size * 0.4;
+        const by = p.y - dy * size * 0.4;
+        const px = -dy;
+        const py = dx;
+        const w = size * 0.6;
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('d',
+            `M ${round1(p.x + dx * size * 0.6)} ${round1(p.y + dy * size * 0.6)} ` +
+            `L ${round1(bx + px * w)} ${round1(by + py * w)} ` +
+            `L ${round1(bx - px * w)} ${round1(by - py * w)} Z`);
+        path.setAttribute('class', 'ws-edge-stinger');
+        edgesSvg.appendChild(path);
     }
 
     function round1(v) {
@@ -1182,10 +1242,9 @@
     function bind() {
         // Зум колесом к курсору.
         container.addEventListener('wheel', (e) => {
-            // Колесо над телом ноды скроллит чат, а не зумит канву.
-            if (e.target.closest('.ws-node-body')) return;
-            // Колесо над системным доком скроллит сам док (SYSTEM_DOCK).
-            if (e.target.closest('.sysdock')) return;
+            // Колесо над телом ноды (или над замком скролла на нём) скроллит
+            // чат, а не зумит канву.
+            if (e.target.closest('.ws-node-body, .ws-node-log')) return;
             // Зум отменяет авто-пан спавна (animatePan) — анимация не спорит.
             if (state.panAnim) {
                 cancelAnimationFrame(state.panAnim);
@@ -1213,9 +1272,6 @@
             // setPointerCapture + preventDefault выше съедают их клик,
             // и Blazor-обработчик (@onclick) никогда не срабатывает.
             if (e.target.closest('button, a, input, select, textarea')) return;
-
-            // Системный док: свои клики и скролл, не панорама канвы (SYSTEM_DOCK).
-            if (e.target.closest('.sysdock')) return;
 
             // Правый нижний угол ноды — ресайз: тянем ширину/высоту,
             // размеры уезжают в оверрайды вместе с позицией.
@@ -1345,6 +1401,19 @@
         observer.observe(world, { childList: true });
     }
 
+    // Состояние замка скролла (🔒/🔓). Тот же ключ localStorage, что у страницы
+    // чата агента (AgentChat.razor: shoggoth.chat.lock.<agentId>) — замок общий
+    // для ноды канвы и полного чата. Нет записи — закрыт (дефолт); localStorage
+    // недоступен — тоже закрыт (дефолт, косметика не ломает залипание).
+    function isChatLocked(agentId) {
+        if (!agentId) return true;
+        try {
+            return localStorage.getItem('shoggoth.chat.lock.' + agentId) !== '0';
+        } catch {
+            return true;
+        }
+    }
+
     window.workspace = {
         init,
         // Пресет рёбер графа (CHAT_STYLE_EDGES волна 4): смена на ходу,
@@ -1382,9 +1451,15 @@
         },
         // Залипание скролла нод к концу: force — принудительно (первая
         // отрисовка/отправка), иначе — только если пользователь у конца.
+        // Замок (🔒/🔓, ключ shoggoth.chat.lock.<agentId> — общий со страницей
+        // чата агента): открыт — ноду на новые сообщения не тянем. force
+        // замок игнорирует — та же семантика, что на странице чата: отправка
+        // всегда открывает конец чата.
         pinBodies(force) {
             if (!world) return;
             world.querySelectorAll('.ws-node-body').forEach(el => {
+                const node = el.closest('.ws-node');
+                if (!force && !isChatLocked(node ? node.dataset.agentId : null)) return;
                 if (force || el.scrollHeight - el.scrollTop - el.clientHeight < 40) {
                     el.scrollTop = el.scrollHeight;
                 }

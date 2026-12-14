@@ -541,6 +541,54 @@ public class BrowserToolsTests
     }
 
     [Fact]
+    public async Task Extract_DefaultLinesFromSettings()
+    {
+        // Дефолт пагинации — из настроек (config/tools.json → Browser.Extract*).
+        var hub = new FakeBrowserHub();
+        var agent = AgentId.New();
+        hub.Texts[agent] = string.Join('\n', Enumerable.Range(1, 350).Select(i => $"line {i}"));
+        var limits = new ToolLimitsOptions { Browser = { ExtractDefaultLines = 20 } };
+        var tool = new BrowserExtractTool(hub, limits);
+
+        var result = await tool.ExecuteAsync("""{}""", NewContext(agent));
+
+        Assert.Contains("Строки 1–20 из 350", result);
+        Assert.DoesNotContain("line 21", result);
+        Assert.Contains("(продолжение: offset=20)", result);
+    }
+
+    [Fact]
+    public async Task Extract_MaxLinesMinusOne_NoCap()
+    {
+        // Потолок -1 = без потолка: limit модели проходит целиком.
+        var hub = new FakeBrowserHub();
+        var agent = AgentId.New();
+        hub.Texts[agent] = string.Join('\n', Enumerable.Range(1, 600).Select(i => $"line {i}"));
+        var limits = new ToolLimitsOptions { Browser = { ExtractMaxLines = -1 } };
+        var tool = new BrowserExtractTool(hub, limits);
+
+        var result = await tool.ExecuteAsync(
+            """{"limit":1000}""", NewContext(agent));
+
+        Assert.Contains("Строки 1–600 из 600", result);
+    }
+
+    [Fact]
+    public async Task Extract_DefaultLinesMinusOne_AllLines()
+    {
+        // Дефолт -1 = все строки до конца страницы (как read_file).
+        var hub = new FakeBrowserHub();
+        var agent = AgentId.New();
+        hub.Texts[agent] = string.Join('\n', Enumerable.Range(1, 350).Select(i => $"line {i}"));
+        var limits = new ToolLimitsOptions { Browser = { ExtractDefaultLines = -1 } };
+        var tool = new BrowserExtractTool(hub, limits);
+
+        var result = await tool.ExecuteAsync("""{}""", NewContext(agent));
+
+        Assert.Contains("Строки 1–350 из 350", result);
+    }
+
+    [Fact]
     public async Task Extract_EmptyPage()
     {
         var tool = new BrowserExtractTool(new FakeBrowserHub());
@@ -651,6 +699,63 @@ public class BrowserToolsTests
             """{"text":"Готово"}""", NewContext(AgentId.New()));
 
         Assert.Contains("Условие выполнено", result);
+    }
+
+    [Fact]
+    public async Task Wait_TimeoutsFromSettings()
+    {
+        // Дефолт и потолок ожидания — из настроек (config/tools.json →
+        // Browser.Wait*): FakeBrowserHub пишет фактический timeout_ms в Calls.
+        var hub = new FakeBrowserHub();
+        var agent = AgentId.New();
+        var limits = new ToolLimitsOptions
+        {
+            Browser = { WaitDefaultTimeoutMs = 7777, WaitMaxTimeoutMs = -1 },
+        };
+        var tool = new BrowserWaitTool(hub, limits);
+
+        // timeout_ms не передан — дефолт из настроек.
+        await tool.ExecuteAsync("""{"selector":"#x"}""", NewContext(agent));
+        Assert.Contains("wait:#x:True:7777", hub.Calls);
+
+        // Потолок -1: модель может запросить таймаут больше дефолтного клампа.
+        await tool.ExecuteAsync(
+            """{"selector":"#y","timeout_ms":500000}""", NewContext(agent));
+        Assert.Contains("wait:#y:True:500000", hub.Calls);
+    }
+
+    [Fact]
+    public async Task Wait_DefaultTimeoutFromSettings_UsedWhenZero()
+    {
+        // Явный timeout_ms=0 — «не передан»: клампится к дефолту из настроек.
+        var hub = new FakeBrowserHub();
+        var agent = AgentId.New();
+        var limits = new ToolLimitsOptions { Browser = { WaitDefaultTimeoutMs = 4321 } };
+        var tool = new BrowserWaitTool(hub, limits);
+
+        await tool.ExecuteAsync(
+            """{"text":"ok","timeout_ms":0}""", NewContext(agent));
+
+        Assert.Contains("wait:ok:True:4321", hub.Calls);
+    }
+
+    [Fact]
+    public async Task Wait_MinAboveMax_DoesNotThrow_ClampsToMax()
+    {
+        // min > max (ручная правка мимо Sanitize/UI): тулза не падает —
+        // кламп складывается к потолку (Math.Min(min, max) как нижняя
+        // граница; потолок — страховка — сохраняется).
+        var hub = new FakeBrowserHub();
+        var agent = AgentId.New();
+        var limits = new ToolLimitsOptions
+        {
+            Browser = { WaitMinTimeoutMs = 5000, WaitMaxTimeoutMs = 1000 },
+        };
+        var tool = new BrowserWaitTool(hub, limits);
+
+        await tool.ExecuteAsync("""{"selector":"#x"}""", NewContext(agent));
+
+        Assert.Contains("wait:#x:True:1000", hub.Calls);
     }
 
     // ── Волна 2: key/select/scroll ──────────────────────────────────────────
@@ -1052,7 +1157,7 @@ public class BrowserToolsTests
     public void AllBrowserTools_DeclareBrowserShelf()
     {
         var registry = new InMemoryToolRegistry();
-        BrowserTools.RegisterAll(registry, new FakeBrowserHub());
+        BrowserTools.RegisterAll(registry, new FakeBrowserHub(), new ToolLimitsOptions());
 
         var definitions = registry.Definitions;
         Assert.Equal(17, definitions.Count);
@@ -1067,7 +1172,7 @@ public class BrowserToolsTests
     public void BrowserTools_NamesMatchToolNames()
     {
         var registry = new InMemoryToolRegistry();
-        BrowserTools.RegisterAll(registry, new FakeBrowserHub());
+        BrowserTools.RegisterAll(registry, new FakeBrowserHub(), new ToolLimitsOptions());
 
         Assert.Equal(
             [

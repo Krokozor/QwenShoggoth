@@ -43,13 +43,12 @@ public class AgentSupervisorPersistenceTests : IDisposable
     }
 
     private const string Question = """
-        {"task":"T-1","question":"Формат?","options":["CSV","JSON"],"recommendation":"CSV","impact":"Поменяется экспорт"}
+        {"questions":[{"header":"Формат","question":"В каком формате выгружать доску?","options":[{"label":"CSV","description":"для таблиц"},{"label":"JSON","description":"для API"}],"multiple":false}]}
         """;
 
     [Fact]
     public async Task Decision_RestartAndRacingAnswers_DeliverOneHumanMessage()
     {
-        _kanban.Create("Export");
         var first = WithDirector();
         var id = first.Spawn("director", "Dir");
         _llm.EnqueueToolCall("ask_human", Question);
@@ -60,12 +59,10 @@ public class AgentSupervisorPersistenceTests : IDisposable
 
         var second = WithDirector();
         second.RestoreSessions();
-        _kanban.Update("T-1", "Export CSV", null, 2, null, "human");
         var pending = Assert.Single(HumanDecision.Pending(_events.Read()));
-        Assert.False(pending.Stale);
-        Assert.Equal("CSV", pending.Request.Recommendation);
+        Assert.Equal("Формат", pending.Request.Questions[0].Header);
         var results = await Task.WhenAll(Enumerable.Range(0, 4)
-            .Select(_ => Task.Run(() => second.AnswerDecision(pending.Id, "JSON"))));
+            .Select(_ => Task.Run(() => second.AnswerDecision(pending.Id, "Формат: JSON"))));
         Assert.Single(results, accepted => accepted);
         Assert.Empty(HumanDecision.Pending(_events.Read()));
 
@@ -74,43 +71,38 @@ public class AgentSupervisorPersistenceTests : IDisposable
         Assert.False(third.AnswerDecision(pending.Id, "CSV"));
         var message = Assert.Single(third.GetSession(id).Inbox);
         Assert.Equal("human", message.From);
-        Assert.Contains("T-1", message.Text);
-        Assert.Contains("JSON", message.Text);
+        Assert.Contains("Формат: JSON", message.Text);
         _llm.EnqueueText("Получено");
         await third.RunTurnAsync(id);
         Assert.Empty(_agentStore.LoadInbox(id.Value));
     }
 
-    [Theory]
-    [InlineData("requirements")]
-    [InlineData("assignment")]
-    [InlineData("deleted")]
-    public async Task Decision_AnotherAttempt_CannotUseAnOldAnswer(string change)
+    [Fact]
+    public async Task Decision_MultipleQuestions_AnswerDelivered()
     {
-        _kanban.Create("Export");
         var supervisor = WithDirector();
         var id = supervisor.Spawn("director", "Dir");
-        _llm.EnqueueToolCall("ask_human", Question);
+        var payload = """
+            {"questions":[
+              {"header":"Q1","question":"Первый?","options":[{"label":"A"},{"label":"B"}],"multiple":false},
+              {"header":"Q2","question":"Второй?","options":[{"label":"X"},{"label":"Y"},{"label":"Z"}],"multiple":true}
+            ]}
+            """;
+        _llm.EnqueueToolCall("ask_human", payload);
         await supervisor.RunTurnAsync(id);
         var pending = Assert.Single(HumanDecision.Pending(_events.Read()));
-        switch (change)
-        {
-            case "requirements":
-                _kanban.Update("T-1", null, null, null, "Changed", "human");
-                _kanban.Update("T-1", null, null, null, "", "human");
-                break;
-            case "assignment": _kanban.Assign("T-1", id, "human"); break;
-            case "deleted": _kanban.Delete("T-1", "human"); break;
-        }
-        Assert.True(Assert.Single(HumanDecision.Pending(_events.Read())).Stale);
-        Assert.False(supervisor.AnswerDecision(pending.Id, "CSV"));
-        Assert.Empty(supervisor.GetSession(id).Inbox);
+        Assert.Equal(2, pending.Request.Questions.Length);
+        Assert.False(pending.Request.Questions[0].Multiple);
+        Assert.True(pending.Request.Questions[1].Multiple);
+        Assert.True(supervisor.AnswerDecision(pending.Id, "Q1: A\nQ2: X, Z"));
+        var text = Assert.Single(supervisor.GetSession(id).Inbox).Text;
+        Assert.Contains("Q1: A", text);
+        Assert.Contains("Q2: X, Z", text);
     }
 
     [Fact]
     public async Task Decision_WorkerCannotAskEvenByCallingTheToolDirectly()
     {
-        _kanban.Create("Export");
         var supervisor = WithDirector();
         var worker = supervisor.Spawn("worker", "Dev");
         _llm.EnqueueToolCall("ask_human", Question).EnqueueText("Готово");
@@ -120,9 +112,8 @@ public class AgentSupervisorPersistenceTests : IDisposable
     }
 
     [Fact]
-    public async Task Decision_Refusal_DoesNotApproveRecommendation()
+    public async Task Decision_Refusal_IsDeliveredExplicitly()
     {
-        _kanban.Create("Export");
         var supervisor = WithDirector();
         var id = supervisor.Spawn("director", "Dir");
         _llm.EnqueueToolCall("ask_human", Question);
@@ -136,7 +127,6 @@ public class AgentSupervisorPersistenceTests : IDisposable
     [Fact]
     public async Task Decision_RestoreRepairsCrashAfterSavingInbox()
     {
-        _kanban.Create("Export");
         var first = WithDirector();
         var id = first.Spawn("director", "Dir");
         _llm.EnqueueToolCall("ask_human", Question);
@@ -153,36 +143,20 @@ public class AgentSupervisorPersistenceTests : IDisposable
 
     [Theory]
     [InlineData("{}")]
-    [InlineData("""{"task":"T-1","question":"?","options":["A"," A "],"recommendation":"A","impact":"test"}""")]
-    [InlineData(Question)]
-    public async Task Decision_InvalidOrUnknownTask_DoesNotOpenQuestion(string payload)
+    [InlineData("""{"questions":[]}""")]
+    [InlineData("""{"questions":[{"header":"H","question":"?","options":[{"label":"A"},{"label":" A "}]}]}""")]
+    public async Task Decision_InvalidPayload_ReturnsToolErrorAndDoesNotOpenQuestion(string payload)
     {
         var supervisor = WithDirector();
         var id = supervisor.Spawn("director", "Dir");
         _llm.EnqueueToolCall("ask_human", payload);
+        _llm.EnqueueText("Понял, исправлю"); // модель видит ошибку-результат и отвечает
         var result = await supervisor.RunTurnAsync(id);
-        Assert.NotNull(result.Error);
+        Assert.Null(result.Error);          // ход не упал — ошибка стала результатом тулзы
+        Assert.Null(result.TerminalTool);   // ask_human не стал терминалом
         Assert.Empty(HumanDecision.Pending(_events.Read()));
-    }
-
-    [Fact]
-    public async Task Decision_DuplicateOrInvalidOptions_CannotReplaceOpenQuestion()
-    {
-        _kanban.Create("Export");
-        var supervisor = WithDirector();
-        var id = supervisor.Spawn("director", "Dir");
-        _llm.EnqueueToolCall("ask_human", Question.Replace("JSON", " csv "));
-        Assert.NotNull((await supervisor.RunTurnAsync(id)).Error);
-        Assert.Empty(HumanDecision.Pending(_events.Read()));
-
-        _llm.EnqueueToolCall("ask_human", Question);
-        await supervisor.RunTurnAsync(id);
-        var original = Assert.Single(HumanDecision.Pending(_events.Read()));
-        _llm.EnqueueToolCall("ask_human", Question);
-        Assert.NotNull((await supervisor.RunTurnAsync(id)).Error);
-        Assert.Equal(original.Id, Assert.Single(HumanDecision.Pending(_events.Read())).Id);
-        Assert.True(supervisor.AnswerDecision(original.Id, "TSV с заголовками"));
-        Assert.Contains("TSV с заголовками", Assert.Single(supervisor.GetSession(id).Inbox).Text);
+        Assert.Contains(_agentStore.LoadHistory(id.Value),
+            m => m.Role == ChatRole.Tool && m.Content.Contains("ask_human"));
     }
 
     private AgentSupervisor CreateSupervisor(CompactionOptions? compaction = null)

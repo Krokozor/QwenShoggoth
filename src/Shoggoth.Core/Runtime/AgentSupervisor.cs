@@ -1287,19 +1287,19 @@ public sealed class AgentSupervisor
     /// <summary>Null — явный отказ. Пробельная строка не считается ответом.</summary>
     public bool AnswerDecision(Guid id, string? answer)
     {
-        if (answer is not null && (string.IsNullOrWhiteSpace(answer) || answer.Length > 4000)) return false;
+        if (answer is not null && (string.IsNullOrWhiteSpace(answer) || answer.Length > 12000)) return false;
         var pending = HumanDecision.Pending(_events.Read()).FirstOrDefault(q => q.Id == id);
         if (pending is null || !_sessions.TryGetValue(new AgentId(pending.Agent), out var session)) return false;
         lock (session.InboxGate)
         lock (session)
         {
             if (session.Killed || session.Profile.EffectiveRole != AgentRole.Director) return false;
-            if (!_kanban.AnswerDecision(id, item =>
+            if (!_kanban.AnswerDecision(id, _ =>
             {
                 // Повтор после ошибки подтверждения уже сохранённого сообщения.
                 if (session.Inbox.Any(message => message.DecisionId == id)) return;
                 var response = answer is null ? "Отказ. Согласие не получено." : answer.Trim();
-                var text = $"[Решение {id} · {item.Request.Task}] {item.Request.Question}\n{response}";
+                var text = $"[Решение {id}]\n{response}";
                 var message = new InboxMessage(text, Actors.Human, DateTimeOffset.UtcNow) { DecisionId = id };
                 _store?.SaveInbox(session.Agent.Id.Value, [.. session.Inbox, message]);
                 session.Inbox.Enqueue(message);
@@ -1525,11 +1525,15 @@ public sealed class AgentSupervisor
             // повтор цикла. Флаг исключает зацикливание.
             var overflowRetried = false;
 
-            // Ретрай ошибки сервера (DIRECTOR_PROTOCOL, волна 4): 5xx — пауза
-            // (флаг WaitingForSlot), бэкофф-ожидание восстановления, повтор цикла.
-            // Бюджет: MaxServerRetries раз; по исчерпании — ошибка (исключение
-            // уйдёт во внешний catch).
+            // Политика ретраев хода (issue #48, config/settings.json): ошибки
+            // сервера (5xx) и ожидание слота (SlotWaitTimeoutException) — пауза
+            // (флаг WaitingForSlot), бэкофф-ожидание, повтор цикла. Режим:
+            // failfast (повторов нет), bounded (бюджет RetryMaxAttempts),
+            // persistent (пока не освободится слот или не выйдет
+            // PersistentRetryMaxMinutes — кап от бесконечных циклов). По
+            // исчерпании бюджета — ошибка (исключение уйдёт во внешний catch).
             var serverRetries = 0;
+            DateTimeOffset? retryStartedAt = null;
             while (true)
             {
                 try
@@ -1576,22 +1580,23 @@ public sealed class AgentSupervisor
                     await _compactionCoordinator.ForceCompactAsync(
                         session, linkedCts.Token, migrator);
                 }
-                catch (Exception ex) when (IsRetryableServerError(ex)
-                    && serverRetries < MaxServerRetries
+                catch (Exception ex) when (IsRetryableTurnError(ex)
+                    && CanRetryTurn(serverRetries, retryStartedAt)
                     && !linkedCts.IsCancellationRequested)
                 {
-                    // Ошибка сервера (5xx) — пауза и ожидание восстановления,
-                    // повтор цикла (DIRECTOR_PROTOCOL, волна 4). delegate_task
-                    // синхронный: пауза воркера растягивает ожидание директора —
-                    // приемлемо. По исчерпании бюджета (serverRetries >=
-                    // MaxServerRetries) фильтр не сматчится — исключение уйдёт
-                    // во внешний catch (outcome.Error).
+                    // Серверная ошибка (5xx) или насыщенный endpoint (слот-таймаут) —
+                    // пауза и ожидание восстановления, повтор цикла (DIRECTOR_PROTOCOL,
+                    // волна 4; политика — issue #48). delegate_task синхронный: пауза
+                    // воркера растягивает ожидание директора — приемлемо. По исчерпании
+                    // бюджета фильтр не сматчится — исключение уйдёт во внешний catch
+                    // (outcome.Error).
                     serverRetries++;
+                    retryStartedAt ??= DateTimeOffset.UtcNow;
                     session.SetWaitingForSlot(true);
                     SafeEvents.Invoke(SessionsChanged, OnEventError);
                     try
                     {
-                        await Task.Delay(ServerRetryBackoff(serverRetries), linkedCts.Token);
+                        await Task.Delay(TurnRetryBackoff(serverRetries), linkedCts.Token);
                     }
                     finally
                     {
@@ -1749,31 +1754,65 @@ public sealed class AgentSupervisor
         return outcome;
     }
 
-    // — Политика ошибок сервера (DIRECTOR_PROTOCOL, волна 4) ———————————————
+    // — Политика ошибок хода (DIRECTOR_PROTOCOL волна 4, issue #48) —————————
+
+    /// <summary>Режим политики ретраев хода (HostRuntimeOptions.RetryMode).</summary>
+    private enum RetryModeKind { FailFast, Bounded, Persistent }
 
     /// <summary>
-    /// Бюджет ретрая ошибки сервера: сколько раз повторить ход при 5xx с
-    /// бэкоффом, прежде чем объявить ошибку. Малый бюджет — транзитный сбой
-    /// сервера; при долгом отказе ход падает (очередь обработается на
-    /// следующем внешнем событии).
+    /// Повторяемая ли ошибка хода: серверная (5xx/408/429 —
+    /// <see cref="LlmHttpStatusException"/> с <c>IsClientError=false</c>, вина
+    /// сервера, а не запроса; connection-сбои уже ретраит RetryingLlmClient до
+    /// первого чанка; 4xx — вина клиента, повтор бессмысленен) либо таймаут
+    /// ожидания слота (endpoint насыщенный, ход до модели не дошёл — issue #48).
     /// </summary>
-    private const int MaxServerRetries = 3;
+    private static bool IsRetryableTurnError(Exception ex) =>
+        ex is SlotWaitTimeoutException
+            or LlmHttpStatusException { IsClientError: false };
 
     /// <summary>
-    /// Повторяемая ли ошибка сервера (DIRECTOR_PROTOCOL, волна 4): 5xx/408/429
-    /// (<see cref="LlmHttpStatusException"/> с <c>IsClientError=false</c> — вина
-    /// сервера, а не запроса). Connection-сбои уже ретраит RetryingLlmClient
-    /// (до первого чанка); 4xx (кроме 408/429) — вина клиента, повтор бессмысленен.
+    /// Разрешён ли повтор хода политикой (config/settings.json): failfast —
+    /// никогда; bounded — до RetryMaxAttempts; persistent — пока суммарное
+    /// ожидание не выйдет за PersistentRetryMaxMinutes (кап от бесконечных
+    /// циклов — критерий приёмки issue #48).
     /// </summary>
-    private static bool IsRetryableServerError(Exception ex) =>
-        ex is LlmHttpStatusException { IsClientError: false };
+    private bool CanRetryTurn(int attempts, DateTimeOffset? startedAt)
+    {
+        switch (RetryMode())
+        {
+            case RetryModeKind.FailFast:
+                return false;
+            case RetryModeKind.Persistent:
+                // Кап от бесконечных циклов (issue #48). 0 допустим только из
+                // тестов: Sanitize конфига и валидация UI не пропускают < 1.
+                return startedAt is null
+                    || DateTimeOffset.UtcNow - startedAt.Value
+                        < TimeSpan.FromMinutes(
+                            Math.Max(0, _hostOptions?.PersistentRetryMaxMinutes ?? 30));
+            default:
+                return attempts < Math.Max(0, _hostOptions?.RetryMaxAttempts ?? 3);
+        }
+    }
+
+    private RetryModeKind RetryMode() => RetryModes.Normalize(_hostOptions?.RetryMode) switch
+    {
+        RetryModes.FailFast => RetryModeKind.FailFast,
+        RetryModes.Persistent => RetryModeKind.Persistent,
+        _ => RetryModeKind.Bounded,
+    };
 
     /// <summary>
-    /// Экспоненциальный бэкофф ретрая ошибки сервера (волна 4): 200ms, 400ms,
-    /// 800ms… (кап 2s) — даёт серверу/слоту передышку перед повтором.
+    /// Экспоненциальный бэкофф ретрая хода (волна 4): base·2^(n-1) с кэпом
+    /// RetryBackoffMaxMs (config/settings.json) — даёт серверу/слоту передышку
+    /// перед повтором.
     /// </summary>
-    private static TimeSpan ServerRetryBackoff(int attempt) =>
-        TimeSpan.FromMilliseconds(Math.Min(200 * Math.Pow(2, attempt - 1), 2000));
+    private TimeSpan TurnRetryBackoff(int attempt)
+    {
+        var baseMs = Math.Max(1, _hostOptions?.RetryBackoffBaseMs ?? 200);
+        var maxMs = Math.Max(baseMs, _hostOptions?.RetryBackoffMaxMs ?? 2000);
+        var ms = Math.Min(maxMs, baseMs * Math.Pow(2, attempt - 1));
+        return TimeSpan.FromMilliseconds(ms);
+    }
 
     /// <summary>
     /// Персистентность разговора на конце хода (аудит: append-only история).
@@ -2998,6 +3037,7 @@ public sealed class AgentSupervisor
             Roslyn = _roslynOptions,
             MaxIterations = session.Profile.Limits.MaxTurns,
             MaxToolCalls = ResolveMaxToolCalls(session.Profile.Limits.MaxToolCallsPerTurn, _toolLimits),
+            MaxEmptyRerolls = session.Profile.Limits.MaxEmptyRerolls,
             Temperature = session.Profile.Limits.Temperature,
             MaxTokens = session.Profile.Limits.MaxTokens,
             TopP = session.Profile.Limits.TopP,

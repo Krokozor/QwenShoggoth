@@ -26,8 +26,9 @@ public class LoadImageToolTests : IDisposable
         }
     }
 
-    private LoadImageTool NewTool(long maxUploadBytes = 10 * 1024 * 1024) =>
-        new(new MultimodalOptions { MaxUploadBytes = maxUploadBytes });
+    private LoadImageTool NewTool(
+        long maxUploadBytes = 10 * 1024 * 1024, ToolLimitsOptions? limits = null) =>
+        new(new MultimodalOptions { MaxUploadBytes = maxUploadBytes }, limits);
 
     private static ToolContext NewContext(string? workDir, bool withStaging = true)
     {
@@ -154,6 +155,36 @@ public class LoadImageToolTests : IDisposable
 
         Assert.StartsWith("Error:", result);
         Assert.Contains("слишком много изображений", result);
+    }
+
+    [Fact]
+    public async Task TooManyPaths_CustomLimitFromSettings()
+    {
+        // Кап за вызов — из настроек (config/tools.json → LoadImage):
+        // лимит 2, три пути — ошибка.
+        WriteFile("shot.png");
+        var limits = new ToolLimitsOptions { LoadImage = { MaxImagesPerCall = 2 } };
+        var tool = NewTool(limits: limits);
+        var paths = string.Join(",", Enumerable.Range(1, 3).Select(i => "\"shot.png\""));
+
+        var result = await tool.ExecuteAsync($$"""{"paths":[{{paths}}]}""", NewContext(_root));
+
+        Assert.StartsWith("Error:", result);
+        Assert.Contains("3 > 2", result);
+    }
+
+    [Fact]
+    public async Task TooManyPaths_MinusOne_Unlimited()
+    {
+        // -1 = «без лимита»: кап контекста отключён, 9 картинок заходят.
+        WriteFile("shot.png");
+        var limits = new ToolLimitsOptions { LoadImage = { MaxImagesPerCall = -1 } };
+        var tool = NewTool(limits: limits);
+        var paths = string.Join(",", Enumerable.Range(1, 9).Select(i => "\"shot.png\""));
+
+        var result = await tool.ExecuteAsync($$"""{"paths":[{{paths}}]}""", NewContext(_root));
+
+        Assert.Contains("Загружено изображений: 9", result);
     }
 
     [Fact]

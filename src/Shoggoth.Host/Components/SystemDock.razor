@@ -1,20 +1,109 @@
 @*
-    SYSTEM_DOCK: системная панель — плавающий док в правом верхнем углу
-    рабочего пространства. Свёрнута — чип со сводкой по серверным слотам
-    (занято/ёмкость + очередь + цветовой статус); развернута — секции
-    виджетов. Первый виджет: «Серверные слоты» (§5.2/§16.2) — кто сейчас
-    держит аренду endpoint'а, с какого момента, сколько ждёт в очереди.
-    Состояние «открыт» живёт в localStorage (getItem/setItem — scroll.js).
-    Живость: Hub.Changed, обновления шлюза и тик 2 c пока развернут
-    (возраст арен и изменения слотов без событий агента).
+    SYSTEM_DOCK (контент виджета «Система» правого релса, WORKSPACE_RAIL):
+    серверные слоты (§5.2/§16.2) — кто держит аренду endpoint'а, с какого
+    момента, сколько ждёт в очереди. Хедер, сворачивание и персистентность —
+    на релсе (RailPanel); компонент монтируется только пока виджет открыт
+    (ленивый рендер RailWidget), поэтому тик 2 c стартует в OnInitialized
+    и гаснет в Dispose.
 *@
 @inject SlotManager Slots
 @inject GatewayDiscovery Gateway
 @inject ProjectRegistry Projects
 @inject LiveHub Hub
-@inject IJSRuntime JS
 @inject ConfigPaths Paths
 @implements IDisposable
+
+@{
+    var snapshot = BuildSnapshot();
+}
+
+<div class="sysdock-body">
+    <section class="sysdock-section">
+        <div class="sysdock-section-head">
+            <span>Серверные слоты</span>
+            <a class="sysdock-link" href="/dashboard"
+               title="Полная статистика — на дашборде">дашборд ↗</a>
+        </div>
+
+        @if (snapshot.Count == 0)
+        {
+            <p class="muted sysdock-empty">
+                В текущем режиме нет серверов. Проверьте подключения в настройках.
+            </p>
+        }
+        @foreach (var view in snapshot)
+        {
+            var model = view.Endpoint.GatewayManaged
+                ? Gateway.Status.Models.FirstOrDefault(m => m.Id == view.Endpoint.Id) : null;
+            <div class="slot-row">
+                <div class="slot-row-head">
+                    <span class="sysdock-dot @(view.Endpoint.Enabled ? (view.State == EndpointState.Up ? "ok" : "down") : "off")"
+                          title="@(view.Endpoint.Enabled
+                              ? (view.State == EndpointState.Up
+                                  ? "Endpoint доступен"
+                                  : "Endpoint лежит (пассивное здоровье, DESIGN.md §5.2)")
+                              : "Сервер выключен вручную (SERVER_TOGGLE): не выбирается ни в авто-режиме, ни для пиннинга")"></span>
+                    @if (model is null)
+                    {
+                        <code class="slot-row-id">@view.Endpoint.Id</code>
+                    }
+                    @if (!view.Endpoint.Enabled)
+                    {
+                        <span class="badge badge-down"
+                              title="Сервер выключен вручную: не участвует в маршрутизации. Включить — кнопкой питания справа (или в настройках, вкладка «Серверы»).">
+                            выключен
+                        </span>
+                    }
+                    <a class="@(model is null ? "muted" : "slot-row-gateway") slot-row-model"
+                       title="@(model is null ? view.Endpoint.Model : $"{model.Model} · {model.Id}")"
+                       href="@($"/settings?tab=models&server={Uri.EscapeDataString(view.Endpoint.Id)}")">
+                        @(Slots.ModelProfiles.Find(view.Endpoint)?.Name ?? (view.Endpoint.Model.Length > 0 ? view.Endpoint.Model : "Модель"))
+                    </a>
+                    <span class="slot-row-count @(view.IsFull ? "full" : "")"
+                          title="Занятые слоты / ёмкость endpoint'а">
+                        @view.Active/@view.Capacity
+                    </span>
+                    <button class="slot-row-toggle"
+                            title="@(view.Endpoint.Enabled
+                                ? $"Выключить сервер {view.Endpoint.Id}: перестанет выбираться автоматически и для пиннинга; агенты, запиненные на него, уйдут на доступные серверы (конфиг сохраняется — включите обратно одной кнопкой)"
+                                : $"Включить сервер {view.Endpoint.Id}: вернётся в маршрутизацию, пины на него снова заработают")"
+                            @onclick="() => ToggleServerEnabled(view.Endpoint.Id)">
+                        <svg class="power-icon" aria-hidden="true"><use href="#i-power" /></svg>
+                    </button>
+                </div>
+                @if (model?.Owners is { Length: > 0 } owners)
+                {
+                    <div class="slot-row-owners" title="@string.Join("\n", model.Providers!.Select(p => p.Caption))">
+                        @owners
+                    </div>
+                }
+                <div class="slot-bar" title="Занятость endpoint'а">
+                    <div class="slot-bar-fill @(view.IsFull ? "full" : "")"
+                         style="width:@(view.FillPercent)%"></div>
+                </div>
+                @if (view.Waiting > 0)
+                {
+                    <div class="slot-wait"
+                         title="Агенты ждут свободный слот (приоритетная очередь, §5.2)">
+                        ⏳ очередь: @view.Waiting
+                    </div>
+                }
+                @if (view.Holders.Count > 0)
+                {
+                    <div class="slot-holders">
+                        @foreach (var holder in view.Holders)
+                        {
+                            <a class="slot-holder" href="/agents/@holder.AgentId/chat"
+                               title="@($"Аренда с {holder.Since.LocalDateTime:HH:mm:ss} — открыть чат агента")">
+                                @holder.Name · @Elapsed(holder.Since)
+                            </a>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </section>
+</div>
 
 @code {
     // PROJECTS (волна 2, PROJECTS.md): супервайзер — из контейнера активного проекта.
@@ -22,144 +111,7 @@
         ?? throw new InvalidOperationException("Проект не выбран");
 
     private AgentSupervisor Supervisor => Proj.Supervisor;
-}
 
-@{
-    var snapshot = BuildSnapshot();
-    var activeTotal = snapshot.Sum(v => v.Active);
-    var capacityTotal = snapshot.Sum(v => v.Capacity);
-    var waitingTotal = snapshot.Sum(v => v.Waiting);
-    var downCount = snapshot.Count(v => v.State != EndpointState.Up);
-    var dotClass = snapshot.Count == 0 || downCount > 0
-        ? "down"
-        : waitingTotal > 0 || activeTotal >= capacityTotal
-            ? "busy"
-            : "ok";
-}
-
-<div class="sysdock @(Open ? "sysdock-open" : "")">
-    @if (!Open)
-    {
-        <button class="sysdock-chip" title="Системная панель — развернуть (серверные слоты и прочее)"
-                @onclick="ToggleAsync">
-            <span class="sysdock-dot @dotClass"></span>
-            <span class="sysdock-chip-label">слоты</span>
-            <span class="sysdock-chip-value">
-                @(snapshot.Count == 0 ? "—" : $"{activeTotal}/{capacityTotal}")
-            </span>
-            @if (waitingTotal > 0)
-            {
-                <span class="sysdock-chip-queue" title="Агентов ждёт свободный слот">
-                    +@waitingTotal
-                </span>
-            }
-        </button>
-    }
-    else
-    {
-        <div class="sysdock-header">
-            <span class="sysdock-title">
-                <span class="sysdock-dot @dotClass"></span>
-                Система
-            </span>
-            <button class="btn btn-icon sysdock-close" title="Свернуть панель"
-                    @onclick="ToggleAsync">✕</button>
-        </div>
-
-        <div class="sysdock-body">
-            <section class="sysdock-section">
-                <div class="sysdock-section-head">
-                    <span>Серверные слоты</span>
-                    <a class="sysdock-link" href="/dashboard"
-                       title="Полная статистика — на дашборде">дашборд ↗</a>
-                </div>
-
-                @if (snapshot.Count == 0)
-                {
-                    <p class="muted sysdock-empty">
-                        В текущем режиме нет серверов. Проверьте подключения в настройках.
-                    </p>
-                }
-                @foreach (var view in snapshot)
-                {
-                    var model = view.Endpoint.GatewayManaged
-                        ? Gateway.Status.Models.FirstOrDefault(m => m.Id == view.Endpoint.Id) : null;
-                    <div class="slot-row">
-                        <div class="slot-row-head">
-                            <span class="sysdock-dot @(view.Endpoint.Enabled ? (view.State == EndpointState.Up ? "ok" : "down") : "off")"
-                                  title="@(view.Endpoint.Enabled
-                                      ? (view.State == EndpointState.Up
-                                          ? "Endpoint доступен"
-                                          : "Endpoint лежит (пассивное здоровье, DESIGN.md §5.2)")
-                                      : "Сервер выключен вручную (SERVER_TOGGLE): не выбирается ни в авто-режиме, ни для пиннинга")"></span>
-                            @if (model is null)
-                            {
-                                <code class="slot-row-id">@view.Endpoint.Id</code>
-                            }
-                            @if (!view.Endpoint.Enabled)
-                            {
-                                <span class="badge badge-down"
-                                      title="Сервер выключен вручную: не участвует в маршрутизации. Включить — кнопкой питания справа (или в настройках, вкладка «Серверы»).">
-                                    выключен
-                                </span>
-                            }
-                            <a class="@(model is null ? "muted" : "slot-row-gateway") slot-row-model"
-                               title="@(model is null ? view.Endpoint.Model : $"{model.Model} · {model.Id}")"
-                               href="@($"/settings?tab=models&server={Uri.EscapeDataString(view.Endpoint.Id)}")">
-                                @(Slots.ModelProfiles.Find(view.Endpoint)?.Name ?? (view.Endpoint.Model.Length > 0 ? view.Endpoint.Model : "Модель"))
-                            </a>
-                            <span class="slot-row-count @(view.IsFull ? "full" : "")"
-                                  title="Занятые слоты / ёмкость endpoint'а">
-                                @view.Active/@view.Capacity
-                            </span>
-                            <button class="slot-row-toggle"
-                                    title="@(view.Endpoint.Enabled
-                                        ? $"Выключить сервер {view.Endpoint.Id}: перестанет выбираться автоматически и для пиннинга; агенты, запиненные на него, уйдут на доступные серверы (конфиг сохраняется — включите обратно одной кнопкой)"
-                                        : $"Включить сервер {view.Endpoint.Id}: вернётся в маршрутизацию, пины на него снова заработают")"
-                                    @onclick="() => ToggleServerEnabled(view.Endpoint.Id)">
-                                <svg class="power-icon" aria-hidden="true"><use href="#i-power" /></svg>
-                            </button>
-                        </div>
-                        @if (model?.Owners is { Length: > 0 } owners)
-                        {
-                            <div class="slot-row-owners" title="@string.Join("\n", model.Providers!.Select(p => p.Caption))">
-                                @owners
-                            </div>
-                        }
-                        <div class="slot-bar" title="Занятость endpoint'а">
-                            <div class="slot-bar-fill @(view.IsFull ? "full" : "")"
-                                 style="width:@(view.FillPercent)%"></div>
-                        </div>
-                        @if (view.Waiting > 0)
-                        {
-                            <div class="slot-wait"
-                                 title="Агенты ждут свободный слот (приоритетная очередь, §5.2)">
-                                ⏳ очередь: @view.Waiting
-                            </div>
-                        }
-                        @if (view.Holders.Count > 0)
-                        {
-                            <div class="slot-holders">
-                                @foreach (var holder in view.Holders)
-                                {
-                                    <a class="slot-holder" href="/agents/@holder.AgentId/chat"
-                                       title="@($"Аренда с {holder.Since.LocalDateTime:HH:mm:ss} — открыть чат агента")">
-                                        @holder.Name · @Elapsed(holder.Since)
-                                    </a>
-                                }
-                            </div>
-                        }
-                    </div>
-                }
-            </section>
-        </div>
-    }
-</div>
-
-@code {
-    private const string OpenKey = "shoggoth.sysdock-open";
-
-    private bool Open;
     private CancellationTokenSource? _tick;
 
     /// <summary>Срез состояния слотов для рендера (пересчитывается на каждый рендер).</summary>
@@ -234,61 +186,17 @@
                 : $"{(int)span.TotalHours}ч";
     }
 
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
     protected override void OnInitialized()
     {
         Hub.Changed += OnChanged;
         Gateway.Changed += OnChanged;
+        StartTick();
     }
 
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (!firstRender)
-        {
-            return;
-        }
-
-        try
-        {
-            var saved = await JS.InvokeAsync<string?>("getItem", OpenKey);
-            if (saved == "1" && !Open)
-            {
-                Open = true;
-                StartTick();
-                StateHasChanged();
-            }
-        }
-        catch
-        {
-            // localStorage недоступен — по умолчанию свёрнут; косметика.
-        }
-    }
-
-    private void OnChanged() => InvokeAsync(StateHasChanged);
-
-    private async Task ToggleAsync()
-    {
-        Open = !Open;
-        if (Open)
-        {
-            StartTick();
-        }
-        else
-        {
-            StopTick();
-        }
-
-        try
-        {
-            await JS.InvokeVoidAsync("setItem", OpenKey, Open ? "1" : "0");
-        }
-        catch
-        {
-            // персистентность — best-effort
-        }
-    }
-
-    // Тик 2 c пока док развернут: возраст арен и изменения слотов,
-    // не породившие событий агента (сервисные вызовы, компакции).
+    // Тик 2 c пока виджет жив (монтируется = открыт): возраст арен и изменения
+    // слотов, не породившие событий агента (сервисные вызовы, компакции).
     private void StartTick()
     {
         if (_tick is not null)

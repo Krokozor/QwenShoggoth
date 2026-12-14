@@ -21,6 +21,7 @@ public class UiPrefsTests
     {
         var prefs = UiPrefs.Parse(json);
         Assert.True(prefs.ShowSignatures);
+        Assert.False(prefs.HideToolMessages);
         Assert.False(prefs.IgnoreReducedMotion);
         Assert.Equal(48, prefs.AttentionStickerSize);
     }
@@ -33,6 +34,7 @@ public class UiPrefsTests
     {
         var prefs = UiPrefs.Parse(json);
         Assert.True(prefs.ShowSignatures);
+        Assert.False(prefs.HideToolMessages);
         Assert.False(prefs.IgnoreReducedMotion);
         Assert.Equal(48, prefs.AttentionStickerSize);
     }
@@ -43,6 +45,7 @@ public class UiPrefsTests
         // Запись старого формата (до IgnoreReducedMotion) — поле по дефолту.
         var prefs = UiPrefs.Parse("""{"ShowSignatures":false}""");
         Assert.False(prefs.ShowSignatures);
+        Assert.False(prefs.HideToolMessages);
         Assert.False(prefs.IgnoreReducedMotion);
         Assert.Equal(48, prefs.AttentionStickerSize);
     }
@@ -50,15 +53,16 @@ public class UiPrefsTests
     // — Round-trip —
 
     [Theory]
-    [InlineData(true, true, 48)]
-    [InlineData(false, false, 48)]
-    [InlineData(true, false, 24)]
-    [InlineData(false, true, 160)]
-    public void RoundTrip_Preserves_AllFields(bool showSignatures, bool ignoreReducedMotion, int stickerSize)
+    [InlineData(true, true, true, 48)]
+    [InlineData(false, false, false, 48)]
+    [InlineData(true, false, false, 24)]
+    [InlineData(false, true, true, 160)]
+    public void RoundTrip_Preserves_AllFields(bool showSignatures, bool hideToolMessages, bool ignoreReducedMotion, int stickerSize)
     {
         var original = new UiPrefs.Prefs
         {
             ShowSignatures = showSignatures,
+            HideToolMessages = hideToolMessages,
             IgnoreReducedMotion = ignoreReducedMotion,
             AttentionStickerSize = stickerSize,
         };
@@ -66,6 +70,7 @@ public class UiPrefsTests
         var parsed = UiPrefs.Parse(UiPrefs.Serialize(original));
 
         Assert.Equal(original.ShowSignatures, parsed.ShowSignatures);
+        Assert.Equal(original.HideToolMessages, parsed.HideToolMessages);
         Assert.Equal(original.IgnoreReducedMotion, parsed.IgnoreReducedMotion);
         Assert.Equal(original.AttentionStickerSize, parsed.AttentionStickerSize);
     }

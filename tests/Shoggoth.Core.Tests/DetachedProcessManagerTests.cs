@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Shoggoth.Core.Agents;
+using Shoggoth.Core.Tools;
 using Shoggoth.Core.Tools.Shell;
 using Xunit;
 
@@ -258,6 +259,34 @@ public class DetachedProcessManagerTests : IDisposable
 
         var records = ReadRecords(agent);
         Assert.True(records.Count <= 50, $"records: {records.Count}");
+        Assert.Contains(records, r => r.Pid == pid && r.Alive);
+    }
+
+    [Fact]
+    public void Records_Capped_CustomLimitFromSettings()
+    {
+        // Потолок записей — из настроек (config/tools.json → Shell.MaxDetachedRecords).
+        var agent = AgentId.New();
+        var limits = new ToolLimitsOptions { Shell = { MaxDetachedRecords = 5 } };
+        var manager = new DetachedProcessManager(limits);
+        manager.ResolveRecordsPath = RecordsPath;
+
+        var seed = Enumerable.Range(1, 20).Select(i => new PersistedRecord(
+            Pid: 100000 + i,
+            Command: $"old-{i}",
+            LogPath: "log",
+            StartedAt: DateTimeOffset.UtcNow.AddMinutes(-60 + i),
+            Alive: false,
+            ExitCode: 0,
+            ExitedAt: DateTimeOffset.UtcNow.AddMinutes(-59 + i))).ToList();
+        File.WriteAllText(RecordsPath(agent), JsonSerializer.Serialize(seed));
+
+        var process = Start("ping -n 6 127.0.0.1");
+        var pid = process.Id;
+        manager.Track(agent, pid, "fresh", "log.txt", process);
+
+        var records = ReadRecords(agent);
+        Assert.True(records.Count <= 5, $"records: {records.Count}");
         Assert.Contains(records, r => r.Pid == pid && r.Alive);
     }
 

@@ -23,9 +23,11 @@ public static class HostSettingsStore
 
         try
         {
-            return JsonSerializer.Deserialize<HostRuntimeOptions>(
-                       File.ReadAllText(path), DomainJson.Options)
-                   ?? new HostRuntimeOptions();
+            var options = JsonSerializer.Deserialize<HostRuntimeOptions>(
+                              File.ReadAllText(path), DomainJson.Options)
+                          ?? new HostRuntimeOptions();
+            options.Sanitize(); // W5-10-паттерн: мусор из ручной правки → дефолты
+            return options;
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {

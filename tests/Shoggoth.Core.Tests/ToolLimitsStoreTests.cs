@@ -221,4 +221,134 @@ public class ToolLimitsStoreTests : IDisposable
         Assert.Equal(5, options.WebFetch.MaxRedirects);
         Assert.Equal(2048, options.WebFetch.MaxUrlLength);
     }
+
+    // ── Новые секции (load_image, pty, browser, detach-записи, multimodal) ──
+
+    [Fact]
+    public void Load_MissingFile_NewSectionsDefaults()
+    {
+        var options = ToolLimitsStore.Load(FilePath);
+
+        Assert.Equal(50, options.Shell.MaxDetachedRecords);
+        Assert.Equal(8, options.LoadImage.MaxImagesPerCall);
+        Assert.Equal(64 * 1024, options.Pty.ReadDefaultMaxBytes);
+        Assert.Equal(100, options.Browser.ExtractDefaultLines);
+        Assert.Equal(500, options.Browser.ExtractMaxLines);
+        Assert.Equal(10_000, options.Browser.WaitDefaultTimeoutMs);
+        Assert.Equal(100, options.Browser.WaitMinTimeoutMs);
+        Assert.Equal(120_000, options.Browser.WaitMaxTimeoutMs);
+        Assert.Equal(10 * 1024 * 1024, options.Multimodal.MaxUploadBytes);
+        Assert.Equal(new[] { "image/png", "image/jpeg", "image/gif", "image/webp" },
+            options.Multimodal.AllowedMimeTypes);
+        Assert.Equal(1024, options.Multimodal.ImageTokenEstimate);
+    }
+
+    [Fact]
+    public void SaveLoad_NewSections_RoundTrip()
+    {
+        // -1 («без лимита») для капов контекста переживает round-trip.
+        var options = new ToolLimitsOptions
+        {
+            Shell = { MaxDetachedRecords = 10 },
+            LoadImage = { MaxImagesPerCall = -1 },
+            Pty = { ReadDefaultMaxBytes = -1 },
+            Browser =
+            {
+                ExtractDefaultLines = 50,
+                ExtractMaxLines = -1,
+                WaitDefaultTimeoutMs = 5000,
+                WaitMinTimeoutMs = 50,
+                WaitMaxTimeoutMs = -1,
+            },
+            Multimodal =
+            {
+                MaxUploadBytes = 20 * 1024 * 1024,
+                AllowedMimeTypes = ["image/png"],
+                ImageTokenEstimate = 2048,
+            },
+        };
+        ToolLimitsStore.Save(FilePath, options);
+
+        var loaded = ToolLimitsStore.Load(FilePath);
+
+        Assert.Equal(10, loaded.Shell.MaxDetachedRecords);
+        Assert.Equal(-1, loaded.LoadImage.MaxImagesPerCall);
+        Assert.Equal(-1, loaded.Pty.ReadDefaultMaxBytes);
+        Assert.Equal(50, loaded.Browser.ExtractDefaultLines);
+        Assert.Equal(-1, loaded.Browser.ExtractMaxLines);
+        Assert.Equal(5000, loaded.Browser.WaitDefaultTimeoutMs);
+        Assert.Equal(50, loaded.Browser.WaitMinTimeoutMs);
+        Assert.Equal(-1, loaded.Browser.WaitMaxTimeoutMs);
+        Assert.Equal(20 * 1024 * 1024, loaded.Multimodal.MaxUploadBytes);
+        Assert.Equal(new[] { "image/png" }, loaded.Multimodal.AllowedMimeTypes);
+        Assert.Equal(2048, loaded.Multimodal.ImageTokenEstimate);
+    }
+
+    [Fact]
+    public void Load_NewSectionsMinusOne_KeptForContextCaps()
+    {
+        // Капы контекста новых секций: -1 = «без лимита» легален.
+        File.WriteAllText(FilePath, """
+        {
+          "loadImage": { "maxImagesPerCall": -1 },
+          "pty": { "readDefaultMaxBytes": -1 },
+          "browser":
+            { "extractDefaultLines": -1, "extractMaxLines": -1, "waitMaxTimeoutMs": -1 }
+        }
+        """);
+
+        var options = ToolLimitsStore.Load(FilePath);
+
+        Assert.Equal(-1, options.LoadImage.MaxImagesPerCall);
+        Assert.Equal(-1, options.Pty.ReadDefaultMaxBytes);
+        Assert.Equal(-1, options.Browser.ExtractDefaultLines);
+        Assert.Equal(-1, options.Browser.ExtractMaxLines);
+        Assert.Equal(-1, options.Browser.WaitMaxTimeoutMs);
+    }
+
+    [Fact]
+    public void Load_NewSectionsGuards_SanitizedToDefaults()
+    {
+        // Страховки новых секций (потолок detach-записей, дефолт/нижняя
+        // граница wait, мультимодальные лимиты): -1/0 — мусор → дефолты.
+        File.WriteAllText(FilePath, """
+        {
+          "shell": { "maxDetachedRecords": -1 },
+          "browser": { "waitDefaultTimeoutMs": 0, "waitMinTimeoutMs": -5 },
+          "multimodal": { "maxUploadBytes": -1, "imageTokenEstimate": 0, "allowedMimeTypes": [] },
+          "loadImage": { "maxImagesPerCall": -2 },
+          "pty": { "readDefaultMaxBytes": 0 }
+        }
+        """);
+
+        var options = ToolLimitsStore.Load(FilePath);
+
+        Assert.Equal(50, options.Shell.MaxDetachedRecords);
+        Assert.Equal(10_000, options.Browser.WaitDefaultTimeoutMs);
+        Assert.Equal(100, options.Browser.WaitMinTimeoutMs);
+        Assert.Equal(10 * 1024 * 1024, options.Multimodal.MaxUploadBytes);
+        Assert.Equal(1024, options.Multimodal.ImageTokenEstimate);
+        Assert.Equal(new[] { "image/png", "image/jpeg", "image/gif", "image/webp" },
+            options.Multimodal.AllowedMimeTypes);
+        Assert.Equal(8, options.LoadImage.MaxImagesPerCall);
+        Assert.Equal(64 * 1024, options.Pty.ReadDefaultMaxBytes);
+    }
+
+    [Fact]
+    public void Load_WaitMinAboveMax_MinLoweredToMax()
+    {
+        // min выше max (обе положительные — ручная правка): потолок —
+        // страховка, нижняя граница подстраивается под него (Math.Clamp в
+        // browser_wait при min > max кинул бы исключение).
+        File.WriteAllText(FilePath, """
+        {
+          "browser": { "waitMinTimeoutMs": 5000, "waitMaxTimeoutMs": 1000 }
+        }
+        """);
+
+        var options = ToolLimitsStore.Load(FilePath);
+
+        Assert.Equal(1000, options.Browser.WaitMinTimeoutMs);
+        Assert.Equal(1000, options.Browser.WaitMaxTimeoutMs);
+    }
 }

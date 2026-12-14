@@ -1,50 +1,30 @@
-@* Палитра агентов (TEAM_SETUP волна 2): сворачиваемая панель с «типами»
-   агентов (профилями). Драг типа на канву — появится корневой агент (чатбот);
-   драг на ноду — его ребёнок. Состояние драга передаётся владельцу
+@* Палитра агентов (TEAM_SETUP волна 2): контент виджета «Типы агентов»
+   правого релса (WORKSPACE_RAIL). Драг типа на канву — корневой агент
+   (чатбот); драг на ноду — его ребёнок. Состояние драга передаётся владельцу
    (Workspace.razor) через OnDragStart/OnDragEnd — надёжнее dataTransfer
-   в Blazor Server. *@
+   в Blazor Server. Хедер и сворачивание — на релсе. *@
 
-@inject NavigationManager Nav
-
-<div class="ws-palette @(Collapsed ? "collapsed" : "")">
-    <div class="ws-palette-head">
-        @if (!Collapsed)
-        {
-            <span class="ws-palette-title">🧩 Типы агентов</span>
-        }
-        <span class="ws-palette-actions">
-            <button class="btn btn-icon" title="Создать новый тип агента (профиль)"
-                    @onclick="OpenNewProfile">+</button>
-            <button class="btn btn-icon" title="@(Collapsed ? "Развернуть палитру" : "Свернуть палитру")"
-                    @onclick="Toggle">@(Collapsed ? "◂" : "▸")</button>
-        </span>
-    </div>
-
-    @if (!Collapsed)
+<div class="ws-palette-hint muted">
+    Перетащи на канву — корневой агент (чатбот); на ноду — его ребёнок.
+</div>
+<div class="ws-palette-list">
+    @foreach (var profile in Profiles)
     {
-        <div class="ws-palette-hint muted">
-            Перетащи на канву — корневой агент (чатбот); на ноду — его ребёнок.
+        var swatch = ChatStyle.SanitizeColor(profile.Color) ?? "var(--accent)";
+        <div class="ws-palette-item" draggable="true"
+             title="Перетащить на канву"
+             @ondragstart="_ => OnDragStart.InvokeAsync(profile.Id)"
+             @ondragend="_ => OnDragEnd.InvokeAsync()">
+            <span class="ws-palette-swatch" style="background:@swatch;"></span>
+            <span class="ws-palette-item-body">
+                <span class="ws-palette-name">@profile.Name</span>
+                <span class="ws-palette-role muted">@profile.EffectiveRole</span>
+            </span>
         </div>
-        <div class="ws-palette-list">
-            @foreach (var profile in Profiles)
-            {
-                var swatch = ChatStyle.SanitizeColor(profile.Color) ?? "var(--accent)";
-                <div class="ws-palette-item" draggable="true"
-                     title="Перетащить на канву"
-                     @ondragstart="_ => OnDragStart.InvokeAsync(profile.Id)"
-                     @ondragend="_ => OnDragEnd.InvokeAsync()">
-                    <span class="ws-palette-swatch" style="background:@swatch;"></span>
-                    <span class="ws-palette-item-body">
-                        <span class="ws-palette-name">@profile.Name</span>
-                        <span class="ws-palette-role muted">@profile.EffectiveRole</span>
-                    </span>
-                </div>
-            }
-            @if (Profiles.Count == 0)
-            {
-                <p class="muted ws-empty">Профилей нет.</p>
-            }
-        </div>
+    }
+    @if (Profiles.Count == 0)
+    {
+        <p class="muted ws-empty">Профилей нет.</p>
     }
 </div>
 
@@ -57,11 +37,4 @@
 
     /// <summary>Драг завершён (отпущен или отменён).</summary>
     [Parameter] public EventCallback OnDragEnd { get; set; }
-
-    private bool Collapsed { get; set; }
-
-    private void Toggle() => Collapsed = !Collapsed;
-
-    /// <summary>Шорткат: настройки → вкладка «Профили агентов» → форма нового профиля.</summary>
-    private void OpenNewProfile() => Nav.NavigateTo("/settings?tab=profiles&new=1");
 }

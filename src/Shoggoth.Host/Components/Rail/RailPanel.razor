@@ -1,0 +1,241 @@
+@*
+    WORKSPACE_RAIL: правый релс — док-виджеты рабочего пространства.
+    Механизм: ширина, скрытие, порядок, скролл; содержимое — по контракту
+    RailWidgetDescriptor (виджет о релсе не знает). Состояние — блоб
+    shoggoth.rail.v1 (RailState), миграция с shoggoth.sysdock-open (SYSTEM_DOCK).
+    Реордер/ресайз — волна 2 (rail.js): grip-ручка виджета и кромка релса
+    шлют OnRailReorder/OnRailResize сюда; сам список перерисовывается по @key.
+*@
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+@if (State.Hidden)
+{
+    <div class="ws-rail-wrap rail-hidden">
+        <button class="ws-rail-tab" title="Показать панель"
+                @onclick="Show">◂</button>
+    </div>
+}
+else
+{
+    <div class="ws-rail-wrap">
+        <div class="ws-rail" role="region" aria-label="Панель виджетов"
+             style="--rail-width:@(State.Width)px">
+            <div class="ws-rail-scroll">
+                @foreach (var widget in OrderedWidgets)
+                {
+                    @* @key: rail.js шлёт новый порядок — Blazor переставляет
+                       виджеты по идентичности, а не по позиции. *@
+                    <RailWidget @key="widget.Id"
+                                Widget="widget"
+                                Open="IsOpen(widget)"
+                                OnToggle="@(() => Toggle(widget.Id))"
+                                OnMove="@((int delta) => Move(widget.Id, delta))" />
+                }
+            </div>
+        </div>
+        @* Ручка ресайза (волна 2): rail.js тянет ширину, dblclick — сброс;
+           волна 3: role=separator + стрелки ←/→ для клавиатурной подстройки. *@
+        <div class="ws-rail-resize" role="separator" tabindex="0"
+             aria-orientation="vertical" aria-label="Ширина панели"
+             title="Потяни, чтобы изменить ширину; двойной клик — сброс; стрелки ←/→ — точная подстройка"></div>
+        <button class="ws-rail-tab" title="Скрыть панель"
+                @onclick="Hide">▸</button>
+    </div>
+}
+
+@code {
+    /// <summary>Виджеты релса в дефолтном (кодовом) порядке; сохранённый порядок накладывается поверх.</summary>
+    [Parameter] public required IReadOnlyList<RailWidgetDescriptor> Widgets { get; set; }
+
+    private RailState State { get; } = new();
+
+    /// <summary>Ссылка на компонент для rail.js (реордер/ресайз); disposing в DisposeAsync.</summary>
+    private DotNetObjectReference<RailPanel>? _dotNetRef;
+
+    /// <summary>Виджеты с учётом сохранённого порядка; неизвестные id игнорируются, недостающие — в конец.</summary>
+    private IReadOnlyList<RailWidgetDescriptor> OrderedWidgets
+    {
+        get
+        {
+            if (State.Order.Count == 0)
+            {
+                return Widgets;
+            }
+
+            var ordered = State.Order
+                .Select(id => Widgets.FirstOrDefault(w => w.Id == id))
+                .Where(w => w is not null)
+                .Cast<RailWidgetDescriptor>()
+                .ToList();
+            ordered.AddRange(Widgets.Where(w => !State.Order.Contains(w.Id)));
+            return ordered;
+        }
+    }
+
+    private bool IsOpen(RailWidgetDescriptor widget) =>
+        State.Open.TryGetValue(widget.Id, out var open) ? open : widget.DefaultOpen;
+
+    private void Toggle(string id)
+    {
+        var widget = Widgets.FirstOrDefault(w => w.Id == id);
+        if (widget is null)
+        {
+            return;
+        }
+
+        State.Open[id] = !IsOpen(widget);
+        _ = SaveAsync();
+    }
+
+    /// <summary>
+    /// Клавиатурный реордер виджета (Alt+↑/↓, волна 3): сдвиг на delta позиций.
+    /// Первый сдвиг материализует полный порядок из текущего эффективного.
+    /// </summary>
+    private void Move(string id, int delta)
+    {
+        var order = OrderedWidgets.Select(w => w.Id).ToList();
+        var idx = order.IndexOf(id);
+        var target = idx + delta;
+        if (idx < 0 || target < 0 || target >= order.Count)
+        {
+            return;
+        }
+
+        // Честный сдвиг (не swap): верен при любом delta; для ±1 — то же,
+        // что обмен с соседом.
+        order.RemoveAt(idx);
+        order.Insert(target, id);
+        State.Order = order;
+        _ = SaveAsync();
+        StateHasChanged();
+    }
+
+    private void Hide()
+    {
+        State.Hidden = true;
+        _ = SaveAsync();
+    }
+
+    private void Show()
+    {
+        State.Hidden = false;
+        _ = SaveAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        try
+        {
+            var json = await JS.InvokeAsync<string?>("getItem", RailState.StorageKey);
+            if (json is not null)
+            {
+                var restored = JsonSerializer.Deserialize<RailState>(json);
+                if (restored is not null)
+                {
+                    State.Width = restored.Width;
+                    State.Hidden = restored.Hidden;
+                    // Дубли id (правка руками) — Distinct: без него один и тот же
+                    // виджет отрисовался бы дважды под одним @key.
+                    State.Order = (restored.Order ?? []).Distinct().ToList();
+                    State.Open = restored.Open ?? [];
+                }
+            }
+
+            // Миграция SYSTEM_DOCK: старый чип «открыт» → виджет «system» открыт.
+            // Legacy-ключ удаляем всегда (и при живом v1) — иначе мусорит вечно.
+            var legacy = await JS.InvokeAsync<string?>("getItem", RailState.LegacySysDockKey);
+            if (legacy is not null)
+            {
+                if (json is null && legacy == "1")
+                {
+                    State.Open[RailState.LegacyWidgetId] = true;
+                    // Персист миграции: legacy-ключ уже удалён, v1-блоба нет —
+                    // без записи при следующем рендере виджет закрылся бы
+                    // обратно (DefaultOpen), и «открытость» дока потерялась бы.
+                    await SaveAsync();
+                }
+
+                await JS.InvokeVoidAsync("removeItem", RailState.LegacySysDockKey);
+            }
+
+            StateHasChanged();
+        }
+        catch
+        {
+            // localStorage недоступен/блоб битый — дефолты; косметика.
+        }
+
+        // rail.js (волна 2): реордер виджетов + ресайз ширины.
+        try
+        {
+            _dotNetRef ??= DotNetObjectReference.Create(this);
+            await JS.InvokeAsync<object>("rail.init", _dotNetRef);
+        }
+        catch
+        {
+            // rail.js не загрузился — реордер/ресайз недоступны; косметика.
+        }
+    }
+
+    /// <summary>Новый порядок виджетов от rail.js (реордер за grip).</summary>
+    [JSInvokable]
+    public void OnRailReorder(string[] order)
+    {
+        if (order is null || order.Length == 0)
+        {
+            return;
+        }
+
+        // В вызов могли прийти чужие/битые id (старый блоб, правка руками) —
+        // в состояние кладём только известные, без дублей; если не осталось
+        // ничего — дефолтный порядок кода (OrderedWidgets).
+        var known = order
+            .Where(id => Widgets.Any(w => w.Id == id))
+            .Distinct()
+            .ToList();
+        if (known.Count == 0)
+        {
+            return;
+        }
+
+        State.Order = known;
+        _ = SaveAsync();
+        StateHasChanged();
+    }
+
+    /// <summary>Новая ширина релса от rail.js (ручка ресайза), px.</summary>
+    [JSInvokable]
+    public void OnRailResize(int width)
+    {
+        State.Width = width;
+        _ = SaveAsync();
+        // DOM уже показывает новую ширину (rail.js двигал live) — перерисовка
+        // для консистентности render tree с состоянием (как в OnRailReorder).
+        StateHasChanged();
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        _dotNetRef?.Dispose();
+        return ValueTask.CompletedTask;
+    }
+
+    private async Task SaveAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("setItem", RailState.StorageKey,
+                JsonSerializer.Serialize(State));
+        }
+        catch
+        {
+            // персистентность — best-effort
+        }
+    }
+}

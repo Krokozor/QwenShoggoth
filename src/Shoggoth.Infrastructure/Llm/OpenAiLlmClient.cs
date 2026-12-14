@@ -58,6 +58,8 @@ public sealed class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
                 "Authorization", "Bearer " + apiKey);
         }
 
+        // Idle-таймаут стрима: null — дефолт 120с; <= 0 — ВЫКЛ (конфиг -1:
+        // ждать сколько нужно; отмена хода всё равно убивает запрос).
         _idleTimeout = idleTimeout ?? DefaultIdleTimeout;
         _attachmentResolver = attachmentResolver;
     }
@@ -93,6 +95,7 @@ public sealed class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
         // Idle-таймаут стрима (волна 2, P2-6): HttpClient.Timeout с
         // ResponseHeadersRead покрывает только получение заголовков — зависший
         // SSE-стрим после заголовков висел бы вечно, удерживая слот.
+        // _idleTimeout <= 0 — таймаут выключен настройкой (config/settings.json, -1).
         var sawDone = false;
         var sawFinishReason = false;
         while (true)
@@ -101,7 +104,10 @@ public sealed class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
             try
             {
                 using var idleCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                idleCts.CancelAfter(_idleTimeout);
+                if (_idleTimeout > TimeSpan.Zero)
+                {
+                    idleCts.CancelAfter(_idleTimeout);
+                }
                 line = await reader.ReadLineAsync(idleCts.Token);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)

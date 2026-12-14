@@ -20,10 +20,10 @@ namespace Shoggoth.Core.Tools.Images;
 /// </summary>
 [Tool(ToolNames.LoadImage,
     "Load images from files into your context: pass paths (relative to the agent's working " +
-    "directory, or absolute) in the paths parameter. The images arrive with the next request " +
-    "(a user message with attachments) - you will SEE them. Use for debugging UI, inspecting " +
-    "screenshots, or reviewing known images. If you do not see them, the endpoint has no " +
-    "vision (images degrade to a text stub). png/jpeg/gif/webp.")]
+    "directory, or absolute) in the paths parameter. {{load_image_cap}} The images arrive with " +
+    "the next request (a user message with attachments) - you will SEE them. Use for debugging " +
+    "UI, inspecting screenshots, or reviewing known images. If you do not see them, the " +
+    "endpoint has no vision (images degrade to a text stub). png/jpeg/gif/webp.")]
 public sealed class LoadImageTool : ITool
 {
     /// <summary>Параметры вызова (wire-имена — snake_case от имён свойств).</summary>
@@ -33,14 +33,28 @@ public sealed class LoadImageTool : ITool
         public List<string> Paths { get; set; } = [];
     }
 
-    /// <summary>Кап на количество картинок за один вызов (контекст не тонет в одном вызове).</summary>
-    private const int MaxImagesPerCall = 8;
+    /// <summary>Кап на количество картинок за один вызов (config/tools.json →
+    /// LoadImage.MaxImagesPerCall; -1 = без лимита). Дефолт — при отсутствии
+    /// настроек (тесты, изолированная сборка).</summary>
+    private readonly ToolLimitsOptions? _limits;
+    private static readonly LoadImageLimits DefaultLimits = new();
+
+    private int MaxImagesPerCall =>
+        _limits?.LoadImage.MaxImagesPerCall ?? DefaultLimits.MaxImagesPerCall;
 
     private readonly MultimodalOptions _multimodal;
 
-    public LoadImageTool(MultimodalOptions multimodal) => _multimodal = multimodal;
+    public LoadImageTool(MultimodalOptions multimodal, ToolLimitsOptions? limits = null)
+    {
+        _multimodal = multimodal;
+        _limits = limits;
+    }
 
-    public ToolDefinition Definition { get; } = ToolSchema.From<LoadImageTool>();
+    /// <summary>Описание рендерится лениво ({{load_image_cap}} →
+    /// текущее значение настроек — ToolLimitTemplates).</summary>
+    public ToolDefinition Definition => ToolLimitTemplates.Render(RawDefinition, _limits);
+
+    private static readonly ToolDefinition RawDefinition = ToolSchema.From<LoadImageTool>();
 
     public Task<string> ExecuteAsync(
         string argumentsJson,
@@ -61,7 +75,8 @@ public sealed class LoadImageTool : ITool
             return Task.FromResult("Error: параметр 'paths' пуст — укажите пути к изображениям.");
         }
 
-        if (args.Paths.Count > MaxImagesPerCall)
+        // -1 = без лимита (кап контекста отключён — ответственность на юзере).
+        if (MaxImagesPerCall > 0 && args.Paths.Count > MaxImagesPerCall)
         {
             return Task.FromResult(
                 $"Error: слишком много изображений за вызов ({args.Paths.Count} > {MaxImagesPerCall}). " +
