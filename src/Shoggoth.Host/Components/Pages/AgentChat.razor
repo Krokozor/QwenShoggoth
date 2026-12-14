@@ -42,6 +42,10 @@ else
               title="Состояние агента: Idle — простой; Running — идёт ход; Waiting — ждёт сообщений inbox; Dead — агент уничтожен">
             @session.Agent.State
         </span>
+        @if (Slots.QueueFor(session.Agent.Id.Value) is { } wait)
+        {
+            <span class="badge state-Waiting" role="status" title="Сервер @wait.ServerId · занятые слоты в число ожидающих не входят">@wait.Label</span>
+        }
         @if (IsFallback(session))
         {
             <span class="badge badge-down"

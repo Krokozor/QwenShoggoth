@@ -83,7 +83,10 @@ public sealed class PriorityGate
     /// (до отмены cancellationToken). Отмена в очереди аренду не потребляет;
     /// гонка «отмена vs выдача» обрабатывается возвратом аренды.
     /// </summary>
-    public async Task AcquireAsync(int priority, CancellationToken cancellationToken = default)
+    public Task AcquireAsync(int priority, CancellationToken cancellationToken = default) =>
+        AcquireAsync(priority, null, cancellationToken);
+
+    internal async Task AcquireAsync(int priority, string? agentId, CancellationToken cancellationToken)
     {
         // Уже отменённый токен — аренду не потребляет (v2/W3-15): fast-path
         // раньше игнорировал это и выдавал слот отменённому ходу.
@@ -98,7 +101,7 @@ public sealed class PriorityGate
                 return;
             }
 
-            waiter = new Waiter(priority, _nextSeq++);
+            waiter = new Waiter(priority, _nextSeq++, agentId);
             _waiters.Add(waiter);
         }
 
@@ -155,8 +158,7 @@ public sealed class PriorityGate
         var best = _waiters[0];
         foreach (var waiter in _waiters)
         {
-            if (waiter.Priority > best.Priority
-                || (waiter.Priority == best.Priority && waiter.Seq < best.Seq))
+            if (waiter.Precedes(best))
             {
                 best = waiter;
             }
@@ -167,8 +169,25 @@ public sealed class PriorityGate
         best.TaskSource.TrySetResult();
     }
 
-    private sealed class Waiter(int priority, int seq)
+    // Используем тот же порядок, что при выдаче слота, в том числе после прихода
+    // более приоритетного агента. Учитываем и фоновые запросы без agentId.
+    internal int? PositionOf(string agentId)
     {
+        lock (_sync)
+        {
+            var target = _waiters.Find(w => w.AgentId == agentId);
+            if (target is null) return null;
+            return 1 + _waiters.Count(w => w.Precedes(target));
+        }
+    }
+
+    private sealed class Waiter(int priority, int seq, string? agentId)
+    {
+        public string? AgentId { get; } = agentId;
+
+        public bool Precedes(Waiter other) => Priority > other.Priority
+            || (Priority == other.Priority && Seq < other.Seq);
+
         public int Priority { get; } = priority;
 
         public int Seq { get; } = seq;
