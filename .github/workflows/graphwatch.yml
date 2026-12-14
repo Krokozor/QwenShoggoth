@@ -1,0 +1,76 @@
+name: GraphWatch PR documentation
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  select:
+    runs-on: ubuntu-24.04
+    if: github.repository == 'Krokozor/QwenShoggoth' && github.ref == 'refs/heads/main'
+    outputs:
+      pulls: ${{ steps.list.outputs.pulls }}
+    steps:
+      - id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$NUMBER" ]]; then
+            [[ "$NUMBER" =~ ^[0-9]+$ ]]
+            pulls=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" | jq -c '[select(.state=="open" and .base.ref=="main") | {n:.number, sha:.head.sha}]')
+          else
+            pulls=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100" | jq -cs '[.[][] | {n:.number, sha:.head.sha}]')
+          fi
+          echo "pulls=$pulls" >> "$GITHUB_OUTPUT"
+  docs:
+    needs: select
+    if: needs.select.outputs.pulls != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    concurrency:
+      group: graphwatch-pr-${{ matrix.pr.n }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        pr: ${{ fromJSON(needs.select.outputs.pulls) }}
+    steps:
+      # Only the reviewed version of the bot runs. Neither PR code nor PR workflows are checked out.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: tnag700/GraphWatch
+          ref: a7e5543403a6d1594a3109ece71c97e1a2dad391
+          path: bot
+          token: ${{ secrets.GRAPHWATCH_READ_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: '10.0.403'
+      - name: Build current PR map
+        working-directory: bot
+        env:
+          NUMBER: ${{ matrix.pr.n }}
+          HEAD_SHA: ${{ matrix.pr.sha }}
+        run: |
+          set -euo pipefail
+          bash ci/setup.sh
+          dotnet src/bin/Release/net10.0/GraphWatch.dll pr app "$NUMBER" "$HEAD_SHA"
+          jq -r '"PR #\(.revision.pull) · head \(.revision.head) · QwenShoggoth \(.revision.base.qwen) · connector \(.revision.base.connector)\n\nИзменений — \(.changes|length) · неполных привязок — \([.links[]|select(.status=="unresolved")]|length) · вне графа — \(.uncovered|length)"' .state/premerge/graph.json >> "$GITHUB_STEP_SUMMARY"
+      - id: docs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: graphwatch-pr-${{ matrix.pr.n }}-${{ matrix.pr.sha }}
+          path: bot/.state/premerge/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Link documents
+        env:
+          ARCHIVE: ${{ steps.docs.outputs.artifact-url }}
+        run: echo "[Скачать index.md, agent.md и graph.json]($ARCHIVE)" >> "$GITHUB_STEP_SUMMARY"
