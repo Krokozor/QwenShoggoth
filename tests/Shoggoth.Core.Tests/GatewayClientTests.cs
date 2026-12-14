@@ -15,6 +15,64 @@ public sealed class GatewayClientTests
 {
     private const string Url = "https://gateway.invalid/gpu/v1";
 
+    private sealed class ErrorStream(string frame, string? requestId) : HttpMessageHandler
+    {
+        public int Attempts { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Attempts++;
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent($"data: {frame}\n\ndata: [DONE]\n\n"),
+            };
+            if (requestId is not null)
+                response.Headers.TryAddWithoutValidation("X-Request-Id", requestId);
+            return Task.FromResult(response);
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"error":{"message":"RAM low (private text)"}}""")]
+    [InlineData("""{"error":"engine reported RAM critical: private text"}""")]
+    [InlineData("""{"choices":[{"error":{"message":"RAM low: private text"}}]}""")]
+    public async Task MemoryFailureBeforeFirstChunk_ReportsSafeReasonAndDoesNotReplay(string frame)
+    {
+        const string id = "7412aa0b-fd04-47fb-81c7-8fa10fa08ba0";
+        using var handler = new ErrorStream(frame, id);
+        using var client = new OpenAiLlmClient(Url, handler, gateway: true);
+        var retry = new RetryingLlmClient(client, baseDelay: TimeSpan.Zero);
+
+        var error = await Assert.ThrowsAnyAsync<HttpRequestException>(async () =>
+        {
+            await foreach (var _ in retry.StreamAsync(new LlmRequest { Messages = [] })) { }
+        });
+
+        Assert.Equal(1, handler.Attempts);
+        Assert.Contains("оперативной памяти", error.Message);
+        Assert.Contains(id, error.Message);
+        Assert.DoesNotContain("private", error.ToString());
+    }
+
+    [Theory]
+    [InlineData("""{"error":{"message":"VRAM low: private text"}}""")]
+    [InlineData("""{"error":{"message":["private text"]}}""")]
+    [InlineData("""{"choices":[{"finish_reason":"error"}]}""")]
+    public async Task OtherStreamFailure_HidesProviderTextAndUntrustedHeader(string frame)
+    {
+        using var handler = new ErrorStream(frame, "private-header");
+        using var client = new OpenAiLlmClient(Url, handler, gateway: true);
+        var retry = new RetryingLlmClient(client, baseDelay: TimeSpan.Zero);
+        var error = await Assert.ThrowsAnyAsync<HttpRequestException>(async () =>
+        {
+            await foreach (var _ in retry.StreamAsync(new LlmRequest { Messages = [] })) { }
+        });
+
+        Assert.Equal(1, handler.Attempts);
+        Assert.DoesNotContain("оперативной памяти", error.Message);
+        Assert.DoesNotContain("private", error.ToString());
+    }
+
     private sealed class Capture : HttpMessageHandler
     {
         public string Body = "";

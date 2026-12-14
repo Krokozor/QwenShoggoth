@@ -43,6 +43,15 @@ public sealed class LlmHttpStatusException : Exception
 }
 
 /// <summary>
+/// Движок явно отклонил генерацию в уже открытом потоке. Повтор как при
+/// потере соединения опасен даже до первого текстового фрагмента.
+/// </summary>
+public sealed class LlmStreamErrorException : HttpRequestException
+{
+    public LlmStreamErrorException(string message) : base(message) { }
+}
+
+/// <summary>
 /// Стрим оборвался без finish_reason (волна 2, P2-5): частичный ответ не должен
 /// молча становиться «финальным» — это сетевой сбой, а не завершение генерации.
 /// </summary>

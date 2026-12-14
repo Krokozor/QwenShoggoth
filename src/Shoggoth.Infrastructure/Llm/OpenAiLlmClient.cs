@@ -95,6 +95,10 @@ public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IDispos
         // ResponseHeadersRead покрывает только получение заголовков — зависший
         // SSE-стрим после заголовков висел бы вечно, удерживая слот.
         // _idleTimeout <= 0 — таймаут выключен настройкой (config/settings.json, -1).
+        Guid? requestId = _gateway
+            && response.Headers.TryGetValues("X-Request-Id", out var ids)
+            && Guid.TryParseExact(ids.FirstOrDefault(), "D", out var parsedId)
+                ? parsedId : null;
         var sawDone = false;
         var sawFinishReason = false;
         while (true)
@@ -135,7 +139,7 @@ public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IDispos
                 break;
             }
 
-            foreach (var chunk in ParseChunks(data))
+            foreach (var chunk in ParseChunks(data, requestId))
             {
                 if (chunk.Kind == LlmChunkKind.Final && chunk.FinishReason is not null)
                 {
@@ -441,7 +445,22 @@ public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IDispos
         _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
     };
 
-    private static IEnumerable<LlmChunk> ParseChunks(string json)
+    // Движок может процитировать весь запрос. В чат и журнал попадают
+    // только известная причина и проверенный идентификатор запроса шлюза.
+    private static LlmStreamErrorException StreamError(JsonNode? error, Guid? requestId)
+    {
+        var detail = error is JsonObject obj ? obj["message"] : error;
+        var lowMemory = detail is JsonValue value && value.TryGetValue<string>(out var text)
+            && System.Text.RegularExpressions.Regex.IsMatch(text, @"(?i)\bRAM (low|critical)\b");
+        var message = lowMemory
+            ? "Движку модели не хватает оперативной памяти (RAM)."
+            : "LLM вернула ошибку внутри SSE-потока";
+        if (requestId is { } id)
+            message += $" Запрос шлюза {id:D}";
+        return new LlmStreamErrorException(message);
+    }
+
+    private static IEnumerable<LlmChunk> ParseChunks(string json, Guid? requestId)
     {
         JsonNode? node;
         try
@@ -462,7 +481,7 @@ public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IDispos
         // отдельным SSE-кадром после уже собранного вызова инструмента.
         if (obj["error"] is not null)
         {
-            throw new HttpRequestException("LLM вернула ошибку внутри SSE-потока");
+            throw StreamError(obj["error"], requestId);
         }
 
         var usageNode = obj["usage"] as JsonObject;
@@ -491,7 +510,7 @@ public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IDispos
         var finishReason = choice["finish_reason"]?.GetValue<string>();
         if (choice["error"] is not null || string.Equals(finishReason, "error", StringComparison.OrdinalIgnoreCase))
         {
-            throw new HttpRequestException("LLM завершила генерацию с ошибкой");
+            throw StreamError(choice["error"], requestId);
         }
         var delta = choice["delta"] as JsonObject;
 
