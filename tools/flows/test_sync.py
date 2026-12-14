@@ -33,7 +33,8 @@ class FlowTests(unittest.TestCase):
                     self.root / folder,
                     ignore=shutil.ignore_patterns("obj", "bin", "__pycache__", "node_modules"),
                 )
-        shutil.copyfile(ROOT / "QWEN.md", self.root / "QWEN.md")
+        for file in ("QWEN.md", "tools/Convert-ZipToGit.ps1"):
+            shutil.copyfile(ROOT / file, self.root / file)
         self.docs = self.root / "docs/flows"
         self.graph = self.docs / "graph/retry-1.json"
         self.client = self.root / "src/Shoggoth.Core/Llm/RetryingLlmClient.cs"
