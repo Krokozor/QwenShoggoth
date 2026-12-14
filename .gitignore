@@ -22,6 +22,7 @@ src/Shoggoth.Host/config/repos.json
 /config/servers.json
 /config/gateway.json
 /config/model-profiles.json
+/config/profiles.local/
 /config/repos.json
 # MCP-конфиг: user-данные, в Env возможны секреты (ключи серверов).
 /config/mcp.json

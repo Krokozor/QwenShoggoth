@@ -181,7 +181,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <li data-transition="project.3"><h3>Загрузить все проекты</h3>
 <p>Хост (Program · ProjectWakeService) → Реестр (ProjectRegistry) · Вызов</p>
 <code>ProfileLoader.Load(…) → projects.LoadAll()</code>
-<p>До сборки контейнеров Host загружает профили. Глобальный реестр позднее позволяет найти контейнер по AgentId.</p>
+<p>До сборки контейнеров Host загружает профили из config/profiles.local, если этот каталог есть после переноса из ZIP, иначе из config/profiles. Глобальный реестр позднее позволяет найти контейнер по AgentId.</p>
 <code class="thin">src/Shoggoth.Host/Program.cs:713-746</code></li>
 <li data-transition="project.4"><h3>Прочитать каталоги</h3>
 <p>Реестр (ProjectRegistry) → Метаданные (IProjectStore) · Вызов</p>
@@ -236,9 +236,13 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 </ol><h3>Условия и наблюдения</h3>
 <p>Источник метаданных — каталоги проектов. projects.json обновляется как кэш.</p>
 <p>Цикл получает связанный токен отмены. Его запуск и остановка относятся к контейнеру проекта.</p>
+<p>См. src/Shoggoth.Host/Program.cs:81-86</p>
+<p>См. tools/Convert-ZipToGit.ps1:144-156</p>
+<p>См. tools/Shoggoth.Launcher/MainWindow.xaml.cs:465-510</p>
 <h3>Связанные тесты</h3>
 <p>Выбор по LastActiveAt <code>tests/Shoggoth.Core.Tests/ProjectRegistryTests.cs:143-160</code></p>
 <p>Пауза и возобновление при смене <code>tests/Shoggoth.Core.Tests/ProjectRegistryTests.cs:227-245</code></p>
+<p>Проекты и локальные профили после перехода из ZIP на Git и обновления <code>tests/Shoggoth.Core.Tests/ZipMigrationTests.cs:53-86</code></p>
 <a href="#home">↑ К оглавлению</a></article>
 <article class="card pad" id="turn"><h2>От сообщения до хода агента</h2>
 <p>Чат и API передают сообщение в очередь конкретной сессии. Сигнал пробуждения несёт только идентификатор агента, а содержимое забирает начавшийся ход.</p><p><a href="flows/agent-turn.md">Карточка Markdown</a></p>
@@ -3710,7 +3714,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      1,
      "Загрузить все проекты",
      "ProfileLoader.Load(…) → projects.LoadAll()",
-     "До сборки контейнеров Host загружает профили. Глобальный реестр позднее позволяет найти контейнер по AgentId.",
+     "До сборки контейнеров Host загружает профили из config/profiles.local, если этот каталог есть после переноса из ZIP, иначе из config/profiles. Глобальный реестр позднее позволяет найти контейнер по AgentId.",
      "src/Shoggoth.Host/Program.cs:713-746",
      "call"
     ],
@@ -3807,7 +3811,10 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    ],
    "notes": [
     "Источник метаданных — каталоги проектов. projects.json обновляется как кэш.",
-    "Цикл получает связанный токен отмены. Его запуск и остановка относятся к контейнеру проекта."
+    "Цикл получает связанный токен отмены. Его запуск и остановка относятся к контейнеру проекта.",
+    "См. src/Shoggoth.Host/Program.cs:81-86",
+    "См. tools/Convert-ZipToGit.ps1:144-156",
+    "См. tools/Shoggoth.Launcher/MainWindow.xaml.cs:465-510"
    ],
    "tests": [
     [
@@ -3817,6 +3824,10 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
     [
      "Пауза и возобновление при смене",
      "tests/Shoggoth.Core.Tests/ProjectRegistryTests.cs:227-245"
+    ],
+    [
+     "Проекты и локальные профили после перехода из ZIP на Git и обновления",
+     "tests/Shoggoth.Core.Tests/ZipMigrationTests.cs:53-86"
     ]
    ]
   },

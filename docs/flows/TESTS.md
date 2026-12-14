@@ -70,6 +70,7 @@
 - `tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:143-179` → [retry](flows/retry-policy.md)
 - `tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:273-293` → [loop](flows/agent-loop.md)
 - `tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:298-321` → [board](flows/board.md)
+- `tests/Shoggoth.Core.Tests/ZipMigrationTests.cs:53-86` → [project](flows/project.md)
 - `tests/Shoggoth.Host.Tests/AttentionCaseTests.cs:42-56` → [attention](flows/attention.md)
 - `tests/Shoggoth.Host.Tests/GatewayDiscoveryTests.cs:97-111` → [discovery](flows/discovery.md)
 - `tests/Shoggoth.Host.Tests/GatewayDiscoveryTests.cs:165-193` → [discovery](flows/discovery.md)

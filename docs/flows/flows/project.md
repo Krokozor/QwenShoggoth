@@ -82,6 +82,7 @@ Host создаёт отдельный набор сервисов для каж
 
 - Выбор по LastActiveAt `tests/Shoggoth.Core.Tests/ProjectRegistryTests.cs:143-160`
 - Пауза и возобновление при смене `tests/Shoggoth.Core.Tests/ProjectRegistryTests.cs:227-245`
+- Проекты и локальные профили после перехода из ZIP на Git и обновления `tests/Shoggoth.Core.Tests/ZipMigrationTests.cs:53-86`
 
 ## Методы C# в диапазонах шагов
 

@@ -7,30 +7,36 @@
 # run/<version>, pointer переключается атомарно (temp + move).
 
 $ErrorActionPreference = "Stop"
+$repo = Split-Path -Parent $PSScriptRoot
+$runDir = Join-Path $repo "run"
 
 # Watchdog/launcher пакутся в фикс-каталоги run\watchdog и run\launcher —
 # если они запущены, exe заблокирован и publish упадёт на середине.
 foreach ($proc in 'Shoggoth.Watchdog', 'Shoggoth.Launcher') {
-    if (Get-Process -Name $proc -ErrorAction SilentlyContinue) {
+    $running = Get-Process -Name $proc -ErrorAction SilentlyContinue | Where-Object {
+        $_.Path -and $_.Path.StartsWith($runDir + '\', [StringComparison]::OrdinalIgnoreCase)
+    }
+    if ($running) {
         Write-Error "Процесс $proc запущен — остановите его перед bootstrap (кнопка Stop в лаунчере или Stop-Process -Name $proc)."
         exit 1
     }
 }
 
-$repo = Split-Path -Parent $PSScriptRoot
-$runDir = Join-Path $repo "run"
 New-Item -ItemType Directory -Force -Path $runDir | Out-Null
 
 $version = "{0}-{1}" -f (Get-Date -Format "yyyyMMdd-HHmmss"), ([guid]::NewGuid().ToString("N").Substring(0, 8))
 
 Write-Host "==> Publishing watchdog..."
 dotnet publish (Join-Path $repo "tools\Shoggoth.Watchdog") -c Release -o (Join-Path $runDir "watchdog") | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish Shoggoth.Watchdog failed ($LASTEXITCODE)" }
 
 Write-Host "==> Publishing launcher..."
 dotnet publish (Join-Path $repo "tools\Shoggoth.Launcher") -c Release -o (Join-Path $runDir "launcher") | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish Shoggoth.Launcher failed ($LASTEXITCODE)" }
 
 Write-Host "==> Publishing host ($version)..."
 dotnet publish (Join-Path $repo "src\Shoggoth.Host") -c Release -o (Join-Path $runDir $version) | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish Shoggoth.Host failed ($LASTEXITCODE)" }
 
 # Pointer — атомарно (temp + move), та же идея, что VersionPointer в коде.
 $pointer = Join-Path $runDir "current.txt"

@@ -81,9 +81,9 @@ var serverUrl = builder.Configuration["Shoggoth:ServerUrl"]
 // Одноразовая миграция legacy-состояния (C-1): из ContentRoot (src/Shoggoth.Host
 // в dev, run/<version> в проде) в канонические repoRoot/data|config.
 LegacyStateMigration.Migrate(builder.Environment.ContentRootPath, repoRoot, dataDirectory, configDirectory);
-
-// Конфиг-файлы (единый источник истины для настроек; UI читает/пишет их).
-var profilesDir = Path.Combine(configDirectory, "profiles");
+// Перенос из ZIP хранит прежние профили отдельно от шаблонов Git.
+var profilesDir = Path.Combine(configDirectory, "profiles.local");
+if (!Directory.Exists(profilesDir)) profilesDir = Path.Combine(configDirectory, "profiles");
 var serversFile = Path.Combine(configDirectory, "servers.json");
 var gatewayFile = Path.Combine(configDirectory, "gateway.json");
 var reposFile = Path.Combine(configDirectory, "repos.json");

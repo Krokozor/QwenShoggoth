@@ -83,7 +83,7 @@
    "kind": "call",
    "label": "Загрузить все проекты",
    "contract": "ProfileLoader.Load(…) → projects.LoadAll()",
-   "description": "До сборки контейнеров Host загружает профили. Глобальный реестр позднее позволяет найти контейнер по AgentId.",
+   "description": "До сборки контейнеров Host загружает профили из config/profiles.local, если этот каталог есть после переноса из ZIP, иначе из config/profiles. Глобальный реестр позднее позволяет найти контейнер по AgentId.",
    "source": "src/Shoggoth.Host/Program.cs:713-746"
   },
   {

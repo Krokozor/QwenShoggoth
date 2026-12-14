@@ -61,6 +61,22 @@
    "source": "tests/Shoggoth.Core.Tests/ProjectRegistryTests.cs:227-245",
    "hash": "f113196d6807c12ef2714116929e429b59d316eef11e8111b96af5772b324f42"
   },
+  "project/test/03": {
+   "source": "tests/Shoggoth.Core.Tests/ZipMigrationTests.cs:53-86",
+   "hash": "b36175097655b67ae3ffeec9d36dfbeb154eaac0093ab9546d23384b48dafc31"
+  },
+  "project/evidence/01": {
+   "source": "src/Shoggoth.Host/Program.cs:81-86",
+   "hash": "c4d2f937aa28ef557031e43d71304aa32285b70805795b3a38391ef14e27d224"
+  },
+  "project/evidence/02": {
+   "source": "tools/Convert-ZipToGit.ps1:144-156",
+   "hash": "1658cae19034bc238504505c82f9ba24e8323022d4d5fca712c964588ce78646"
+  },
+  "project/evidence/03": {
+   "source": "tools/Shoggoth.Launcher/MainWindow.xaml.cs:465-510",
+   "hash": "701358516c65d19ec5732ea713a5826a60790946946ce366ca7b447c13dbb21c"
+  },
   "turn/step/01": {
    "source": "src/Shoggoth.Host/Components/Pages/AgentChat.razor:1227-1257",
    "hash": "2cbad4bfd48a8cc883127493cc8b9dcb5f568c8ff7602783ff7c62d29aa4541e"

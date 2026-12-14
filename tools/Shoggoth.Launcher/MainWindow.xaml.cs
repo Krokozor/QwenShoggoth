@@ -47,9 +47,9 @@ public partial class MainWindow : Window
     private bool _rebuilding;
     private bool _updatingFromGit;
 
-    // git найден И корень — настоящий git-репозиторий: только тогда возможно
-    // «Скачать с гита». После ZIP-скачки (без .git) кнопка выключена.
-    private bool _gitUpdateAvailable;
+    private enum GitAction { None, Pull, ConvertZip }
+    private GitAction _gitAction;
+    private string ConversionScript => Path.Combine(_repoRoot, "tools", "Convert-ZipToGit.ps1");
 
     // Прогресс длительных операций (пересборка, установка Chromium): таймер
     // тикает раз в секунду и обновляет «прошло мм:сс», пока что-то идёт.
@@ -200,7 +200,7 @@ public partial class MainWindow : Window
         RebuildButton.IsEnabled = false;
         // git pull во время сборки поменял бы дерево исходников под компилятором —
         // кнопка обновления выключена, пока идёт пересборка.
-        UpdateGitButton.IsEnabled = false;
+        RefreshGitButton();
         ShowBuildProgress("Пересборка…", "ожидание");
         _tickTimer.Start();
         try
@@ -248,7 +248,7 @@ public partial class MainWindow : Window
             _rebuilding = false;
             UpdateTickTimer();
             RebuildButton.IsEnabled = true;
-            UpdateGitButton.IsEnabled = _gitUpdateAvailable;
+            RefreshGitButton();
         }
     }
 
@@ -340,7 +340,7 @@ public partial class MainWindow : Window
     /// </summary>
     private async void UpdateFromGit_Click(object sender, RoutedEventArgs e)
     {
-        if (_updatingFromGit)
+        if (_updatingFromGit || _gitAction == GitAction.None)
         {
             return;
         }
@@ -351,13 +351,27 @@ public partial class MainWindow : Window
             return;
         }
 
+        var action = _gitAction;
         _updatingFromGit = true;
-        UpdateGitButton.IsEnabled = false;
+        RefreshGitButton();
         // Пересборка во время pull собрала бы половину старого и половину нового
         // кода — кнопка пересборки выключена, пока идёт обновление.
         RebuildButton.IsEnabled = false;
         try
         {
+            // Если после запуска состояние .git изменилось, сначала обновляем действие кнопки.
+            await RefreshGitStatusAsync();
+            if (!IsLoaded || action != _gitAction)
+            {
+                return;
+            }
+
+            if (action == GitAction.ConvertZip)
+            {
+                StartZipConversion();
+                return;
+            }
+
             Log("=== Обновление с гита ===");
             RunLog("git update: старт");
 
@@ -430,7 +444,7 @@ public partial class MainWindow : Window
                 await RunRebuildAsync("Пересборка после обновления с гита");
             }
         }
-        catch (Win32Exception)
+        catch (Win32Exception) when (action == GitAction.Pull)
         {
             // git не найден в PATH — process.Start() бросает Win32Exception.
             Log("=== git не найден в PATH — установи git (кнопка «Инструкция») и перезапусти лаунчер ===");
@@ -443,8 +457,68 @@ public partial class MainWindow : Window
         finally
         {
             _updatingFromGit = false;
-            UpdateGitButton.IsEnabled = _gitUpdateAvailable;
+            RefreshGitButton();
             RebuildButton.IsEnabled = true;
+        }
+    }
+
+    private void StartZipConversion()
+    {
+        if (_chromiumInstalling)
+        {
+            Log("Дождитесь завершения установки Chromium.");
+            return;
+        }
+
+        if (IsProcessRunning(WatchdogProcessName) || IsProcessRunning(HostProcessName))
+        {
+            Log("Сначала нажмите «Остановить». После остановки хоста и watchdog повторите переход на Git.");
+            return;
+        }
+
+        var parent = Directory.GetParent(_repoRoot)
+            ?? throw new InvalidOperationException("Для перехода на Git требуется отдельная папка Shoggoth.");
+        var answer = MessageBox.Show(this,
+            $"Установка из ZIP\n{_repoRoot}\n\n" +
+            "Лаунчер закроется. Скрипт скачает ветку main из github.com/Krokozor/QwenShoggoth " +
+            "и подготовит новую версию в соседней папке.\n\n" +
+            "Проекты и настройки сохранятся. Старая папка останется рядом как резервная копия. " +
+            "Потребуется место для обеих копий.\n\nПерейти на Git?",
+            "Shoggoth — переход на Git", MessageBoxButton.OKCancel, MessageBoxImage.Question,
+            MessageBoxResult.Cancel);
+        if (answer != MessageBoxResult.OK)
+        {
+            return;
+        }
+
+        // После выхода лаунчера скрипт переименует старую папку. Текущий каталог
+        // дочернего процесса должен находиться за её пределами.
+        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,
+            "WindowsPowerShell", "v1.0", "powershell.exe"))
+        {
+            WorkingDirectory = parent.FullName,
+            UseShellExecute = false,
+            ArgumentList =
+            {
+                "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ConversionScript,
+                "-RepoRoot", _repoRoot, "-LauncherPid", Environment.ProcessId.ToString(CultureInfo.InvariantCulture),
+                "-Interactive"
+            }
+        };
+        ClearGitOverrides(start);
+        using var conversion = Process.Start(start)
+            ?? throw new InvalidOperationException("Не удалось запустить переход на Git.");
+        Close();
+    }
+
+    // При запуске из git hook переменные указывают на чужой репозиторий.
+    private static void ClearGitOverrides(ProcessStartInfo start)
+    {
+        foreach (var key in new[] { "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CEILING_DIRECTORIES",
+            "GIT_PREFIX", "GIT_NAMESPACE", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT" })
+        {
+            start.Environment.Remove(key);
         }
     }
 
@@ -462,6 +536,8 @@ public partial class MainWindow : Window
                 CreateNoWindow = true,
             },
         };
+        ClearGitOverrides(process.StartInfo);
+        process.StartInfo.Environment["GIT_CEILING_DIRECTORIES"] = Directory.GetParent(_repoRoot)?.FullName;
         process.Start();
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
@@ -534,29 +610,45 @@ public partial class MainWindow : Window
         await RefreshGitStatusAsync();
     }
 
-    /// <summary>
-    /// Доступность git + является ли корень настоящим git-репозиторием.
-    /// ZIP-скачка не содержит .git — тогда «Скачать с гита» невозможно, и без
-    /// этой проверки ошибка git («not a git repository») выдавалась бы за
-    /// «незакоммиченные изменения» и юзер не мог бы обновиться.
-    /// </summary>
+    private void RefreshGitButton()
+    {
+        UpdateGitButton.Content = _gitAction == GitAction.ConvertZip ? "Перейти на Git…" : "⬇ Скачать с гита";
+        UpdateGitButton.IsEnabled = _gitAction != GitAction.None && !_rebuilding && !_updatingFromGit
+            && !(_gitAction == GitAction.ConvertZip && _chromiumInstalling);
+    }
+
     private async Task RefreshGitStatusAsync()
     {
         var version = await DetectGitAsync();
+        _gitAction = GitAction.None;
         if (version is null)
         {
-            _gitUpdateAvailable = false;
-            GitStatus.Text = "не найден — «Скачать с гита» недоступна (нужен git clone)";
-            UpdateGitButton.IsEnabled = false;
-            return;
+            GitStatus.Text = "Git не найден. Установите Git и перезапустите лаунчер.";
+        }
+        else if (Path.Exists(Path.Combine(_repoRoot, ".git")))
+        {
+            // Корень worktree с файлом .git тоже поддерживается. У корня --show-prefix пуст.
+            var (exitCode, output) = await RunGitAsync("rev-parse --is-inside-work-tree --show-prefix");
+            if (exitCode == 0 && output.Trim() == "true")
+            {
+                _gitAction = GitAction.Pull;
+            }
+
+            GitStatus.Text = _gitAction == GitAction.Pull
+                ? version
+                : $"{version} — не удалось проверить репозиторий. Проверьте .git и права доступа.";
+        }
+        else if (File.Exists(ConversionScript) && File.Exists(Path.Combine(_repoRoot, "Shoggoth.slnx")))
+        {
+            _gitAction = GitAction.ConvertZip;
+            GitStatus.Text = $"{version} — установка из ZIP. Для обновлений нажмите «Перейти на Git…».";
+        }
+        else
+        {
+            GitStatus.Text = $"{version} — установка из ZIP без файлов перехода на Git. Нужен git clone.";
         }
 
-        var (exitCode, output) = await RunGitAsync("rev-parse --is-inside-work-tree");
-        _gitUpdateAvailable = exitCode == 0 && output.Trim() == "true";
-        GitStatus.Text = _gitUpdateAvailable
-            ? version
-            : $"{version} — папка не git-репозиторий (скачан ZIP? нужен git clone)";
-        UpdateGitButton.IsEnabled = _gitUpdateAvailable;
+        RefreshGitButton();
     }
 
     /// <summary>
@@ -693,6 +785,7 @@ public partial class MainWindow : Window
         }
 
         _chromiumInstalling = true;
+        RefreshGitButton();
         InstallChromiumButton.IsEnabled = false;
         InstallChromiumButton.Content = "⏳ Устанавливается…";
         CancelChromiumButton.Visibility = Visibility.Visible;
@@ -782,6 +875,7 @@ public partial class MainWindow : Window
         {
             _chromiumProcess = null;
             _chromiumInstalling = false;
+            RefreshGitButton();
             CancelChromiumButton.Visibility = Visibility.Collapsed;
             ChromiumInstallProgress.Visibility = Visibility.Collapsed;
             UpdateTickTimer();
@@ -1137,27 +1231,15 @@ public partial class MainWindow : Window
 
     private static string? FindRepoRoot()
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        string? solutionOnly = null;
-        while (dir is not null)
+        // Распакованный ZIP может лежать внутри другого клона с собственным решением.
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
         {
-            if (dir.EnumerateFiles("*.slnx").Any() || dir.EnumerateFiles("*.sln").Any())
+            if (File.Exists(Path.Combine(dir.FullName, "Shoggoth.slnx")))
             {
-                // .git — каталог (clone) или файл (worktree/submodule).
-                // Каталоги с решение-файлом без .git (ZIP-скачка) — запасной
-                // вариант: лаунчер работает, но «Скачать с гита» выключится.
-                if (Directory.Exists(Path.Combine(dir.FullName, ".git"))
-                    || File.Exists(Path.Combine(dir.FullName, ".git")))
-                {
-                    return dir.FullName;
-                }
-
-                solutionOnly ??= dir.FullName;
+                return dir.FullName;
             }
-
-            dir = dir.Parent;
         }
 
-        return solutionOnly;
+        return null;
     }
 }
