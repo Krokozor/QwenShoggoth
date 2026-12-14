@@ -17,9 +17,11 @@ run/
 # Профили (config/profiles/) версионируются (DESIGN §11), user-конфиг — нет.
 src/Shoggoth.Host/config/servers.json
 src/Shoggoth.Host/config/gateway.json
+src/Shoggoth.Host/config/model-profiles.json
 src/Shoggoth.Host/config/repos.json
 /config/servers.json
 /config/gateway.json
+/config/model-profiles.json
 /config/repos.json
 # MCP-конфиг: user-данные, в Env возможны секреты (ключи серверов).
 /config/mcp.json

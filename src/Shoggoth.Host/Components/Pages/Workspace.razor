@@ -208,6 +208,7 @@
                                                             ? $"Запинить этот чат на сервер {endpoint.Id}"
                                                             : $"Сервер {endpoint.Id} выключен — включите его, чтобы пиннить")">
                                                     <span class="ws-slot-dot @(endpoint.Enabled ? (isUp ? "ok" : "err") : "off")"></span>
+                                                    @if (Slots.ModelProfiles.Find(endpoint)?.Name is { } alias) { <span>@alias · </span> }
                                                     @endpoint.Id@(endpoint.Enabled ? "" : " (выключен)")@(isUp ? "" : " (лежит)")@(isCurrent ? " ✓" : "")
                                                 </button>
                                                 <button class="server-menu-toggle"

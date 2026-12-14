@@ -28,6 +28,9 @@
     <button class="btn @(Tab == TabServers ? "btn-primary" : "")" @onclick="() => Tab = TabServers">
         Серверы (LLM)
     </button>
+    <button class="btn @(Tab == TabModels ? "btn-primary" : "")" @onclick="() => Tab = TabModels">
+        Профили моделей
+    </button>
     <button class="btn @(Tab == TabProfiles ? "btn-primary" : "")" @onclick="() => Tab = TabProfiles">
         Профили агентов
     </button>
@@ -204,6 +207,10 @@
             }
         </div>
     </div>
+}
+else if (Tab == TabModels)
+{
+    <ModelProfilesPanel ServerId="@ModelServer" />
 }
 else if (Tab == TabProfiles)
 {
@@ -1113,6 +1120,10 @@ else if (Tab == TabUi)
     private const int TabUi = 5;
     private const int TabMcp = 6;
     private const int TabBrowser = 7;
+    private const int TabModels = 8;
+
+    [SupplyParameterFromQuery(Name = "server")]
+    public string? ModelServer { get; set; }
 
     private int Tab = TabServers;
     private string? status;
@@ -1132,12 +1143,18 @@ else if (Tab == TabUi)
     {
         base.OnParametersSet();
 
-        var query = $"{TabQuery}|{NewQuery}";
+        var query = $"{TabQuery}|{NewQuery}|{ModelServer}";
         if (appliedQuery == query)
         {
             return;
         }
         appliedQuery = query;
+
+        if (string.Equals(TabQuery, "models", StringComparison.OrdinalIgnoreCase))
+        {
+            Tab = TabModels;
+            return;
+        }
 
         if (string.Equals(TabQuery, "profiles", StringComparison.OrdinalIgnoreCase))
         {

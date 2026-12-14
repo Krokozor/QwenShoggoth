@@ -103,10 +103,11 @@
                                     выключен
                                 </span>
                             }
-                            <span class="@(model is null ? "muted" : "slot-row-gateway") slot-row-model"
-                                  title="@(model is null ? view.Endpoint.Model : $"{model.Model} · {model.Id}")">
-                                @view.Endpoint.Model
-                            </span>
+                            <a class="@(model is null ? "muted" : "slot-row-gateway") slot-row-model"
+                               title="@(model is null ? view.Endpoint.Model : $"{model.Model} · {model.Id}")"
+                               href="@($"/settings?tab=models&server={Uri.EscapeDataString(view.Endpoint.Id)}")">
+                                @(Slots.ModelProfiles.Find(view.Endpoint)?.Name ?? (view.Endpoint.Model.Length > 0 ? view.Endpoint.Model : "Модель"))
+                            </a>
                             <span class="slot-row-count @(view.IsFull ? "full" : "")"
                                   title="Занятые слоты / ёмкость endpoint'а">
                                 @view.Active/@view.Capacity

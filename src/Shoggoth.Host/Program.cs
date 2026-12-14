@@ -228,6 +228,8 @@ var llmClients = new System.Collections.Concurrent.ConcurrentDictionary<string, 
 // Один URL может использоваться с разными правилами отправки контекста.
 static string LlmClientCacheKey(ServerEndpoint endpoint) =>
     endpoint.BaseUrl + "\u0000" + (endpoint.ApiKey ?? string.Empty) + (endpoint.GatewayManaged ? "\u0000gateway" : "");
+var modelProfiles = new ModelProfiles(Path.Combine(configDirectory, "model-profiles.json"));
+if (modelProfiles.LoadError is { } profileError) Notice("model-profiles", profileError);
 builder.Services.AddSingleton<SlotManager>(services => new SlotManager(
     serverEndpoints,
     endpoint => new RetryingLlmClient(
@@ -254,7 +256,7 @@ builder.Services.AddSingleton<SlotManager>(services => new SlotManager(
                 stale.Dispose();
             }
         }
-    }));
+    }, modelProfiles: modelProfiles));
 builder.Services.AddSingleton(new ConfigPaths(
     configDirectory, profilesDir, serversFile, reposFile, toolsFile, dataDirectory, backgroundFile,
     settingsFile, mcpFile, browserFile, roslynFile));

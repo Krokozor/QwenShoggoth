@@ -1046,6 +1046,21 @@ textarea { resize: vertical; min-height: 60px; }
 
 .panel h2 { margin-top: 0; }
 
+.model-editor { display:grid; grid-template-columns:minmax(210px, 26%) minmax(0, 1fr); gap:16px; align-items:start; }
+.model-editor .panel { min-width:0; overflow-wrap:anywhere; }
+.model-editor .model-pick { display:grid; gap:4px; width:100%; text-align:left; white-space:normal; margin-bottom:6px; padding:10px; }
+.model-editor .model-pick[aria-pressed=true] { border-color:var(--accent); background:var(--panel-2); }
+.model-editor .model-pick small { color:var(--muted); }
+.model-editor .model-saved, .model-editor .model-pick .model-saved { color:var(--ok); }
+.model-editor .form-grid { grid-template-columns:repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap:0 12px; }
+.model-editor .muted { font-size:13px; }
+.model-editor summary { cursor:pointer; margin-bottom:12px; }
+.model-editor .validation-errors { color:var(--err); }
+@media (max-width:760px) {
+    .model-editor { grid-template-columns:minmax(0,1fr); gap:0; }
+    .model-editor aside { max-height:16rem; overflow:auto; }
+}
+
 h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); }
 
 .form-grid {

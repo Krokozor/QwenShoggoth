@@ -11,6 +11,8 @@ namespace Shoggoth.Core.Slots;
 /// </summary>
 public sealed partial class SlotManager
 {
+    public ModelProfiles ModelProfiles { get; }
+
     private readonly List<ServerEndpoint> _endpoints;
     private readonly Dictionary<string, EndpointHealth> _health;
     private readonly Dictionary<string, PriorityGate> _gates;
@@ -55,8 +57,10 @@ public sealed partial class SlotManager
         int failureThreshold = 3,
         TimeSpan? probeTimeout = null,
         TimeSpan? slotWaitTimeout = null,
-        Action<string>? onClientEvict = null)
+        Action<string>? onClientEvict = null,
+        ModelProfiles? modelProfiles = null)
     {
+        ModelProfiles = modelProfiles ?? new ModelProfiles();
         _clientFactory = clientFactory;
         _onClientEvict = onClientEvict;
 

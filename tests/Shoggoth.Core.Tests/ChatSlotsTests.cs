@@ -73,6 +73,27 @@ public class ChatSlotsTests : IDisposable
     // — SetServerPin —
 
     [Fact]
+    public async Task DirectorReceivesOnlyActiveModelNotesOutsideHistory()
+    {
+        var supervisor = CreateSupervisor();
+        supervisor.RegisterProfile(new AgentProfile { Id = "director", Name = "Директор", SystemPrompt = "Распредели работу." });
+        var endpoint = _slots.Endpoints.Single(e => e.Id == "test");
+        _slots.ModelProfiles.Save(endpoint, new ModelProfile { Name = "Кодер", Description = "Проверка кода" });
+        _slots.ModelProfiles.Save(_slots.Endpoints.Single(e => e.Id == "bad"), new ModelProfile { Description = "Скрытая" });
+        ForceDown("bad");
+        var director = supervisor.Spawn("director", "Director");
+        var worker = supervisor.Spawn("worker", "Helper");
+        _llm.EnqueueText("ok").EnqueueText("ok");
+        await supervisor.RunTurnAsync(director);
+        await supervisor.RunTurnAsync(worker);
+        var messages = _llm.Requests[0].Messages;
+        Assert.Contains(messages, m => m.Content.Contains("Проверка кода") && m.Content.Contains("Кодер"));
+        Assert.DoesNotContain(messages, m => m.Content.Contains("Скрытая") || m.Content.Contains("http://test"));
+        Assert.DoesNotContain(supervisor.GetSession(director).ConversationSnapshot(), m => m.Content.Contains("Проверка кода"));
+        Assert.DoesNotContain(_llm.Requests[1].Messages, m => m.Content.Contains("Проверка кода"));
+    }
+
+    [Fact]
     public void SetServerPin_SetsAndPersists()
     {
         var supervisor = CreateSupervisor();
