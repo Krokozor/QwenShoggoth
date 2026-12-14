@@ -78,7 +78,7 @@ public sealed class RetryingLlmClient : ILlmClient, ITokenCounter
         exception switch
         {
             // Сервер ответил (даже 5xx) — повтор того же запроса бессмысленен.
-            LlmHttpStatusException => false,
+            LlmHttpStatusException or LlmStreamErrorException => false,
             // Отмена пользователя — не сбой.
             OperationCanceledException => !cancellationToken.IsCancellationRequested,
             HttpRequestException => true,         // сеть
