@@ -16,3 +16,16 @@
 *.ico binary
 *.woff binary
 *.woff2 binary
+
+# Карта потоков. Источники graph/*.json остаются видимыми при ревью.
+QWEN.md text eol=lf
+docs/flows/** text eol=lf
+docs/flows/index.html linguist-generated=true
+docs/flows/INDEX.md linguist-generated=true
+docs/flows/TESTS.md linguist-generated=true
+docs/flows/graph.json linguist-generated=true
+docs/flows/catalog/** linguist-generated=true
+docs/flows/details/** linguist-generated=true
+docs/flows/flows/** linguist-generated=true
+docs/flows/interfaces/** linguist-generated=true
+tools/flows/anchors.json text eol=lf linguist-generated=true

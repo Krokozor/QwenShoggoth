@@ -1,0 +1,118 @@
+{
+ "flow": "live",
+ "part": 2,
+ "title": "Поток ответа в чате",
+ "nodes": {
+  "A": {
+   "name": "Агент",
+   "type": "AgentSupervisor",
+   "kind": "core"
+  },
+  "B": {
+   "name": "События",
+   "type": "LiveHub",
+   "kind": "host"
+  },
+  "C": {
+   "name": "Буфер",
+   "type": "StreamState",
+   "kind": "store"
+  },
+  "D": {
+   "name": "Чат",
+   "type": "AgentChat.razor",
+   "kind": "ui"
+  },
+  "E": {
+   "name": "Окно",
+   "type": "Blazor Server",
+   "kind": "ui"
+  }
+ },
+ "edges": [
+  {
+   "step": 7,
+   "from": "D",
+   "to": "E",
+   "kind": "event",
+   "label": "Перерисовать нужный чат",
+   "contract": "OnStreamChanged → InvokeAsync(RepaintAsync) → StateHasChanged()",
+   "description": "При другом AgentId обработчик сразу возвращается. Перерисовка выполняется в контексте компонента.",
+   "source": "src/Shoggoth.Host/Components/Pages/AgentChat.razor:987-995"
+  },
+  {
+   "step": 8,
+   "from": "B",
+   "to": "D",
+   "kind": "return",
+   "label": "Получить снимок",
+   "contract": "GetStream(id) → (string Content, string Reasoning)? · GetCurrentTool(id) → LiveTool?",
+   "description": "При отрисовке чат получает текущие буферы. Для отображения скорости отдельно вызывается GetGenerationRate.",
+   "source": "src/Shoggoth.Host/Components/Pages/AgentChat.razor:220-231"
+  },
+  {
+   "step": 9,
+   "from": "B",
+   "to": "C",
+   "kind": "write",
+   "label": "При фиксации очистить",
+   "contract": "AssistantMessageEvent → ClearStreamText · AgentDoneEvent | AgentErrorEvent → ClearStream",
+   "description": "Зафиксированный текст больше не должен дублироваться во временной строке. Завершение очищает весь поток.",
+   "source": "src/Shoggoth.Host/LiveHub.cs:261-274"
+  },
+  {
+   "step": 10,
+   "from": "B",
+   "to": "D",
+   "kind": "event",
+   "label": "Обновить список событий",
+   "contract": "RecentEventsCap · Changed()",
+   "description": "В краткую историю событий не включаются отдельные фрагменты токенов, рассуждений и вывода инструментов. Переполнение удаляет старейший элемент.",
+   "source": "src/Shoggoth.Host/LiveHub.cs:276-298"
+  },
+  {
+   "step": 11,
+   "from": "A",
+   "to": "B",
+   "kind": "event",
+   "label": "Завершить даже при отмене",
+   "contract": "TurnEnded(AgentId) → ClearStream → RaiseChanged",
+   "description": "Очистка работает и при отсутствии AgentDoneEvent. В этот момент финальное состояние сессии ещё может обновляться.",
+   "source": "src/Shoggoth.Host/LiveHub.cs:179-192"
+  },
+  {
+   "step": 12,
+   "from": "D",
+   "to": "E",
+   "kind": "return",
+   "label": "Перечитать диалог",
+   "contract": "RefreshAsync → FindSession → ConversationSnapshot() → StateHasChanged()",
+   "description": "Полное обновление заново получает сессию. При новом сообщении и закреплённой прокрутке чат переходит вниз.",
+   "source": "src/Shoggoth.Host/Components/Pages/AgentChat.razor:1002-1038"
+  },
+  {
+   "step": 13,
+   "from": "D",
+   "to": "B",
+   "kind": "call",
+   "label": "Закрыть компонент",
+   "contract": "Changed -= OnChanged · StreamChanged -= OnStreamChanged",
+   "description": "Удаление подписок прекращает доставку обновлений закрытому компоненту.",
+   "source": "src/Shoggoth.Host/Components/Pages/AgentChat.razor:1364-1368"
+  }
+ ],
+ "notes": [
+  "LiveHub — служба хоста с событиями C#. Отрисовку в браузере обеспечивает интерактивный компонент Blazor.",
+  "При смене проекта сбрасываются временные буферы, последние события и отметки частоты."
+ ],
+ "tests": [
+  {
+   "label": "Вывод инструмента отсутствует в RecentEvents",
+   "source": "tests/Shoggoth.Host.Tests/LiveHubTests.cs:87-104"
+  },
+  {
+   "label": "Текст не накапливается между итерациями",
+   "source": "tests/Shoggoth.Host.Tests/LiveHubTests.cs:119-149"
+  }
+ ]
+}

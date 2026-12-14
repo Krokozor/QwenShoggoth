@@ -1,0 +1,118 @@
+{
+ "flow": "build",
+ "part": 2,
+ "title": "Самосборка и смена версии хоста",
+ "nodes": {
+  "A": {
+   "name": "Инструмент",
+   "type": "RebuildTool",
+   "kind": "core"
+  },
+  "B": {
+   "name": "Самосборка",
+   "type": "RebuildService",
+   "kind": "core"
+  },
+  "C": {
+   "name": "Сборка и тесты",
+   "type": "IProcessRunner",
+   "kind": "io"
+  },
+  "D": {
+   "name": "Версии и журнал",
+   "type": "run/",
+   "kind": "store"
+  },
+  "E": {
+   "name": "Хост",
+   "type": "Shoggoth.Host",
+   "kind": "host"
+  },
+  "F": {
+   "name": "Наблюдатель",
+   "type": "WatchdogLoop",
+   "kind": "external"
+  }
+ },
+ "edges": [
+  {
+   "step": 6,
+   "from": "B",
+   "to": "C",
+   "kind": "call",
+   "label": "Проверить решение",
+   "contract": "dotnet test Shoggoth.slnx -c Release → ProcessResult",
+   "description": "Каждый прогон ограничен 900 секундами. TestGateTracker считает успешные, пропущенные и проваленные тесты по строкам вывода. Наблюдатель получает RebuildProgress.",
+   "source": "src/Shoggoth.Core/SelfBuild/RebuildService.cs:210-233"
+  },
+  {
+   "step": 7,
+   "from": "B",
+   "to": "C",
+   "kind": "error",
+   "label": "При провале повторить тесты",
+   "contract": "RunTestGateAsync(ct, attempt=2) · BuildStatus.FailedTests",
+   "description": "После первой неудачи сервис ждёт TestRetryDelay, по умолчанию 10 секунд, и запускает проверку ещё один раз. Вторая неудача завершает сборку до смены версии.",
+   "source": "src/Shoggoth.Core/SelfBuild/RebuildService.cs:169-193"
+  },
+  {
+   "step": 8,
+   "from": "B",
+   "to": "D",
+   "kind": "write",
+   "label": "Выбрать версию для запуска",
+   "contract": "VersionPointer.Write(RunDir, versionId) → Journal(versionId, BuildStatus.Deployed)",
+   "description": "Сервис атомарно заменяет run/current.txt и отдельной операцией дополняет run/journal.json. Старый процесс продолжает обслуживать запросы до остановки.",
+   "source": "src/Shoggoth.Core/SelfBuild/RebuildService.cs:195-203"
+  },
+  {
+   "step": 9,
+   "from": "A",
+   "to": "E",
+   "kind": "event",
+   "label": "Повторно проверить занятость",
+   "contract": "CheckQuietQuota() → RestartRequest.Request(runDir) → Requested",
+   "description": "Если за время сборки началась работа, перезапуск откладывается при уже изменённом current.txt. Иначе инструмент инициирует запись run/restart.request и оповещает хост.",
+   "source": "src/Shoggoth.Core/Tools/SelfBuild/RebuildTool.cs:55-69"
+  },
+  {
+   "step": 10,
+   "from": "E",
+   "to": "F",
+   "kind": "event",
+   "label": "Сообщить о штатном перезапуске",
+   "contract": "RestartRequest.ExitCode = 42 · app.Lifetime.StopApplication()",
+   "description": "Хост инициирует штатную остановку с кодом 42. Если есть и код, и маркер, наблюдатель пытается удалить маркер, перечитывает current.txt и запускает выбранный Shoggoth.Host.exe.",
+   "source": "src/Shoggoth.Host/Program.cs:631-639"
+  },
+  {
+   "step": 11,
+   "from": "F",
+   "to": "D",
+   "kind": "error",
+   "label": "При серии сбоев вернуть версию",
+   "contract": "WatchdogPolicy.Decide(…) → GiveUp · VersionPointer.Write(_runDir, lastGood)",
+   "description": "После достижения предела коротких запусков наблюдатель возвращает указатель на другую стабильную версию и обнуляет счётчик. Если откат невозможен, наблюдатель завершает работу с кодом 1.",
+   "source": "src/Shoggoth.Core/SelfBuild/WatchdogLoop.cs:117-166"
+  }
+ ],
+ "notes": [
+  "Ручной режим сервиса без источника проверки занятости, контроллера агентов и доски пропускает эту проверку. В агентском режиме проверяются все проекты хоста.",
+  "По умолчанию запуск длительностью от 60 секунд считается стабильным. Наблюдатель записывает его версию в run/last-good.txt при выходе процесса. Порог серии сбоев равен пяти.",
+  "При обычном сбое до достижения порога наблюдатель ждёт и перечитывает current.txt. Перед запуском проверяются имя каталога и наличие исполняемого файла."
+ ],
+ "tests": [
+  {
+   "label": "Провал тестов, успешный повтор и отказ после двух прогонов",
+   "source": "tests/Shoggoth.Core.Tests/SelfBuildTests.cs:516-582"
+  },
+  {
+   "label": "Код 42 и маркер приводят к чтению нового указателя",
+   "source": "tests/Shoggoth.Core.Tests/SelfBuildTests.cs:228-255"
+  },
+  {
+   "label": "Возврат последней стабильной версии после ряда сбоев",
+   "source": "tests/Shoggoth.Core.Tests/SelfBuildTests.cs:297-352"
+  }
+ ]
+}

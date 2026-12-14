@@ -1,0 +1,87 @@
+# Повтор, отмена и завершение хода · `retry`
+
+[Карта](../INDEX.md) · [Схема](../index.html#retry) · QwenShoggoth `main` · Shoggoth-Connector `b521594`
+
+[Пояснения и условия](../details/retry.md) · [JSON 1](../graph/retry-1.json) · [JSON 2](../graph/retry-2.json)
+
+Клиент повторяет отдельный запрос при сбое до первых данных. Супервайзер отдельно решает, запускать ли цикл заново после ошибки сервера или таймаута аренды.
+
+- **Владелец состояния** — AgentSupervisor ведёт счётчик повторов хода, AgentSession хранит флаг WaitingForSlot и последнюю ошибку.
+- **Вход** — CanRetryTurn сверяет число повторов и время первого повтора с текущими HostRuntimeOptions.
+- **Выход** — RunTurnAsync возвращает TurnOutcome с результатом хода, статистикой, ошибкой или признаком отмены.
+- **Правило** — При каждом решении о повторе AgentSupervisor заново читает RetryMode, поэтому его смена может повлиять на текущий ход.
+- **Сбой или отмена** — При отмене во время паузы WaitingForSlot сбрасывается, а TurnOutcome.Canceled получает значение true.
+
+**Интерфейсы**
+
+- [ILlmClient](../interfaces/ILlmClient.md)
+- [IAgentStore](../interfaces/IAgentStore.md)
+- [IEventLog](../interfaces/IEventLog.md)
+
+**Рядом**
+
+- [Выбор модели и срок аренды слота](slot-manager.md)
+- [От запроса агента до ответа модели](inference.md)
+- [Поток ответа в чате](live.md)
+
+## Участники
+
+- **A** Настройки · `Settings.razor`
+- **B** Параметры хоста · `HostRuntimeOptions`
+- **C** Супервайзер · `AgentSupervisor`
+- **D** Цикл · `AgentLoop`
+- **E** Сессия · `AgentSession`
+- **F** Подписчики · `LiveHub`
+- **G** Повтор запроса · `RetryingLlmClient`
+
+## Переходы
+
+Шаги с условиями обозначают ветви. Пути начинаются в QwenShoggoth, `@` указывает на Shoggoth-Connector.
+
+**01 · A → B** · Запись · Сохранить политику\
+`HostOptions.RetryMode, RetryMaxAttempts, RetryBackoffBaseMs, RetryBackoffMaxMs, PersistentRetryMaxMinutes` · `src/Shoggoth.Host/Components/Pages/Settings.razor:2768-2781`
+
+**02 · C → D** · Вызов · Начать попытку\
+`_loop.RunAsync(request, linkedCts.Token) → IAsyncEnumerable<AgentEvent>` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1535-1543`
+
+**03 · G → G** · Особый случай · При сетевом сбое до данных\
+`RetryingLlmClient.StreamAsync → MoveNextAsync() · IsRetryable(exception, cancellationToken)` · `src/Shoggoth.Core/Llm/RetryingLlmClient.cs:30-87`
+
+**04 · D → C** · Особый случай · При переполнении контекста\
+`LlmHttpStatusException.IsContextOverflow → ForceCompactAsync(session, linkedCts.Token, migrator)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1575-1585`
+
+**05 · C → B** · Вызов · Можно ли повторить ход\
+`IsRetryableTurnError(Exception) → CanRetryTurn(int attempts, DateTimeOffset? startedAt)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1769-1802`
+
+**06 · C → E** · Событие · Если повтор разрешён\
+`SetWaitingForSlot(true) → SessionsChanged → Task.Delay(TurnRetryBackoff(serverRetries), linkedCts.Token)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1583-1611`
+
+**07 · C → F** · Событие · Что доступно интерфейсу\
+`SessionsChanged → LiveHub.OnSessionsChanged() → RaiseChanged()` · `src/Shoggoth.Host/LiveHub.cs:179-192`
+
+**08 · C → C** · Вызов · Если человек отменил ход\
+`CancelTurn(AgentId id) → bool · CancellationTokenSource.Cancel()` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2213-2230`
+
+**09 · D → C** · Ответ · Если цикл вернул результат\
+`AgentDoneEvent → TurnOutcome.FinalText · AgentErrorEvent → TurnOutcome.Error` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1557-1573`
+
+**10 · C → E** · Запись · При успешном ответе\
+`RouteFinalText(session, text, suppressPush, isUserTurn) → FinalTextRoute` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-1961`
+
+**11 · C → C** · Особый случай · Если попытка завершилась сбоем\
+`OperationCanceledException → TurnOutcome.Canceled или TurnOutcome.Error · Exception → Error` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1648-1662`
+
+**12 · C → F** · Событие · Сначала очистить поток\
+`TurnEnded(AgentId) → LiveHub.OnTurnEnded(AgentId)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1686-1695`
+
+**13 · C → E** · Запись · Затем записать итог\
+`AgentState.Idle · LastError · LastErrorAt · PersistHistory · SaveState · NotifySpawnerOfFailure` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1699-1754`
+
+**14 · C → F** · Событие · Освободить сессию\
+`_turnCts.TryRemove(id, out _) → session.EndTurn() → SessionsChanged` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1408-1419`
+
+## Связанные тесты
+
+- Ограниченный бюджет даёт успех при восстановлении и ошибку при исчерпании. `tests/Shoggoth.Core.Tests/RetryPolicyTests.cs:57-86`
+- Клиент не повторяет HTTP-ошибку и не повторяет запрос после первых данных. `tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:143-179`
+- При активном подчинённом живой сигнал финального отчёта пропускается. `tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:203-223`

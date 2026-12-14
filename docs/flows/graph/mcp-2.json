@@ -1,0 +1,118 @@
+{
+ "flow": "mcp",
+ "part": 2,
+ "title": "Внешние инструменты через MCP",
+ "nodes": {
+  "A": {
+   "name": "Хост",
+   "type": "Program",
+   "kind": "host"
+  },
+  "B": {
+   "name": "Менеджер",
+   "type": "McpServerManager",
+   "kind": "core"
+  },
+  "C": {
+   "name": "Клиент MCP",
+   "type": "McpClient",
+   "kind": "io"
+  },
+  "D": {
+   "name": "Сервер MCP",
+   "type": "JSON-RPC 2.0",
+   "kind": "external"
+  },
+  "E": {
+   "name": "Реестр проекта",
+   "type": "McpToolRegistrar",
+   "kind": "core"
+  },
+  "F": {
+   "name": "Цикл агента",
+   "type": "AgentLoop",
+   "kind": "core"
+  }
+ },
+ "edges": [
+  {
+   "step": 6,
+   "from": "F",
+   "to": "F",
+   "kind": "call",
+   "label": "Сформировать набор на ход",
+   "contract": "McpToolSearch.ForTurn(request) → McpToolSearch? · ToolPolicy.IsRegistryAllowed(profile, name)",
+   "description": "В начале хода AgentLoop вызывает ForTurn. Отбор сверяет определения с InMemoryToolRegistry и правами профиля. При достижении max(2, McpSearchThreshold) и разрешённом поиске доступны mcp_tool_search и mcp_tool_use. DirectMcpTools остаются прямыми.",
+   "source": "src/Shoggoth.Core/Mcp/McpToolSearch.cs:48-82"
+  },
+  {
+   "step": 7,
+   "from": "F",
+   "to": "B",
+   "kind": "call",
+   "label": "Проверить аргументы вызова",
+   "contract": "McpTool.ExecuteAsync(argumentsJson, context, ct) → CallToolAsync(serverName, toolName, arguments, ct)",
+   "description": "Обёртка хранит имена сервера и операции отдельно. Она разбирает JSON с сохранением типов. Поддерживаемая выборка _shoggoth_select извлекается и проверяется локально.",
+   "source": "src/Shoggoth.Core/Mcp/McpToolRegistrar.cs:118-159"
+  },
+  {
+   "step": 8,
+   "from": "B",
+   "to": "C",
+   "kind": "call",
+   "label": "При потере связи подключиться",
+   "contract": "GetOrReconnectAsync(serverName, ct) → McpClient · CallSelectedAsync(…)",
+   "description": "Менеджер берёт подключённый клиент или ищет сервер среди включённых в конфигурации. После переподключения повторно проверяет разрешение на выборку.",
+   "source": "src/Shoggoth.Core/Mcp/McpServerManager.cs:259-303"
+  },
+  {
+   "step": 9,
+   "from": "C",
+   "to": "D",
+   "kind": "call",
+   "label": "Вызвать удалённую операцию",
+   "contract": "tools/call · {jsonrpc, id, method, params {name, arguments}}",
+   "description": "Во внешний процесс или HTTP-сервис уходят имя операции и аргументы. Для запроса клиент связывает таймер с токеном отмены хода.",
+   "source": "src/Shoggoth.Core/Mcp/McpClient.cs:209-236"
+  },
+  {
+   "step": 10,
+   "from": "D",
+   "to": "C",
+   "kind": "return",
+   "label": "Получить ответ по транспорту",
+   "contract": "SendStdioAsync(request, ct) | SendHttpAsync(request, ct) → JsonObject?",
+   "description": "В stdio запросы сериализованы, клиент читает строки до ответа с нужным ID. HTTP использует POST с Mcp-Session-Id при наличии, принимает JSON или строки SSE. Пустое тело даёт null.",
+   "source": "src/Shoggoth.Core/Mcp/McpClient.cs:372-441"
+  },
+  {
+   "step": 11,
+   "from": "C",
+   "to": "F",
+   "kind": "return",
+   "label": "Вернуть текст или ошибку",
+   "contract": "result → ExtractText(result) | formatSuccess(result) · McpException",
+   "description": "Через менеджер и обёртку агент получает текст или локальную выборку. Пустой ответ, error и isError становятся текстом ошибки. Таймаут преобразуется в McpException, отмена хода передаётся вызывающему коду.",
+   "source": "src/Shoggoth.Core/Mcp/McpClient.cs:236-265"
+  }
+ ],
+ "notes": [
+  "Регистрация сохраняет неизменённые операции и пропускает конфликты со встроенными инструментами. Перед mcp_tool_use проверяются доступность операции и идентичность объекта в реестре.",
+  "По умолчанию инициализация ограничена 15 секундами, вызов — 300 секундами. Для HTTP дополнительно действует собственный таймаут клиента в 30 секунд.",
+  "Обычный результат объединяет текстовые блоки. Если текста нет, возможен structuredContent. При отсутствии массива content возвращается JSON результата."
+ ],
+ "tests": [
+  {
+   "label": "HTTP, передача типов аргументов и разбор SSE",
+   "source": "tests/Shoggoth.Core.Tests/McpClientTests.cs:54-96"
+  },
+  {
+   "label": "Процесс stdio, таймаут и захват stderr",
+   "source": "tests/Shoggoth.Core.Tests/McpClientTests.cs:345-405"
+  },
+  {
+   "label": "Поиск и вызов только разрешённых операций",
+   "source": "tests/Shoggoth.Core.Tests/McpServerTests.cs:172-204"
+  }
+ ]
+}

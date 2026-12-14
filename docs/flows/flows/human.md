@@ -1,0 +1,85 @@
+# Вопрос директора и ответ человека · `human`
+
+[Карта](../INDEX.md) · [Схема](../index.html#human) · QwenShoggoth `main` · Shoggoth-Connector `b521594`
+
+[Пояснения и условия](../details/human.md) · [JSON 1](../graph/human-1.json) · [JSON 2](../graph/human-2.json)
+
+Вопрос принадлежит директору, который его задал. Ответ или явный отказ сохраняется во входящих этого агента до подтверждения доставки в журнале.
+
+- **Владелец состояния** — KanbanService ведёт журнал решений, а AgentSupervisor управляет входящими сообщениями автора вопроса.
+- **Вход** — Директор передаёт DecisionRequest с массивом SurveyQuestion, человек отвечает текстом или явно отказывает.
+- **Выход** — InboxMessage с DecisionId поступает директору, затем событие DecisionAnswered закрывает вопрос.
+- **Правило** — Для одного DecisionId повторная доставка не добавляет второе сообщение в очередь автора.
+- **Сбой или отмена** — Если сессия автора отсутствует или утратила роль директора, AnswerDecision возвращает false и оставляет вопрос открытым.
+
+**Интерфейсы**
+
+- [IEventLog](../interfaces/IEventLog.md)
+- [IAgentStore](../interfaces/IAgentStore.md)
+
+**Рядом**
+
+- [От сообщения до хода агента](agent-turn.md)
+- [Сигналы внимания и восстановление](attention.md)
+- [История и восстановление](state.md)
+
+## Участники
+
+- **A** Ход директора · `AgentLoop`
+- **B** Сеанс · `AgentSupervisor`
+- **C** Решения · `KanbanService`
+- **D** Журнал · `FileEventLog`
+- **E** Опросник · `DecisionInbox.razor`
+- **F** Почта агента · `FileAgentStore`
+
+## Переходы
+
+Шаги с условиями обозначают ветви. Пути начинаются в QwenShoggoth, `@` указывает на Shoggoth-Connector.
+
+**01 · A → A** · Вызов · Проверить право на вопрос\
+`ToolPolicy.IsTerminalAllowed(AgentProfile, toolName) → bool` · `src/Shoggoth.Core/Tools/ToolPolicy.cs:35-41`
+
+**02 · A → A** · Особый случай · Отклонить неверные данные\
+`AskHumanPayload.Validate(json) → string? · BatchResult` · `src/Shoggoth.Core/Agents/AgentLoop.cs:244-275`
+
+**03 · A → B** · Событие · Завершить ход вопросом\
+`TerminalToolCalledEvent(Name, ArgumentsJson) → AgentDoneEvent(null)` · `src/Shoggoth.Core/Agents/AgentLoop.cs:288-303`
+
+**04 · B → C** · Вызов · Передать данные автора\
+`TerminalRouter.RouteTerminal(session, called) → AskHuman(AgentId, json)` · `src/Shoggoth.Core/Runtime/TerminalRouter.cs:37-45`
+
+**05 · C → D** · Запись · Сохранить вопросы\
+`DecisionAsked · HumanDecision(Guid Id, string Agent, DecisionRequest Request)` · `src/Shoggoth.Core/Board/HumanDecisions.cs:106-122`
+
+**06 · D → E** · Ответ · Собрать открытые вопросы\
+`HumanDecision.Pending(Project.Events.Read()) → IReadOnlyList<HumanDecision>` · `src/Shoggoth.Host/Components/DecisionInbox.razor:94-115`
+
+**07 · E → B** · Вызов · Отправить ответ или отказ\
+`AnswerDecision(Guid id, string? answer) → bool` · `src/Shoggoth.Host/Components/DecisionInbox.razor:148-193`
+
+**08 · B → E** · Особый случай · Если отвечать уже некому\
+`HumanDecision.Pending → AgentId · AnswerDecision → false` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1287-1297`
+
+**09 · B → C** · Вызов · Исключить повторный ответ\
+`AnswerDecision(Guid id, Action<HumanDecision> deliver) → bool` · `src/Shoggoth.Core/Board/HumanDecisions.cs:125-137`
+
+**10 · B → F** · Запись · При доставке сохранить входящее\
+`SaveInbox(agentId, messages) · InboxMessage.DecisionId` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1297-1306`
+
+**11 · C → D** · Событие · Подтвердить доставку\
+`ConfirmDecision(Guid id) → DecisionAnswered · {id}` · `src/Shoggoth.Core/Board/HumanDecisions.cs:131-144`
+
+**12 · B → A** · Событие · Разбудить автора\
+`SessionsChanged → Wake(session.Agent.Id)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1306-1323`
+
+**13 · B → F** · Запись · В начале хода прочесть очередь\
+`AgentInbox.DrainInbox(session, persistHistory) → bool` · `src/Shoggoth.Core/Runtime/AgentInbox.cs:258-285`
+
+**14 · F → B** · Ответ · После сбоя сверить входящие\
+`LoadInbox(record.Id) · DecisionId → ConfirmDecision(id)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2576-2593`
+
+## Связанные тесты
+
+- После перезапуска из двух конкурирующих ответов доставляется один. `tests/Shoggoth.Core.Tests/AgentSupervisorPersistenceTests.cs:50-78`
+- Ограничение по роли и явный отказ человека. `tests/Shoggoth.Core.Tests/AgentSupervisorPersistenceTests.cs:104-125`
+- Восстановление после сбоя между записью входящих и подтверждением. `tests/Shoggoth.Core.Tests/AgentSupervisorPersistenceTests.cs:128-142`

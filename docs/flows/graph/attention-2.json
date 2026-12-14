@@ -1,0 +1,128 @@
+{
+ "flow": "attention",
+ "part": 2,
+ "title": "Сигналы внимания и восстановление",
+ "nodes": {
+  "A": {
+   "name": "Источники",
+   "type": "AgentSupervisor · Kanban",
+   "kind": "core"
+  },
+  "B": {
+   "name": "Журнал проекта",
+   "type": "FileEventLog",
+   "kind": "store"
+  },
+  "C": {
+   "name": "Буфер сигналов",
+   "type": "AttentionService",
+   "kind": "core"
+  },
+  "D": {
+   "name": "Сервер",
+   "type": "Program.cs",
+   "kind": "host"
+  },
+  "E": {
+   "name": "Браузер",
+   "type": "attention.js",
+   "kind": "ui"
+  },
+  "F": {
+   "name": "Прочитано",
+   "type": "localStorage",
+   "kind": "store"
+  }
+ },
+ "edges": [
+  {
+   "step": 8,
+   "from": "B",
+   "to": "C",
+   "kind": "return",
+   "label": "Восстановить сохранённые события",
+   "contract": "Read() → AgentFinalReport / DecisionAsked / AgentTurnFailed",
+   "description": "Сервис читает доступную историю с исходными отметками времени. Восстановление не вызывает Changed. Некорректный JSON отдельного события пропускается.",
+   "source": "src/Shoggoth.Core/Events/AttentionService.cs:62-111"
+  },
+  {
+   "step": 9,
+   "from": "C",
+   "to": "C",
+   "kind": "error",
+   "label": "Расхождение при восстановлении",
+   "contract": "FinalReportPayload(Agent, Report) → Add(…, FinalReport, …)",
+   "description": "В опыте с занятым исполнителем один отчёт дал 0 сигналов сразу и 1 после Restore. Без исполнителя и при его простое было по 1 до и после. Признак подавления не проверяется.",
+   "source": "src/Shoggoth.Core/Events/AttentionService.cs:70-80"
+  },
+  {
+   "step": 10,
+   "from": "E",
+   "to": "D",
+   "kind": "call",
+   "label": "Раз в 4 секунды запросить данные",
+   "contract": "GET /ui/attention · fetch → JSON",
+   "description": "При успешном ответе браузер заменяет локальный снимок. При ошибке запроса сохраняется последняя полученная версия.",
+   "source": "src/Shoggoth.Host/wwwroot/attention.js:433-441"
+  },
+  {
+   "step": 11,
+   "from": "D",
+   "to": "E",
+   "kind": "return",
+   "label": "Вернуть сигналы проекта",
+   "contract": "Attention.Items → [{agent, name, kind, ts, snippet}]",
+   "description": "Сервер берёт активный проект, сопоставляет имена и кодирует тип как final, question или failure. Время передаётся в миллисекундах Unix. При отсутствии проекта возвращается пустой массив.",
+   "source": "src/Shoggoth.Host/Program.cs:910-935"
+  },
+  {
+   "step": 12,
+   "from": "F",
+   "to": "E",
+   "kind": "return",
+   "label": "Отфильтровать прочитанное",
+   "contract": "latestByAgent() · latest[id].ts > (seen[id] || 0)",
+   "description": "Для каждого агента сравнивается последний сигнал с отметкой этого браузера. Секция показывает непрочитанные сигналы по убыванию времени. В заголовке вкладки отображается число таких агентов.",
+   "source": "src/Shoggoth.Host/wwwroot/attention.js:339-349"
+  },
+  {
+   "step": 13,
+   "from": "E",
+   "to": "F",
+   "kind": "write",
+   "label": "В открытом чате отметить сразу",
+   "contract": "refresh() → markSeen(id) → seenMap()",
+   "description": "Если новая запись принадлежит агенту открытого чата, отметка обновляется автоматически перед отрисовкой маркеров и списка.",
+   "source": "src/Shoggoth.Host/wwwroot/attention.js:409-429"
+  },
+  {
+   "step": 14,
+   "from": "E",
+   "to": "F",
+   "kind": "write",
+   "label": "Отметить прочитанным",
+   "contract": "markSeen(agentId) → shoggoth.attention-seen-v1",
+   "description": "После клика браузер записывает своё текущее время для ID агента. Кнопка закрытия убирает сигнал, а клик по карточке или маркеру также открывает чат.",
+   "source": "src/Shoggoth.Host/wwwroot/attention.js:460-489"
+  }
+ ],
+ "notes": [
+  "Измерялся буфер нового AttentionService на том же закрытом и вновь открытом FileEventLog. Отображение в браузере зависит от локальной отметки прочтения.",
+  "В localStorage хранится время чтения по ID агента. Скрытие сигнала в браузере не отвечает на опросник директора.",
+  "Панель задач «Требуют внимания» использует TaskAttention.Build. Примеры AttentionCase проверяют строки этой панели отдельно от уведомлений агента."
+ ],
+ "tests": [
+  {
+   "label": "Живой путь при отсутствии, простое и занятости исполнителя.",
+   "source": "tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:173-223"
+  },
+  {
+   "label": "Отдельная проверка восстановления из искусственного журнала с повреждённой записью.",
+   "source": "tests/Shoggoth.Core.Tests/AttentionServiceTests.cs:49-90"
+  },
+  {
+   "label": "Сохранённый пример карточки воспроизводит результат TaskAttention отдельно от буфера.",
+   "source": "tests/Shoggoth.Host.Tests/AttentionCaseTests.cs:42-56"
+  }
+ ]
+}

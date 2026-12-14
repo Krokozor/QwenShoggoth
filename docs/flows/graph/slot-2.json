@@ -1,0 +1,128 @@
+{
+ "flow": "slot",
+ "part": 2,
+ "title": "Выбор модели и срок аренды слота",
+ "nodes": {
+  "A": {
+   "name": "Супервайзер",
+   "type": "AgentSupervisor",
+   "kind": "core"
+  },
+  "B": {
+   "name": "Выбор сервера",
+   "type": "SlotManager",
+   "kind": "core"
+  },
+  "C": {
+   "name": "Клиент хода",
+   "type": "MigratingTurnClient",
+   "kind": "core"
+  },
+  "D": {
+   "name": "Аренда",
+   "type": "SlotLeaseLlmClient",
+   "kind": "core"
+  },
+  "E": {
+   "name": "Очередь",
+   "type": "PriorityGate",
+   "kind": "core"
+  },
+  "F": {
+   "name": "Клиент сервера",
+   "type": "ILlmClient",
+   "kind": "io"
+  }
+ },
+ "edges": [
+  {
+   "step": 8,
+   "from": "D",
+   "to": "E",
+   "kind": "call",
+   "label": "Занять слот при первом запросе",
+   "contract": "Interlocked.CompareExchange(ref _slotHeld, 1, 0) → AcquireSlotAsync(token) → Usage.Acquire(...)",
+   "description": "Первый поток хода ждёт разрешения. После получения слот учитывается за агентом. При отказе флаг сбрасывается, следующая попытка сможет занять слот. Повторный поток того же хода использует текущую аренду.",
+   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:672-702"
+  },
+  {
+   "step": 9,
+   "from": "E",
+   "to": "E",
+   "kind": "call",
+   "label": "Если свободных мест нет",
+   "contract": "PriorityGate.AcquireAsync(int priority, CancellationToken) → Task · Waiter(priority, seq)",
+   "description": "Под блокировкой очередь увеличивает Active или регистрирует ожидающего. Отмена удаляет его из очереди. Если выдача успела опередить отмену, слот возвращается следующему.",
+   "source": "src/Shoggoth.Core/Slots/PriorityGate.cs:86-124"
+  },
+  {
+   "step": 10,
+   "from": "E",
+   "to": "D",
+   "kind": "error",
+   "label": "Если истёк срок ожидания",
+   "contract": "OperationCanceledException → SlotLeaseLlmClient.AcquireSlotAsync → SlotWaitTimeoutException при таймауте",
+   "description": "Клиент ограничивает ожидание через связанный токен. Истечение таймера без отмены хода преобразуется в ошибку нехватки слота. При отмене самого хода сохраняется OperationCanceledException.",
+   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:827-841"
+  },
+  {
+   "step": 11,
+   "from": "D",
+   "to": "F",
+   "kind": "call",
+   "label": "После выдачи слота",
+   "contract": "RouteAllows(serverId) → _inner.StreamAsync(request, cancellationToken) → IAsyncEnumerable<LlmChunk>",
+   "description": "Клиент повторно сверяет маршрут перед вызовом сервера. Смена маршрута может прервать запрос ещё до открытия потока. Фрагменты ответа возвращаются клиенту хода.",
+   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:722-762"
+  },
+  {
+   "step": 12,
+   "from": "D",
+   "to": "B",
+   "kind": "call",
+   "label": "Когда поток завершён",
+   "contract": "Usage.Release(agentId, serverId) при !_holdSlot · ReportSuccess(serverId) или ReportFailure(serverId)",
+   "description": "Фиксируется состояние сервера по результату потока. Отмена и распознанная ошибка клиента не ухудшают состояние сервера. Для разового клиента слот освобождается здесь, для клиента хода сохраняется.",
+   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:774-805"
+  },
+  {
+   "step": 13,
+   "from": "A",
+   "to": "D",
+   "kind": "call",
+   "label": "В конце хода",
+   "contract": "migrator.CurrentLease → session.HeldSlotLease или lease.Release()",
+   "description": "Текущая аренда передаётся сессии только при ответе человеку от агента с живым руководителем и без остановки, паузы или отмены. Прочие исходы освобождают слот.",
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1665-1684"
+  },
+  {
+   "step": 14,
+   "from": "D",
+   "to": "E",
+   "kind": "return",
+   "label": "Передать освободившееся место",
+   "contract": "ReleaseHeldSlot() → PriorityGate.Release() → CompleteNext() → TaskSource.TrySetResult()",
+   "description": "При освобождении снимается запись о держателе. Очередь уменьшает Active и при наличии места передаёт его ожидающему с наибольшим приоритетом. При равенстве первым проходит старейший.",
+   "source": "src/Shoggoth.Core/Slots/PriorityGate.cs:127-168"
+  }
+ ],
+ "notes": [
+  "Приоритет сервера влияет на выбор очереди. Приоритет агента задаёт порядок внутри неё.",
+  "Закрепление сервера и фактическое удержание слота проверяются отдельно. Повторный вызов Release у одной аренды не должен освободить чужое место.",
+  "Счётчик WaitCount отражает ожидающих выдачи. Пауза между повторами имеет отдельный флаг сессии."
+ ],
+ "tests": [
+  {
+   "label": "Смена закрепления освобождает старый слот до следующего потока.",
+   "source": "tests/Shoggoth.Core.Tests/HotServerSwitchTests.cs:148-174"
+  },
+  {
+   "label": "Отмена в очереди не занимает слот.",
+   "source": "tests/Shoggoth.Core.Tests/SlotPrioritizationTests.cs:88-111"
+  },
+  {
+   "label": "Несколько потоков хода делят одну аренду до явного освобождения.",
+   "source": "tests/Shoggoth.Core.Tests/SlotLifetimeTests.cs:59-79"
+  }
+ ]
+}

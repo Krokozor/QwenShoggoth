@@ -1,0 +1,124 @@
+{
+ "order": 13,
+ "group": "Модели и шлюз",
+ "slug": "connector",
+ "lead": "Коннектор сам запрашивает работу у шлюза. Шлюз резервирует один физический слот, связывает задание с открытым запросом QwenShoggoth и возвращает ответ по этому соединению.",
+ "related": [
+  "discovery",
+  "inference",
+  "slot"
+ ],
+ "interfaces": [],
+ "flow": "connector",
+ "part": 1,
+ "title": "Как задание проходит через коннектор",
+ "owner": "Шлюз хранит исполнителей в workers, планировщик ведёт очередь waiters, коннектор отслеживает текущую генерацию в running.",
+ "input": "Шлюз связывает запрос chat/completions с исполнителем по данным POST /worker/poll о моделях и доступной ёмкости.",
+ "output": "Обработчик result передаёт тело POST /worker/result в исходное соединение job.client как поток SSE или JSON.",
+ "invariant": "Все модели одного исполнителя делят его единственный w.job и общие места ожидания.",
+ "error": "Если X-Job-Id не совпадает с текущим заданием, шлюз отклоняет результат с HTTP 409 и кодом expired_job.",
+ "nodes": {
+  "A": {
+   "name": "Клиент агента",
+   "type": "OpenAiLlmClient",
+   "kind": "io"
+  },
+  "B": {
+   "name": "Шлюз",
+   "type": "gateway",
+   "kind": "external"
+  },
+  "C": {
+   "name": "Пул заданий",
+   "type": "scheduler",
+   "kind": "core"
+  },
+  "D": {
+   "name": "Коннектор",
+   "type": "connect / generate",
+   "kind": "io"
+  },
+  "E": {
+   "name": "Адаптер",
+   "type": "chatResponse",
+   "kind": "io"
+  },
+  "F": {
+   "name": "Движок",
+   "type": "OpenAI/Ollama/Anthropic",
+   "kind": "external"
+  }
+ },
+ "edges": [
+  {
+   "step": 1,
+   "from": "D",
+   "to": "B",
+   "kind": "call",
+   "label": "Объявить доступные модели",
+   "contract": "POST /worker/poll · {model, context, engine, protocol, models, busy, queue, running, chatParts}",
+   "description": "Коннектор публикует возможности движка и занятость с ключом устройства. При активной генерации передаёт running с ID задания. Подробности отправляет при подключении, изменениях и периодически.",
+   "source": "@connector.mjs:136-162"
+  },
+  {
+   "step": 2,
+   "from": "B",
+   "to": "C",
+   "kind": "write",
+   "label": "Обновить состояние исполнителя",
+   "contract": "poll(hash, info, res) · validateInfo(info) · workers.set(id, w) · pool.advance()",
+   "description": "Шлюз проверяет описание и запоминает время связи. Для доступного исполнителя сохраняет открытый ответ опроса до выдачи задания или истечения 6 секунд. При паузе или занятости возвращает соответствующий признак.",
+   "source": "@server.mjs:124-174"
+  },
+  {
+   "step": 3,
+   "from": "A",
+   "to": "B",
+   "kind": "call",
+   "label": "Передать запрос модели",
+   "contract": "POST /p/{modelBase64url}/v1/chat/completions · {model, messages, tools, stream}",
+   "description": "Ключ потребителя или участника проверяется и после чтения тела. Шлюз проверяет структуру через chatError и сверяет модель в пути и JSON. Ошибка схемы даёт HTTP 400 с указанием поля.",
+   "source": "@server.mjs:353-373"
+  },
+  {
+   "step": 4,
+   "from": "B",
+   "to": "C",
+   "kind": "call",
+   "label": "Найти совместимый слот",
+   "contract": "admit(body, client, owner, extended) → {id, client, owner, extended, model, stream, request}",
+   "description": "Пул учитывает допуск, паузу, модель и при необходимости поддержку chatParts. Из свободных выбирает дольше всех простаивавший слот. Если подходящих исполнителей нет, возвращает HTTP 503.",
+   "source": "@pool.mjs:80-88"
+  },
+  {
+   "step": 5,
+   "from": "C",
+   "to": "C",
+   "kind": "write",
+   "label": "Если занято, поставить в очередь",
+   "contract": "remainingSeats() · Buffer.from(JSON.stringify(body)) · waiters.push(job)",
+   "description": "Пул проверяет места ожидания, число заданий и общий объём. Сохраняет тело в памяти, минимальный контекст и срок ожидания. При переполнении возвращает HTTP 429 с Retry-After.",
+   "source": "@pool.mjs:89-106"
+  },
+  {
+   "step": 6,
+   "from": "C",
+   "to": "B",
+   "kind": "write",
+   "label": "Зарезервировать исполнителя",
+   "contract": "advance() → assign(w, job) → dispatch(w)",
+   "description": "Пул удаляет задание из очереди, заполняет w.job и задаёт срок генерации до выдачи. При повторном выборе проверяет доступность модели и контекст. Просроченное ожидание даёт 504.",
+   "source": "@pool.mjs:52-78"
+  },
+  {
+   "step": 7,
+   "from": "B",
+   "to": "D",
+   "kind": "return",
+   "label": "Ответить на открытый опрос",
+   "contract": "dispatch(w) → HTTP 200 {id, request}",
+   "description": "Шлюз проверяет наличие ожидающего опроса и помечает задание как отправленное. После передачи очищает сохранённое тело и ссылку на ответ опроса. Повторно то же задание не выдаётся.",
+   "source": "@server.mjs:108-122"
+  }
+ ]
+}

@@ -1,0 +1,107 @@
+{
+ "order": 20,
+ "group": "Инструменты",
+ "slug": "build",
+ "lead": "Новая сборка получает собственный каталог и становится следующей запускаемой версией только после успешных тестов. Перед остановкой хоста инструмент повторно проверяет занятость всех проектов.",
+ "related": [
+  "project",
+  "board",
+  "turn"
+ ],
+ "interfaces": [
+  "ITool",
+  "IProcessRunner"
+ ],
+ "flow": "build",
+ "part": 1,
+ "title": "Самосборка и смена версии хоста",
+ "owner": "RebuildService управляет сборкой и указателем версии, а WatchdogLoop хранит счётчик коротких запусков.",
+ "input": "RebuildTool вызывает RebuildAsync с токеном отмены, RebuildGate проверяет сессии и доски всех проектов.",
+ "output": "После успешной проверки RebuildResult содержит ID версии, а run/current.txt указывает каталог следующего запуска.",
+ "invariant": "Перед остановкой хоста RebuildTool повторно проверяет занятость всех проектов и при новой работе откладывает перезапуск.",
+ "error": "Два неудачных прогона тестов дают запись FailedTests в журнале, указатель current.txt остаётся прежним.",
+ "nodes": {
+  "A": {
+   "name": "Инструмент",
+   "type": "RebuildTool",
+   "kind": "core"
+  },
+  "B": {
+   "name": "Самосборка",
+   "type": "RebuildService",
+   "kind": "core"
+  },
+  "C": {
+   "name": "Сборка и тесты",
+   "type": "IProcessRunner",
+   "kind": "io"
+  },
+  "D": {
+   "name": "Версии и журнал",
+   "type": "run/",
+   "kind": "store"
+  },
+  "E": {
+   "name": "Хост",
+   "type": "Shoggoth.Host",
+   "kind": "host"
+  },
+  "F": {
+   "name": "Наблюдатель",
+   "type": "WatchdogLoop",
+   "kind": "external"
+  }
+ },
+ "edges": [
+  {
+   "step": 1,
+   "from": "A",
+   "to": "B",
+   "kind": "call",
+   "label": "Запросить самосборку",
+   "contract": "rebuild_harness → ExecuteAsync(argumentsJson, context, ct) → RebuildAsync(ct)",
+   "description": "Профиль определяет доступ к инструменту. При неуспехе сервис возвращает RebuildResult с причиной, а инструмент завершает вызов без запроса перезапуска.",
+   "source": "src/Shoggoth.Core/Tools/SelfBuild/RebuildTool.cs:28-47"
+  },
+  {
+   "step": 2,
+   "from": "B",
+   "to": "B",
+   "kind": "call",
+   "label": "Исключить параллельную сборку",
+   "contract": "_rebuildLock.WaitAsync(TimeSpan.Zero, ct) → bool",
+   "description": "Семафор внутри экземпляра сервиса допускает одну сборку. При занятом семафоре запрос сразу отклоняется. После получения результата сервис очищает старые артефакты и освобождает семафор.",
+   "source": "src/Shoggoth.Core/SelfBuild/RebuildService.cs:65-86"
+  },
+  {
+   "step": 3,
+   "from": "B",
+   "to": "E",
+   "kind": "call",
+   "label": "Проверить занятость проектов",
+   "contract": "QuotaSource() → RebuildGate.Check(AgentSupervisor, KanbanService) → GateResult",
+   "description": "Проверяются все проекты, в том числе сессия вызывающего агента. Любой работающий агент, карточка InProgress или непустая входящая очередь блокирует самосборку. Следующие шаги возможны только после успешной проверки.",
+   "source": "src/Shoggoth.Core/SelfBuild/RebuildGate.cs:15-46"
+  },
+  {
+   "step": 4,
+   "from": "B",
+   "to": "D",
+   "kind": "write",
+   "label": "Сохранить копию исходников",
+   "contract": "SnapshotCopier.Snapshot(_repoRoot, run/snapshots/{versionId})",
+   "description": "Сервис создаёт ID из времени UTC и случайного суффикса. Копия исходников служит точкой восстановления. Если её создать не удалось, сборка прекращается.",
+   "source": "src/Shoggoth.Core/SelfBuild/RebuildService.cs:140-154"
+  },
+  {
+   "step": 5,
+   "from": "B",
+   "to": "C",
+   "kind": "call",
+   "label": "Собрать хост в новом каталоге",
+   "contract": "dotnet publish src/Shoggoth.Host/Shoggoth.Host.csproj -c Release -o run/{versionId}",
+   "description": "Сборка идёт из корня репозитория с таймаутом 600 секунд. Ошибка записывается как FailedBuild. Указатель действующей версии остаётся прежним.",
+   "source": "src/Shoggoth.Core/SelfBuild/RebuildService.cs:156-167"
+  }
+ ]
+}
