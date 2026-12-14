@@ -19,6 +19,7 @@ public sealed class GatewayDiscoveryTests : IDisposable
     {
         public int Calls;
         public HttpStatusCode Code = HttpStatusCode.OK;
+        public HttpStatusCode ServersCode = HttpStatusCode.OK;
         public object[] Rows = [Row()];
         public object[] Servers = [];
         public object[] Slots = [];
@@ -42,7 +43,7 @@ public sealed class GatewayDiscoveryTests : IDisposable
             if (req.RequestUri!.AbsoluteUri == Url + "/servers")
             {
                 Assert.Equal("Bearer example", req.Headers.Authorization!.ToString());
-                return Task.FromResult(new HttpResponseMessage(Code) { Content = JsonContent.Create(new { servers = Servers }) });
+                return Task.FromResult(new HttpResponseMessage(ServersCode) { Content = JsonContent.Create(new { servers = Servers }) });
             }
             Assert.Equal(Url + "/capacity", req.RequestUri.AbsoluteUri);
             Assert.Equal("Bearer example", req.Headers.Authorization!.ToString());
@@ -106,6 +107,28 @@ public sealed class GatewayDiscoveryTests : IDisposable
         int calls = _stub.Calls;
         await Assert.ThrowsAsync<InvalidOperationException>(() => gateway.GetServersAsync());
         Assert.Equal(calls, _stub.Calls);
+    }
+
+    [Fact]
+    public async Task LegacyGatewayWithoutServerDetailsStillRefreshesCapacityAndRoutesModels()
+    {
+        using var gateway = Create();
+        _stub.ServersCode = HttpStatusCode.NotFound;
+        await gateway.ConfigureAsync(Url, "example");
+        await gateway.SwitchAsync(ServerRoute.Gateway);
+        var model = Assert.Single(gateway.Status.Models);
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => gateway.GetServersAsync());
+        Assert.Equal(HttpStatusCode.NotFound, error.StatusCode);
+        Assert.Equal(model, Assert.Single(gateway.Status.Models));
+        Assert.Equal(model.Id, Assert.Single(_slots.RoutedEndpoints).Id);
+
+        _stub.Rows = [Stub.Row(free: 0)];
+        await gateway.RefreshAsync(default);
+        var refreshed = Assert.Single(gateway.Status.Models);
+        Assert.Equal(0, refreshed.Free);
+        Assert.Equal(model.Id, refreshed.Id);
+        Assert.Equal(model.Id, Assert.Single(_slots.RoutedEndpoints).Id);
     }
 
     [Fact]
