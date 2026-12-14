@@ -148,8 +148,12 @@ public sealed record RetryPolicySnapshot(
     int BackoffMaxMs,
     int PersistentMaxMinutes)
 {
-    /// <summary>Дефолт, когда у хоста нет опций (тесты, минимальная сборка).</summary>
-    public static RetryPolicySnapshot Default { get; } = new(RetryModes.Bounded, 3, 200, 2000, 30);
+    /// <summary>
+    /// Дефолт, когда у хоста нет опций (тесты, минимальная сборка). Снимок
+    /// свежего <see cref="HostRuntimeOptions"/> — единый источник дефолтов:
+    /// смена инициализаторов не разъедется с этим фолбэком.
+    /// </summary>
+    public static RetryPolicySnapshot Default { get; } = new HostRuntimeOptions().SnapshotRetryPolicy();
 }
 
 /// <summary>

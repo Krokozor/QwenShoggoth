@@ -147,6 +147,24 @@ public class RetryPolicyTests : IDisposable
     }
 
     [Fact]
+    public void ApplyRetryPolicy_NormalizesMode_SnapshotReturnsWholeSet()
+    {
+        // ApplyRetryPolicy — единственная точка записи политики (issue #51):
+        // режим нормализуется (регистр/пробелы/дефисы), снапшот отдаёт весь
+        // набор одним куском — то, что читает ход на старте.
+        var options = new HostRuntimeOptions();
+        options.ApplyRetryPolicy(" FAIL-FAST ", 5, 100, 500, 10);
+
+        var snapshot = options.SnapshotRetryPolicy();
+
+        Assert.Equal(RetryModes.FailFast, snapshot.Mode);
+        Assert.Equal(5, snapshot.MaxAttempts);
+        Assert.Equal(100, snapshot.BackoffBaseMs);
+        Assert.Equal(500, snapshot.BackoffMaxMs);
+        Assert.Equal(10, snapshot.PersistentMaxMinutes);
+    }
+
+    [Fact]
     public async Task Persistent_TimeCap_StopsRetries()
     {
         // Кап от бесконечных циклов (критерий приёмки issue #48):
