@@ -185,7 +185,7 @@ private static string BuildAssignmentMessage(string taskId, TaskCard card)
 
 ## `AgentSupervisor.BuildLoopRequest`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3001-3068`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2993-3060`
 
 ```csharp
 private AgentLoopRequest BuildLoopRequest(AgentSession session, ILlmClient llm, string? llmModel, string llmServerId, bool llmVision)

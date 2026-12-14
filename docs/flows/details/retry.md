@@ -8,7 +8,7 @@
 
 Интерфейс меняет общий объект и сохраняет его в файл. Отдельно обновляет Slots.SlotWaitTimeout. Подтверждение в интерфейсе обещает применение со следующего хода.
 
-`src/Shoggoth.Host/Components/Pages/Settings.razor:2768-2781`
+`src/Shoggoth.Host/Components/Pages/Settings.razor:2799-2812`
 
 ## 02 · C → D · Начать попытку
 

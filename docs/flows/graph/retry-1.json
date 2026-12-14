@@ -67,7 +67,7 @@
    "label": "Сохранить политику",
    "contract": "HostOptions.RetryMode, RetryMaxAttempts, RetryBackoffBaseMs, RetryBackoffMaxMs, PersistentRetryMaxMinutes",
    "description": "Интерфейс меняет общий объект и сохраняет его в файл. Отдельно обновляет Slots.SlotWaitTimeout. Подтверждение в интерфейсе обещает применение со следующего хода.",
-   "source": "src/Shoggoth.Host/Components/Pages/Settings.razor:2768-2781"
+   "source": "src/Shoggoth.Host/Components/Pages/Settings.razor:2799-2812"
   },
   {
    "step": 2,

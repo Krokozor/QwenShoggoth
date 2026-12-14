@@ -74,7 +74,7 @@ ToolCallFinishedEvent(string Name, string Result, long? DurationMs = null)
 ToolOutputEvent(string CallId, string Chunk)
 ```
 
-- AgentSupervisor.cs · 3066 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3066`
+- AgentSupervisor.cs · 3058 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3058`
 - ChatExport.cs · 77 · `src/Shoggoth.Host/ChatExport.cs:77`
 - AgentChat.razor · 262 · `src/Shoggoth.Host/Components/Pages/AgentChat.razor:262`
 - LiveHub.cs · 254 · `src/Shoggoth.Host/LiveHub.cs:254`

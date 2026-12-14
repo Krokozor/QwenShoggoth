@@ -39,7 +39,7 @@
 Шаги с условиями обозначают ветви. Пути начинаются в QwenShoggoth, `@` указывает на Shoggoth-Connector.
 
 **01 · A → B** · Запись · Сохранить политику\
-`HostOptions.RetryMode, RetryMaxAttempts, RetryBackoffBaseMs, RetryBackoffMaxMs, PersistentRetryMaxMinutes` · `src/Shoggoth.Host/Components/Pages/Settings.razor:2768-2781`
+`HostOptions.RetryMode, RetryMaxAttempts, RetryBackoffBaseMs, RetryBackoffMaxMs, PersistentRetryMaxMinutes` · `src/Shoggoth.Host/Components/Pages/Settings.razor:2799-2812`
 
 **02 · C → D** · Вызов · Начать попытку\
 `_loop.RunAsync(request, linkedCts.Token) → IAsyncEnumerable<AgentEvent>` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1535-1543`

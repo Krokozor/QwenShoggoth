@@ -494,7 +494,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <li data-transition="loop.1"><h3>Собрать входы хода</h3>
 <p>Супервайзер (AgentSupervisor) → Цикл (AgentLoop) · Вызов</p>
 <code>AgentLoopRequest { Conversation, ConversationGate, MessageIds, Llm, Tools, Profile, Context }</code>
-<p>Сессия передаёт общий список истории, его блокировку и счётчик идентификаторов. Активные группы инструментов копируются, параметры генерации и ограничения берутся из профиля.</p>
+<p>Сессия передаёт общий список истории, его блокировку и счётчик идентификаторов. Активные группы инструментов копируются, параметры генерации и лимиты цикла берутся из профиля; потолок tool-вызовов — из глобальных лимитов.</p>
 <code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3001-3059</code></li>
 <li data-transition="loop.2"><h3>Прочитать контекст итерации</h3>
 <p>Цикл (AgentLoop) → История сессии (List&lt;ChatMessage&gt;) · Вызов</p>
@@ -550,7 +550,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Инструмент (ITool) → Супервайзер (AgentSupervisor) · Событие</p>
 <code>ToolContext.ReportOutput → ToolOutputSink(callId, chunk) → ToolOutputEvent</code>
 <p>Инструмент может передавать вывод через супервайзер до возврата из ExecuteAsync. Канал привязан к идентификатору конкретного вызова.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3061-3067</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3053-3059</code></li>
 <li data-transition="loop.13"><h3>При отмене инструмента</h3>
 <p>Цикл (AgentLoop) → История сессии (List&lt;ChatMessage&gt;) · Особый случай</p>
 <code>OperationCanceledException → AddToolResponse(request, call.Id, content) → throw</code>
@@ -749,7 +749,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Настройки (Settings.razor) → Параметры хоста (HostRuntimeOptions) · Запись</p>
 <code>HostOptions.RetryMode, RetryMaxAttempts, RetryBackoffBaseMs, RetryBackoffMaxMs, PersistentRetryMaxMinutes</code>
 <p>Интерфейс меняет общий объект и сохраняет его в файл. Отдельно обновляет Slots.SlotWaitTimeout. Подтверждение в интерфейсе обещает применение со следующего хода.</p>
-<code class="thin">src/Shoggoth.Host/Components/Pages/Settings.razor:2768-2781</code></li>
+<code class="thin">src/Shoggoth.Host/Components/Pages/Settings.razor:2799-2812</code></li>
 <li data-transition="retry.2"><h3>Начать попытку</h3>
 <p>Супервайзер (AgentSupervisor) → Цикл (AgentLoop) · Вызов</p>
 <code>_loop.RunAsync(request, linkedCts.Token) → IAsyncEnumerable&lt;AgentEvent&gt;</code>
@@ -2635,7 +2635,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <section class="card pad"><h3>ToolOutputEvent</h3>
 <p><code>AgentEvent</code> · <code>src/Shoggoth.Core/Agents/AgentEvent.cs:39</code></p>
 <code class="member">ToolOutputEvent(string CallId, string Chunk)</code>
-<p>AgentSupervisor.cs · 3066 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3066</code></p>
+<p>AgentSupervisor.cs · 3058 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3058</code></p>
 <p>ChatExport.cs · 77 · <code>src/Shoggoth.Host/ChatExport.cs:77</code></p>
 <p>AgentChat.razor · 262 · <code>src/Shoggoth.Host/Components/Pages/AgentChat.razor:262</code></p>
 <p>LiveHub.cs · 254 · <code>src/Shoggoth.Host/LiveHub.cs:254</code></p>
@@ -2764,7 +2764,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <a href="#delegation">delegation · 05</a>
 </section>
 <section class="card pad"><h3>AgentSupervisor.BuildLoopRequest</h3>
-<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3001-3068</code></p>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2993-3060</code></p>
 <code class="member">private AgentLoopRequest BuildLoopRequest(AgentSession session, ILlmClient llm, string? llmModel, string llmServerId, bool llmVision)</code>
 <a href="#loop">loop · 01</a>
 <a href="#loop">loop · 12</a>
@@ -4233,7 +4233,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      1,
      "Собрать входы хода",
      "AgentLoopRequest { Conversation, ConversationGate, MessageIds, Llm, Tools, Profile, Context }",
-     "Сессия передаёт общий список истории, его блокировку и счётчик идентификаторов. Активные группы инструментов копируются, параметры генерации и ограничения берутся из профиля.",
+     "Сессия передаёт общий список истории, его блокировку и счётчик идентификаторов. Активные группы инструментов копируются, параметры генерации и лимиты цикла берутся из профиля; потолок tool-вызовов — из глобальных лимитов.",
      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3001-3059",
      "call"
     ],
@@ -4333,7 +4333,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Во время исполнения",
      "ToolContext.ReportOutput → ToolOutputSink(callId, chunk) → ToolOutputEvent",
      "Инструмент может передавать вывод через супервайзер до возврата из ExecuteAsync. Канал привязан к идентификатору конкретного вызова.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3061-3067",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3053-3059",
      "event"
     ],
     [
@@ -4776,7 +4776,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Сохранить политику",
      "HostOptions.RetryMode, RetryMaxAttempts, RetryBackoffBaseMs, RetryBackoffMaxMs, PersistentRetryMaxMinutes",
      "Интерфейс меняет общий объект и сохраняет его в файл. Отдельно обновляет Slots.SlotWaitTimeout. Подтверждение в интерфейсе обещает применение со следующего хода.",
-     "src/Shoggoth.Host/Components/Pages/Settings.razor:2768-2781",
+     "src/Shoggoth.Host/Components/Pages/Settings.razor:2799-2812",
      "write"
     ],
     [
@@ -9153,8 +9153,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
     ],
     "links": [
      [
-      "AgentSupervisor.cs · 3066",
-      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3066"
+      "AgentSupervisor.cs · 3058",
+      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3058"
      ],
      [
       "ChatExport.cs · 77",
@@ -9574,7 +9574,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    {
     "name": "AgentSupervisor.BuildLoopRequest",
     "sub": "Shoggoth.Core.Runtime",
-    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3001-3068",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2993-3060",
     "members": [
      "private AgentLoopRequest BuildLoopRequest(AgentSession session, ILlmClient llm, string? llmModel, string llmServerId, bool llmVision)"
     ],

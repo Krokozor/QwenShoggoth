@@ -72,7 +72,7 @@
 `ITool.ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken) → Task<string>` · `src/Shoggoth.Core/Tools/IToolRegistry.cs:153-177`
 
 **12 · F → A** · Событие · Во время исполнения\
-`ToolContext.ReportOutput → ToolOutputSink(callId, chunk) → ToolOutputEvent` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3061-3067`
+`ToolContext.ReportOutput → ToolOutputSink(callId, chunk) → ToolOutputEvent` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3053-3059`
 
 **13 · B → C** · Особый случай · При отмене инструмента\
 `OperationCanceledException → AddToolResponse(request, call.Id, content) → throw` · `src/Shoggoth.Core/Agents/AgentLoop.cs:390-409`
@@ -88,7 +88,7 @@
 
 ## Методы C# в диапазонах шагов
 
-- 01, 12 · [AgentSupervisor.BuildLoopRequest · 3001-3068](../catalog/methods-1.md#method-14)
+- 01, 12 · [AgentSupervisor.BuildLoopRequest · 2993-3060](../catalog/methods-1.md#method-14)
 - 02, 03, 05, 07, 08, 09, 10, 13 · [AgentLoop.RunAsync · 22-529](../catalog/methods-1.md#method-8)
 - 04 · [OpenAiLlmClient.StreamAsync · 67-159](../catalog/methods-5.md#method-103)
 - 06 · [AgentSupervisor.RunClaimedTurnAsync · 1422-1755](../catalog/methods-2.md#method-25)
