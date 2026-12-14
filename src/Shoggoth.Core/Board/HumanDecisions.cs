@@ -111,14 +111,16 @@ public sealed partial class KanbanService
         var request = JsonSerializer.Deserialize<DecisionRequest>(json, DomainJson.Options)!;
         lock (_gate)
         {
-            _events.Append(new DomainEvent
+            var asked = new DomainEvent
             {
                 Type = DomainEventTypes.DecisionAsked,
                 Actor = Actors.Agent(agent.Value),
                 PayloadJson = JsonSerializer.Serialize(new HumanDecision(Guid.NewGuid(), agent.Value, request), DomainJson.Options),
-            });
+            };
+            _events.Append(asked);
             // USER_ATTENTION: вопрос человеку — сигнал «посмотри на меня».
-            Attention?.Record(agent.Value, AttentionSignalKind.Question, request.Questions[0].Question);
+            // Время — из события журнала (issue #51), живой путь и restore совпадают.
+            Attention?.Record(agent.Value, AttentionSignalKind.Question, request.Questions[0].Question, asked.Timestamp);
         }
     }
 

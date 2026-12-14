@@ -1934,22 +1934,26 @@ public sealed class AgentSupervisor
     {
         session.LastReport = text;
         var actor = Actors.Agent(session.Agent.Id.Value);
-        _events.Append(new DomainEvent
-        {
-            Type = DomainEventTypes.AgentFinalReport,
-            PayloadJson = JsonSerializer.Serialize(
-                new { agent = session.Agent.Id.Value, report = text }, DomainJson.Options),
-            Actor = actor,
-        });
         // USER_ATTENTION: сигнал «посмотри на меня» — только когда отчёт truly
         // финальный: ни один потомок не в ходу (не держит слот и не ждёт его в
         // очереди), т.е. больше никто не сможет отчитаться. Пока хоть один
         // подчинённый активен, «финал» ложен (решение владельца 2026-12-13).
+        // Решение сохраняется в самом событии (issue #51): restore из журнала не
+        // может вычислить его заново — состояние потомков к тому моменту другое.
         // Пишем до маршрутных веток: нужно и для suppressed (отчёт ушёл в
         // результат тула).
-        if (!HasActiveDescendant(session.Agent.Id))
+        var showSignal = !HasActiveDescendant(session.Agent.Id);
+        var finalReport = new DomainEvent
         {
-            Attention?.Record(session.Agent.Id.Value, AttentionSignalKind.FinalReport, text);
+            Type = DomainEventTypes.AgentFinalReport,
+            PayloadJson = JsonSerializer.Serialize(
+                new { agent = session.Agent.Id.Value, report = text, signal = showSignal }, DomainJson.Options),
+            Actor = actor,
+        };
+        _events.Append(finalReport);
+        if (showSignal)
+        {
+            Attention?.Record(session.Agent.Id.Value, AttentionSignalKind.FinalReport, text, finalReport.Timestamp);
         }
 
         if (suppressPush)
@@ -2076,7 +2080,7 @@ public sealed class AgentSupervisor
 
         lines.Add("Агент в idle: разбуди send_to_agent или убей и спавни нового.");
 
-        _events.Append(new DomainEvent
+        var turnFailed = new DomainEvent
         {
             Type = DomainEventTypes.AgentTurnFailed,
             PayloadJson = JsonSerializer.Serialize(
@@ -2089,10 +2093,12 @@ public sealed class AgentSupervisor
                 },
                 DomainJson.Options),
             Actor = Actors.System,
-        });
+        };
+        _events.Append(turnFailed);
         // USER_ATTENTION: упавший ход — сигнал «посмотри на меня» (директор
-        // решает: разбудить / переделывать / убить).
-        Attention?.Record(agent.Id.Value, AttentionSignalKind.Failure, outcome.Error ?? "");
+        // решает: разбудить / переделывать / убить). Время — из события журнала
+        // (issue #51), чтобы живой путь и restore совпадали.
+        Attention?.Record(agent.Id.Value, AttentionSignalKind.Failure, outcome.Error ?? "", turnFailed.Timestamp);
 
         _inbox.EnqueueToAgent(
             spawnerId.Value,

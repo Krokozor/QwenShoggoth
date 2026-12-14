@@ -90,6 +90,47 @@ public class AttentionServiceTests
     }
 
     [Fact]
+    public void Restore_SkipsSuppressedFinalReport_AndKeepsOldPayloads()
+    {
+        var log = new FakeEventLog();
+        log.Append(new DomainEvent
+        {
+            Type = DomainEventTypes.AgentFinalReport,
+            PayloadJson = JsonSerializer.Serialize(
+                new { agent = "a1", report = "промежуточный", signal = false }, DomainJson.Options),
+        });
+        log.Append(new DomainEvent
+        {
+            Type = DomainEventTypes.AgentFinalReport,
+            PayloadJson = JsonSerializer.Serialize(
+                new { agent = "a2", report = "финальный", signal = true }, DomainJson.Options),
+        });
+        // Старый журнал без поля signal — прежнее поведение: показываем.
+        log.Append(new DomainEvent
+        {
+            Type = DomainEventTypes.AgentFinalReport,
+            PayloadJson = JsonSerializer.Serialize(
+                new { agent = "a3", report = "старый отчёт" }, DomainJson.Options),
+        });
+
+        var service = new AttentionService();
+        service.Restore(log);
+
+        Assert.Equal(["a2", "a3"], service.Items.Select(i => i.AgentId).ToArray());
+    }
+
+    [Fact]
+    public void Record_UsesProvidedTimestamp()
+    {
+        var service = new AttentionService();
+        var ts = new DateTimeOffset(2026, 12, 14, 12, 0, 0, TimeSpan.Zero);
+
+        service.Record("a1", AttentionSignalKind.FinalReport, "x", ts);
+
+        Assert.Equal(ts, Assert.Single(service.Items).Ts);
+    }
+
+    [Fact]
     public void Snippet_FlattensNewlines_AndTruncates()
     {
         var service = new AttentionService();
