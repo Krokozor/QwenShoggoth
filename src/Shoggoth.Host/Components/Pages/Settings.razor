@@ -567,6 +567,10 @@ else if (Tab == TabTools)
 
     <div class="panel">
         <h2>shell</h2>
+        <label title="Общий лимит для всех проектов хоста. Обычные команды shell и фоновые процессы запускаются как раньше.">
+            <input type="checkbox" @bind="FormSerializeBuilds" />
+            По одной сборке за раз для проверок слияния, регрессий и команд shell с is_build=true
+        </label>
         <div class="form-grid">
             <label title="Таймаут команды, когда модель не передала timeout_seconds. -1 = без таймаута (ждать сколько нужно; отмена хода процесс всё равно убивает). К потолку справа не привязан.">
                 Таймаут по умолчанию, с (-1 = без таймаута)
@@ -2171,6 +2175,7 @@ else if (Tab == TabUi)
     private int FormGrepMatchTimeout;
     private int FormShellDefaultTimeout;
     private int FormShellMaxTimeout;
+    private bool FormSerializeBuilds;
     private int FormWebFetchDefaultMb;
     private int FormWebFetchTimeout;
     private int FormWebFetchMaxRedirects;
@@ -2552,6 +2557,7 @@ else if (Tab == TabUi)
         FormGrepMatchTimeout = Limits.Grep.MatchTimeoutSeconds;
         FormShellDefaultTimeout = Limits.Shell.DefaultTimeoutSeconds;
         FormShellMaxTimeout = Limits.Shell.MaxTimeoutSeconds;
+        FormSerializeBuilds = Limits.Shell.SerializeBuilds;
         FormWebFetchDefaultMb = Limits.WebFetch.DefaultMaxBytes < 0
             ? -1
             : (int)(Limits.WebFetch.DefaultMaxBytes / (1024 * 1024));
@@ -2613,6 +2619,7 @@ else if (Tab == TabUi)
         Limits.Grep.MatchTimeoutSeconds = FormGrepMatchTimeout;
         Limits.Shell.DefaultTimeoutSeconds = FormShellDefaultTimeout;
         Limits.Shell.MaxTimeoutSeconds = FormShellMaxTimeout;
+        Limits.Shell.SerializeBuilds = FormSerializeBuilds;
         Limits.WebFetch.DefaultMaxBytes = FormWebFetchDefaultMb < 0 ? -1 : FormWebFetchDefaultMb * 1024L * 1024L;
         Limits.WebFetch.TimeoutSeconds = FormWebFetchTimeout;
         Limits.WebFetch.MaxRedirects = FormWebFetchMaxRedirects;

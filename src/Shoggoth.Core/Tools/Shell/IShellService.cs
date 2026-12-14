@@ -35,6 +35,8 @@ public interface IShellService
     /// onOutput (TOOL_VISIBILITY волна 3) — живой стрим stdout/stderr чанками
     /// по мере чтения пайпов; вызывается из потоков чтения (поток-безопасность —
     /// на потребителе). Null — стрим не нужен.
+    /// isBuild — сборка или тесты. В последовательном режиме ожидание слота
+    /// отменяется тем же токеном и не расходует таймаут самой команды.
     /// </summary>
     Task<ShellRunResult> RunAsync(
         string workDir,
@@ -42,7 +44,8 @@ public interface IShellService
         ShellInterpreter interpreter,
         int timeoutSeconds,
         CancellationToken cancellationToken = default,
-        Action<string>? onOutput = null);
+        Action<string>? onOutput = null,
+        bool isBuild = false);
 
     /// <summary>
     /// Detach-запуск: БЕЗ stdio-пайпов (дочерний, унаследовавший пайп, удержал бы

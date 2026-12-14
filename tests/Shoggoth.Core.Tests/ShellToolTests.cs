@@ -61,6 +61,54 @@ public class ShellToolTests : IDisposable
     }
 
     [Fact]
+    public async Task Build_WaitCanBeCancelled_AndOrdinaryCommandsStillRun()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        _limits.Shell.SerializeBuilds = true;
+        var shell = new ShellService(log: null, limits: _limits.Shell);
+        var tool = new ShellTool(_limits, shell, _manager);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _context.ReportOutput = _ => started.TrySetResult();
+        var first = tool.ExecuteAsync(
+            """{"command":"echo started & ping -n 30 127.0.0.1 > nul","is_build":true}""", _context, stop.Token);
+        var other = Directory.CreateDirectory(Path.Combine(_root, "other")).FullName;
+        Task<ShellRunResult> next;
+        try
+        {
+            await started.Task.WaitAsync(stop.Token);
+            using var cancel = new CancellationTokenSource();
+            var waiting = shell.RunAsync(other, "echo bad > unexpected", ShellInterpreter.Cmd, 5,
+                cancel.Token, isBuild: true);
+            var ordinary = await shell.RunAsync(other, "echo ok", ShellInterpreter.Cmd, 5, stop.Token);
+            Assert.Equal(0, ordinary.ExitCode);
+            cancel.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+            Assert.False(File.Exists(Path.Combine(other, "unexpected")));
+
+            next = shell.RunAsync(other, "echo next", ShellInterpreter.Cmd, 5, isBuild: true);
+        }
+        finally
+        {
+            stop.Cancel();
+        }
+
+        // Отмена владельца разблокирует следующую сборку.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        Assert.Equal(0, (await next.WaitAsync(TimeSpan.FromSeconds(5))).ExitCode);
+    }
+
+    [Fact]
+    public async Task Build_DetachIsRejectedBeforeLaunch()
+    {
+        var result = await CreateTool().ExecuteAsync(
+            """{"command":"echo test","is_build":true,"detach":true}""", _context);
+        Assert.Contains("detach", result);
+        Assert.Empty(_manager.List(_context.AgentId));
+    }
+
+    [Fact]
     public async Task Run_NonZeroExitCode_Reported()
     {
         if (!OperatingSystem.IsWindows())

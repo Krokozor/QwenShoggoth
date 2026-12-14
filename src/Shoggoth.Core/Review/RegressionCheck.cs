@@ -143,7 +143,7 @@ public sealed partial class ReviewService
         var results = "trx-" + Guid.NewGuid().ToString("N");
         var reports = Directory.CreateDirectory(Path.Combine(dir, results)).FullName;
         var run = await shell.RunAsync(dir, repo.MergeCheckCommand!.Replace("{results}", results),
-            ShellInterpreter.Cmd, repo.MergeCheckTimeoutSeconds, token);
+            ShellInterpreter.Cmd, repo.MergeCheckTimeoutSeconds, token, isBuild: true);
         token.ThrowIfCancellationRequested();
         if (run.TimedOut) throw new InvalidOperationException($"{stage} — истёк тайм-аут.");
         var outcomes = new Dictionary<string, string>(StringComparer.Ordinal);

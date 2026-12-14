@@ -175,7 +175,7 @@ public sealed partial class ReviewService
             var reports = Path.Combine(dir, results);
             Directory.CreateDirectory(reports);
             var run = await shell.RunAsync(dir, command.Replace("{results}", results),
-                ShellInterpreter.Cmd, repo.MergeCheckTimeoutSeconds, token);
+                ShellInterpreter.Cmd, repo.MergeCheckTimeoutSeconds, token, isBuild: true);
             var summary = run.TimedOut ? null : TrxSummary.Read(reports);
             var status = run switch
             {
