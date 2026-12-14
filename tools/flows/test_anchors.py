@@ -1,9 +1,9 @@
 """Regression tests for source anchors. No repository or network required."""
 
 import hashlib
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 
 if __package__:
     from .anchors import inspect_refs

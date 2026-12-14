@@ -1,12 +1,12 @@
 """Verify inclusive line references without modifying source files or the baseline."""
 
+import re
 from hashlib import sha256
 from pathlib import Path
-import re
 
 _REF = re.compile(r"(@?)([^:]+):([1-9][0-9]*)(?:-([1-9][0-9]*))?")
 _ROOTS = {"src", "tests", "tools", "config"}
-_DEVICE = re.compile(r"(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])", re.I)
+_DEVICE = re.compile(r"(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])", re.IGNORECASE)
 
 
 def parse_ref(ref: str) -> tuple[bool, str, int, int]:

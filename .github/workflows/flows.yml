@@ -3,15 +3,12 @@ name: Flow documentation
 on:
   pull_request:
     branches: [main]
-    paths:
-      - 'src/**'
-      - 'tests/**'
-      - 'tools/**'
-      - 'config/**'
-      - 'docs/flows/**'
-      - 'QWEN.md'
-      - '.github/workflows/flows.yml'
+    types: [opened, synchronize, reopened, edited, ready_for_review]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -35,7 +32,14 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python tools/flows/sync.py impact --base "$env:BASE_SHA"
 
-      - name: Проверка источников и сгенерированных файлов
+      - name: Проверка карты и покрытия новых изменений
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python tools/flows/sync.py check --base "$env:BASE_SHA" --event-file "$env:GITHUB_EVENT_PATH"
+
+      - name: Ручная проверка текущей карты
+        if: github.event_name == 'workflow_dispatch'
         run: python tools/flows/sync.py check
 
       - name: Тесты синхронизации

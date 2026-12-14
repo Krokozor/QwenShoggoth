@@ -47,7 +47,9 @@ function Get-MethodEntry($method) {
         }
     }
     $scope = if ($space) { $space -join '.' } else { $file.Split('/')[1] }
-    [ordered]@{name=$qualified; sub=$scope; ref=Get-SourceRef $method
+    $helper = $method.Parent -isnot [InterfaceDeclarationSyntax] -and !$method.ExplicitInterfaceSpecifier -and
+        'public' -cnotin $method.Modifiers.Text -and 'protected' -cnotin $method.Modifiers.Text
+    [ordered]@{name=$qualified; sub=$scope; ref=Get-SourceRef $method; helper=$helper
         members=@(Get-MethodSignature $method); links=@()}
 }
 
@@ -164,7 +166,14 @@ foreach ($file in $paths) {
         if ($type -is [InterfaceDeclarationSyntax]) {
             if ('public' -cin $type.Modifiers.Text) {
                 $interfaces += [ordered]@{name=$name; sub=$file.Split('/')[2]; ref=Get-SourceRef $type
-                    members=@($type.Members | ForEach-Object { Get-MemberSignature $_ }); links=@()}
+                    members=@($type.Members | ForEach-Object { Get-MemberSignature $_ }); links=@()
+                    declarations=@(foreach ($member in $type.Members) {
+                        # edge.member resolves non-generic methods only. Generic overloads need a source span.
+                        $memberName = if ($member -is [MethodDeclarationSyntax] -and !$member.TypeParameterList) {
+                            $member.Identifier.ValueText
+                        } else { '' }
+                        [ordered]@{name=$memberName; ref=Get-SourceRef $member}
+                    })}
             }
             continue
         }

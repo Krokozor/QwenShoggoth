@@ -5,9 +5,13 @@ import re
 from html import escape as h
 from pathlib import Path
 
-FIELDS = dict(
-    owner="Владелец состояния", input="Вход", output="Выход", invariant="Правило", error="Сбой или отмена"
-)
+FIELDS = {
+    "owner": "Владелец состояния",
+    "input": "Вход",
+    "output": "Выход",
+    "invariant": "Правило",
+    "error": "Сбой или отмена",
+}
 
 
 def md(lines):
@@ -129,7 +133,7 @@ def render(D, meta):
             "",
         ]
         for i, s in enumerate(g["steps"], 1):
-            a, b, title, _, desc, ref, kind = s
+            a, b, title, _, desc, ref, _kind = s
             lines.extend(
                 [f"## {i:02} · {letter(a)} → {letter(b)} · {title}", "", inline(desc), "", source(ref), ""]
             )
@@ -187,14 +191,14 @@ def render(D, meta):
             parts = meta[k]["parts"]
             save(paths[k], flow_page(g, parts))
             save(detail_path(k), detail_page(g))
-            index[k] = dict(
-                doc=paths[k],
-                details=detail_path(k),
-                steps=len(g["steps"]),
-                parts=parts,
-                related=meta[k]["related"],
-                interfaces=meta[k]["interfaces"],
-            )
+            index[k] = {
+                "doc": paths[k],
+                "details": detail_path(k),
+                "steps": len(g["steps"]),
+                "parts": parts,
+                "related": meta[k]["related"],
+                "interfaces": meta[k]["interfaces"],
+            }
         return index
 
     def interface_page(item, i):
@@ -306,7 +310,7 @@ def render(D, meta):
             "",
             "**Разобрать сбой** · [Смена режима повтора внутри хода](details/retry.md) · [Сигнал после перезапуска](details/attention.md) · [Запись истории и восстановление](details/state.md).",
             "",
-            "[Схемы в браузере](index.html) · [Граф JSON](graph.json) · [Формат и чтение](FORMAT.md) · [Тесты по файлам](TESTS.md) · [Проверки](CHECKS.md)\n\n[Инструкция для Qwen](../../QWEN.md) · [Синхронизация с кодом](SYNC.md)",
+            "[Схемы в браузере](index.html) · [Граф JSON](graph.json) · [Формат и чтение](FORMAT.md) · [Тесты по файлам](TESTS.md) · [Проверки](CHECKS.md)\n\n[Инструкция для Qwen](../../QWEN.md) · [Синхронизация с кодом](SYNC.md) · [Покрытие в PR](COVERAGE.md)",
             "",
             "Пути в ссылках отсчитываются от открытого файла. В ссылках на код `src/` и `tests/` начинаются в QwenShoggoth. Начальный `@` указывает на корень Shoggoth-Connector.",
             "",

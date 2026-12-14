@@ -3,12 +3,12 @@
 import json
 import os
 import re
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -42,9 +42,14 @@ class FlowTests(unittest.TestCase):
         proc = subprocess.run(
             [sys.executable, "-B", "tools/flows/sync.py", *args],
             cwd=self.root,
-            env={**os.environ, "PYTHONIOENCODING": "cp1251"},
+            env={
+                **os.environ,
+                "PYTHONIOENCODING": "cp1251",
+                "GITHUB_STEP_SUMMARY": str(self.root / "summary.md"),
+            },
             encoding="utf-8",
             capture_output=True,
+            check=False,
         )
         self.assertEqual(proc.returncode, 0 if ok else 1, proc.stdout + proc.stderr)
         return proc.stdout + proc.stderr
@@ -232,7 +237,7 @@ class FlowTests(unittest.TestCase):
         git("add", ".")
         self.assertIn(path.name, self.run_sync(*args, ok=False))
 
-    def test_impact_covers_new_files(self):
+    def init_repo(self):
         def git(*args):
             subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
 
@@ -249,6 +254,55 @@ class FlowTests(unittest.TestCase):
             "-m",
             "base",
         )
+        return git
+
+    def test_check_new_committed_and_local_method_with_scoped_exception(self):
+        git = self.init_repo()
+        path = self.root / "src/Shoggoth.Core/UnmappedPolicy.cs"
+        path.write_text("internal class UnmappedPolicy { static bool IsReady(int n) => n == 0; }", "utf8")
+        msg = self.run_sync("check", ok=False)
+        self.assertIn("UnmappedPolicy.IsReady", msg)
+        key = re.search(r"Flow-Exception: ([a-f0-9]{16})", msg)[1]
+        git("add", "src")
+        git(
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "committed change",
+        )
+        notes = f"Flow-Exception: {key} | Приватный предикат, границы данных те же."
+        event = self.root / "event.json"
+        event.write_text(json.dumps({"pull_request": {"body": notes}}), "utf8")
+        args = ["check", "--base", "HEAD^", "--event-file", str(event)]
+        self.assertIn("Влияние на документацию", self.run_sync(*args, ok=False))
+        body = "## Влияние на документацию\nРазбиение локального условия.\n" + notes
+        event.write_text(json.dumps({"pull_request": {"body": body}}), "utf8")
+        self.assertIn(f"Исключение {key}", self.run_sync(*args))
+        self.assertIn(f"Исключение {key}", (self.root / "summary.md").read_text("utf8"))
+        event.write_text(notes, "utf8")
+        self.assertIn(
+            "устаревший", self.run_sync("check", "--base", "HEAD", "--notes", str(event), ok=False)
+        )
+
+    def test_new_route_requires_a_step_even_after_write(self):
+        self.init_repo()
+        path = self.root / "src/Shoggoth.Core/Probe.cs"
+        path.write_text('app.MapGet("/unmapped", () => "ok");', "utf8")
+        self.run_sync("write")
+        self.assertIn("GET /unmapped", self.run_sync("check", "--base", "HEAD", ok=False))
+        graph = json.loads(self.graph.read_text("utf8"))
+        graph["edges"][0]["source"] = "src/Shoggoth.Core/Probe.cs:1"
+        self.graph.write_text(json.dumps(graph, ensure_ascii=False), "utf8")
+        self.run_sync("write", "--reviewed", "retry")
+        self.assertIn("Добавлено связей", self.run_sync("check", "--base", "HEAD"))
+
+    def test_impact_covers_new_files(self):
+        self.init_repo()
         self.client.write_bytes(b"// Header\n" + self.client.read_bytes())
         (self.root / "src/NoMap.cs").write_text("class NoMap {}", "utf8")
         msg = self.run_sync("impact", "--base", "HEAD")

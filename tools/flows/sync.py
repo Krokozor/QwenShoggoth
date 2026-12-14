@@ -1,23 +1,27 @@
 """Verify code anchors and rebuild the flow map. Run from any directory."""
 
 import argparse
-from collections import defaultdict
 import json
-from pathlib import Path
+import os
 import re
 import subprocess
 import sys
+from collections import defaultdict
+from html import escape
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 
-from anchors import inspect_refs, parse_ref
+from anchors import inspect_refs
+from completeness import compare, inventory, matching_steps, step_spans
+from git_base import snapshot, source_paths
 from render import FIELDS, render
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 DOCS = ROOT / "docs/flows"
 LOCK = HERE / "anchors.json"
-MANUAL = ["SYNC.md", "FORMAT.md", "CHECKS.md"]
+MANUAL = ["SYNC.md", "FORMAT.md", "CHECKS.md", "COVERAGE.md"]
 SOURCES = ["Krokozor/QwenShoggoth", "tnag700/Shoggoth-Connector"]
 
 
@@ -34,10 +38,10 @@ def dump(obj):
     return json.dumps(obj, ensure_ascii=False, indent=1) + "\n"
 
 
-def graphs():
+def graphs(docs=DOCS):
     """Part one owns metadata. The last part holds tests and observations."""
     groups = defaultdict(list)
-    for path in (DOCS / "graph").glob("*.json"):
+    for path in (docs / "graph").glob("*.json"):
         row = read(path)
         key = row["flow"]
         require(re.fullmatch("[a-z][a-z0-9-]*", key) and path.name == f"{key}-{row['part']}.json", path)
@@ -86,42 +90,65 @@ def git_paths(*args):
     return set(raw.decode("utf8").strip("\0").split("\0")) - {""}
 
 
-def methods_for_steps(groups, methods):
-    """Match source spans, not call names. One step can cover several declarations."""
-    spans = defaultdict(list)
-    for flow, parts in groups.items():
-        for part in parts:
-            for edge in part["edges"]:
-                external, path, start, stop = parse_ref(edge["source"])
-                if not external and path.endswith(".cs"):
-                    spans[path].append((start, stop, flow, edge["step"]))
-
-    selected = []
-    for method in methods:
-        path = method["ref"].split(":")[0]
-        if path not in spans:
-            continue
-        _, _, start, stop = parse_ref(method["ref"])
-        steps = [[flow, step] for a, b, flow, step in spans[path] if start < b and a < stop]
-        if steps:
-            selected.append({**method, "steps": steps})
-    return sorted(selected, key=lambda m: (m["name"].casefold(), m["sub"], m["ref"]))
-
-
-def extract(groups):
+def raw_catalog(root):
     raw = subprocess.check_output(
-        ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(HERE / "catalog.ps1"), "-Root", str(ROOT)]
+        ["pwsh", "-NoProfile", "-NonInteractive", "-File", str(HERE / "catalog.ps1"), "-Root", str(root)]
     )
-    catalog = json.loads(raw.decode("utf-8-sig"))
-    catalog["methods"] = methods_for_steps(groups, catalog["methods"])
-    return catalog
+    return json.loads(raw.decode("utf-8-sig"))
+
+
+def project(groups, catalog):
+    """Only methods that intersect a step belong in the published index."""
+    spans = step_spans(groups)
+    selected = []
+    for method in catalog["methods"]:
+        steps = matching_steps(spans, method["ref"])
+        if steps:
+            visible = {**method, "steps": steps}
+            del visible["helper"]
+            selected.append(visible)
+    selected.sort(key=lambda m: (m["name"].casefold(), m["sub"], m["ref"]))
+    interfaces = [{k: v for k, v in item.items() if k != "declarations"} for item in catalog["interfaces"]]
+    return {**catalog, "methods": selected, "interfaces": interfaces}
+
+
+def changed_paths(base, *roots):
+    paths = git_paths("diff", "--name-only", "--no-renames", "-z", "--end-of-options", base, "--", *roots)
+    return paths | git_paths("ls-files", "-z", "--others", "--exclude-standard", "--", *roots)
+
+
+def check_coverage(args, groups, raw):
+    if not (ROOT / ".git").exists() and not (args.base or args.notes or args.event_file):
+        print("Без Git проверена только согласованность карты. Для сравнения нужен клон и --base.")
+        return []
+    require(not args.event_file or args.base, "Для проверки PR нужен --base")
+    base = args.base or "HEAD"
+    body = ""
+    if args.event_file:
+        body = read(args.event_file)["pull_request"]["body"] or ""
+    elif args.notes:
+        body = args.notes.read_text("utf-8-sig")
+    require(isinstance(body, str), "Ожидается текст описания PR")
+    with snapshot(ROOT, base) as view:
+        docs = view / "docs/flows"
+        previous = graphs(docs) if (docs / "graph").is_dir() else {}
+        changed = changed_paths(base, "src")
+        before = inventory(raw_catalog(view) if changed else raw, previous, source_paths(ROOT, base))
+    after = inventory(raw, groups, source_paths(ROOT, None))
+    report, errors = compare(before, after, body, require_impact=bool(args.event_file and changed))
+    print("Сравнение с", base)
+    print(*report, sep="\n")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary and args.event_file:
+        text = "\n".join(errors + report)
+        with Path(summary).open("a", encoding="utf8") as file:
+            file.write("### Покрытие кода сценариями\n\n<pre>" + escape(text[:64000]) + "</pre>\n")
+    return errors
 
 
 def impact(base, groups, catalog):
     """Include added, untracked and removed files, even if they have no known mapping."""
-    roots = ["src", "tests", "tools", "config"]
-    paths = git_paths("diff", "--name-only", "--no-renames", "-z", "--end-of-options", base, "--", *roots)
-    paths.update(git_paths("ls-files", "-z", "--others", "--exclude-standard", "--", *roots))
+    paths = changed_paths(base, "src", "tests", "tools", "config")
     by_file = defaultdict(set)
     for name, ref in references(groups).items():
         by_file[ref.split(":")[0]].add(name)
@@ -237,26 +264,26 @@ def assemble(groups, catalog, settings):
         notes = last["notes"] + ["См. " + ref for ref in last.get("evidence", [])]
         tests = [[t["label"], t["source"]] for t in last["tests"]]
         flows.append(
-            dict(
-                id=k,
-                title=first["title"],
-                lead=first["lead"],
-                group=first["group"],
-                actors=actors,
-                steps=steps,
-                notes=notes,
-                tests=tests,
-            )
+            {
+                "id": k,
+                "title": first["title"],
+                "lead": first["lead"],
+                "group": first["group"],
+                "actors": actors,
+                "steps": steps,
+                "notes": notes,
+                "tests": tests,
+            }
         )
-    data = dict(
-        rev=["main", settings["connector"]],
-        sources=SOURCES,
-        flows=flows,
-        catalog=catalog,
-        labels=settings["labels"],
-        captions=settings["captions"],
-        intro=settings["intro"],
-    )
+    data = {
+        "rev": ["main", settings["connector"]],
+        "sources": SOURCES,
+        "flows": flows,
+        "catalog": catalog,
+        "labels": settings["labels"],
+        "captions": settings["captions"],
+        "intro": settings["intro"],
+    }
     files = render(data, meta)
     for k, parts in groups.items():
         for p in parts:
@@ -293,14 +320,16 @@ def validate(files):
 def sync(args):
     groups = graphs()
     if args.command == "impact":
-        impact(args.base, groups, extract(groups))
+        impact(args.base, groups, project(groups, raw_catalog(ROOT)))
         return
     reviewed = set(getattr(args, "reviewed", []))
     require(reviewed <= groups.keys(), f"Нет сценариев {reviewed - groups.keys()}")
     settings = read(HERE / "settings.json")
     require(re.fullmatch("[0-9a-f]{40}", settings["connector"]), "Ожидается SHA коннектора")
     lock = refresh(groups, args.connector, reviewed, settings["connector"])
-    files = assemble(groups, extract(groups), settings)
+    raw = raw_catalog(ROOT)
+    errors = check_coverage(args, groups, raw) if args.command == "check" else []
+    files = assemble(groups, project(groups, raw), settings)
     validate(files)
     for folder in ("catalog", "details", "flows", "interfaces"):
         for p in (DOCS / folder).glob("*.md"):
@@ -316,7 +345,8 @@ def sync(args):
         if not path.exists() or path.read_text("utf8") != text:
             changed.append(path)
     if args.command == "check" and changed:
-        raise ValueError("Нужна пересборка:\n" + "\n".join(p.relative_to(ROOT).as_posix() for p in changed))
+        errors.append("Нужна пересборка:\n" + "\n".join(p.relative_to(ROOT).as_posix() for p in changed))
+    require(not errors, "\n".join(errors))
     for path in changed:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(targets[path], "utf8", newline="\n")
@@ -331,6 +361,11 @@ def main():
         cmd.add_argument("--connector", type=Path)
         if name == "write":
             cmd.add_argument("--reviewed", action="append", default=[], metavar="ID")
+        else:
+            cmd.add_argument("--base", help="Ревизия для сравнения покрытия (в клоне по умолчанию HEAD)")
+            notes = cmd.add_mutually_exclusive_group()
+            notes.add_argument("--notes", type=Path, help="Файл с текстом описания PR")
+            notes.add_argument("--event-file", type=Path, help="Событие pull_request из GitHub Actions")
     commands.add_parser("impact").add_argument("--base", default="HEAD")
     args = parser.parse_args()
     try:

@@ -1,11 +1,10 @@
 """Exercise the CLI against an editable source tree without a Git checkout."""
 
 import json
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-
+from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("catalog.ps1").resolve()
 
@@ -22,6 +21,7 @@ class CatalogTests(unittest.TestCase):
         result = subprocess.run(
             ["pwsh", "-NoProfile", "-File", str(SCRIPT), "-Root", str(self.root)],
             capture_output=True,
+            check=False,
             timeout=60,
         )
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
@@ -56,6 +56,7 @@ class Outer {
             first,
             {
                 "name": "Outer.Nested.Read",
+                "helper": True,
                 "sub": "Example.Services",
                 "ref": "src/Example/Sample.cs:5-12",
                 "members": ['private string Read(string key = "a  // b", int limit = 5)'],
@@ -65,6 +66,7 @@ class Outer {
         self.assertEqual(second["name"], first["name"])
         self.assertEqual(second["members"], ["private string Read(int id)"])
         self.assertEqual(second["ref"], "src/Example/Sample.cs:13-13")
+        self.assertFalse(explicit["helper"])
         self.assertEqual(explicit["name"], "Outer.Nested.IReader.Read")
         self.assertEqual(explicit["members"], ["string IReader.Read()"])
         path.write_text(source, encoding="utf-8", newline="\n")
@@ -80,6 +82,23 @@ class Outer {
         file.write_text(source.replace("(T value)", "(T value, int count)"), encoding="utf-8")
         (changed,) = self.catalog()["methods"]
         self.assertEqual(changed["members"], ["public T Fetch<T>(T value, int count) where T : class"])
+
+    def test_helper_visibility_and_interface_member_sources(self):
+        (self.src / "Api.cs").write_text(
+            "public interface IApi {\n void Start() {}\n void Stop();\n void Stop<T>(T item);\n}\n"
+            'class Worker { private void Format(string s = "public") {} protected void Work() {} }',
+            encoding="utf-8",
+        )
+        data = self.catalog()
+        self.assertEqual([m["helper"] for m in data["methods"]], [False, True, False])
+        self.assertEqual(
+            data["interfaces"][0]["declarations"],
+            [
+                {"name": "Start", "ref": "src/Example/Api.cs:2-2"},
+                {"name": "Stop", "ref": "src/Example/Api.cs:3-3"},
+                {"name": "", "ref": "src/Example/Api.cs:4-4"},
+            ],
+        )
 
     def test_api_change_and_new_interface(self):
         api = self.src / "Api.cs"
