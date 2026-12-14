@@ -25,7 +25,8 @@ public sealed class ZipMigrationTests : IDisposable
         """;
 
     private readonly string _root = Directory.CreateTempSubdirectory("shoggoth-zip-").FullName;
-    private string Install => Path.Combine(_root, "Проекты LLM", "QwenShoggoth-main");
+    // Пути вне локальной ANSI-кодировки ломают создание ярлыка через WScript.Shell.
+    private string Install => Path.Combine(_root, "Проекты LLM 中文", "QwenShoggoth-main");
     private string Remote => Path.Combine(_root, "upstream");
     private string Parent => Path.GetDirectoryName(Install)!;
     private string BuildMarker => Path.Combine(_root, "bootstrap.started");
@@ -130,6 +131,7 @@ public sealed class ZipMigrationTests : IDisposable
         var result = await ConvertAsync();
 
         Assert.NotEqual(0, result.Exit);
+        if (failure == "switch") Assert.Contains(".backup-", result.Output);
         Assert.Equal(failure is "build" or "missing-artifacts" or "switch" or "invalid-data", File.Exists(BuildMarker));
         if (failure == "invalid-data")
         {

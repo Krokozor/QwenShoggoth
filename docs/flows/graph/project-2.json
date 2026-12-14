@@ -121,12 +121,12 @@
   },
   {
    "label": "Проекты и локальные профили после перехода из ZIP на Git и обновления",
-   "source": "tests/Shoggoth.Core.Tests/ZipMigrationTests.cs:53-86"
+   "source": "tests/Shoggoth.Core.Tests/ZipMigrationTests.cs:54-87"
   }
  ],
  "evidence": [
   "src/Shoggoth.Host/Program.cs:81-86",
-  "tools/Convert-ZipToGit.ps1:144-156",
+  "tools/Convert-ZipToGit.ps1:153-165",
   "tools/Shoggoth.Launcher/MainWindow.xaml.cs:465-510"
  ]
 }

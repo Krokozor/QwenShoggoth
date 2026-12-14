@@ -93,11 +93,20 @@ function New-GitInstallation([string]$stage, [string]$root) {
     foreach ($file in $launcher, 'run\watchdog\Shoggoth.Watchdog.exe', "run\$version\Shoggoth.Host.exe") {
         if (![IO.File]::Exists((Join-Path $stage $file))) { throw "Сборка не создала $file" }
     }
-    $shell = New-Object -ComObject WScript.Shell
-    $link = $shell.CreateShortcut((Join-Path $stage 'Shoggoth.lnk'))
-    $link.TargetPath = Join-Path $root $launcher
-    $link.WorkingDirectory = Join-Path $root 'run\launcher'
+    # WScript.Shell теряет символы пути вне системной ANSI-кодировки.
+    # Shell.Application редактирует ярлык как элемент папки и поддерживает Unicode.
+    $target = Join-Path $root $launcher
+    $workingDir = Join-Path $root 'run\launcher'
+    $folder = (New-Object -ComObject Shell.Application).Namespace($stage)
+    [IO.File]::Create((Join-Path $stage 'Shoggoth.lnk')).Dispose()
+    $link = $folder.ParseName('Shoggoth.lnk').GetLink
+    $link.Path = $target
+    $link.WorkingDirectory = $workingDir
     $link.Save()
+    $saved = $folder.ParseName('Shoggoth.lnk').GetLink
+    if ($saved.Path -ne $target -or $saved.WorkingDirectory -ne $workingDir) {
+        throw 'Не удалось сохранить путь к лаунчеру в Shoggoth.lnk.'
+    }
 }
 
 function Switch-ZipInstallation([string]$root, [string]$stage, [string]$backup) {

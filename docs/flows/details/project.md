@@ -87,5 +87,5 @@ JsonProjectStore сканирует данные проектов под бло�
 - Источник метаданных — каталоги проектов. projects.json обновляется как кэш.
 - Цикл получает связанный токен отмены. Его запуск и остановка относятся к контейнеру проекта.
 - См. src/Shoggoth.Host/Program.cs:81-86
-- См. tools/Convert-ZipToGit.ps1:144-156
+- См. tools/Convert-ZipToGit.ps1:153-165
 - См. tools/Shoggoth.Launcher/MainWindow.xaml.cs:465-510
