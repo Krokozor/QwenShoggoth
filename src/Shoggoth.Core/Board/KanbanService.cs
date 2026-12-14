@@ -183,7 +183,7 @@ public sealed partial class KanbanService
             {
                 throw new InvalidOperationException(
                     $"Недопустимый переход задачи: {from} → {status} " +
-                    "(Done терминально и достижим только из Review, DESIGN §15)");
+                    "(Done достижим только из Review, DESIGN §15)");
             }
 
             found.Status = status;
@@ -389,10 +389,10 @@ public sealed partial class KanbanService
         _board.Load().FirstOrDefault(card => card.Id == taskId)?.Snapshot();
 
     /// <summary>
-    /// Машинa состояний канбана (волна 2, P3-16, DESIGN §15): Done — терминальное
-    /// состояние и достижимо только из Review (критерий done = review approve +
-    /// мердж). Прочие переходы свободны (осознанный допуск: канбан — рабочий
-    /// инструмент директора и человека).
+    /// Машина состояний канбана (волна 2, P3-16, DESIGN §15): Done достижим
+    /// только из Review (критерий done = review approve + мердж), но не терминален —
+    /// задачу можно вернуть на доработку (issue #50). Прочие переходы свободны
+    /// (осознанный допуск: канбан — рабочий инструмент директора и человека).
     /// </summary>
     public static bool IsTransitionAllowed(TaskStatus from, TaskStatus to)
     {
@@ -400,11 +400,6 @@ public sealed partial class KanbanService
         if (from == to)
         {
             return true;
-        }
-
-        if (from == TaskStatus.Done)
-        {
-            return false;
         }
 
         return to != TaskStatus.Done || from == TaskStatus.Review;

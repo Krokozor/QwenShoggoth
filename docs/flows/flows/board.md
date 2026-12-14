@@ -9,7 +9,7 @@
 - **Владелец состояния** — KanbanService управляет карточками проекта и сохраняет их через ITaskBoard.
 - **Вход** — CreateTaskRequest задаёт новую задачу, MoveTaskRequest передаёт статус и причину перехода.
 - **Выход** — Обновлённая TaskCard сохраняется в board/tasks.json, а событие TaskStatusChanged попадает в IEventLog.
-- **Правило** — При смене статуса через Move карточка переходит в Done только из Review. Выйти из Done через Move нельзя.
+- **Правило** — При смене статуса через Move карточка переходит в Done только из Review. Из Done задачу можно вернуть на доработку (issue #50).
 - **Сбой или отмена** — API перемещения возвращает HTTP 400 при недопустимом переходе и HTTP 404 при отсутствии карточки.
 
 **Интерфейсы**
@@ -60,7 +60,7 @@
 `move_task(task_id, status, reason) → Task<string>` · `src/Shoggoth.Core/Tools/Management/ManagementTools.cs:149-177`
 
 **08 · C → C** · Вызов · Проверить границу Done\
-`IsTransitionAllowed(TaskStatus from, TaskStatus to) → bool` · `src/Shoggoth.Core/Board/KanbanService.cs:397-411`
+`IsTransitionAllowed(TaskStatus from, TaskStatus to) → bool` · `src/Shoggoth.Core/Board/KanbanService.cs:397-406`
 
 **09 · C → A** · Особый случай · При отказе вернуть ошибку\
 `POST /api/board/{id}/move · MoveTaskRequest → 400 / 404` · `src/Shoggoth.Host/Api.cs:120-143`
@@ -82,7 +82,7 @@
 
 ## Связанные тесты
 
-- Терминальный статус Done и переход из Review. `tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:298-314`
+- Done не терминален: возврат на доработку и вход только из Review. `tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:298-321`
 - Фильтр готовности, неизвестная зависимость и цикл. `tests/Shoggoth.Core.Tests/TaskDependenciesTests.cs:12-46`
 - Причина переноса в записи журнала. `tests/Shoggoth.Core.Tests/KanbanServiceTests.cs:64-78`
 
@@ -93,7 +93,7 @@
 - 04 · [CreateTaskTool.ExecuteAsync · 60-76](../catalog/methods-3.md#method-44)
 - 05 · [KanbanService.Create · 104-156](../catalog/methods-4.md#method-74)
 - 07 · [MoveTaskTool.ExecuteAsync · 157-177](../catalog/methods-5.md#method-99)
-- 08 · [KanbanService.IsTransitionAllowed · 397-411](../catalog/methods-4.md#method-75)
+- 08 · [KanbanService.IsTransitionAllowed · 397-406](../catalog/methods-4.md#method-75)
 - 10 · [JsonTaskBoard.Save · 38-55](../catalog/methods-4.md#method-68)
 - 11 · [KanbanService.MoveCore · 169-212](../catalog/methods-4.md#method-76)
 - 12 · [TaskDependencies.Evaluate · 28-42](../catalog/methods-7.md#method-139)

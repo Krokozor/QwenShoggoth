@@ -47,8 +47,8 @@
    "kind": "call",
    "label": "Проверить границу Done",
    "contract": "IsTransitionAllowed(TaskStatus from, TaskStatus to) → bool",
-   "description": "В Done можно перейти из Review. Обратный переход из Done закрыт. Повтор того же определённого статуса разрешён.",
-   "source": "src/Shoggoth.Core/Board/KanbanService.cs:397-411"
+   "description": "В Done можно перейти из Review. Из Done задачу можно вернуть на доработку. Повтор того же определённого статуса разрешён.",
+   "source": "src/Shoggoth.Core/Board/KanbanService.cs:397-406"
   },
   {
    "step": 9,
@@ -119,8 +119,8 @@
  ],
  "tests": [
   {
-   "label": "Терминальный статус Done и переход из Review.",
-   "source": "tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:298-314"
+   "label": "Done не терминален: возврат на доработку и вход только из Review.",
+   "source": "tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:298-321"
   },
   {
    "label": "Фильтр готовности, неизвестная зависимость и цикл.",

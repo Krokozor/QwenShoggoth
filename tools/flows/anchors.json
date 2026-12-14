@@ -874,8 +874,8 @@
    "hash": "449f18886b7911f0a4cce4cba514829277887d2f4835c76469ba7e6bc8aa3d14"
   },
   "board/step/08": {
-   "source": "src/Shoggoth.Core/Board/KanbanService.cs:397-411",
-   "hash": "8ff0cd05b6ca397bc91aa06248d29b1564a5fddf8d7ee56ddf4d471a2a173695"
+   "source": "src/Shoggoth.Core/Board/KanbanService.cs:397-406",
+   "hash": "dc6d3726f449e5bd06c9a5916f02c65b585cfb9f2b5485a01e4568b72b6902c9"
   },
   "board/step/09": {
    "source": "src/Shoggoth.Host/Api.cs:120-143",
@@ -887,7 +887,7 @@
   },
   "board/step/11": {
    "source": "src/Shoggoth.Core/Board/KanbanService.cs:169-211",
-   "hash": "c08c013695444e2b8a068a7d4fddcadbab3e2dd7bbe81d209c22bb469f5f182b"
+   "hash": "3f1dd6f008363eb81f6288d593f59d45e86de421c07e0e7668b1590939b77d44"
   },
   "board/step/12": {
    "source": "src/Shoggoth.Core/Board/TaskDependencies.cs:28-42",
@@ -902,8 +902,8 @@
    "hash": "f471bb67f033d328b2ffe9d235e00c5dc5b4f3e6716a2a1de6088a418d3b3bf2"
   },
   "board/test/01": {
-   "source": "tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:298-314",
-   "hash": "82a5804223fac52b584778195b3695413ac1bd2683615f8c1c2bec76d875b724"
+   "source": "tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:298-321",
+   "hash": "fdb1c9126bc043976239fa4162166ea6f18414e6dd7388366e156c6d70d0b307"
   },
   "board/test/02": {
    "source": "tests/Shoggoth.Core.Tests/TaskDependenciesTests.cs:12-46",

@@ -295,7 +295,7 @@ public class Wave2RegressionTests
     // ── P3-16: машина состояний канбана ───────────────────────────────────
 
     [Fact]
-    public void Kanban_DoneIsTerminal_OnlyReachableFromReview()
+    public void Kanban_DoneNotTerminal_OnlyReachableFromReview()
     {
         var (service, _) = CreateKanban();
         var card = service.Create("Задача");
@@ -308,9 +308,16 @@ public class Wave2RegressionTests
         service.Move(card.Id, TaskStatus.Review, "director");
         service.Move(card.Id, TaskStatus.Done, "director");
 
-        // Done → Backlog: терминальное состояние — нельзя.
+        // Done не терминальна: задачу можно вернуть на доработку (issue #50).
+        service.Move(card.Id, TaskStatus.Backlog, "human");
+        Assert.Equal(TaskStatus.Backlog, service.Find(card.Id)!.Status);
+
+        // Обратно в Done — только через Review; минуя ревью по-прежнему нельзя.
         Assert.Throws<InvalidOperationException>(
-            () => service.Move(card.Id, TaskStatus.Backlog, "human"));
+            () => service.Move(card.Id, TaskStatus.Done, "human"));
+        service.Move(card.Id, TaskStatus.Review, "director");
+        service.Move(card.Id, TaskStatus.Done, "director");
+        Assert.Equal(TaskStatus.Done, service.Find(card.Id)!.Status);
     }
 
     // ── P2-5/P2-6: детекция обрыва стрима ─────────────────────────────────

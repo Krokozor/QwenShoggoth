@@ -1263,7 +1263,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p><b>Владелец состояния</b> — KanbanService управляет карточками проекта и сохраняет их через ITaskBoard.</p>
 <p><b>Вход</b> — CreateTaskRequest задаёт новую задачу, MoveTaskRequest передаёт статус и причину перехода.</p>
 <p><b>Выход</b> — Обновлённая TaskCard сохраняется в board/tasks.json, а событие TaskStatusChanged попадает в IEventLog.</p>
-<p><b>Правило</b> — При смене статуса через Move карточка переходит в Done только из Review. Выйти из Done через Move нельзя.</p>
+<p><b>Правило</b> — При смене статуса через Move карточка переходит в Done только из Review. Из Done задачу можно вернуть на доработку (issue #50).</p>
 <p><b>Сбой или отмена</b> — API перемещения возвращает HTTP 400 при недопустимом переходе и HTTP 404 при отсутствии карточки.</p>
 </div><ol>
 <li data-transition="board.1"><h3>При старте прочитать снимок</h3>
@@ -1304,8 +1304,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <li data-transition="board.8"><h3>Проверить границу Done</h3>
 <p>Доска (KanbanService) → Доска (KanbanService) · Вызов</p>
 <code>IsTransitionAllowed(TaskStatus from, TaskStatus to) → bool</code>
-<p>В Done можно перейти из Review. Обратный переход из Done закрыт. Повтор того же определённого статуса разрешён.</p>
-<code class="thin">src/Shoggoth.Core/Board/KanbanService.cs:397-411</code></li>
+<p>В Done можно перейти из Review. Из Done задачу можно вернуть на доработку. Повтор того же определённого статуса разрешён.</p>
+<code class="thin">src/Shoggoth.Core/Board/KanbanService.cs:397-406</code></li>
 <li data-transition="board.9"><h3>При отказе вернуть ошибку</h3>
 <p>Доска (KanbanService) → Интерфейс и API (Kanban.razor · Api) · Особый случай</p>
 <code>POST /api/board/{id}/move · MoveTaskRequest → 400 / 404</code>
@@ -1343,7 +1343,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Kanban.razor получает список через Board.List() и передаёт его в TaskDependencies.Evaluate.</p>
 <p>См. src/Shoggoth.Host/Components/Pages/Kanban.razor:83-86</p>
 <h3>Связанные тесты</h3>
-<p>Терминальный статус Done и переход из Review. <code>tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:298-314</code></p>
+<p>Done не терминален: возврат на доработку и вход только из Review. <code>tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:298-321</code></p>
 <p>Фильтр готовности, неизвестная зависимость и цикл. <code>tests/Shoggoth.Core.Tests/TaskDependenciesTests.cs:12-46</code></p>
 <p>Причина переноса в записи журнала. <code>tests/Shoggoth.Core.Tests/KanbanServiceTests.cs:64-78</code></p>
 <a href="#home">↑ К оглавлению</a></article>
@@ -3116,7 +3116,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <a href="#board">board · 05</a>
 </section>
 <section class="card pad"><h3>KanbanService.IsTransitionAllowed</h3>
-<p><code>Shoggoth.Core.Board</code> · <code>src/Shoggoth.Core/Board/KanbanService.cs:397-411</code></p>
+<p><code>Shoggoth.Core.Board</code> · <code>src/Shoggoth.Core/Board/KanbanService.cs:397-406</code></p>
 <code class="member">public static bool IsTransitionAllowed(TaskStatus from, TaskStatus to)</code>
 <a href="#board">board · 08</a>
 </section>
@@ -5934,8 +5934,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      2,
      "Проверить границу Done",
      "IsTransitionAllowed(TaskStatus from, TaskStatus to) → bool",
-     "В Done можно перейти из Review. Обратный переход из Done закрыт. Повтор того же определённого статуса разрешён.",
-     "src/Shoggoth.Core/Board/KanbanService.cs:397-411",
+     "В Done можно перейти из Review. Из Done задачу можно вернуть на доработку. Повтор того же определённого статуса разрешён.",
+     "src/Shoggoth.Core/Board/KanbanService.cs:397-406",
      "call"
     ],
     [
@@ -6002,8 +6002,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    ],
    "tests": [
     [
-     "Терминальный статус Done и переход из Review.",
-     "tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:298-314"
+     "Done не терминален: возврат на доработку и вход только из Review.",
+     "tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:298-321"
     ],
     [
      "Фильтр готовности, неизвестная зависимость и цикл.",
@@ -10677,7 +10677,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    {
     "name": "KanbanService.IsTransitionAllowed",
     "sub": "Shoggoth.Core.Board",
-    "ref": "src/Shoggoth.Core/Board/KanbanService.cs:397-411",
+    "ref": "src/Shoggoth.Core/Board/KanbanService.cs:397-406",
     "members": [
      "public static bool IsTransitionAllowed(TaskStatus from, TaskStatus to)"
     ],

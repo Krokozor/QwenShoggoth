@@ -178,7 +178,7 @@ public TaskCard Create(string title, string actor = Actors.Human, string descrip
 
 ## `KanbanService.IsTransitionAllowed`
 
-`Shoggoth.Core.Board` · `src/Shoggoth.Core/Board/KanbanService.cs:397-411`
+`Shoggoth.Core.Board` · `src/Shoggoth.Core/Board/KanbanService.cs:397-406`
 
 ```csharp
 public static bool IsTransitionAllowed(TaskStatus from, TaskStatus to)

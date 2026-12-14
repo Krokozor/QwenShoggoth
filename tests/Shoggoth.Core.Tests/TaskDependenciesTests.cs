@@ -47,7 +47,7 @@ public sealed class TaskDependenciesTests
             board.Move(b.Id, TaskStatus.InProgress, "human");
             var persisted = new JsonTaskBoard(store).Load();
             Assert.Single(persisted.Single(card => card.Id == b.Id).DependsOn);
-            // Simulate restored/imported history without weakening the board's terminal Done state.
+            // Simulate restored/imported history on a detached copy; the live board keeps A in Done.
             persisted.Single(card => card.Id == a.Id).Status = TaskStatus.Backlog;
             var state = TaskDependencies.Evaluate(persisted);
             Assert.False(state[c.Id].Ready);

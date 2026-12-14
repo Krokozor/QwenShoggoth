@@ -19,7 +19,7 @@
  "owner": "KanbanService управляет карточками проекта и сохраняет их через ITaskBoard.",
  "input": "CreateTaskRequest задаёт новую задачу, MoveTaskRequest передаёт статус и причину перехода.",
  "output": "Обновлённая TaskCard сохраняется в board/tasks.json, а событие TaskStatusChanged попадает в IEventLog.",
- "invariant": "При смене статуса через Move карточка переходит в Done только из Review. Выйти из Done через Move нельзя.",
+ "invariant": "При смене статуса через Move карточка переходит в Done только из Review. Из Done задачу можно вернуть на доработку (issue #50).",
  "error": "API перемещения возвращает HTTP 400 при недопустимом переходе и HTTP 404 при отсутствии карточки.",
  "nodes": {
   "A": {
