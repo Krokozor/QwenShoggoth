@@ -38,16 +38,16 @@
 Шаги с условиями обозначают ветви. Пути начинаются в QwenShoggoth, `@` указывает на Shoggoth-Connector.
 
 **01 · A → C** · Вызов · Из чата\
-`Send(AgentId, string, "human", attachments: IReadOnlyList<ChatAttachment>?)` · `src/Shoggoth.Host/Components/Pages/AgentChat.razor:1223-1253`
+`Send(AgentId, string, "human", attachments: IReadOnlyList<ChatAttachment>?)` · `src/Shoggoth.Host/Components/Pages/AgentChat.razor:1227-1257`
 
 **02 · B → B** · Вызов · Вход через API\
-`POST /api/agents/{id}/messages · SendMessageRequest(Text, From, Attachments)` · `src/Shoggoth.Host/Api.cs:583-635`
+`POST /api/agents/{id}/messages · SendMessageRequest(Text, From, Attachments)` · `src/Shoggoth.Host/Api.cs:587-639`
 
 **03 · B → C** · Вызов · Передать проверенное сообщение\
-`Supervisor.Send(session.Agent.Id, request.Text, from, attachments: attachments) → HTTP 200 { ok = true }` · `src/Shoggoth.Host/Api.cs:637-652`
+`Supervisor.Send(session.Agent.Id, request.Text, from, attachments: attachments) → HTTP 200 { ok = true }` · `src/Shoggoth.Host/Api.cs:641-656`
 
 **04 · C → D** · Вызов · Передать в очередь\
-`AgentInbox.Send(AgentId id, string text, string from, bool wake, IReadOnlyList<ChatAttachment>? attachments)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1276-1282`
+`AgentInbox.Send(AgentId id, string text, string from, bool wake, IReadOnlyList<ChatAttachment>? attachments)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1284-1290`
 
 **05 · D → E** · Запись · Сохранить входящее\
 `Queue<InboxMessage>.Enqueue(message) → PersistInbox(session)` · `src/Shoggoth.Core/Runtime/AgentInbox.cs:91-111`
@@ -59,25 +59,25 @@
 `Wake(AgentId id) → _wakeQueue.Writer.TryWrite(id)` · `src/Shoggoth.Core/Runtime/AgentInbox.cs:145-148`
 
 **08 · F → C** · Вызов · Прочитать сигнал\
-`RunWakeLoopAsync(CancellationToken) → RunUntilIdleAsync(id, cancellationToken)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1319-1343`
+`RunWakeLoopAsync(CancellationToken) → RunUntilIdleAsync(id, cancellationToken)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1327-1351`
 
 **09 · C → E** · Вызов · Проверить очередь под защитой\
-`_turnGates.AcquireAsync(id.Value, cancellationToken) → session.Inbox.Count` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2292-2319`
+`_turnGates.AcquireAsync(id.Value, cancellationToken) → session.Inbox.Count` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2300-2327`
 
 **10 · C → E** · Вызов · Начать ход один раз\
-`RunTurnAsync(AgentId, CancellationToken, bool suppressFinalTextRouting) → Task<TurnOutcome>` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1386-1410`
+`RunTurnAsync(AgentId, CancellationToken, bool suppressFinalTextRouting) → Task<TurnOutcome>` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1394-1418`
 
 **11 · C → D** · Вызов · Забрать пакет на старте\
-`DrainInbox(AgentSession session, Action<AgentSession> persistHistory) → bool hasNonHumanSource` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1473-1493`
+`DrainInbox(AgentSession session, Action<AgentSession> persistHistory) → bool hasNonHumanSource` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1481-1501`
 
 **12 · D → E** · Запись · Перенести в историю\
 `InboxMessage → ChatMessage { Role = User, From, DeliveryId, Attachments } → PersistHistory → PersistInbox` · `src/Shoggoth.Core/Runtime/AgentInbox.cs:258-286`
 
 **13 · C → C** · Вызов · Подготовить вызов модели\
-`AcquireOrReuseTurnLease(session) → MigratingTurnClient → BuildLoopRequest(session, migrator, llmModel, llmServerId, llmVision)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1495-1521`
+`AcquireOrReuseTurnLease(session) → MigratingTurnClient → BuildLoopRequest(session, migrator, llmModel, llmServerId, llmVision)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1503-1529`
 
 **14 · C → C** · Ответ · После возврата из хода\
-`TurnOutcome.Busy · TurnOutcome.Error · TurnOutcome.Canceled · _turnGates.Release` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2319-2340`
+`TurnOutcome.Busy · TurnOutcome.Error · TurnOutcome.Canceled · _turnGates.Release` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2327-2348`
 
 ## Связанные тесты
 
@@ -87,11 +87,11 @@
 
 ## Методы C# в диапазонах шагов
 
-- 02, 03 · [Api.MapShoggothApi · 34-810](../catalog/methods-2.md#method-33)
-- 04 · [AgentSupervisor.Send · 1276-1282](../catalog/methods-2.md#method-28)
+- 02, 03 · [Api.MapShoggothApi · 35-814](../catalog/methods-2.md#method-34)
+- 04 · [AgentSupervisor.Send · 1284-1290](../catalog/methods-2.md#method-29)
 - 05, 06, 07 · [AgentInbox.Send · 73-149](../catalog/methods-1.md#method-3)
-- 08 · [AgentSupervisor.RunWakeLoopAsync · 1319-1343](../catalog/methods-2.md#method-27)
-- 09, 14 · [AgentSupervisor.RunUntilIdleAsync · 2292-2341](../catalog/methods-2.md#method-26)
-- 10 · [AgentSupervisor.RunTurnAsync · 1386-1420](../catalog/methods-2.md#method-25)
-- 11, 13 · [AgentSupervisor.RunClaimedTurnAsync · 1422-1758](../catalog/methods-2.md#method-24)
+- 08 · [AgentSupervisor.RunWakeLoopAsync · 1327-1351](../catalog/methods-2.md#method-28)
+- 09, 14 · [AgentSupervisor.RunUntilIdleAsync · 2300-2349](../catalog/methods-2.md#method-27)
+- 10 · [AgentSupervisor.RunTurnAsync · 1394-1428](../catalog/methods-2.md#method-26)
+- 11, 13 · [AgentSupervisor.RunClaimedTurnAsync · 1430-1766](../catalog/methods-2.md#method-25)
 - 12 · [AgentInbox.DrainInbox · 258-288](../catalog/methods-1.md#method-1)

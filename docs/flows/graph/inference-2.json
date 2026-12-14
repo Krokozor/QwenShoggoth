@@ -41,9 +41,9 @@
    "to": "F",
    "kind": "call",
    "label": "Отправить JSON",
-   "contract": "POST {BaseUrl}/chat/completions · HttpCompletionOption.ResponseHeadersRead",
-   "description": "У прямого сервера свой BaseUrl. Для шлюза используется путь /p/{модель в base64url}/v1. При наличии ключа клиент добавляет Bearer. Для шлюза автоматические перенаправления выключены.",
-   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:43-80"
+   "contract": "SendForStreamAsync → POST {BaseUrl}/chat/completions · HttpCompletionOption.ResponseHeadersRead",
+   "description": "У прямого сервера свой BaseUrl. Для шлюза используется путь /p/{модель в base64url}/v1. При наличии ключа клиент добавляет Bearer. Для шлюза автоматические перенаправления выключены. Пока нет заголовков ответа, обработчик позиции может параллельно читать статус попытки. См. шаги 4–6 сценария queue.",
+   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:43-79"
   },
   {
    "step": 9,
@@ -53,7 +53,7 @@
    "label": "Прочитать строки SSE",
    "contract": "ReadLineAsync(idleCts.Token) → data · [DONE]",
    "description": "Клиент читает поток после получения заголовков. Таймер ожидания обновляется для каждой строки. Истечение таймера вызывает LlmStreamTimeoutException, внешняя отмена распространяется отдельно.",
-   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:92-137"
+   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:91-136"
   },
   {
    "step": 10,
@@ -63,7 +63,7 @@
    "label": "Разобрать ответ и вызовы",
    "contract": "ParseChunks(string json) → IEnumerable<LlmChunk> · choices[0].delta.tool_calls[]",
    "description": "Клиент выдаёт фрагменты текста и рассуждений. Для каждого вызова передаёт индекс, начало и части аргументов. Завершающий фрагмент может содержать finish_reason и usage.",
-   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:492-556"
+   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:491-555"
   },
   {
    "step": 11,
@@ -83,7 +83,7 @@
    "label": "При обрыве отклонить поток",
    "contract": "[DONE] ∨ Final.FinishReason ≠ null · LlmStreamTruncatedException",
    "description": "Клиент принимает метку завершения либо завершающий фрагмент с причиной. Окончание соединения без обоих признаков считается обрывом. Отдельный кадр usage без choices даёт Final с причиной stop.",
-   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:132-158"
+   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:131-157"
   },
   {
    "step": 13,
@@ -103,7 +103,7 @@
    "label": "Завершить учёт аренды",
    "contract": "Usage.Release(agentId, serverId) · ReportSuccess(serverId) / ReportFailure(serverId)",
    "description": "В finally освобождается аренда отдельного потока. Аренда хода остаётся до TurnSlotLease.Release. Отмена пользователем и клиентские ошибки категории IsClientError не ухудшают состояние сервера.",
-   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:774-804"
+   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:782-812"
   }
  ],
  "notes": [

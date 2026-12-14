@@ -58,25 +58,25 @@
 `AnswerDecision(Guid id, string? answer) → bool` · `src/Shoggoth.Host/Components/DecisionInbox.razor:148-193`
 
 **08 · B → E** · Особый случай · Если отвечать уже некому\
-`HumanDecision.Pending → AgentId · AnswerDecision → false` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1287-1297`
+`HumanDecision.Pending → AgentId · AnswerDecision → false` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1295-1305`
 
 **09 · B → C** · Вызов · Исключить повторный ответ\
 `AnswerDecision(Guid id, Action<HumanDecision> deliver) → bool` · `src/Shoggoth.Core/Board/HumanDecisions.cs:125-137`
 
 **10 · B → F** · Запись · При доставке сохранить входящее\
-`SaveInbox(agentId, messages) · InboxMessage.DecisionId` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1297-1306`
+`SaveInbox(agentId, messages) · InboxMessage.DecisionId` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1305-1314`
 
 **11 · C → D** · Событие · Подтвердить доставку\
 `ConfirmDecision(Guid id) → DecisionAnswered · {id}` · `src/Shoggoth.Core/Board/HumanDecisions.cs:131-144`
 
 **12 · B → A** · Событие · Разбудить автора\
-`SessionsChanged → Wake(session.Agent.Id)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1306-1323`
+`SessionsChanged → Wake(session.Agent.Id)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1314-1331`
 
 **13 · B → F** · Запись · В начале хода прочесть очередь\
 `AgentInbox.DrainInbox(session, persistHistory) → bool` · `src/Shoggoth.Core/Runtime/AgentInbox.cs:258-285`
 
 **14 · F → B** · Ответ · После сбоя сверить входящие\
-`LoadInbox(record.Id) · DecisionId → ConfirmDecision(id)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2567-2584`
+`LoadInbox(record.Id) · DecisionId → ConfirmDecision(id)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2575-2592`
 
 ## Связанные тесты
 
@@ -86,13 +86,13 @@
 
 ## Методы C# в диапазонах шагов
 
-- 01 · [ToolPolicy.IsTerminalAllowed · 39-41](../catalog/methods-7.md#method-145)
+- 01 · [ToolPolicy.IsTerminalAllowed · 39-41](../catalog/methods-8.md#method-157)
 - 02, 03 · [AgentLoop.RunAsync · 22-529](../catalog/methods-1.md#method-8)
-- 04 · [TerminalRouter.RouteTerminal · 37-84](../catalog/methods-7.md#method-144)
-- 05 · [KanbanService.AskHuman · 106-123](../catalog/methods-4.md#method-74)
-- 08, 10, 12 · [AgentSupervisor.AnswerDecision · 1288-1312](../catalog/methods-1.md#method-11)
-- 09, 11 · [KanbanService.AnswerDecision · 127-137](../catalog/methods-4.md#method-73)
-- 11 · [KanbanService.ConfirmDecision · 139-144](../catalog/methods-4.md#method-75)
-- 12 · [AgentSupervisor.RunWakeLoopAsync · 1319-1343](../catalog/methods-2.md#method-27)
+- 04 · [TerminalRouter.RouteTerminal · 37-84](../catalog/methods-8.md#method-156)
+- 05 · [KanbanService.AskHuman · 106-123](../catalog/methods-4.md#method-75)
+- 08, 10, 12 · [AgentSupervisor.AnswerDecision · 1296-1320](../catalog/methods-1.md#method-11)
+- 09, 11 · [KanbanService.AnswerDecision · 127-137](../catalog/methods-4.md#method-74)
+- 11 · [KanbanService.ConfirmDecision · 139-144](../catalog/methods-4.md#method-76)
+- 12 · [AgentSupervisor.RunWakeLoopAsync · 1327-1351](../catalog/methods-2.md#method-28)
 - 13 · [AgentInbox.DrainInbox · 258-288](../catalog/methods-1.md#method-1)
-- 14 · [AgentSupervisor.RestoreSessions · 2461-2654](../catalog/methods-2.md#method-22)
+- 14 · [AgentSupervisor.RestoreSessions · 2469-2662](../catalog/methods-2.md#method-23)

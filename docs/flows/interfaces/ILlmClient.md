@@ -16,7 +16,7 @@ IAsyncEnumerable<LlmChunk> StreamAsync(LlmRequest request, CancellationToken can
 
 - `RetryingLlmClient` · `src/Shoggoth.Core/Llm/RetryingLlmClient.cs:11`
 - `MigratingTurnClient` · `src/Shoggoth.Core/Slots/MigratingTurnClient.cs:25`
-- `SlotLeaseLlmClient` · `src/Shoggoth.Core/Slots/SlotManager.cs:619`
+- `SlotLeaseLlmClient` · `src/Shoggoth.Core/Slots/SlotManager.cs:621`
 - `ScriptedLlmClient` · `src/Shoggoth.Core/Testing/ScriptedLlmClient.cs:13`
 - `OpenAiLlmClient` · `src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:16`
 
@@ -29,3 +29,4 @@ IAsyncEnumerable<LlmChunk> StreamAsync(LlmRequest request, CancellationToken can
 - [Повтор, отмена и завершение хода](../flows/retry-policy.md)
 - [От запроса агента до ответа модели](../flows/inference.md)
 - [Фоновая переработка описания задачи](../flows/jobs.md)
+- [Место агента в очереди](../flows/slot-queue.md)

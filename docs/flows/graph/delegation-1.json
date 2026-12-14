@@ -74,7 +74,7 @@
    "label": "Проверить и создать сессию",
    "contract": "SpawnAndAssignAsync → Task<AgentId> · Spawn(profileId, name, persistent, …) → AgentId",
    "description": "Супервайзер проверяет наличие указанной карточки. Выбор модели шлюза здесь разрешён только директору и не должен конфликтовать с сервером профиля. При сбое назначения новая сессия завершается через Kill.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:556-588"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:564-596"
   },
   {
    "step": 3,
@@ -94,7 +94,7 @@
    "label": "Связать задачу с исполнителем",
    "contract": "TryBeginTurn() → EnsureWorktreeAsync(...) → KanbanService.Assign(taskId, id, actor)",
    "description": "Для назначения требуется свободная сессия. При указанном репозитории сначала подготавливается рабочее дерево Git. Затем под блокировкой сессии обновляются доска, рабочий каталог и CurrentTaskId. В finally сессия освобождается.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2361-2417"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2369-2425"
   },
   {
    "step": 5,
@@ -104,7 +104,7 @@
    "label": "Отправить одно задание",
    "contract": "BuildAssignmentMessage(taskId, TaskCard) → Send(id, message, from: actor)",
    "description": "При notify=true сообщение включает заголовок, статус и заполненные поля описания, критериев и уточнения. При first_message инструмент отключает стандартное уведомление и отправляет указанный текст.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2419-2453"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2427-2461"
   },
   {
    "step": 6,

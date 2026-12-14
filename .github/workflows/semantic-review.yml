@@ -1,0 +1,36 @@
+name: Flow semantic review
+
+on:
+  workflow_run:
+    workflows: ["Flow documentation"]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: semantic-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.repository.private == false &&
+      vars.FLOW_SEMANTIC_REVIEW != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      # For workflow_run github.sha is from the default branch. Never check out PR code here.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Сверить описание шагов с исходниками и тестами
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: python3 -B tools/semantic_review/check.py --github

@@ -48,7 +48,7 @@
    "label": "Если человек отменил ход",
    "contract": "CancelTurn(AgentId id) → bool · CancellationTokenSource.Cancel()",
    "description": "Супервайзер ищет источник токена по агенту. Если ход уже завершился и источника нет либо он освобождён, возвращается false. Отмена передаётся циклу и ожиданию повтора.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2204-2221"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2212-2229"
   },
   {
    "step": 9,
@@ -58,7 +58,7 @@
    "label": "Если цикл вернул результат",
    "contract": "AgentDoneEvent → TurnOutcome.FinalText · AgentErrorEvent → TurnOutcome.Error",
    "description": "Текст завершает обычный ответ. Ошибка, которую цикл вернул событием, заполняет поле Error и сама по себе не запускает обработчик исключений. Терминальный вызов обрабатывает маршрутизатор.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1560-1576"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1568-1584"
   },
   {
    "step": 10,
@@ -68,7 +68,7 @@
    "label": "При успешном ответе",
    "contract": "RouteFinalText(session, text, suppressPush, isUserTurn) → FinalTextRoute",
    "description": "Непустой текст сохраняется в LastReport и событии AgentFinalReport. При активном потомке сигнал FinalReport в этот момент пропускается. Для синхронного делегирования повторная отправка подавляется.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1921-1952"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1929-1960"
   },
   {
    "step": 11,
@@ -78,7 +78,7 @@
    "label": "Если попытка завершилась сбоем",
    "contract": "OperationCanceledException → TurnOutcome.Canceled или TurnOutcome.Error · Exception → Error",
    "description": "При отменённом токене хода выставляется Canceled. Если операция прервалась без отмены токена хода, фиксируется таймаут запроса. Для прочих исключений сохраняется сообщение об ошибке.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1651-1665"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1659-1673"
   },
   {
    "step": 12,
@@ -88,7 +88,7 @@
    "label": "Сначала очистить поток",
    "contract": "TurnEnded(AgentId) → LiveHub.OnTurnEnded(AgentId)",
    "description": "После решения о судьбе аренды супервайзер уведомляет о конце потока. Подписчик в этот момент ещё может видеть занятый ход и прежний LastError.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1689-1698"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1697-1706"
   },
   {
    "step": 13,
@@ -98,7 +98,7 @@
    "label": "Затем записать итог",
    "contract": "AgentState.Idle · LastError · LastErrorAt · PersistHistory · SaveState · NotifySpawnerOfFailure",
    "description": "Если агент жив, его состояние меняется на Idle. Наличие Error определяет метку сбоя. История и состояние сохраняются при наличии хранилища. При ошибке живого агента без отмены и подавления отправляется уведомление руководителю, если он доступен.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1702-1757"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1710-1765"
   },
   {
    "step": 14,
@@ -108,7 +108,7 @@
    "label": "Освободить сессию",
    "contract": "_turnCts.TryRemove(id, out _) → session.EndTurn() → SessionsChanged",
    "description": "Внешний finally снимает занятость даже при сбое записи. После этого подписчик видит обновлённую сессию. При штатном возврате вызывающий код получает TurnOutcome.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1408-1419"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1416-1427"
   },
   {
    "step": 15,

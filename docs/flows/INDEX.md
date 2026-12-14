@@ -10,7 +10,7 @@ QwenShoggoth `main` · Shoggoth-Connector `b521594`
 
 [Схемы в браузере](index.html) · [Граф JSON](graph.json) · [Формат и чтение](FORMAT.md) · [Тесты по файлам](TESTS.md) · [Проверки](CHECKS.md)
 
-[Инструкция для Qwen](../../QWEN.md) · [Синхронизация с кодом](SYNC.md) · [Покрытие в PR](COVERAGE.md)
+[Инструкция для Qwen](../../QWEN.md) · [Синхронизация с кодом](SYNC.md) · [Покрытие в PR](COVERAGE.md) · [Ревью ботом](SEMANTIC.md)
 
 Пути в ссылках отсчитываются от открытого файла. В ссылках на код `src/` и `tests/` начинаются в QwenShoggoth. Начальный `@` указывает на корень Shoggoth-Connector.
 
@@ -50,6 +50,10 @@ QwenShoggoth `main` · Shoggoth-Connector `b521594`
 19. [Браузер агента и ручное управление](flows/browser.md) · `browser` · 11 шагов
 20. [Самосборка и смена версии хоста](flows/build.md) · `build` · 11 шагов
 
+## Ход агента
+
+21. [Место агента в очереди](flows/slot-queue.md) · `queue` · 9 шагов
+
 ## Интерфейсы C#
 
 [IAgentStore](interfaces/IAgentStore.md) · [IBackgroundJobStore](interfaces/IBackgroundJobStore.md) · [IBackgroundJobType](interfaces/IBackgroundJobType.md) · [IBrowserHub](interfaces/IBrowserHub.md)
@@ -72,12 +76,13 @@ QwenShoggoth `main` · Shoggoth-Connector `b521594`
   - [agent.downloads_archived … system.event_error](catalog/events-3.md)
 - **Методы C#**
   - [AgentInbox.DrainInbox … AgentSupervisor.PersistHistory](catalog/methods-1.md)
-  - [AgentSupervisor.RecordServerFallback … AttentionService.Snippet](catalog/methods-2.md)
-  - [BackgroundJobQueue.Enqueue … GatewayRedaction.Visit](catalog/methods-3.md)
-  - [GitCommitTool.ExecuteAsync … LiveHub.OnAgentEvent](catalog/methods-4.md)
-  - [LiveHub.OnSessionsChanged … OpenAiLlmClient.StreamAsync](catalog/methods-5.md)
-  - [OpenAiLlmClient.TryBuildDataUrl … ReviewService.CleanupDoneTaskAsync](catalog/methods-6.md)
-  - [ReviewService.MergeCandidateAsync … WatchdogLoop.RunAsync](catalog/methods-7.md)
+  - [AgentSupervisor.QueueFor … AttentionService.Restore](catalog/methods-2.md)
+  - [AttentionService.Snippet … GatewayRedaction.Scrub](catalog/methods-3.md)
+  - [GatewayRedaction.Visit … LiveHub.OnActiveChanged](catalog/methods-4.md)
+  - [LiveHub.OnAgentEvent … OpenAiLlmClient.ObserveQueueAsync](catalog/methods-5.md)
+  - [OpenAiLlmClient.ParseChunks … RebuildService.RebuildCoreAsync](catalog/methods-6.md)
+  - [RebuildService.RunTestGateAsync … SlotManager.SlotLeaseLlmClient.AcquireSlotAsync](catalog/methods-7.md)
+  - [SlotManager.SlotLeaseLlmClient.StreamAsync … WatchdogLoop.RunAsync](catalog/methods-8.md)
 
 ## Проверка актуальности
 

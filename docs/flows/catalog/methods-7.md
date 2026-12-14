@@ -4,7 +4,82 @@
 
 Методы с телом в src, чьи строки пересекаются с шагами сценариев. Ссылка ведёт к определению. Совпадение строк само по себе не доказывает вызов. Для перегрузок сравните параметры и путь.
 
-<a name="method-128"></a>
+<a name="method-129"></a>
+
+## `RebuildService.RunTestGateAsync`
+
+`Shoggoth.Core.SelfBuild` · `src/Shoggoth.Core/SelfBuild/RebuildService.cs:210-234`
+
+```csharp
+private Task<ProcessResult> RunTestGateAsync(CancellationToken cancellationToken, int attempt)
+```
+
+- [build · 06](../flows/build.md)
+
+<a name="method-130"></a>
+
+## `RebuildTool.ExecuteAsync`
+
+`Shoggoth.Core.Tools.SelfBuild` · `src/Shoggoth.Core/Tools/SelfBuild/RebuildTool.cs:38-70`
+
+```csharp
+public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+```
+
+- [build · 01](../flows/build.md)
+- [build · 09](../flows/build.md)
+
+<a name="method-131"></a>
+
+## `RetryingLlmClient.IsRetryable`
+
+`Shoggoth.Core.Llm` · `src/Shoggoth.Core/Llm/RetryingLlmClient.cs:77-88`
+
+```csharp
+private static bool IsRetryable(Exception exception, CancellationToken cancellationToken)
+```
+
+- [retry · 03](../flows/retry-policy.md)
+- [inference · 13](../flows/inference.md)
+
+<a name="method-132"></a>
+
+## `RetryingLlmClient.StreamAsync`
+
+`Shoggoth.Core.Llm` · `src/Shoggoth.Core/Llm/RetryingLlmClient.cs:30-75`
+
+```csharp
+public async IAsyncEnumerable<LlmChunk> StreamAsync(LlmRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+```
+
+- [retry · 03](../flows/retry-policy.md)
+- [inference · 13](../flows/inference.md)
+
+<a name="method-133"></a>
+
+## `ReviewService.CheckMergeAsync`
+
+`Shoggoth.Core.Review` · `src/Shoggoth.Core/Review/MergeCheck.cs:87-111`
+
+```csharp
+public async Task<MergeCheckResult> CheckMergeAsync(string taskId, IShellService shell, CancellationToken token = default, RepoConfig? displayedRepo = null)
+```
+
+- [git · 07](../flows/git.md)
+
+<a name="method-134"></a>
+
+## `ReviewService.CleanupDoneTaskAsync`
+
+`Shoggoth.Core.Review` · `src/Shoggoth.Core/Review/ReviewService.cs:252-269`
+
+```csharp
+private async Task CleanupDoneTaskAsync(RepoConfig repo, string taskId, string actor, CancellationToken cancellationToken)
+```
+
+- [git · 14](../flows/git.md)
+
+<a name="method-135"></a>
 
 ## `ReviewService.MergeCandidateAsync`
 
@@ -16,7 +91,7 @@ private async Task<GitResult> MergeCandidateAsync(string dir, MergeInputs inputs
 
 - [git · 07](../flows/git.md)
 
-<a name="method-129"></a>
+<a name="method-136"></a>
 
 ## `ReviewService.MergeManuallyAsync`
 
@@ -28,7 +103,7 @@ public async Task<ReviewResult> MergeManuallyAsync(string taskId, string actor, 
 
 - [git · 12](../flows/git.md)
 
-<a name="method-130"></a>
+<a name="method-137"></a>
 
 ## `ReviewService.MergeReservedAsync`
 
@@ -40,7 +115,7 @@ private async Task<GitResult> MergeReservedAsync(RepoConfig repo, TaskCard card,
 
 - [git · 13](../flows/git.md)
 
-<a name="method-131"></a>
+<a name="method-138"></a>
 
 ## `ReviewService.MergeReviewedAsync`
 
@@ -54,7 +129,7 @@ private async Task<ReviewResult> MergeReviewedAsync(RepoConfig repo, TaskCard ca
 - [git · 11](../flows/git.md)
 - [git · 14](../flows/git.md)
 
-<a name="method-132"></a>
+<a name="method-139"></a>
 
 ## `ReviewService.RejectAsync`
 
@@ -66,7 +141,7 @@ private async Task<ReviewResult> RejectAsync(TaskCard card, string? comments, st
 
 - [git · 09](../flows/git.md)
 
-<a name="method-133"></a>
+<a name="method-140"></a>
 
 ## `ReviewService.ReviewAsync`
 
@@ -78,11 +153,23 @@ public async Task<ReviewResult> ReviewAsync(string taskId, ReviewVerdict verdict
 
 - [git · 08](../flows/git.md)
 
-<a name="method-134"></a>
+<a name="method-141"></a>
+
+## `SlotManager.AcquireForRouteAsync`
+
+`Shoggoth.Core.Slots` · `src/Shoggoth.Core/Slots/SlotManager.Gateway.cs:56-66`
+
+```csharp
+private Task AcquireForRouteAsync(string serverId, PriorityGate gate, int priority, string? agentId, CancellationToken token)
+```
+
+- [queue · 01](../flows/slot-queue.md)
+
+<a name="method-142"></a>
 
 ## `SlotManager.AcquireTurnLease`
 
-`Shoggoth.Core.Slots` · `src/Shoggoth.Core/Slots/SlotManager.cs:375-397`
+`Shoggoth.Core.Slots` · `src/Shoggoth.Core/Slots/SlotManager.cs:375-398`
 
 ```csharp
 public TurnSlotLease AcquireTurnLease(string? pinnedServerId, int slotPriority, string? agentId = null)
@@ -90,7 +177,31 @@ public TurnSlotLease AcquireTurnLease(string? pinnedServerId, int slotPriority, 
 
 - [slot · 04](../flows/slot-manager.md)
 
-<a name="method-135"></a>
+<a name="method-143"></a>
+
+## `SlotManager.GatewayWait.Dispose`
+
+`Shoggoth.Core.Slots` · `src/Shoggoth.Core/Slots/SlotQueue.cs:52-52`
+
+```csharp
+public void Dispose()
+```
+
+- [queue · 07](../flows/slot-queue.md)
+
+<a name="method-144"></a>
+
+## `SlotManager.GatewayWait.Update`
+
+`Shoggoth.Core.Slots` · `src/Shoggoth.Core/Slots/SlotQueue.cs:38-50`
+
+```csharp
+public void Update(int? position)
+```
+
+- [queue · 07](../flows/slot-queue.md)
+
+<a name="method-145"></a>
 
 ## `SlotManager.HasFreeSlot`
 
@@ -102,7 +213,31 @@ private bool HasFreeSlot(ServerEndpoint endpoint)
 
 - [slot · 03](../flows/slot-manager.md)
 
-<a name="method-136"></a>
+<a name="method-146"></a>
+
+## `SlotManager.NotifyQueueChanged`
+
+`Shoggoth.Core.Slots` · `src/Shoggoth.Core/Slots/SlotQueue.cs:32-32`
+
+```csharp
+private void NotifyQueueChanged()
+```
+
+- [queue · 07](../flows/slot-queue.md)
+
+<a name="method-147"></a>
+
+## `SlotManager.QueueFor`
+
+`Shoggoth.Core.Slots` · `src/Shoggoth.Core/Slots/SlotQueue.cs:20-30`
+
+```csharp
+public SlotWait? QueueFor(string agentId)
+```
+
+- [queue · 08](../flows/slot-queue.md)
+
+<a name="method-148"></a>
 
 ## `SlotManager.ResolveEndpoint`
 
@@ -114,126 +249,14 @@ public ServerEndpoint ResolveEndpoint(string? pinnedServerId)
 
 - [slot · 03](../flows/slot-manager.md)
 
-<a name="method-137"></a>
+<a name="method-149"></a>
 
 ## `SlotManager.SlotLeaseLlmClient.AcquireSlotAsync`
 
-`Shoggoth.Core.Slots` · `src/Shoggoth.Core/Slots/SlotManager.cs:827-841`
+`Shoggoth.Core.Slots` · `src/Shoggoth.Core/Slots/SlotManager.cs:835-855`
 
 ```csharp
 private async Task AcquireSlotAsync(CancellationToken cancellationToken)
 ```
 
 - [slot · 10](../flows/slot-manager.md)
-
-<a name="method-138"></a>
-
-## `SlotManager.SlotLeaseLlmClient.StreamAsync`
-
-`Shoggoth.Core.Slots` · `src/Shoggoth.Core/Slots/SlotManager.cs:668-821`
-
-```csharp
-public async IAsyncEnumerable<LlmChunk> StreamAsync(LlmRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
-```
-
-- [slot · 08](../flows/slot-manager.md)
-- [slot · 11](../flows/slot-manager.md)
-- [slot · 12](../flows/slot-manager.md)
-- [inference · 03](../flows/inference.md)
-- [inference · 14](../flows/inference.md)
-
-<a name="method-139"></a>
-
-## `SlotManager.SyncGateway`
-
-`Shoggoth.Core.Slots` · `src/Shoggoth.Core/Slots/SlotManager.Gateway.cs:69-121`
-
-```csharp
-public void SyncGateway(IReadOnlyList<(ServerEndpoint Endpoint, int Free)> snapshot)
-```
-
-- [discovery · 09](../flows/discovery.md)
-
-<a name="method-140"></a>
-
-## `SpawnAgentTool.ExecuteAsync`
-
-`Shoggoth.Core.Tools.Management` · `src/Shoggoth.Core/Tools/Management/ManagementTools.cs:316-364`
-
-```csharp
-public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
-```
-
-- [delegation · 01](../flows/delegation.md)
-
-<a name="method-141"></a>
-
-## `TaskDependencies.Evaluate`
-
-`Shoggoth.Core.Board` · `src/Shoggoth.Core/Board/TaskDependencies.cs:28-42`
-
-```csharp
-public static IReadOnlyDictionary<string, TaskReadiness> Evaluate(IReadOnlyList<TaskCard> cards)
-```
-
-- [board · 12](../flows/board.md)
-
-<a name="method-142"></a>
-
-## `TaskDescriptionService.Add`
-
-`Shoggoth.Core.Board` · `src/Shoggoth.Core/Board/TaskDescriptionService.cs:94-140`
-
-```csharp
-public TaskDescriptionVersion Add(string taskId, string text, DescriptionVersionSource source, string? jobId, string actor, string? author = null, long? expectedRevision = null, string? sourceVersionId = null)
-```
-
-- [jobs · 09](../flows/jobs.md)
-
-<a name="method-143"></a>
-
-## `TaskHistoryService.ForTask`
-
-`Shoggoth.Core.Board` · `src/Shoggoth.Core/Board/TaskHistoryService.cs:41-59`
-
-```csharp
-public IReadOnlyList<TaskHistoryEntry> ForTask(string taskId, int limit = 0)
-```
-
-- [board · 13](../flows/board.md)
-
-<a name="method-144"></a>
-
-## `TerminalRouter.RouteTerminal`
-
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/TerminalRouter.cs:37-84`
-
-```csharp
-public void RouteTerminal(AgentSession session, TerminalToolCalledEvent called)
-```
-
-- [human · 04](../flows/human.md)
-
-<a name="method-145"></a>
-
-## `ToolPolicy.IsTerminalAllowed`
-
-`Shoggoth.Core.Tools` · `src/Shoggoth.Core/Tools/ToolPolicy.cs:39-41`
-
-```csharp
-public static bool IsTerminalAllowed(AgentProfile profile, string toolName)
-```
-
-- [human · 01](../flows/human.md)
-
-<a name="method-146"></a>
-
-## `WatchdogLoop.RunAsync`
-
-`Shoggoth.Core.SelfBuild` · `src/Shoggoth.Core/SelfBuild/WatchdogLoop.cs:46-187`
-
-```csharp
-public async Task<int> RunAsync(CancellationToken cancellationToken = default)
-```
-
-- [build · 11](../flows/build.md)

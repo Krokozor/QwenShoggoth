@@ -53,7 +53,7 @@ public sealed partial class SlotManager
 
     // Регистрация в очереди и смена маршрута исключают друг друга.
     // Само ожидание идёт вне лока SlotManager.
-    private Task AcquireForRouteAsync(string serverId, PriorityGate gate, int priority, CancellationToken token)
+    private Task AcquireForRouteAsync(string serverId, PriorityGate gate, int priority, string? agentId, CancellationToken token)
     {
         lock (_gate)
         {
@@ -61,7 +61,7 @@ public sealed partial class SlotManager
             {
                 throw new InvalidOperationException("Маршрут изменён. Выберите сервер заново.");
             }
-            return gate.AcquireAsync(priority, token);
+            return gate.AcquireAsync(priority, agentId, token);
         }
     }
 

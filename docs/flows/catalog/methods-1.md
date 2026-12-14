@@ -120,7 +120,7 @@ public async IAsyncEnumerable<AgentEvent> RunAsync(AgentLoopRequest request, [En
 
 ## `AgentSupervisor.AcquireOrReuseTurnLease`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2688-2703`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2696-2711`
 
 ```csharp
 private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(AgentSession session)
@@ -132,7 +132,7 @@ private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(AgentSession session)
 
 ## `AgentSupervisor.AcquireTurnLeaseForSession`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2737-2745`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2745-2753`
 
 ```csharp
 private SlotManager.TurnSlotLease AcquireTurnLeaseForSession(AgentSession session)
@@ -144,7 +144,7 @@ private SlotManager.TurnSlotLease AcquireTurnLeaseForSession(AgentSession sessio
 
 ## `AgentSupervisor.AnswerDecision`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1288-1312`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1296-1320`
 
 ```csharp
 public bool AnswerDecision(Guid id, string? answer)
@@ -158,7 +158,7 @@ public bool AnswerDecision(Guid id, string? answer)
 
 ## `AgentSupervisor.AssignTask`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2353-2429`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2361-2437`
 
 ```csharp
 public async Task AssignTask(AgentId id, string taskId, string actor = Actors.Human, bool notify = true, string? taskNote = null, CancellationToken cancellationToken = default)
@@ -173,7 +173,7 @@ public async Task AssignTask(AgentId id, string taskId, string actor = Actors.Hu
 
 ## `AgentSupervisor.BuildAssignmentMessage`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2437-2453`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2445-2461`
 
 ```csharp
 private static string BuildAssignmentMessage(string taskId, TaskCard card)
@@ -185,7 +185,7 @@ private static string BuildAssignmentMessage(string taskId, TaskCard card)
 
 ## `AgentSupervisor.BuildLoopRequest`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2984-3051`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2992-3059`
 
 ```csharp
 private AgentLoopRequest BuildLoopRequest(AgentSession session, ILlmClient llm, string? llmModel, string llmServerId, bool llmVision)
@@ -198,7 +198,7 @@ private AgentLoopRequest BuildLoopRequest(AgentSession session, ILlmClient llm, 
 
 ## `AgentSupervisor.CancelTurn`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2204-2221`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2212-2229`
 
 ```csharp
 public bool CancelTurn(AgentId id)
@@ -210,7 +210,7 @@ public bool CancelTurn(AgentId id)
 
 ## `AgentSupervisor.CanRetryTurn`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1779-1794`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1787-1802`
 
 ```csharp
 private static bool CanRetryTurn(int attempts, DateTimeOffset? startedAt, RetryPolicySnapshot policy)
@@ -222,7 +222,7 @@ private static bool CanRetryTurn(int attempts, DateTimeOffset? startedAt, RetryP
 
 ## `AgentSupervisor.HasActiveDescendant`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1880-1904`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1888-1912`
 
 ```csharp
 private bool HasActiveDescendant(AgentId id)
@@ -234,7 +234,7 @@ private bool HasActiveDescendant(AgentId id)
 
 ## `AgentSupervisor.IsRetryableTurnError`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1769-1771`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1777-1779`
 
 ```csharp
 private static bool IsRetryableTurnError(Exception ex)
@@ -246,7 +246,7 @@ private static bool IsRetryableTurnError(Exception ex)
 
 ## `AgentSupervisor.NotifySpawnerOfFailure`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2033-2092`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2041-2100`
 
 ```csharp
 private void NotifySpawnerOfFailure(AgentSession session, TurnOutcome outcome)
@@ -259,7 +259,7 @@ private void NotifySpawnerOfFailure(AgentSession session, TurnOutcome outcome)
 
 ## `AgentSupervisor.PersistHistory`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1815-1836`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1823-1844`
 
 ```csharp
 private void PersistHistory(AgentSession session)

@@ -31,54 +31,54 @@ LiveHub держит временный текст и вывод инструм�
 Шаги с условиями обозначают ветви. Пути начинаются в QwenShoggoth, `@` указывает на Shoggoth-Connector.
 
 **01 · B → A** · Вызов · Подписаться на сессии\
-`OnAgentEvent · SessionsChanged · TurnEnded · CompactionChanged · HistoryChanged` · `src/Shoggoth.Host/LiveHub.cs:117-140`
+`OnAgentEvent · SessionsChanged · TurnEnded · CompactionChanged · HistoryChanged · SlotQueueChanged` · `src/Shoggoth.Host/LiveHub.cs:117-141`
 
 **02 · D → B** · Вызов · Открыть чат\
-`Hub.RecentEvents(AgentId) · Changed += OnChanged · StreamChanged += OnStreamChanged` · `src/Shoggoth.Host/Components/Pages/AgentChat.razor:510-524`
+`Hub.RecentEvents(AgentId) · Changed += OnChanged · StreamChanged += OnStreamChanged` · `src/Shoggoth.Host/Components/Pages/AgentChat.razor:514-528`
 
 **03 · A → B** · Событие · Передать событие\
-`SafeEvents.Invoke(OnAgentEvent, id, agentEvent, OnEventError)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1543-1574`
+`SafeEvents.Invoke(OnAgentEvent, id, agentEvent, OnEventError)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1551-1582`
 
 **04 · B → C** · Запись · Дописать фрагмент\
-`TokenEvent | ReasoningEvent → AppendStream(AgentId, string, bool)` · `src/Shoggoth.Host/LiveHub.cs:231-247`
+`TokenEvent | ReasoningEvent → AppendStream(AgentId, string, bool)` · `src/Shoggoth.Host/LiveHub.cs:233-249`
 
 **05 · B → C** · Запись · Отследить инструмент\
-`ToolCallStartedEvent → SetCurrentTool · ToolOutputEvent → AppendToolOutput · ToolCallFinishedEvent → ClearCurrentTool` · `src/Shoggoth.Host/LiveHub.cs:248-260`
+`ToolCallStartedEvent → SetCurrentTool · ToolOutputEvent → AppendToolOutput · ToolCallFinishedEvent → ClearCurrentTool` · `src/Shoggoth.Host/LiveHub.cs:250-262`
 
 **06 · B → D** · Событие · Сообщить о фрагменте\
-`StreamChanged(AgentId) · StreamThrottle = 100 ms` · `src/Shoggoth.Host/LiveHub.cs:301-320`
+`StreamChanged(AgentId) · StreamThrottle = 100 ms` · `src/Shoggoth.Host/LiveHub.cs:303-322`
 
 **07 · D → E** · Событие · Перерисовать нужный чат\
-`OnStreamChanged → InvokeAsync(RepaintAsync) → StateHasChanged()` · `src/Shoggoth.Host/Components/Pages/AgentChat.razor:987-995`
+`OnStreamChanged → InvokeAsync(RepaintAsync) → StateHasChanged()` · `src/Shoggoth.Host/Components/Pages/AgentChat.razor:991-999`
 
 **08 · B → D** · Ответ · Получить снимок\
-`GetStream(id) → (string Content, string Reasoning)? · GetCurrentTool(id) → LiveTool?` · `src/Shoggoth.Host/Components/Pages/AgentChat.razor:220-231`
+`GetStream(id) → (string Content, string Reasoning)? · GetCurrentTool(id) → LiveTool?` · `src/Shoggoth.Host/Components/Pages/AgentChat.razor:224-235`
 
 **09 · B → C** · Запись · При фиксации очистить\
-`AssistantMessageEvent → ClearStreamText · AgentDoneEvent | AgentErrorEvent → ClearStream` · `src/Shoggoth.Host/LiveHub.cs:261-274`
+`AssistantMessageEvent → ClearStreamText · AgentDoneEvent | AgentErrorEvent → ClearStream` · `src/Shoggoth.Host/LiveHub.cs:263-276`
 
 **10 · B → D** · Событие · Обновить список событий\
-`RecentEventsCap · Changed()` · `src/Shoggoth.Host/LiveHub.cs:276-298`
+`RecentEventsCap · Changed()` · `src/Shoggoth.Host/LiveHub.cs:278-300`
 
 **11 · A → B** · Событие · Завершить даже при отмене\
-`TurnEnded(AgentId) → ClearStream → RaiseChanged` · `src/Shoggoth.Host/LiveHub.cs:179-192`
+`TurnEnded(AgentId) → ClearStream → RaiseChanged` · `src/Shoggoth.Host/LiveHub.cs:181-194`
 
 **12 · D → E** · Ответ · Перечитать диалог\
-`RefreshAsync → FindSession → ConversationSnapshot() → StateHasChanged()` · `src/Shoggoth.Host/Components/Pages/AgentChat.razor:1002-1038`
+`RefreshAsync → FindSession → ConversationSnapshot() → StateHasChanged()` · `src/Shoggoth.Host/Components/Pages/AgentChat.razor:1006-1042`
 
 **13 · D → B** · Вызов · Закрыть компонент\
-`Changed -= OnChanged · StreamChanged -= OnStreamChanged` · `src/Shoggoth.Host/Components/Pages/AgentChat.razor:1364-1368`
+`Changed -= OnChanged · StreamChanged -= OnStreamChanged` · `src/Shoggoth.Host/Components/Pages/AgentChat.razor:1368-1372`
 
 ## Связанные тесты
 
-- Вывод инструмента отсутствует в RecentEvents `tests/Shoggoth.Host.Tests/LiveHubTests.cs:87-104`
-- Текст не накапливается между итерациями `tests/Shoggoth.Host.Tests/LiveHubTests.cs:119-149`
+- Вывод инструмента отсутствует в RecentEvents `tests/Shoggoth.Host.Tests/LiveHubTests.cs:120-137`
+- Текст не накапливается между итерациями `tests/Shoggoth.Host.Tests/LiveHubTests.cs:152-182`
 
 ## Методы C# в диапазонах шагов
 
-- 01 · [LiveHub.Attach · 117-140](../catalog/methods-4.md#method-81)
-- 03 · [AgentSupervisor.RunClaimedTurnAsync · 1422-1758](../catalog/methods-2.md#method-24)
-- 04, 05, 09, 10 · [LiveHub.OnAgentEvent · 231-299](../catalog/methods-4.md#method-83)
-- 06 · [LiveHub.AppendStream · 301-320](../catalog/methods-4.md#method-79)
-- 11 · [LiveHub.OnSessionsChanged · 188-192](../catalog/methods-5.md#method-84)
-- 11 · [LiveHub.OnTurnEnded · 179-186](../catalog/methods-5.md#method-85)
+- 01 · [LiveHub.Attach · 117-141](../catalog/methods-4.md#method-82)
+- 03 · [AgentSupervisor.RunClaimedTurnAsync · 1430-1766](../catalog/methods-2.md#method-25)
+- 04, 05, 09, 10 · [LiveHub.OnAgentEvent · 233-301](../catalog/methods-5.md#method-84)
+- 06 · [LiveHub.AppendStream · 303-322](../catalog/methods-4.md#method-80)
+- 11 · [LiveHub.OnSessionsChanged · 190-194](../catalog/methods-5.md#method-85)
+- 11 · [LiveHub.OnTurnEnded · 181-188](../catalog/methods-5.md#method-86)

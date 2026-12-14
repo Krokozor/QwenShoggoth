@@ -43,7 +43,7 @@
    "label": "Занять слот при первом запросе",
    "contract": "Interlocked.CompareExchange(ref _slotHeld, 1, 0) → AcquireSlotAsync(token) → Usage.Acquire(...)",
    "description": "Первый поток хода ждёт разрешения. После получения слот учитывается за агентом. При отказе флаг сбрасывается, следующая попытка сможет занять слот. Повторный поток того же хода использует текущую аренду.",
-   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:672-702"
+   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:677-707"
   },
   {
    "step": 9,
@@ -51,9 +51,9 @@
    "to": "E",
    "kind": "call",
    "label": "Если свободных мест нет",
-   "contract": "PriorityGate.AcquireAsync(int priority, CancellationToken) → Task · Waiter(priority, seq)",
-   "description": "Под блокировкой очередь увеличивает Active или регистрирует ожидающего. Отмена удаляет его из очереди. Если выдача успела опередить отмену, слот возвращается следующему.",
-   "source": "src/Shoggoth.Core/Slots/PriorityGate.cs:86-124"
+   "contract": "PriorityGate.AcquireAsync(int priority, string? agentId, CancellationToken) → Task · Waiter(priority, seq, agentId)",
+   "description": "Под блокировкой очередь увеличивает Active или регистрирует ожидающего. Отмена удаляет его из очереди. Если выдача успела опередить отмену, слот возвращается следующему. Идентификатор агента нужен для чтения позиции. Фоновые запросы без идентификатора сохраняют свой приоритет.",
+   "source": "src/Shoggoth.Core/Slots/PriorityGate.cs:86-127"
   },
   {
    "step": 10,
@@ -62,8 +62,8 @@
    "kind": "error",
    "label": "Если истёк срок ожидания",
    "contract": "OperationCanceledException → SlotLeaseLlmClient.AcquireSlotAsync → SlotWaitTimeoutException при таймауте",
-   "description": "Клиент ограничивает ожидание через связанный токен. Истечение таймера без отмены хода преобразуется в ошибку нехватки слота. При отмене самого хода сохраняется OperationCanceledException.",
-   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:827-841"
+   "description": "Клиент ограничивает ожидание через связанный токен. Истечение таймера без отмены хода преобразуется в ошибку нехватки слота. При отмене самого хода сохраняется OperationCanceledException. При постановке в очередь и выходе из неё клиент вызывает NotifyQueueChanged вне блокировки.",
+   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:835-855"
   },
   {
    "step": 11,
@@ -73,7 +73,7 @@
    "label": "После выдачи слота",
    "contract": "RouteAllows(serverId) → _inner.StreamAsync(request, cancellationToken) → IAsyncEnumerable<LlmChunk>",
    "description": "Клиент повторно сверяет маршрут перед вызовом сервера. Смена маршрута может прервать запрос ещё до открытия потока. Фрагменты ответа возвращаются клиенту хода.",
-   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:722-762"
+   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:730-770"
   },
   {
    "step": 12,
@@ -83,7 +83,7 @@
    "label": "Когда поток завершён",
    "contract": "Usage.Release(agentId, serverId) при !_holdSlot · ReportSuccess(serverId) или ReportFailure(serverId)",
    "description": "Фиксируется состояние сервера по результату потока. Отмена и распознанная ошибка клиента не ухудшают состояние сервера. Для разового клиента слот освобождается здесь, для клиента хода сохраняется.",
-   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:774-805"
+   "source": "src/Shoggoth.Core/Slots/SlotManager.cs:782-813"
   },
   {
    "step": 13,
@@ -93,7 +93,7 @@
    "label": "В конце хода",
    "contract": "migrator.CurrentLease → session.HeldSlotLease или lease.Release()",
    "description": "Текущая аренда передаётся сессии только при ответе человеку от агента с живым руководителем и без остановки, паузы или отмены. Прочие исходы освобождают слот.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1668-1687"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1676-1695"
   },
   {
    "step": 14,
@@ -102,8 +102,8 @@
    "kind": "return",
    "label": "Передать освободившееся место",
    "contract": "ReleaseHeldSlot() → PriorityGate.Release() → CompleteNext() → TaskSource.TrySetResult()",
-   "description": "При освобождении снимается запись о держателе. Очередь уменьшает Active и при наличии места передаёт его ожидающему с наибольшим приоритетом. При равенстве первым проходит старейший.",
-   "source": "src/Shoggoth.Core/Slots/PriorityGate.cs:127-168"
+   "description": "При освобождении снимается запись о держателе. Очередь уменьшает Active и при наличии места передаёт его ожидающему с наибольшим приоритетом. При равенстве первым проходит старейший. Сравнение Precedes используется и при вычислении позиции.",
+   "source": "src/Shoggoth.Core/Slots/PriorityGate.cs:130-170"
   }
  ],
  "notes": [

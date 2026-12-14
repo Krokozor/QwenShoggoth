@@ -24,6 +24,7 @@ public class LiveHubTests : IDisposable
         Path.Combine(Path.GetTempPath(), "shoggoth_hub_" + Guid.NewGuid().ToString("N")[..8]);
     private readonly InMemoryToolRegistry _tools = new();
     private readonly ScriptedLlmClient _llm = new();
+    private readonly SlotManager _slots;
     private readonly AgentSupervisor _supervisor;
     private readonly TodoService _todos;
     private readonly LiveHub _hub;
@@ -34,10 +35,10 @@ public class LiveHubTests : IDisposable
         var events = new FileEventLog(store);
         var kanban = new KanbanService(new JsonTaskBoard(store), events);
         _todos = new TodoService(new FileAgentStore(store), events);
-        var slots = new SlotManager(
+        _slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => _llm);
-        _supervisor = new AgentSupervisor(_tools, events, kanban, slots);
+        _supervisor = new AgentSupervisor(_tools, events, kanban, _slots);
         _supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",
@@ -45,6 +46,38 @@ public class LiveHubTests : IDisposable
             SystemPrompt = "Ты — исполнитель.",
         });
         _hub = new LiveHub(_supervisor, kanban, _todos);
+    }
+
+    [Fact]
+    public async Task QueuedTurnNotifiesViewsOnEntryAndAdmission()
+    {
+        var id = _supervisor.Spawn("worker", "Queued");
+        var gate = _slots.GetGate("test")!;
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        for (var i = 0; i < gate.Capacity; i++) await gate.AcquireAsync(0, limit.Token);
+        var waiting = new TaskCompletionSource<SlotWait>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var admitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _hub.Changed += () =>
+        {
+            if (_supervisor.QueueFor(id) is { } wait) waiting.TrySetResult(wait);
+            else if (waiting.Task.IsCompleted) admitted.TrySetResult();
+        };
+        _llm.EnqueueText("готово");
+        var turn = _supervisor.RunTurnAsync(id, limit.Token);
+        try
+        {
+            var position = await waiting.Task.WaitAsync(limit.Token);
+            Assert.Equal(new SlotWait("test", false, 1), position);
+            Assert.Empty(_llm.Requests);
+        }
+        finally
+        {
+            for (var i = 0; i < gate.Capacity; i++) gate.Release();
+        }
+        await admitted.Task.WaitAsync(limit.Token);
+        await turn;
+        Assert.Single(_llm.Requests);
+        Assert.Null(_supervisor.QueueFor(id));
     }
 
     [Fact]

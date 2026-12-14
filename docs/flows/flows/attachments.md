@@ -37,22 +37,22 @@
 Шаги с условиями обозначают ветви. Пути начинаются в QwenShoggoth, `@` указывает на Shoggoth-Connector.
 
 **01 · A → C** · Вызов · Выбрать файл в чате\
-`OnAttachmentSelected(InputFileChangeEventArgs) → Store.SaveUpload(agentId, file.Name, bytes)` · `src/Shoggoth.Host/Components/Pages/AgentChat.razor:1077-1115`
+`OnAttachmentSelected(InputFileChangeEventArgs) → Store.SaveUpload(agentId, file.Name, bytes)` · `src/Shoggoth.Host/Components/Pages/AgentChat.razor:1081-1119`
 
 **02 · B → C** · Вызов · Или загрузить по HTTP\
-`POST /api/agents/{id}/attachments · multipart → HTTP 201 { path, mime, size, name }` · `src/Shoggoth.Host/Api.cs:658-702`
+`POST /api/agents/{id}/attachments · multipart → HTTP 201 { path, mime, size, name }` · `src/Shoggoth.Host/Api.cs:662-706`
 
 **03 · C → C** · Запись · Записать байты под новым именем\
 `FileAgentStore.SaveUpload(string agentId, string fileName, byte[] content) → string` · `src/Shoggoth.Infrastructure/Storage/FileAgentStore.cs:211-238`
 
 **04 · B → C** · Вызов · Отдельно показать превью\
-`GET /api/agents/{id}/data?path=… → ReadDataFile(path) → Results.Bytes` · `src/Shoggoth.Host/Api.cs:707-724`
+`GET /api/agents/{id}/data?path=… → ReadDataFile(path) → Results.Bytes` · `src/Shoggoth.Host/Api.cs:711-728`
 
 **05 · A → D** · Вызов · Отправить из чата\
-`Supervisor.Send(session.Agent.Id, draft, "human", attachments: pendingAttachments.Count > 0 ? [.. pendingAttachments] : null)` · `src/Shoggoth.Host/Components/Pages/AgentChat.razor:1223-1253`
+`Supervisor.Send(session.Agent.Id, draft, "human", attachments: pendingAttachments.Count > 0 ? [.. pendingAttachments] : null)` · `src/Shoggoth.Host/Components/Pages/AgentChat.razor:1227-1257`
 
 **06 · B → D** · Вызов · Или передать ссылки через API\
-`POST /api/agents/{id}/messages · AttachmentRef(Path, Mime, Size) → ChatAttachment` · `src/Shoggoth.Host/Api.cs:597-644`
+`POST /api/agents/{id}/messages · AttachmentRef(Path, Mime, Size) → ChatAttachment` · `src/Shoggoth.Host/Api.cs:601-648`
 
 **07 · D → D** · Запись · Сохранить ссылки в очереди\
 `InboxMessage { DeliveryId, Attachments } → session.Inbox.Enqueue → PersistInbox` · `src/Shoggoth.Core/Runtime/AgentInbox.cs:95-111`
@@ -61,13 +61,13 @@
 `ToUserChatMessage(AgentSession, InboxMessage) → ChatMessage { Role = User, From, Attachments }` · `src/Shoggoth.Core/Runtime/AgentInbox.cs:334-348`
 
 **09 · E → E** · Вызов · Проверить поддержку изображений\
-`BuildContentParts(ChatMessage message, bool allowImages) → JsonArray` · `src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:372-403`
+`BuildContentParts(ChatMessage message, bool allowImages) → JsonArray` · `src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:371-402`
 
 **10 · E → F** · Вызов · Если изображения разрешены\
 `ResolveAttachment · Func<string, byte[]?>` · `src/Shoggoth.Host/Program.cs:185-223`
 
 **11 · F → E** · Ответ · Встроить картинку или заглушку\
-`TryBuildDataUrl(ChatAttachment) → string? · image_url.url или text` · `src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:381-434`
+`TryBuildDataUrl(ChatAttachment) → string? · image_url.url или text` · `src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:380-433`
 
 ## Связанные тесты
 
@@ -77,9 +77,9 @@
 
 ## Методы C# в диапазонах шагов
 
-- 02, 04, 06 · [Api.MapShoggothApi · 34-810](../catalog/methods-2.md#method-33)
-- 03 · [FileAgentStore.SaveUpload · 211-239](../catalog/methods-3.md#method-49)
+- 02, 04, 06 · [Api.MapShoggothApi · 35-814](../catalog/methods-2.md#method-34)
+- 03 · [FileAgentStore.SaveUpload · 211-239](../catalog/methods-3.md#method-50)
 - 07 · [AgentInbox.Send · 73-149](../catalog/methods-1.md#method-3)
 - 08 · [AgentInbox.ToUserChatMessage · 334-348](../catalog/methods-1.md#method-4)
-- 09, 11 · [OpenAiLlmClient.BuildContentParts · 372-404](../catalog/methods-5.md#method-102)
-- 11 · [OpenAiLlmClient.TryBuildDataUrl · 411-434](../catalog/methods-6.md#method-106)
+- 09, 11 · [OpenAiLlmClient.BuildContentParts · 371-403](../catalog/methods-5.md#method-103)
+- 11 · [OpenAiLlmClient.TryBuildDataUrl · 410-433](../catalog/methods-6.md#method-110)

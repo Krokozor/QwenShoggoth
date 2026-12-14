@@ -87,7 +87,7 @@
    "label": "Создать из формы или API",
    "contract": "POST /api/board · CreateTaskRequest → 201 TaskCard",
    "description": "API выбирает активный проект, требует заголовок и передаёт автора human. Форма Blazor вызывает тот же Create напрямую.",
-   "source": "src/Shoggoth.Host/Api.cs:98-118"
+   "source": "src/Shoggoth.Host/Api.cs:99-119"
   },
   {
    "step": 4,

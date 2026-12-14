@@ -8,19 +8,19 @@
 
 `AgentReparented` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:50-50`
 
-- AgentSupervisor.cs · 985 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:985`
+- AgentSupervisor.cs · 993 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:993`
 
 ## `agent.lock_toggled`
 
 `AgentLockToggled` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:51-51`
 
-- AgentSupervisor.cs · 931 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:931`
+- AgentSupervisor.cs · 939 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:939`
 
 ## `agent.prompt_overridden`
 
 `AgentPromptOverridden` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:52-52`
 
-- AgentSupervisor.cs · 1076 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1076`
+- AgentSupervisor.cs · 1084 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1084`
 
 ## `workflow.applied`
 
@@ -31,7 +31,7 @@
 
 `AgentWakeFailed` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:60-60`
 
-- AgentSupervisor.cs · 1352 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1352`
+- AgentSupervisor.cs · 1360 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1360`
 
 ## `review.merge_started`
 
@@ -103,7 +103,7 @@
 
 `SlotFallback` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:76-76`
 
-- AgentSupervisor.cs · 2771 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2771`
+- AgentSupervisor.cs · 2779 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2779`
 
 ## `context.compacted`
 
@@ -115,32 +115,32 @@
 
 `WorktreeCleanupSkipped` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:82-82`
 
-- AgentSupervisor.cs · 801 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:801`
-- AgentSupervisor.cs · 1232 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1232`
+- AgentSupervisor.cs · 809 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:809`
+- AgentSupervisor.cs · 1240 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1240`
 
 ## `worktree.ready`
 
 `WorktreeReady` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:83-83`
 
-- AgentSupervisor.cs · 2383 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2383`
+- AgentSupervisor.cs · 2391 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2391`
 
 ## `worktree.failed`
 
 `WorktreeFailed` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:84-84`
 
-- AgentSupervisor.cs · 2383 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2383`
+- AgentSupervisor.cs · 2391 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2391`
 
 ## `worktree.removed`
 
 `WorktreeRemoved` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:85-85`
 
-- AgentSupervisor.cs · 1257 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1257`
+- AgentSupervisor.cs · 1265 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1265`
 
 ## `worktree.remove_failed`
 
 `WorktreeRemoveFailed` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:86-86`
 
-- AgentSupervisor.cs · 1258 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1258`
+- AgentSupervisor.cs · 1266 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1266`
 
 ## `job.queued`
 
@@ -201,4 +201,4 @@
 
 `BrowserCloseFailed` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:109-109`
 
-- AgentSupervisor.cs · 840 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:840`
+- AgentSupervisor.cs · 848 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:848`

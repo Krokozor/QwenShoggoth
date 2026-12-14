@@ -43,7 +43,7 @@
    "label": "Или передать ссылки через API",
    "contract": "POST /api/agents/{id}/messages · AttachmentRef(Path, Mime, Size) → ChatAttachment",
    "description": "API требует текст, проверяет каждый путь через IsWithinUploads и переносит MIME и размер из запроса. При ошибке пути отклоняется всё сообщение.",
-   "source": "src/Shoggoth.Host/Api.cs:597-644"
+   "source": "src/Shoggoth.Host/Api.cs:601-648"
   },
   {
    "step": 7,
@@ -73,7 +73,7 @@
    "label": "Проверить поддержку изображений",
    "contract": "BuildContentParts(ChatMessage message, bool allowImages) → JsonArray",
    "description": "При наличии вложений клиент строит массив частей. Без поддержки изображений сразу добавляет текстовую заглушку, пропуская чтение файла.",
-   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:372-403"
+   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:371-402"
   },
   {
    "step": 10,
@@ -93,7 +93,7 @@
    "label": "Встроить картинку или заглушку",
    "contract": "TryBuildDataUrl(ChatAttachment) → string? · image_url.url или text",
    "description": "Полученные байты кодируются в Base64 с MIME вложения. Пустой результат или ошибка чтения дают текстовую часть с путём и размером. В истории кодированная копия не создаётся.",
-   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:381-434"
+   "source": "src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:380-433"
   }
  ],
  "notes": [

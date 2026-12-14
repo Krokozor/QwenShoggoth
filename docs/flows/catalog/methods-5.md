@@ -6,9 +6,24 @@
 
 <a name="method-84"></a>
 
+## `LiveHub.OnAgentEvent`
+
+`Shoggoth.Host` · `src/Shoggoth.Host/LiveHub.cs:233-301`
+
+```csharp
+private void OnAgentEvent(AgentId agentId, AgentEvent agentEvent)
+```
+
+- [live · 04](../flows/live.md)
+- [live · 05](../flows/live.md)
+- [live · 09](../flows/live.md)
+- [live · 10](../flows/live.md)
+
+<a name="method-85"></a>
+
 ## `LiveHub.OnSessionsChanged`
 
-`Shoggoth.Host` · `src/Shoggoth.Host/LiveHub.cs:188-192`
+`Shoggoth.Host` · `src/Shoggoth.Host/LiveHub.cs:190-194`
 
 ```csharp
 private void OnSessionsChanged()
@@ -17,11 +32,11 @@ private void OnSessionsChanged()
 - [retry · 07](../flows/retry-policy.md)
 - [live · 11](../flows/live.md)
 
-<a name="method-85"></a>
+<a name="method-86"></a>
 
 ## `LiveHub.OnTurnEnded`
 
-`Shoggoth.Host` · `src/Shoggoth.Host/LiveHub.cs:179-186`
+`Shoggoth.Host` · `src/Shoggoth.Host/LiveHub.cs:181-188`
 
 ```csharp
 private void OnTurnEnded(AgentId agentId)
@@ -30,7 +45,7 @@ private void OnTurnEnded(AgentId agentId)
 - [retry · 07](../flows/retry-policy.md)
 - [live · 11](../flows/live.md)
 
-<a name="method-86"></a>
+<a name="method-87"></a>
 
 ## `McpClient.CallToolAsync`
 
@@ -43,7 +58,7 @@ internal async Task<string> CallToolAsync(string toolName, JsonObject? arguments
 - [mcp · 09](../flows/mcp.md)
 - [mcp · 11](../flows/mcp.md)
 
-<a name="method-87"></a>
+<a name="method-88"></a>
 
 ## `McpClient.InitializeAsync`
 
@@ -55,7 +70,7 @@ public async Task InitializeAsync(CancellationToken cancellationToken = default)
 
 - [mcp · 03](../flows/mcp.md)
 
-<a name="method-88"></a>
+<a name="method-89"></a>
 
 ## `McpClient.RefreshToolsCoreAsync`
 
@@ -67,7 +82,7 @@ private async Task RefreshToolsCoreAsync(CancellationToken cancellationToken)
 
 - [mcp · 04](../flows/mcp.md)
 
-<a name="method-89"></a>
+<a name="method-90"></a>
 
 ## `McpClient.SendRequestAsync`
 
@@ -79,7 +94,7 @@ private async Task<JsonObject?> SendRequestAsync(JsonObject request, Cancellatio
 
 - [mcp · 10](../flows/mcp.md)
 
-<a name="method-90"></a>
+<a name="method-91"></a>
 
 ## `McpClient.SendStdioAsync`
 
@@ -91,7 +106,7 @@ private async Task<JsonObject?> SendStdioAsync(JsonObject request, CancellationT
 
 - [mcp · 10](../flows/mcp.md)
 
-<a name="method-91"></a>
+<a name="method-92"></a>
 
 ## `McpServerManager.CallSelectedAsync`
 
@@ -103,7 +118,7 @@ internal async Task<string> CallSelectedAsync(string serverName, string toolName
 
 - [mcp · 08](../flows/mcp.md)
 
-<a name="method-92"></a>
+<a name="method-93"></a>
 
 ## `McpServerManager.CallToolAsync`
 
@@ -115,7 +130,7 @@ public async Task<string> CallToolAsync(string serverName, string toolName, Syst
 
 - [mcp · 08](../flows/mcp.md)
 
-<a name="method-93"></a>
+<a name="method-94"></a>
 
 ## `McpServerManager.ConnectCoreAsync`
 
@@ -127,7 +142,7 @@ private async Task<McpClient?> ConnectCoreAsync(McpServerConfig config, Cancella
 
 - [mcp · 02](../flows/mcp.md)
 
-<a name="method-94"></a>
+<a name="method-95"></a>
 
 ## `McpServerManager.GetOrReconnectAsync`
 
@@ -139,7 +154,7 @@ private async Task<McpClient> GetOrReconnectAsync(string serverName, Cancellatio
 
 - [mcp · 08](../flows/mcp.md)
 
-<a name="method-95"></a>
+<a name="method-96"></a>
 
 ## `McpTool.ExecuteAsync`
 
@@ -151,7 +166,7 @@ public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context
 
 - [mcp · 07](../flows/mcp.md)
 
-<a name="method-96"></a>
+<a name="method-97"></a>
 
 ## `McpToolSearch.Available`
 
@@ -163,7 +178,7 @@ private bool Available(McpTool tool)
 
 - [mcp · 06](../flows/mcp.md)
 
-<a name="method-97"></a>
+<a name="method-98"></a>
 
 ## `McpToolSearch.ForTurn`
 
@@ -175,7 +190,7 @@ public static McpToolSearch? ForTurn(AgentLoopRequest request)
 
 - [mcp · 06](../flows/mcp.md)
 
-<a name="method-98"></a>
+<a name="method-99"></a>
 
 ## `McpToolSearch.Handles`
 
@@ -187,7 +202,7 @@ public bool Handles(string name)
 
 - [mcp · 06](../flows/mcp.md)
 
-<a name="method-99"></a>
+<a name="method-100"></a>
 
 ## `MigratingTurnClient.MigrateIfNeeded`
 
@@ -199,7 +214,7 @@ private SlotManager.TurnSlotLease MigrateIfNeeded()
 
 - [slot · 06](../flows/slot-manager.md)
 
-<a name="method-100"></a>
+<a name="method-101"></a>
 
 ## `MigratingTurnClient.StreamAsync`
 
@@ -212,7 +227,7 @@ public async IAsyncEnumerable<LlmChunk> StreamAsync(LlmRequest request, [Enumera
 - [slot · 07](../flows/slot-manager.md)
 - [inference · 02](../flows/inference.md)
 
-<a name="method-101"></a>
+<a name="method-102"></a>
 
 ## `MoveTaskTool.ExecuteAsync`
 
@@ -224,11 +239,11 @@ public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, Canc
 
 - [board · 07](../flows/board.md)
 
-<a name="method-102"></a>
+<a name="method-103"></a>
 
 ## `OpenAiLlmClient.BuildContentParts`
 
-`Shoggoth.Infrastructure.Llm` · `src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:372-404`
+`Shoggoth.Infrastructure.Llm` · `src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:371-403`
 
 ```csharp
 private JsonArray BuildContentParts(ChatMessage message, bool allowImages)
@@ -238,11 +253,11 @@ private JsonArray BuildContentParts(ChatMessage message, bool allowImages)
 - [attachments · 11](../flows/attachments.md)
 - [inference · 06](../flows/inference.md)
 
-<a name="method-103"></a>
+<a name="method-104"></a>
 
 ## `OpenAiLlmClient.BuildPayload`
 
-`Shoggoth.Infrastructure.Llm` · `src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:230-292`
+`Shoggoth.Infrastructure.Llm` · `src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:229-291`
 
 ```csharp
 private JsonObject BuildPayload(LlmRequest request)
@@ -250,29 +265,14 @@ private JsonObject BuildPayload(LlmRequest request)
 
 - [inference · 05](../flows/inference.md)
 
-<a name="method-104"></a>
-
-## `OpenAiLlmClient.ParseChunks`
-
-`Shoggoth.Infrastructure.Llm` · `src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:445-557`
-
-```csharp
-private static IEnumerable<LlmChunk> ParseChunks(string json)
-```
-
-- [inference · 10](../flows/inference.md)
-
 <a name="method-105"></a>
 
-## `OpenAiLlmClient.StreamAsync`
+## `OpenAiLlmClient.ObserveQueueAsync`
 
-`Shoggoth.Infrastructure.Llm` · `src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:67-159`
+`Shoggoth.Infrastructure.Llm` · `src/Shoggoth.Infrastructure/Llm/GatewayQueue.cs:35-69`
 
 ```csharp
-public async IAsyncEnumerable<LlmChunk> StreamAsync(LlmRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+private async Task ObserveQueueAsync(string ticket, Action<int?> report, CancellationToken token)
 ```
 
-- [loop · 04](../flows/agent-loop.md)
-- [inference · 08](../flows/inference.md)
-- [inference · 09](../flows/inference.md)
-- [inference · 12](../flows/inference.md)
+- [queue · 06](../flows/slot-queue.md)

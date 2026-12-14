@@ -70,7 +70,7 @@
    "label": "Назначить исполнителя",
    "contract": "POST /api/board/{id}/assign · AssignTaskRequest → AssignTask",
    "description": "API ищет задачу и сеанс в активном проекте. Пустое имя снимает назначение через доску. При указанном агенте управление получает среда исполнения.",
-   "source": "src/Shoggoth.Host/Api.cs:145-185"
+   "source": "src/Shoggoth.Host/Api.cs:146-186"
   },
   {
    "step": 2,
@@ -80,7 +80,7 @@
    "label": "Зарезервировать сеанс",
    "contract": "TryBeginTurn() → ResolveRepo(card.Repo) → EnsureWorktreeAsync",
    "description": "Занятый агент или неизвестное явное имя репозитория прерывают назначение. Результат подготовки рабочей копии фиксируется как worktree.ready или worktree.failed.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2361-2393"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2369-2401"
   },
   {
    "step": 3,
@@ -110,7 +110,7 @@
    "label": "Зафиксировать назначение",
    "contract": "Assign(taskId, id, actor) → TaskCard · SaveState(ToRecord(session))",
    "description": "После подготовки проверяются отмена и остановка. Сеанс сохраняет WorkDir и CurrentTaskId. При notify агент получает описание задания. Подготовка Git и сохранение выполняются отдельно.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2400-2428"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2408-2436"
   },
   {
    "step": 6,

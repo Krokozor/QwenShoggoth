@@ -8,7 +8,7 @@
 
 Сессия передаёт общий список истории, его блокировку и счётчик идентификаторов. Активные группы инструментов копируются, параметры генерации и лимиты цикла берутся из профиля; потолок tool-вызовов — из глобальных лимитов.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2992-3050`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3000-3058`
 
 ## 02 · B → C · Прочитать контекст итерации
 
@@ -26,7 +26,7 @@ LlmRequest объединяет сообщения, доступные опре�
 
 HTTP-ошибка даёт LlmHttpStatusException. Таймаут контролируется при чтении строки. Конец потока без [DONE] и finish_reason приводит к LlmStreamTruncatedException.
 
-`src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:67-157`
+`src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:67-158`
 
 ## 05 · D → B · Собрать фрагменты по индексу
 
@@ -38,7 +38,7 @@ HTTP-ошибка даёт LlmHttpStatusException. Таймаут контрол
 
 Супервайзер суммирует Usage в ходе и сессии, учитывает сообщения и запуски инструментов, принимает финальный текст или ошибку. Каждое полученное событие передаёт подписчикам.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1544-1574`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1552-1582`
 
 ## 07 · B → B · Если ответ пуст
 
@@ -74,7 +74,7 @@ HTTP-ошибка даёт LlmHttpStatusException. Таймаут контрол
 
 Инструмент может передавать вывод через супервайзер до возврата из ExecuteAsync. Канал привязан к идентификатору конкретного вызова.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3044-3050`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3052-3058`
 
 ## 13 · B → C · При отмене инструмента
 

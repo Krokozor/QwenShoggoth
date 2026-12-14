@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 DOCS = ROOT / "docs/flows"
 LOCK = HERE / "anchors.json"
-MANUAL = ["SYNC.md", "FORMAT.md", "CHECKS.md", "COVERAGE.md"]
+MANUAL = ["SYNC.md", "FORMAT.md", "CHECKS.md", "COVERAGE.md", "SEMANTIC.md"]
 SOURCES = ["Krokozor/QwenShoggoth", "tnag700/Shoggoth-Connector"]
 
 
@@ -39,10 +39,13 @@ def dump(obj):
 
 
 def graphs(docs=DOCS):
-    """Part one owns metadata. The last part holds tests and observations."""
+    return parse_graphs((path, read(path)) for path in (docs / "graph").glob("*.json"))
+
+
+def parse_graphs(rows):
+    """Use one graph contract for both the working tree and read-only Git blobs."""
     groups = defaultdict(list)
-    for path in (docs / "graph").glob("*.json"):
-        row = read(path)
+    for path, row in rows:
         key = row["flow"]
         require(re.fullmatch("[a-z][a-z0-9-]*", key) and path.name == f"{key}-{row['part']}.json", path)
         groups[key].append(row)

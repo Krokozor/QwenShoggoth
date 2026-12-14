@@ -466,6 +466,29 @@ public class ManagementToolsTests : IDisposable
     }
 
     [Fact]
+    public async Task WaitingAgentIsVisibleInBothDirectorToolsUntilCancelled()
+    {
+        var id = _supervisor.Spawn("worker", "Worker-1");
+        var gate = _slots.GetGate("test")!;
+        for (var i = 0; i < gate.Capacity; i++) await gate.AcquireAsync(0);
+        using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var request = new Shoggoth.Core.Llm.LlmRequest { Messages = [] };
+        await using var stream = _slots.Resolve("test", 0, id.Value)
+            .StreamAsync(request, cancel.Token).GetAsyncEnumerator();
+        var pending = stream.MoveNextAsync().AsTask();
+        var list = new ListAgentsTool(_supervisor);
+        var status = new AgentStatusTool(_supervisor);
+        const string args = """{"agent":"Worker-1"}""";
+        const string label = "В Shoggoth · место 1 · впереди 0";
+        Assert.Contains(label, await list.ExecuteAsync("{}", NewContext()));
+        Assert.Contains(label, await status.ExecuteAsync(args, NewContext()));
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        Assert.DoesNotContain(label, await status.ExecuteAsync(args, NewContext()));
+        while (gate.Active > 0) gate.Release();
+    }
+
+    [Fact]
     public async Task ListAgents_Tool_ShowsSessions()
     {
         _supervisor.Spawn("worker", "Worker-1");

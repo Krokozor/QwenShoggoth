@@ -58,7 +58,7 @@
    "label": "При отказе вернуть ошибку",
    "contract": "POST /api/board/{id}/move · MoveTaskRequest → 400 / 404",
    "description": "HTTP отвечает 400 при неизвестном статусе или недопустимом переходе, 404 при отсутствии карточки. При успехе ответ содержит обновлённую карточку.",
-   "source": "src/Shoggoth.Host/Api.cs:120-143"
+   "source": "src/Shoggoth.Host/Api.cs:121-144"
   },
   {
    "step": 10,

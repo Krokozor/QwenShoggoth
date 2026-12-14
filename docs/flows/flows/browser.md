@@ -49,7 +49,7 @@
 `BrowserOutcome<BrowserPageInfo> → BrowserSupport.FormatPage(outcome) → string` · `src/Shoggoth.Infrastructure/Browser/PlaywrightBrowserHub.cs:1292-1350`
 
 **05 · D → F** · Вызов · Показать превью по HTTP\
-`GET /api/agents/{id}/browser/thumb → image/png · IBrowserHub.GetPageInfoAsync(AgentId)` · `src/Shoggoth.Host/Api.cs:373-428`
+`GET /api/agents/{id}/browser/thumb → image/png · IBrowserHub.GetPageInfoAsync(AgentId)` · `src/Shoggoth.Host/Api.cs:374-429`
 
 **06 · D → B** · Вызов · Навигация из окна Blazor\
 `_hub.NavigateAsync(new AgentId(AgentId), url, action) → BrowserOutcome<BrowserPageInfo>` · `src/Shoggoth.Host/Components/BrowserOverlay.razor:180-201`
@@ -58,16 +58,16 @@
 `browserOverlay.start(agentId, wrapEl, dotNetRef) → WebSocket /ws/browser/{agentId}` · `src/Shoggoth.Host/wwwroot/browser-overlay.js:80-119`
 
 **08 · F → B** · Вызов · Проверить право управления\
-`IBrowserHub.HasPage(id) → TryBeginTakeover(id) → bool` · `src/Shoggoth.Host/Api.cs:459-497`
+`IBrowserHub.HasPage(id) → TryBeginTakeover(id) → bool` · `src/Shoggoth.Host/Api.cs:460-498`
 
 **09 · F → E** · Событие · Передавать кадры человеку\
-`FramePumpAsync → ScreenshotFrameAsync(id, quality: 70, ct) → WebSocketMessageType.Binary` · `src/Shoggoth.Host/Api.cs:829-851`
+`FramePumpAsync → ScreenshotFrameAsync(id, quality: 70, ct) → WebSocketMessageType.Binary` · `src/Shoggoth.Host/Api.cs:833-855`
 
 **10 · F → B** · Событие · Передавать ввод через API\
-`InputPumpAsync → BrowserInputMessage.Kind → SendMouseAsync, ScrollAsync, SendKeyAsync` · `src/Shoggoth.Host/Api.cs:857-929`
+`InputPumpAsync → BrowserInputMessage.Kind → SendMouseAsync, ScrollAsync, SendKeyAsync` · `src/Shoggoth.Host/Api.cs:861-933`
 
 **11 · F → B** · Ответ · Вернуть управление агенту\
-`Task.WhenAny(frames, input) → linked.Cancel() → EndTakeover(id)` · `src/Shoggoth.Host/Api.cs:499-542`
+`Task.WhenAny(frames, input) → linked.Cancel() → EndTakeover(id)` · `src/Shoggoth.Host/Api.cs:500-543`
 
 ## Связанные тесты
 
@@ -77,10 +77,10 @@
 
 ## Методы C# в диапазонах шагов
 
-- 01 · [BrowserNavigateTool.ExecuteAsync · 111-136](../catalog/methods-3.md#method-43)
-- 02 · [PlaywrightBrowserHub.GetOrCreateBrowserAsync · 861-906](../catalog/methods-6.md#method-107)
-- 03 · [PlaywrightBrowserHub.NavigateAsync · 113-144](../catalog/methods-6.md#method-108)
-- 04 · [PlaywrightBrowserHub.RunAsync · 1292-1350](../catalog/methods-6.md#method-109)
-- 05, 08, 11 · [Api.MapShoggothApi · 34-810](../catalog/methods-2.md#method-33)
-- 09 · [Api.FramePumpAsync · 829-851](../catalog/methods-2.md#method-31)
-- 10 · [Api.InputPumpAsync · 857-929](../catalog/methods-2.md#method-32)
+- 01 · [BrowserNavigateTool.ExecuteAsync · 111-136](../catalog/methods-3.md#method-44)
+- 02 · [PlaywrightBrowserHub.GetOrCreateBrowserAsync · 861-906](../catalog/methods-6.md#method-111)
+- 03 · [PlaywrightBrowserHub.NavigateAsync · 113-144](../catalog/methods-6.md#method-112)
+- 04 · [PlaywrightBrowserHub.RunAsync · 1292-1350](../catalog/methods-6.md#method-113)
+- 05, 08, 11 · [Api.MapShoggothApi · 35-814](../catalog/methods-2.md#method-34)
+- 09 · [Api.FramePumpAsync · 833-855](../catalog/methods-2.md#method-32)
+- 10 · [Api.InputPumpAsync · 861-933](../catalog/methods-2.md#method-33)

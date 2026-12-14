@@ -14,7 +14,7 @@
 
 Счётчик повторов и время первого повтора принадлежат ходу. Каждая попытка снова запускает цикл с тем же AgentLoopRequest, накопленной историей и связанным токеном.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1538-1546`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1546-1554`
 
 ## 03 · G → G · При сетевом сбое до данных
 
@@ -26,67 +26,67 @@
 
 Первая такая ошибка запускает принудительное сжатие на клиенте хода и повтор цикла. Флаг overflowRetried исключает второе принудительное сжатие в том же ходе.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1575-1585`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1583-1593`
 
 ## 05 · C → B · Можно ли повторить ход
 
 Для таймаута слота и HTTP с IsClientError=false решение принимается по снапшоту хода. Failfast запрещает повторы, bounded ограничивает их число, persistent проверяет время с первого повтора, когда решает, разрешать ли очередную попытку.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1769-1802`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1777-1810`
 
 ## 06 · C → E · Если повтор разрешён
 
 Супервайзер увеличивает счётчик и включает флаг на время задержки. В finally снимает его и повторно уведомляет подписчиков даже при отмене. После штатного ожидания начинается новая попытка.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1583-1611`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1591-1619`
 
 ## 07 · C → F · Что доступно интерфейсу
 
 Оповещение вызывает обновление представления. В самом событии нет идентификатора попытки или причины ожидания. Один и тот же флаг используется после таймаута слота и ошибки HTTP 500.
 
-`src/Shoggoth.Host/LiveHub.cs:179-192`
+`src/Shoggoth.Host/LiveHub.cs:181-194`
 
 ## 08 · C → C · Если человек отменил ход
 
 Супервайзер ищет источник токена по агенту. Если ход уже завершился и источника нет либо он освобождён, возвращается false. Отмена передаётся циклу и ожиданию повтора.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2204-2221`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2212-2229`
 
 ## 09 · D → C · Если цикл вернул результат
 
 Текст завершает обычный ответ. Ошибка, которую цикл вернул событием, заполняет поле Error и сама по себе не запускает обработчик исключений. Терминальный вызов обрабатывает маршрутизатор.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1560-1576`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1568-1584`
 
 ## 10 · C → E · При успешном ответе
 
 Непустой текст сохраняется в LastReport и событии AgentFinalReport. При активном потомке сигнал FinalReport в этот момент пропускается. Для синхронного делегирования повторная отправка подавляется.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1921-1952`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1929-1960`
 
 ## 11 · C → C · Если попытка завершилась сбоем
 
 При отменённом токене хода выставляется Canceled. Если операция прервалась без отмены токена хода, фиксируется таймаут запроса. Для прочих исключений сохраняется сообщение об ошибке.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1651-1665`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1659-1673`
 
 ## 12 · C → F · Сначала очистить поток
 
 После решения о судьбе аренды супервайзер уведомляет о конце потока. Подписчик в этот момент ещё может видеть занятый ход и прежний LastError.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1689-1698`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1697-1706`
 
 ## 13 · C → E · Затем записать итог
 
 Если агент жив, его состояние меняется на Idle. Наличие Error определяет метку сбоя. История и состояние сохраняются при наличии хранилища. При ошибке живого агента без отмены и подавления отправляется уведомление руководителю, если он доступен.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1702-1757`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1710-1765`
 
 ## 14 · C → F · Освободить сессию
 
 Внешний finally снимает занятость даже при сбое записи. После этого подписчик видит обновлённую сессию. При штатном возврате вызывающий код получает TurnOutcome.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1408-1419`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1416-1427`
 
 ## 15 · B → C · Снапшот политики ретраев
 
