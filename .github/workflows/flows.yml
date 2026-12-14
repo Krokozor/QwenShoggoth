@@ -42,5 +42,8 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         run: python tools/flows/sync.py check
 
+      - name: Тесты семантического ревью без ключей и сетевых запросов
+        run: python -m unittest discover -s tools/semantic_review -p "test_*.py"
+
       - name: Тесты синхронизации
         run: python -m unittest discover -s tools/flows -p "test_*.py"
