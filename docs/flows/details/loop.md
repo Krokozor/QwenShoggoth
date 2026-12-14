@@ -8,7 +8,7 @@
 
 Сессия передаёт общий список истории, его блокировку и счётчик идентификаторов. Активные группы инструментов копируются, параметры генерации и лимиты цикла берутся из профиля; потолок tool-вызовов — из глобальных лимитов.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3009-3067`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3000-3058`
 
 ## 02 · B → C · Прочитать контекст итерации
 
@@ -38,7 +38,7 @@ HTTP-ошибка даёт LlmHttpStatusException. Таймаут контрол
 
 Супервайзер суммирует Usage в ходе и сессии, учитывает сообщения и запуски инструментов, принимает финальный текст или ошибку. Каждое полученное событие передаёт подписчикам.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1549-1579`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1552-1582`
 
 ## 07 · B → B · Если ответ пуст
 
@@ -74,7 +74,7 @@ HTTP-ошибка даёт LlmHttpStatusException. Таймаут контрол
 
 Инструмент может передавать вывод через супервайзер до возврата из ExecuteAsync. Канал привязан к идентификатору конкретного вызова.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3061-3067`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3052-3058`
 
 ## 13 · B → C · При отмене инструмента
 

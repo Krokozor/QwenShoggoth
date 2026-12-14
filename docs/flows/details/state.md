@@ -20,13 +20,13 @@
 
 Супервизор сравнивает длину снимка с числом уже записанных сообщений. Равная длина завершает эту операцию.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1832-1839`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1823-1830`
 
 ## 04 · C → D · Записать разницу
 
 При росте дописывается хвост, при уменьшении переписывается весь список. Счётчик меняется после записи.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1841-1852`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1832-1843`
 
 ## 05 · D → E · Добавить или заменить JSONL
 
@@ -38,7 +38,7 @@ FileAgentStore удерживает _gate на операции файла. Appe
 
 В конце хода состояние пишется под блокировкой сессии после истории. Для убитого агента повторная запись состояния пропускается.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1731-1742`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1734-1745`
 
 ## 07 · D → E · Заменить состояние
 
@@ -50,13 +50,13 @@ FileAgentStore удерживает _gate на операции файла. Appe
 
 Порядок задают SpawnOrder, UpdatedAt и Id. Для Dead идентификатор резервируется без создания сессии.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2494-2507`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2485-2498`
 
 ## 09 · C → C · Если профиль отсутствует
 
 Идентификатор резервируется, пропуск попадает в журнал. Восстановление переходит к следующей записи.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2507-2528`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2498-2519`
 
 ## 10 · E → D · Прочитать строки
 
@@ -68,19 +68,19 @@ FileAgentStore удерживает _gate на операции файла. Appe
 
 История копируется в список. При необходимости добавляется системное сообщение. Рассчитывается следующий id. Незавершённый ход восстанавливается как Idle.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2530-2582`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2521-2573`
 
 ## 12 · C → B · Сверить доставку
 
 Совпадение DeliveryId исключает повтор. Для старых сообщений без id создаётся Guid. При необходимости подтверждается решение и перезаписывается очередь.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2584-2601`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2575-2592`
 
 ## 13 · C → B · Вернуть сессию в работу
 
 При наличии входящих запрашивается пробуждение. Выполнение зависит от работающего цикла проекта.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2639-2660`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2630-2651`
 
 ## Условия и наблюдения
 

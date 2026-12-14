@@ -63,7 +63,7 @@
    "label": "Собрать входы хода",
    "contract": "AgentLoopRequest { Conversation, ConversationGate, MessageIds, Llm, Tools, Profile, Context }",
    "description": "Сессия передаёт общий список истории, его блокировку и счётчик идентификаторов. Активные группы инструментов копируются, параметры генерации и лимиты цикла берутся из профиля; потолок tool-вызовов — из глобальных лимитов.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3009-3067"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3000-3058"
   },
   {
    "step": 2,
@@ -114,7 +114,7 @@
    "label": "Передать события по мере чтения",
    "contract": "AgentLoop.RunAsync(request, linkedCts.Token) → IAsyncEnumerable<AgentEvent> → OnAgentEvent(id, agentEvent)",
    "description": "Супервайзер суммирует Usage в ходе и сессии, учитывает сообщения и запуски инструментов, принимает финальный текст или ошибку. Каждое полученное событие передаёт подписчикам.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1549-1579"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1552-1582"
   },
   {
    "step": 7,

@@ -49,22 +49,22 @@
 `assign_task(task_id, agent) → AssignTask(session.Agent.Id, taskId, context.Actor, cancellationToken: cancellationToken)` · `src/Shoggoth.Core/Tools/Management/ManagementTools.cs:255-283`
 
 **04 · C → D** · Запись · Связать задачу с исполнителем\
-`TryBeginTurn() → EnsureWorktreeAsync(...) → KanbanService.Assign(taskId, id, actor)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2378-2434`
+`TryBeginTurn() → EnsureWorktreeAsync(...) → KanbanService.Assign(taskId, id, actor)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2369-2425`
 
 **05 · C → F** · Вызов · Отправить одно задание\
-`BuildAssignmentMessage(taskId, TaskCard) → Send(id, message, from: actor)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2436-2470`
+`BuildAssignmentMessage(taskId, TaskCard) → Send(id, message, from: actor)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2427-2461`
 
 **06 · F → E** · Запись · Запустить автономный ход\
 `DrainInbox(session, persistHistory) → bool hasNonHumanSource` · `src/Shoggoth.Core/Runtime/AgentInbox.cs:258-286`
 
 **07 · E → C** · Ответ · Определить адресата ответа\
-`RouteFinalText(AgentSession, string text, bool suppressPush, bool isUserTurn) → FinalTextRoute` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1938-2001`
+`RouteFinalText(AgentSession, string text, bool suppressPush, bool isUserTurn) → FinalTextRoute` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1929-1992`
 
 **08 · C → A** · Событие · Вернуть отчёт через входящие\
-`BuildSubordinateStatus(spawner) → EnqueueToAgent(spawner, InboxMessage) → Wake(spawner)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2003-2023`
+`BuildSubordinateStatus(spawner) → EnqueueToAgent(spawner, InboxMessage) → Wake(spawner)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1994-2014`
 
 **09 · C → A** · Особый случай · Если исполнитель сообщил сбой\
-`NotifySpawnerOfFailure(session, outcome) → AgentTurnFailed · AttentionSignalKind.Failure · InboxMessage` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2050-2109`
+`NotifySpawnerOfFailure(session, outcome) → AgentTurnFailed · AttentionSignalKind.Failure · InboxMessage` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2041-2100`
 
 **10 · B → C** · Вызов · Отдельная ветка делегирования\
 `delegate_task · task, profile, name, slot_priority → Send(id, task, context.Actor, wake: false) → RunTurnAsync(id, cancellationToken, suppressFinalTextRouting: true)` · `src/Shoggoth.Core/Tools/Management/ManagementTools.cs:832-870`
@@ -83,12 +83,12 @@
 
 ## Методы C# в диапазонах шагов
 
-- 01 · [SpawnAgentTool.ExecuteAsync · 316-364](../catalog/methods-8.md#method-150)
-- 02 · [AgentSupervisor.SpawnAndAssignAsync · 564-596](../catalog/methods-2.md#method-31)
+- 01 · [SpawnAgentTool.ExecuteAsync · 316-364](../catalog/methods-8.md#method-152)
+- 02 · [AgentSupervisor.SpawnAndAssignAsync · 564-596](../catalog/methods-2.md#method-30)
 - 03 · [AssignTaskTool.ExecuteAsync · 252-283](../catalog/methods-2.md#method-35)
-- 04, 05 · [AgentSupervisor.AssignTask · 2370-2446](../catalog/methods-1.md#method-12)
-- 05 · [AgentSupervisor.BuildAssignmentMessage · 2454-2470](../catalog/methods-1.md#method-13)
+- 04, 05 · [AgentSupervisor.AssignTask · 2361-2437](../catalog/methods-1.md#method-12)
+- 05 · [AgentSupervisor.BuildAssignmentMessage · 2445-2461](../catalog/methods-1.md#method-13)
 - 06 · [AgentInbox.DrainInbox · 258-288](../catalog/methods-1.md#method-1)
-- 07, 08 · [AgentSupervisor.RouteFinalText · 1938-2023](../catalog/methods-2.md#method-25)
-- 09 · [AgentSupervisor.NotifySpawnerOfFailure · 2050-2109](../catalog/methods-1.md#method-19)
+- 07, 08 · [AgentSupervisor.RouteFinalText · 1929-2014](../catalog/methods-2.md#method-24)
+- 09 · [AgentSupervisor.NotifySpawnerOfFailure · 2041-2100](../catalog/methods-1.md#method-19)
 - 10, 11, 12 · [DelegateTaskTool.ExecuteAsync · 832-902](../catalog/methods-3.md#method-46)

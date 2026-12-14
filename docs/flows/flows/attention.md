@@ -36,19 +36,19 @@
 Шаги с условиями обозначают ветви. Пути начинаются в QwenShoggoth, `@` указывает на Shoggoth-Connector.
 
 **01 · A → B** · Запись · Сохранить отчёт\
-`RouteFinalText → AgentFinalReport · {agent, report}` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1938-1952`
+`RouteFinalText → AgentFinalReport · {agent, report}` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1929-1943`
 
 **02 · A → A** · Вызов · Проверить активность потомков\
-`HasActiveDescendant(AgentId id) → bool` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1897-1921`
+`HasActiveDescendant(AgentId id) → bool` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1888-1912`
 
 **03 · A → C** · Событие · Если потомки свободны\
-`Record(agentId, AttentionSignalKind.FinalReport, text)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1953-1962`
+`Record(agentId, AttentionSignalKind.FinalReport, text)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1944-1953`
 
 **04 · A → C** · Событие · Если задан вопрос человеку\
 `DecisionAsked → Record(agentId, Question, request.Questions[0].Question)` · `src/Shoggoth.Core/Board/HumanDecisions.cs:111-122`
 
 **05 · A → C** · Событие · При сообщении об ошибке\
-`AgentTurnFailed → Record(agentId, Failure, outcome.Error)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2088-2109`
+`AgentTurnFailed → Record(agentId, Failure, outcome.Error)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2079-2100`
 
 **06 · C → C** · Запись · Обновить буфер проекта\
 `Add(agentId, kind, ts, text, notify) → AttentionItem` · `src/Shoggoth.Core/Events/AttentionService.cs:114-137`
@@ -85,10 +85,10 @@
 
 ## Методы C# в диапазонах шагов
 
-- 01, 03 · [AgentSupervisor.RouteFinalText · 1938-2023](../catalog/methods-2.md#method-25)
-- 02 · [AgentSupervisor.HasActiveDescendant · 1897-1921](../catalog/methods-1.md#method-17)
-- 04 · [KanbanService.AskHuman · 106-123](../catalog/methods-4.md#method-73)
-- 05 · [AgentSupervisor.NotifySpawnerOfFailure · 2050-2109](../catalog/methods-1.md#method-19)
+- 01, 03 · [AgentSupervisor.RouteFinalText · 1929-2014](../catalog/methods-2.md#method-24)
+- 02 · [AgentSupervisor.HasActiveDescendant · 1888-1912](../catalog/methods-1.md#method-17)
+- 04 · [KanbanService.AskHuman · 106-123](../catalog/methods-4.md#method-75)
+- 05 · [AgentSupervisor.NotifySpawnerOfFailure · 2041-2100](../catalog/methods-1.md#method-19)
 - 06 · [AttentionService.Add · 114-129](../catalog/methods-2.md#method-36)
 - 06 · [AttentionService.Snippet · 133-137](../catalog/methods-3.md#method-38)
 - 08, 09 · [AttentionService.Restore · 62-112](../catalog/methods-2.md#method-37)

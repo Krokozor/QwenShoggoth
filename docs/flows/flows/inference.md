@@ -85,14 +85,14 @@
 
 ## Методы C# в диапазонах шагов
 
-- 02 · [MigratingTurnClient.StreamAsync · 61-83](../catalog/methods-5.md#method-99)
-- 03, 14 · [SlotManager.SlotLeaseLlmClient.StreamAsync · 673-829](../catalog/methods-7.md#method-148)
-- 05 · [OpenAiLlmClient.BuildPayload · 229-291](../catalog/methods-5.md#method-102)
-- 06 · [OpenAiLlmClient.BuildContentParts · 371-403](../catalog/methods-5.md#method-101)
+- 02 · [MigratingTurnClient.StreamAsync · 61-83](../catalog/methods-5.md#method-101)
+- 03, 14 · [SlotManager.SlotLeaseLlmClient.StreamAsync · 673-829](../catalog/methods-8.md#method-150)
+- 05 · [OpenAiLlmClient.BuildPayload · 229-291](../catalog/methods-5.md#method-104)
+- 06 · [OpenAiLlmClient.BuildContentParts · 371-403](../catalog/methods-5.md#method-103)
 - 07 · [GatewayRedaction.Scrub · 19-29](../catalog/methods-3.md#method-60)
 - 07 · [GatewayRedaction.Visit · 31-53](../catalog/methods-4.md#method-61)
-- 08, 09, 12 · [OpenAiLlmClient.StreamAsync · 67-158](../catalog/methods-6.md#method-107)
-- 10 · [OpenAiLlmClient.ParseChunks · 444-556](../catalog/methods-5.md#method-104)
+- 08, 09, 12 · [OpenAiLlmClient.StreamAsync · 67-158](../catalog/methods-6.md#method-109)
+- 10 · [OpenAiLlmClient.ParseChunks · 444-556](../catalog/methods-6.md#method-106)
 - 11 · [AgentLoop.RunAsync · 22-529](../catalog/methods-1.md#method-8)
-- 13 · [RetryingLlmClient.IsRetryable · 77-88](../catalog/methods-7.md#method-129)
-- 13 · [RetryingLlmClient.StreamAsync · 30-75](../catalog/methods-7.md#method-130)
+- 13 · [RetryingLlmClient.IsRetryable · 77-88](../catalog/methods-7.md#method-131)
+- 13 · [RetryingLlmClient.StreamAsync · 30-75](../catalog/methods-7.md#method-132)

@@ -14,7 +14,7 @@ API ищет задачу и сеанс в активном проекте. Пу
 
 Занятый агент или неизвестное явное имя репозитория прерывают назначение. Результат подготовки рабочей копии фиксируется как worktree.ready или worktree.failed.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2378-2410`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2369-2401`
 
 ## 03 · E → F · Проверить существующую копию
 
@@ -32,7 +32,7 @@ API ищет задачу и сеанс в активном проекте. Пу
 
 После подготовки проверяются отмена и остановка. Сеанс сохраняет WorkDir и CurrentTaskId. При notify агент получает описание задания. Подготовка Git и сохранение выполняются отдельно.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2417-2445`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2408-2436`
 
 ## 06 · G → F · Зафиксировать правки агента
 

@@ -83,7 +83,7 @@
    "label": "Во время исполнения",
    "contract": "ToolContext.ReportOutput → ToolOutputSink(callId, chunk) → ToolOutputEvent",
    "description": "Инструмент может передавать вывод через супервайзер до возврата из ExecuteAsync. Канал привязан к идентификатору конкретного вызова.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3061-3067"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3052-3058"
   },
   {
    "step": 13,

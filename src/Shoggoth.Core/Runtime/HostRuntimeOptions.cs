@@ -61,6 +61,40 @@ public sealed class HostRuntimeOptions
     /// </summary>
     public int SlotWaitTimeoutSeconds { get; set; } = 300;
 
+    private readonly object _retrySync = new();
+
+    /// <summary>
+    /// Снимок всей политики ретраев одним куском (issue #51): ход берёт его на
+    /// старте, поэтому смена настроек в UI действует со следующего хода. Лок
+    /// гарантирует, что параллельное сохранение UI либо весь старый, либо весь
+    /// новый набор.
+    /// </summary>
+    public RetryPolicySnapshot SnapshotRetryPolicy()
+    {
+        lock (_retrySync)
+        {
+            return new RetryPolicySnapshot(
+                RetryModes.Normalize(RetryMode),
+                RetryMaxAttempts,
+                RetryBackoffBaseMs,
+                RetryBackoffMaxMs,
+                PersistentRetryMaxMinutes);
+        }
+    }
+
+    /// <summary>Записать политику ретраев одним набором под тем же локом, что и <see cref="SnapshotRetryPolicy"/>.</summary>
+    public void ApplyRetryPolicy(string mode, int maxAttempts, int backoffBaseMs, int backoffMaxMs, int persistentMaxMinutes)
+    {
+        lock (_retrySync)
+        {
+            RetryMode = RetryModes.Normalize(mode);
+            RetryMaxAttempts = maxAttempts;
+            RetryBackoffBaseMs = backoffBaseMs;
+            RetryBackoffMaxMs = backoffMaxMs;
+            PersistentRetryMaxMinutes = persistentMaxMinutes;
+        }
+    }
+
     /// <summary>Клампинг мусорных значений из конфига (паттерн ToolLimitsOptions.Sanitize).</summary>
     public void Sanitize()
     {
@@ -100,6 +134,26 @@ public sealed class HostRuntimeOptions
             SlotWaitTimeoutSeconds = 300;
         }
     }
+}
+
+/// <summary>
+/// Неизменяемый снапшот политики ретраев хода (issue #51, DESIGN §16.1): весь
+/// набор читается одним куском на старте принятого хода, текущий ход идёт в
+/// стабильном профиле, смена настроек действует со следующего.
+/// </summary>
+public sealed record RetryPolicySnapshot(
+    string Mode,
+    int MaxAttempts,
+    int BackoffBaseMs,
+    int BackoffMaxMs,
+    int PersistentMaxMinutes)
+{
+    /// <summary>
+    /// Дефолт, когда у хоста нет опций (тесты, минимальная сборка). Снимок
+    /// свежего <see cref="HostRuntimeOptions"/> — единый источник дефолтов:
+    /// смена инициализаторов не разъедется с этим фолбэком.
+    /// </summary>
+    public static RetryPolicySnapshot Default { get; } = new HostRuntimeOptions().SnapshotRetryPolicy();
 }
 
 /// <summary>

@@ -37,7 +37,7 @@ LiveHub держит временный текст и вывод инструм�
 `Hub.RecentEvents(AgentId) · Changed += OnChanged · StreamChanged += OnStreamChanged` · `src/Shoggoth.Host/Components/Pages/AgentChat.razor:514-528`
 
 **03 · A → B** · Событие · Передать событие\
-`SafeEvents.Invoke(OnAgentEvent, id, agentEvent, OnEventError)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1548-1579`
+`SafeEvents.Invoke(OnAgentEvent, id, agentEvent, OnEventError)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1551-1582`
 
 **04 · B → C** · Запись · Дописать фрагмент\
 `TokenEvent | ReasoningEvent → AppendStream(AgentId, string, bool)` · `src/Shoggoth.Host/LiveHub.cs:233-249`
@@ -76,9 +76,9 @@ LiveHub держит временный текст и вывод инструм�
 
 ## Методы C# в диапазонах шагов
 
-- 01 · [LiveHub.Attach · 117-141](../catalog/methods-4.md#method-80)
-- 03 · [AgentSupervisor.RunClaimedTurnAsync · 1430-1763](../catalog/methods-2.md#method-26)
-- 04, 05, 09, 10 · [LiveHub.OnAgentEvent · 233-301](../catalog/methods-4.md#method-82)
-- 06 · [LiveHub.AppendStream · 303-322](../catalog/methods-4.md#method-78)
-- 11 · [LiveHub.OnSessionsChanged · 190-194](../catalog/methods-4.md#method-83)
-- 11 · [LiveHub.OnTurnEnded · 181-188](../catalog/methods-5.md#method-84)
+- 01 · [LiveHub.Attach · 117-141](../catalog/methods-4.md#method-82)
+- 03 · [AgentSupervisor.RunClaimedTurnAsync · 1430-1766](../catalog/methods-2.md#method-25)
+- 04, 05, 09, 10 · [LiveHub.OnAgentEvent · 233-301](../catalog/methods-5.md#method-84)
+- 06 · [LiveHub.AppendStream · 303-322](../catalog/methods-4.md#method-80)
+- 11 · [LiveHub.OnSessionsChanged · 190-194](../catalog/methods-5.md#method-85)
+- 11 · [LiveHub.OnTurnEnded · 181-188](../catalog/methods-5.md#method-86)

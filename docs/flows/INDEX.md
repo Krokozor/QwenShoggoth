@@ -27,7 +27,7 @@ QwenShoggoth `main` · Shoggoth-Connector `b521594`
 5. [Генерация и выполнение инструментов](flows/agent-loop.md) · `loop` · 14 шагов
 6. [Поручение и возврат отчёта](flows/delegation.md) · `delegation` · 12 шагов
 7. [Выбор модели и срок аренды слота](flows/slot-manager.md) · `slot` · 14 шагов
-8. [Повтор, отмена и завершение хода](flows/retry-policy.md) · `retry` · 14 шагов
+8. [Повтор, отмена и завершение хода](flows/retry-policy.md) · `retry` · 15 шагов
 9. [Поток ответа в чате](flows/live.md) · `live` · 13 шагов
 10. [Сигналы внимания и восстановление](flows/attention.md) · `attention` · 14 шагов
 
@@ -78,11 +78,11 @@ QwenShoggoth `main` · Shoggoth-Connector `b521594`
   - [AgentInbox.DrainInbox … AgentSupervisor.PersistHistory](catalog/methods-1.md)
   - [AgentSupervisor.QueueFor … AttentionService.Restore](catalog/methods-2.md)
   - [AttentionService.Snippet … GatewayRedaction.Scrub](catalog/methods-3.md)
-  - [GatewayRedaction.Visit … LiveHub.OnSessionsChanged](catalog/methods-4.md)
-  - [LiveHub.OnTurnEnded … OpenAiLlmClient.ReadQueueAsync](catalog/methods-5.md)
-  - [OpenAiLlmClient.SendForStreamAsync … RebuildService.RunTestGateAsync](catalog/methods-6.md)
-  - [RebuildTool.ExecuteAsync … SlotManager.SlotLeaseLlmClient.StreamAsync](catalog/methods-7.md)
-  - [SlotManager.SyncGateway … WatchdogLoop.RunAsync](catalog/methods-8.md)
+  - [GatewayRedaction.Visit … LiveHub.OnActiveChanged](catalog/methods-4.md)
+  - [LiveHub.OnAgentEvent … OpenAiLlmClient.ObserveQueueAsync](catalog/methods-5.md)
+  - [OpenAiLlmClient.ParseChunks … RebuildService.RebuildCoreAsync](catalog/methods-6.md)
+  - [RebuildService.RunTestGateAsync … SlotManager.SlotLeaseLlmClient.AcquireSlotAsync](catalog/methods-7.md)
+  - [SlotManager.SlotLeaseLlmClient.StreamAsync … WatchdogLoop.RunAsync](catalog/methods-8.md)
 
 ## Проверка актуальности
 

@@ -60,7 +60,7 @@
    "label": "Сохранить отчёт",
    "contract": "RouteFinalText → AgentFinalReport · {agent, report}",
    "description": "Для успешного хода с непустым финальным текстом сохраняются LastReport и событие agent.final_report. Решение о показе сигнала в событие не входит.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1938-1952"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1929-1943"
   },
   {
    "step": 2,
@@ -70,7 +70,7 @@
    "label": "Проверить активность потомков",
    "contract": "HasActiveDescendant(AgentId id) → bool",
    "description": "Для каждой сессии проверяется цепочка SpawnedBy. Если найден работающий потомок, директор ещё может получить продолжение. Простаивающий исполнитель не мешает сигналу.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1897-1921"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1888-1912"
   },
   {
    "step": 3,
@@ -80,7 +80,7 @@
    "label": "Если потомки свободны",
    "contract": "Record(agentId, AttentionSignalKind.FinalReport, text)",
    "description": "Живой путь добавляет сигнал об отчёте только при отсутствии активного потомка. Иначе в журнале остаётся отчёт без уведомления.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1953-1962"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1944-1953"
   },
   {
    "step": 4,
@@ -100,7 +100,7 @@
    "label": "При сообщении об ошибке",
    "contract": "AgentTurnFailed → Record(agentId, Failure, outcome.Error)",
    "description": "При уведомлении живого родителя среда записывает ошибку хода, добавляет сигнал и ставит сообщение во входящие родителя. Отмена и остановка этот путь пропускают.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2088-2109"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2079-2100"
   },
   {
    "step": 6,

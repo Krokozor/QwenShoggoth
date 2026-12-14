@@ -81,5 +81,5 @@
 - 03 · [FileAgentStore.SaveUpload · 211-239](../catalog/methods-3.md#method-50)
 - 07 · [AgentInbox.Send · 73-149](../catalog/methods-1.md#method-3)
 - 08 · [AgentInbox.ToUserChatMessage · 334-348](../catalog/methods-1.md#method-4)
-- 09, 11 · [OpenAiLlmClient.BuildContentParts · 371-403](../catalog/methods-5.md#method-101)
-- 11 · [OpenAiLlmClient.TryBuildDataUrl · 410-433](../catalog/methods-6.md#method-108)
+- 09, 11 · [OpenAiLlmClient.BuildContentParts · 371-403](../catalog/methods-5.md#method-103)
+- 11 · [OpenAiLlmClient.TryBuildDataUrl · 410-433](../catalog/methods-6.md#method-110)

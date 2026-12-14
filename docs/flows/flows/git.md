@@ -45,7 +45,7 @@
 `POST /api/board/{id}/assign · AssignTaskRequest → AssignTask` · `src/Shoggoth.Host/Api.cs:146-186`
 
 **02 · B → E** · Вызов · Зарезервировать сеанс\
-`TryBeginTurn() → ResolveRepo(card.Repo) → EnsureWorktreeAsync` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2378-2410`
+`TryBeginTurn() → ResolveRepo(card.Repo) → EnsureWorktreeAsync` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2369-2401`
 
 **03 · E → F** · Вызов · Проверить существующую копию\
 `CheckWorktreeAsync(repo, path, branch, token) → GitResult` · `src/Shoggoth.Core/Git/GitWorkspace.cs:91-109`
@@ -54,7 +54,7 @@
 `BaseBranch → task/{projectId}/{taskId} → agents/{projectId}/{taskId}/{agentId}` · `src/Shoggoth.Core/Git/GitWorkspace.cs:122-166`
 
 **05 · B → C** · Запись · Зафиксировать назначение\
-`Assign(taskId, id, actor) → TaskCard · SaveState(ToRecord(session))` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2417-2445`
+`Assign(taskId, id, actor) → TaskCard · SaveState(ToRecord(session))` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2408-2436`
 
 **06 · G → F** · Запись · Зафиксировать правки агента\
 `git_commit(message, paths) → CommitAsync(context.WorkDir, message, paths, cancellationToken)` · `src/Shoggoth.Core/Tools/Git/GitTools.cs:153-173`
@@ -92,15 +92,15 @@
 ## Методы C# в диапазонах шагов
 
 - 01 · [Api.MapShoggothApi · 35-814](../catalog/methods-2.md#method-34)
-- 02, 05 · [AgentSupervisor.AssignTask · 2370-2446](../catalog/methods-1.md#method-12)
+- 02, 05 · [AgentSupervisor.AssignTask · 2361-2437](../catalog/methods-1.md#method-12)
 - 03 · [GitWorkspace.CheckWorktreeAsync · 91-110](../catalog/methods-4.md#method-63)
 - 04 · [GitWorkspace.EnsureWorktreeAsync · 116-167](../catalog/methods-4.md#method-64)
 - 06 · [GitCommitTool.ExecuteAsync · 153-173](../catalog/methods-4.md#method-62)
-- 07 · [ReviewService.CheckMergeAsync · 87-111](../catalog/methods-7.md#method-131)
-- 07 · [ReviewService.MergeCandidateAsync · 113-122](../catalog/methods-7.md#method-133)
-- 08 · [ReviewService.ReviewAsync · 69-108](../catalog/methods-7.md#method-138)
-- 09 · [ReviewService.RejectAsync · 110-154](../catalog/methods-7.md#method-137)
-- 10, 11, 14 · [ReviewService.MergeReviewedAsync · 197-245](../catalog/methods-7.md#method-136)
-- 12 · [ReviewService.MergeManuallyAsync · 275-317](../catalog/methods-7.md#method-134)
-- 13 · [ReviewService.MergeReservedAsync · 336-381](../catalog/methods-7.md#method-135)
-- 14 · [ReviewService.CleanupDoneTaskAsync · 252-269](../catalog/methods-7.md#method-132)
+- 07 · [ReviewService.CheckMergeAsync · 87-111](../catalog/methods-7.md#method-133)
+- 07 · [ReviewService.MergeCandidateAsync · 113-122](../catalog/methods-7.md#method-135)
+- 08 · [ReviewService.ReviewAsync · 69-108](../catalog/methods-7.md#method-140)
+- 09 · [ReviewService.RejectAsync · 110-154](../catalog/methods-7.md#method-139)
+- 10, 11, 14 · [ReviewService.MergeReviewedAsync · 197-245](../catalog/methods-7.md#method-138)
+- 12 · [ReviewService.MergeManuallyAsync · 275-317](../catalog/methods-7.md#method-136)
+- 13 · [ReviewService.MergeReservedAsync · 336-381](../catalog/methods-7.md#method-137)
+- 14 · [ReviewService.CleanupDoneTaskAsync · 252-269](../catalog/methods-7.md#method-134)

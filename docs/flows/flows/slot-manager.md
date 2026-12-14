@@ -38,10 +38,10 @@
 Шаги с условиями обозначают ветви. Пути начинаются в QwenShoggoth, `@` указывает на Shoggoth-Connector.
 
 **01 · A → A** · Вызов · Проверить прошлую аренду\
-`AcquireOrReuseTurnLease(AgentSession) → SlotManager.TurnSlotLease` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2705-2720`
+`AcquireOrReuseTurnLease(AgentSession) → SlotManager.TurnSlotLease` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2696-2711`
 
 **02 · A → B** · Вызов · Если нужна новая аренда\
-`AcquireTurnLease(string? pinnedServerId, int slotPriority, string? agentId) → TurnSlotLease` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2754-2799`
+`AcquireTurnLease(string? pinnedServerId, int slotPriority, string? agentId) → TurnSlotLease` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2745-2790`
 
 **03 · B → B** · Вызов · Выбрать доступный сервер\
 `ResolveEndpoint(string? pinnedServerId) → ServerEndpoint · HasFreeSlot(endpoint)` · `src/Shoggoth.Core/Slots/SlotManager.cs:309-342`
@@ -74,7 +74,7 @@
 `Usage.Release(agentId, serverId) при !_holdSlot · ReportSuccess(serverId) или ReportFailure(serverId)` · `src/Shoggoth.Core/Slots/SlotManager.cs:782-813`
 
 **13 · A → D** · Вызов · В конце хода\
-`migrator.CurrentLease → session.HeldSlotLease или lease.Release()` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1673-1692`
+`migrator.CurrentLease → session.HeldSlotLease или lease.Release()` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1676-1695`
 
 **14 · D → E** · Ответ · Передать освободившееся место\
 `ReleaseHeldSlot() → PriorityGate.Release() → CompleteNext() → TaskSource.TrySetResult()` · `src/Shoggoth.Core/Slots/PriorityGate.cs:130-170`
@@ -87,18 +87,18 @@
 
 ## Методы C# в диапазонах шагов
 
-- 01 · [AgentSupervisor.AcquireOrReuseTurnLease · 2705-2720](../catalog/methods-1.md#method-9)
-- 02 · [AgentSupervisor.AcquireTurnLeaseForSession · 2754-2762](../catalog/methods-1.md#method-10)
-- 02 · [AgentSupervisor.RecordServerFallback · 2769-2800](../catalog/methods-2.md#method-22)
-- 03 · [SlotManager.HasFreeSlot · 341-342](../catalog/methods-7.md#method-143)
-- 03 · [SlotManager.ResolveEndpoint · 309-334](../catalog/methods-7.md#method-146)
-- 04 · [SlotManager.AcquireTurnLease · 375-398](../catalog/methods-7.md#method-140)
-- 05, 13 · [AgentSupervisor.RunClaimedTurnAsync · 1430-1763](../catalog/methods-2.md#method-26)
-- 06 · [MigratingTurnClient.MigrateIfNeeded · 92-138](../catalog/methods-5.md#method-98)
-- 07 · [MigratingTurnClient.StreamAsync · 61-83](../catalog/methods-5.md#method-99)
-- 08, 11, 12 · [SlotManager.SlotLeaseLlmClient.StreamAsync · 673-829](../catalog/methods-7.md#method-148)
-- 09 · [PriorityGate.AcquireAsync · 86-87](../catalog/methods-6.md#method-112)
-- 09 · [PriorityGate.AcquireAsync · 89-127](../catalog/methods-6.md#method-113)
-- 10 · [SlotManager.SlotLeaseLlmClient.AcquireSlotAsync · 835-855](../catalog/methods-7.md#method-147)
-- 14 · [PriorityGate.CompleteNext · 151-170](../catalog/methods-6.md#method-114)
-- 14 · [PriorityGate.Release · 130-145](../catalog/methods-6.md#method-116)
+- 01 · [AgentSupervisor.AcquireOrReuseTurnLease · 2696-2711](../catalog/methods-1.md#method-9)
+- 02 · [AgentSupervisor.AcquireTurnLeaseForSession · 2745-2753](../catalog/methods-1.md#method-10)
+- 02 · [AgentSupervisor.RecordServerFallback · 2760-2791](../catalog/methods-2.md#method-22)
+- 03 · [SlotManager.HasFreeSlot · 341-342](../catalog/methods-7.md#method-145)
+- 03 · [SlotManager.ResolveEndpoint · 309-334](../catalog/methods-7.md#method-148)
+- 04 · [SlotManager.AcquireTurnLease · 375-398](../catalog/methods-7.md#method-142)
+- 05, 13 · [AgentSupervisor.RunClaimedTurnAsync · 1430-1766](../catalog/methods-2.md#method-25)
+- 06 · [MigratingTurnClient.MigrateIfNeeded · 92-138](../catalog/methods-5.md#method-100)
+- 07 · [MigratingTurnClient.StreamAsync · 61-83](../catalog/methods-5.md#method-101)
+- 08, 11, 12 · [SlotManager.SlotLeaseLlmClient.StreamAsync · 673-829](../catalog/methods-8.md#method-150)
+- 09 · [PriorityGate.AcquireAsync · 86-87](../catalog/methods-6.md#method-114)
+- 09 · [PriorityGate.AcquireAsync · 89-127](../catalog/methods-6.md#method-115)
+- 10 · [SlotManager.SlotLeaseLlmClient.AcquireSlotAsync · 835-855](../catalog/methods-7.md#method-149)
+- 14 · [PriorityGate.CompleteNext · 151-170](../catalog/methods-6.md#method-116)
+- 14 · [PriorityGate.Release · 130-145](../catalog/methods-6.md#method-118)

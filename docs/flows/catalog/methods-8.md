@@ -4,7 +4,24 @@
 
 Методы с телом в src, чьи строки пересекаются с шагами сценариев. Ссылка ведёт к определению. Совпадение строк само по себе не доказывает вызов. Для перегрузок сравните параметры и путь.
 
-<a name="method-149"></a>
+<a name="method-150"></a>
+
+## `SlotManager.SlotLeaseLlmClient.StreamAsync`
+
+`Shoggoth.Core.Slots` · `src/Shoggoth.Core/Slots/SlotManager.cs:673-829`
+
+```csharp
+public async IAsyncEnumerable<LlmChunk> StreamAsync(LlmRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+```
+
+- [slot · 08](../flows/slot-manager.md)
+- [slot · 11](../flows/slot-manager.md)
+- [slot · 12](../flows/slot-manager.md)
+- [inference · 03](../flows/inference.md)
+- [inference · 14](../flows/inference.md)
+- [queue · 03](../flows/slot-queue.md)
+
+<a name="method-151"></a>
 
 ## `SlotManager.SyncGateway`
 
@@ -16,7 +33,7 @@ public void SyncGateway(IReadOnlyList<(ServerEndpoint Endpoint, int Free)> snaps
 
 - [discovery · 09](../flows/discovery.md)
 
-<a name="method-150"></a>
+<a name="method-152"></a>
 
 ## `SpawnAgentTool.ExecuteAsync`
 
@@ -28,7 +45,7 @@ public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context
 
 - [delegation · 01](../flows/delegation.md)
 
-<a name="method-151"></a>
+<a name="method-153"></a>
 
 ## `TaskDependencies.Evaluate`
 
@@ -40,7 +57,7 @@ public static IReadOnlyDictionary<string, TaskReadiness> Evaluate(IReadOnlyList<
 
 - [board · 12](../flows/board.md)
 
-<a name="method-152"></a>
+<a name="method-154"></a>
 
 ## `TaskDescriptionService.Add`
 
@@ -52,7 +69,7 @@ public TaskDescriptionVersion Add(string taskId, string text, DescriptionVersion
 
 - [jobs · 09](../flows/jobs.md)
 
-<a name="method-153"></a>
+<a name="method-155"></a>
 
 ## `TaskHistoryService.ForTask`
 
@@ -64,7 +81,7 @@ public IReadOnlyList<TaskHistoryEntry> ForTask(string taskId, int limit = 0)
 
 - [board · 13](../flows/board.md)
 
-<a name="method-154"></a>
+<a name="method-156"></a>
 
 ## `TerminalRouter.RouteTerminal`
 
@@ -76,7 +93,7 @@ public void RouteTerminal(AgentSession session, TerminalToolCalledEvent called)
 
 - [human · 04](../flows/human.md)
 
-<a name="method-155"></a>
+<a name="method-157"></a>
 
 ## `ToolPolicy.IsTerminalAllowed`
 
@@ -88,7 +105,7 @@ public static bool IsTerminalAllowed(AgentProfile profile, string toolName)
 
 - [human · 01](../flows/human.md)
 
-<a name="method-156"></a>
+<a name="method-158"></a>
 
 ## `WatchdogLoop.RunAsync`
 

@@ -4,7 +4,19 @@
 
 Методы с телом в src, чьи строки пересекаются с шагами сценариев. Ссылка ведёт к определению. Совпадение строк само по себе не доказывает вызов. Для перегрузок сравните параметры и путь.
 
-<a name="method-128"></a>
+<a name="method-129"></a>
+
+## `RebuildService.RunTestGateAsync`
+
+`Shoggoth.Core.SelfBuild` · `src/Shoggoth.Core/SelfBuild/RebuildService.cs:210-234`
+
+```csharp
+private Task<ProcessResult> RunTestGateAsync(CancellationToken cancellationToken, int attempt)
+```
+
+- [build · 06](../flows/build.md)
+
+<a name="method-130"></a>
 
 ## `RebuildTool.ExecuteAsync`
 
@@ -17,7 +29,7 @@ public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context
 - [build · 01](../flows/build.md)
 - [build · 09](../flows/build.md)
 
-<a name="method-129"></a>
+<a name="method-131"></a>
 
 ## `RetryingLlmClient.IsRetryable`
 
@@ -30,7 +42,7 @@ private static bool IsRetryable(Exception exception, CancellationToken cancellat
 - [retry · 03](../flows/retry-policy.md)
 - [inference · 13](../flows/inference.md)
 
-<a name="method-130"></a>
+<a name="method-132"></a>
 
 ## `RetryingLlmClient.StreamAsync`
 
@@ -43,7 +55,7 @@ public async IAsyncEnumerable<LlmChunk> StreamAsync(LlmRequest request, [Enumera
 - [retry · 03](../flows/retry-policy.md)
 - [inference · 13](../flows/inference.md)
 
-<a name="method-131"></a>
+<a name="method-133"></a>
 
 ## `ReviewService.CheckMergeAsync`
 
@@ -55,7 +67,7 @@ public async Task<MergeCheckResult> CheckMergeAsync(string taskId, IShellService
 
 - [git · 07](../flows/git.md)
 
-<a name="method-132"></a>
+<a name="method-134"></a>
 
 ## `ReviewService.CleanupDoneTaskAsync`
 
@@ -67,7 +79,7 @@ private async Task CleanupDoneTaskAsync(RepoConfig repo, string taskId, string a
 
 - [git · 14](../flows/git.md)
 
-<a name="method-133"></a>
+<a name="method-135"></a>
 
 ## `ReviewService.MergeCandidateAsync`
 
@@ -79,7 +91,7 @@ private async Task<GitResult> MergeCandidateAsync(string dir, MergeInputs inputs
 
 - [git · 07](../flows/git.md)
 
-<a name="method-134"></a>
+<a name="method-136"></a>
 
 ## `ReviewService.MergeManuallyAsync`
 
@@ -91,7 +103,7 @@ public async Task<ReviewResult> MergeManuallyAsync(string taskId, string actor, 
 
 - [git · 12](../flows/git.md)
 
-<a name="method-135"></a>
+<a name="method-137"></a>
 
 ## `ReviewService.MergeReservedAsync`
 
@@ -103,7 +115,7 @@ private async Task<GitResult> MergeReservedAsync(RepoConfig repo, TaskCard card,
 
 - [git · 13](../flows/git.md)
 
-<a name="method-136"></a>
+<a name="method-138"></a>
 
 ## `ReviewService.MergeReviewedAsync`
 
@@ -117,7 +129,7 @@ private async Task<ReviewResult> MergeReviewedAsync(RepoConfig repo, TaskCard ca
 - [git · 11](../flows/git.md)
 - [git · 14](../flows/git.md)
 
-<a name="method-137"></a>
+<a name="method-139"></a>
 
 ## `ReviewService.RejectAsync`
 
@@ -129,7 +141,7 @@ private async Task<ReviewResult> RejectAsync(TaskCard card, string? comments, st
 
 - [git · 09](../flows/git.md)
 
-<a name="method-138"></a>
+<a name="method-140"></a>
 
 ## `ReviewService.ReviewAsync`
 
@@ -141,7 +153,7 @@ public async Task<ReviewResult> ReviewAsync(string taskId, ReviewVerdict verdict
 
 - [git · 08](../flows/git.md)
 
-<a name="method-139"></a>
+<a name="method-141"></a>
 
 ## `SlotManager.AcquireForRouteAsync`
 
@@ -153,7 +165,7 @@ private Task AcquireForRouteAsync(string serverId, PriorityGate gate, int priori
 
 - [queue · 01](../flows/slot-queue.md)
 
-<a name="method-140"></a>
+<a name="method-142"></a>
 
 ## `SlotManager.AcquireTurnLease`
 
@@ -165,7 +177,7 @@ public TurnSlotLease AcquireTurnLease(string? pinnedServerId, int slotPriority, 
 
 - [slot · 04](../flows/slot-manager.md)
 
-<a name="method-141"></a>
+<a name="method-143"></a>
 
 ## `SlotManager.GatewayWait.Dispose`
 
@@ -177,7 +189,7 @@ public void Dispose()
 
 - [queue · 07](../flows/slot-queue.md)
 
-<a name="method-142"></a>
+<a name="method-144"></a>
 
 ## `SlotManager.GatewayWait.Update`
 
@@ -189,7 +201,7 @@ public void Update(int? position)
 
 - [queue · 07](../flows/slot-queue.md)
 
-<a name="method-143"></a>
+<a name="method-145"></a>
 
 ## `SlotManager.HasFreeSlot`
 
@@ -201,7 +213,7 @@ private bool HasFreeSlot(ServerEndpoint endpoint)
 
 - [slot · 03](../flows/slot-manager.md)
 
-<a name="method-144"></a>
+<a name="method-146"></a>
 
 ## `SlotManager.NotifyQueueChanged`
 
@@ -213,7 +225,7 @@ private void NotifyQueueChanged()
 
 - [queue · 07](../flows/slot-queue.md)
 
-<a name="method-145"></a>
+<a name="method-147"></a>
 
 ## `SlotManager.QueueFor`
 
@@ -225,7 +237,7 @@ public SlotWait? QueueFor(string agentId)
 
 - [queue · 08](../flows/slot-queue.md)
 
-<a name="method-146"></a>
+<a name="method-148"></a>
 
 ## `SlotManager.ResolveEndpoint`
 
@@ -237,7 +249,7 @@ public ServerEndpoint ResolveEndpoint(string? pinnedServerId)
 
 - [slot · 03](../flows/slot-manager.md)
 
-<a name="method-147"></a>
+<a name="method-149"></a>
 
 ## `SlotManager.SlotLeaseLlmClient.AcquireSlotAsync`
 
@@ -248,20 +260,3 @@ private async Task AcquireSlotAsync(CancellationToken cancellationToken)
 ```
 
 - [slot · 10](../flows/slot-manager.md)
-
-<a name="method-148"></a>
-
-## `SlotManager.SlotLeaseLlmClient.StreamAsync`
-
-`Shoggoth.Core.Slots` · `src/Shoggoth.Core/Slots/SlotManager.cs:673-829`
-
-```csharp
-public async IAsyncEnumerable<LlmChunk> StreamAsync(LlmRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
-```
-
-- [slot · 08](../flows/slot-manager.md)
-- [slot · 11](../flows/slot-manager.md)
-- [slot · 12](../flows/slot-manager.md)
-- [inference · 03](../flows/inference.md)
-- [inference · 14](../flows/inference.md)
-- [queue · 03](../flows/slot-queue.md)

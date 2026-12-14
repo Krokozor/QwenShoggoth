@@ -62,7 +62,7 @@
 `RunWakeLoopAsync(CancellationToken) → RunUntilIdleAsync(id, cancellationToken)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1327-1351`
 
 **09 · C → E** · Вызов · Проверить очередь под защитой\
-`_turnGates.AcquireAsync(id.Value, cancellationToken) → session.Inbox.Count` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2309-2336`
+`_turnGates.AcquireAsync(id.Value, cancellationToken) → session.Inbox.Count` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2300-2327`
 
 **10 · C → E** · Вызов · Начать ход один раз\
 `RunTurnAsync(AgentId, CancellationToken, bool suppressFinalTextRouting) → Task<TurnOutcome>` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1394-1418`
@@ -77,7 +77,7 @@
 `AcquireOrReuseTurnLease(session) → MigratingTurnClient → BuildLoopRequest(session, migrator, llmModel, llmServerId, llmVision)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1503-1529`
 
 **14 · C → C** · Ответ · После возврата из хода\
-`TurnOutcome.Busy · TurnOutcome.Error · TurnOutcome.Canceled · _turnGates.Release` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2336-2357`
+`TurnOutcome.Busy · TurnOutcome.Error · TurnOutcome.Canceled · _turnGates.Release` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2327-2348`
 
 ## Связанные тесты
 
@@ -88,10 +88,10 @@
 ## Методы C# в диапазонах шагов
 
 - 02, 03 · [Api.MapShoggothApi · 35-814](../catalog/methods-2.md#method-34)
-- 04 · [AgentSupervisor.Send · 1284-1290](../catalog/methods-2.md#method-30)
+- 04 · [AgentSupervisor.Send · 1284-1290](../catalog/methods-2.md#method-29)
 - 05, 06, 07 · [AgentInbox.Send · 73-149](../catalog/methods-1.md#method-3)
-- 08 · [AgentSupervisor.RunWakeLoopAsync · 1327-1351](../catalog/methods-2.md#method-29)
-- 09, 14 · [AgentSupervisor.RunUntilIdleAsync · 2309-2358](../catalog/methods-2.md#method-28)
-- 10 · [AgentSupervisor.RunTurnAsync · 1394-1428](../catalog/methods-2.md#method-27)
-- 11, 13 · [AgentSupervisor.RunClaimedTurnAsync · 1430-1763](../catalog/methods-2.md#method-26)
+- 08 · [AgentSupervisor.RunWakeLoopAsync · 1327-1351](../catalog/methods-2.md#method-28)
+- 09, 14 · [AgentSupervisor.RunUntilIdleAsync · 2300-2349](../catalog/methods-2.md#method-27)
+- 10 · [AgentSupervisor.RunTurnAsync · 1394-1428](../catalog/methods-2.md#method-26)
+- 11, 13 · [AgentSupervisor.RunClaimedTurnAsync · 1430-1766](../catalog/methods-2.md#method-25)
 - 12 · [AgentInbox.DrainInbox · 258-288](../catalog/methods-1.md#method-1)

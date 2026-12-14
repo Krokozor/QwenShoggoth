@@ -93,7 +93,7 @@
    "label": "В конце хода",
    "contract": "migrator.CurrentLease → session.HeldSlotLease или lease.Release()",
    "description": "Текущая аренда передаётся сессии только при ответе человеку от агента с живым руководителем и без остановки, паузы или отмены. Прочие исходы освобождают слот.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1673-1692"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1676-1695"
   },
   {
    "step": 14,

@@ -112,32 +112,32 @@
 
 `AgentRestoreSkipped` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:29-29`
 
-- AgentSupervisor.cs · 2516 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2516`
+- AgentSupervisor.cs · 2507 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2507`
 
 ## `agent.server_pinned`
 
 `AgentServerPinned` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:30-30`
 
-- AgentSupervisor.cs · 2862 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2862`
+- AgentSupervisor.cs · 2853 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2853`
 
 ## `agent.workdir_set`
 
 `AgentWorkDirSet` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:31-31`
 
-- AgentSupervisor.cs · 2941 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2941`
+- AgentSupervisor.cs · 2932 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2932`
 
 ## `agent.final_answer_target`
 
 `AgentFinalAnswerTarget` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:32-32`
 
-- AgentSupervisor.cs · 2969 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2969`
+- AgentSupervisor.cs · 2960 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2960`
 
 ## `agent.final_report`
 
 `AgentFinalReport` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:37-37`
 
 - AttentionService.cs · 70 · `src/Shoggoth.Core/Events/AttentionService.cs:70`
-- AgentSupervisor.cs · 1948 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1948`
+- AgentSupervisor.cs · 1939 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1939`
 
 ## `agent.reattached`
 
@@ -156,7 +156,7 @@
 `AgentTurnFailed` · `src/Shoggoth.Core/Events/DomainEventTypes.cs:46-46`
 
 - AttentionService.cs · 93 · `src/Shoggoth.Core/Events/AttentionService.cs:93`
-- AgentSupervisor.cs · 2090 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2090`
+- AgentSupervisor.cs · 2081 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2081`
 - AttentionCase.cs · 122 · `src/Shoggoth.Host/AttentionCase.cs:122`
 - TaskAttention.cs · 32 · `src/Shoggoth.Host/TaskAttention.cs:32`
 - TaskAttention.cs · 125 · `src/Shoggoth.Host/TaskAttention.cs:125`

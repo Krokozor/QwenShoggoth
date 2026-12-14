@@ -39,7 +39,7 @@
 Шаги с условиями обозначают ветви. Пути начинаются в QwenShoggoth, `@` указывает на Shoggoth-Connector.
 
 **01 · A → B** · Вызов · Собрать входы хода\
-`AgentLoopRequest { Conversation, ConversationGate, MessageIds, Llm, Tools, Profile, Context }` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3009-3067`
+`AgentLoopRequest { Conversation, ConversationGate, MessageIds, Llm, Tools, Profile, Context }` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3000-3058`
 
 **02 · B → C** · Вызов · Прочитать контекст итерации\
 `IReadOnlyList<ChatMessage> messages · TurnContext · PromptSnapshot.Render(messages)` · `src/Shoggoth.Core/Agents/AgentLoop.cs:45-72`
@@ -54,7 +54,7 @@
 `LlmChunkKind.ContentDelta · ReasoningDelta · ToolCallStart · ToolCallArguments · Final` · `src/Shoggoth.Core/Agents/AgentLoop.cs:102-162`
 
 **06 · B → A** · Событие · Передать события по мере чтения\
-`AgentLoop.RunAsync(request, linkedCts.Token) → IAsyncEnumerable<AgentEvent> → OnAgentEvent(id, agentEvent)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1549-1579`
+`AgentLoop.RunAsync(request, linkedCts.Token) → IAsyncEnumerable<AgentEvent> → OnAgentEvent(id, agentEvent)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1552-1582`
 
 **07 · B → B** · Особый случай · Если ответ пуст\
 `LoopGuard.RemoveDuplicates(...) · MaxEmptyRerolls · AgentErrorEvent` · `src/Shoggoth.Core/Agents/AgentLoop.cs:164-185`
@@ -72,7 +72,7 @@
 `ITool.ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken) → Task<string>` · `src/Shoggoth.Core/Tools/IToolRegistry.cs:153-177`
 
 **12 · F → A** · Событие · Во время исполнения\
-`ToolContext.ReportOutput → ToolOutputSink(callId, chunk) → ToolOutputEvent` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3061-3067`
+`ToolContext.ReportOutput → ToolOutputSink(callId, chunk) → ToolOutputEvent` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3052-3058`
 
 **13 · B → C** · Особый случай · При отмене инструмента\
 `OperationCanceledException → AddToolResponse(request, call.Id, content) → throw` · `src/Shoggoth.Core/Agents/AgentLoop.cs:390-409`
@@ -88,11 +88,11 @@
 
 ## Методы C# в диапазонах шагов
 
-- 01, 12 · [AgentSupervisor.BuildLoopRequest · 3001-3068](../catalog/methods-1.md#method-14)
+- 01, 12 · [AgentSupervisor.BuildLoopRequest · 2992-3059](../catalog/methods-1.md#method-14)
 - 02, 03, 05, 07, 08, 09, 10, 13 · [AgentLoop.RunAsync · 22-529](../catalog/methods-1.md#method-8)
-- 04 · [OpenAiLlmClient.StreamAsync · 67-158](../catalog/methods-6.md#method-107)
-- 06 · [AgentSupervisor.RunClaimedTurnAsync · 1430-1763](../catalog/methods-2.md#method-26)
-- 11 · [InMemoryToolRegistry.ExecuteAsync · 153-177](../catalog/methods-4.md#method-65)
+- 04 · [OpenAiLlmClient.StreamAsync · 67-158](../catalog/methods-6.md#method-109)
+- 06 · [AgentSupervisor.RunClaimedTurnAsync · 1430-1766](../catalog/methods-2.md#method-25)
+- 11 · [InMemoryToolRegistry.ExecuteAsync · 153-177](../catalog/methods-4.md#method-67)
 - 14 · [AgentLoop.AddToConversation · 635-648](../catalog/methods-1.md#method-5)
 - 14 · [AgentLoop.AddToolResponse · 616-628](../catalog/methods-1.md#method-6)
 - 14 · [AgentLoop.FlushBatch · 595-604](../catalog/methods-1.md#method-7)

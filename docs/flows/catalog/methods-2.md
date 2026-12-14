@@ -20,7 +20,7 @@ public SlotWait? QueueFor(AgentId id)
 
 ## `AgentSupervisor.RecordServerFallback`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2769-2800`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2760-2791`
 
 ```csharp
 private void RecordServerFallback(AgentSession session, string? pinned, string actualServerId)
@@ -32,7 +32,7 @@ private void RecordServerFallback(AgentSession session, string? pinned, string a
 
 ## `AgentSupervisor.RestoreSessions`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2478-2671`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2469-2662`
 
 ```csharp
 public int RestoreSessions()
@@ -47,21 +47,9 @@ public int RestoreSessions()
 
 <a name="method-24"></a>
 
-## `AgentSupervisor.RetryMode`
-
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1805-1810`
-
-```csharp
-private RetryModeKind RetryMode()
-```
-
-- [retry · 05](../flows/retry-policy.md)
-
-<a name="method-25"></a>
-
 ## `AgentSupervisor.RouteFinalText`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1938-2023`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1929-2014`
 
 ```csharp
 private FinalTextRoute RouteFinalText(AgentSession session, string text, bool suppressPush, bool isUserTurn)
@@ -73,11 +61,11 @@ private FinalTextRoute RouteFinalText(AgentSession session, string text, bool su
 - [attention · 01](../flows/attention.md)
 - [attention · 03](../flows/attention.md)
 
-<a name="method-26"></a>
+<a name="method-25"></a>
 
 ## `AgentSupervisor.RunClaimedTurnAsync`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1430-1763`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1430-1766`
 
 ```csharp
 private async Task<TurnOutcome> RunClaimedTurnAsync(AgentSession session, CancellationToken cancellationToken, bool suppressFinalTextRouting)
@@ -98,7 +86,7 @@ private async Task<TurnOutcome> RunClaimedTurnAsync(AgentSession session, Cancel
 - [retry · 13](../flows/retry-policy.md)
 - [live · 03](../flows/live.md)
 
-<a name="method-27"></a>
+<a name="method-26"></a>
 
 ## `AgentSupervisor.RunTurnAsync`
 
@@ -111,11 +99,11 @@ public async Task<TurnOutcome> RunTurnAsync(AgentId id, CancellationToken cancel
 - [turn · 10](../flows/agent-turn.md)
 - [retry · 14](../flows/retry-policy.md)
 
-<a name="method-28"></a>
+<a name="method-27"></a>
 
 ## `AgentSupervisor.RunUntilIdleAsync`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2309-2358`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2300-2349`
 
 ```csharp
 public async Task RunUntilIdleAsync(AgentId id, CancellationToken cancellationToken = default)
@@ -124,7 +112,7 @@ public async Task RunUntilIdleAsync(AgentId id, CancellationToken cancellationTo
 - [turn · 09](../flows/agent-turn.md)
 - [turn · 14](../flows/agent-turn.md)
 
-<a name="method-29"></a>
+<a name="method-28"></a>
 
 ## `AgentSupervisor.RunWakeLoopAsync`
 
@@ -137,7 +125,7 @@ public async Task RunWakeLoopAsync(CancellationToken cancellationToken = default
 - [turn · 08](../flows/agent-turn.md)
 - [human · 12](../flows/human.md)
 
-<a name="method-30"></a>
+<a name="method-29"></a>
 
 ## `AgentSupervisor.Send`
 
@@ -149,7 +137,7 @@ public void Send(AgentId id, string text, string from = Actors.Human, bool wake 
 
 - [turn · 04](../flows/agent-turn.md)
 
-<a name="method-31"></a>
+<a name="method-30"></a>
 
 ## `AgentSupervisor.SpawnAndAssignAsync`
 
@@ -160,6 +148,18 @@ public async Task<AgentId> SpawnAndAssignAsync(string profileId, string name, bo
 ```
 
 - [delegation · 02](../flows/delegation.md)
+
+<a name="method-31"></a>
+
+## `AgentSupervisor.TurnRetryBackoff`
+
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1808-1814`
+
+```csharp
+private static TimeSpan TurnRetryBackoff(int attempt, RetryPolicySnapshot policy)
+```
+
+- [retry · 05](../flows/retry-policy.md)
 
 <a name="method-32"></a>
 

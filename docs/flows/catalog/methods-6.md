@@ -6,6 +6,30 @@
 
 <a name="method-106"></a>
 
+## `OpenAiLlmClient.ParseChunks`
+
+`Shoggoth.Infrastructure.Llm` · `src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:444-556`
+
+```csharp
+private static IEnumerable<LlmChunk> ParseChunks(string json)
+```
+
+- [inference · 10](../flows/inference.md)
+
+<a name="method-107"></a>
+
+## `OpenAiLlmClient.ReadQueueAsync`
+
+`Shoggoth.Infrastructure.Llm` · `src/Shoggoth.Infrastructure/Llm/GatewayQueue.cs:71-90`
+
+```csharp
+private async Task<(string? State, int? Position)> ReadQueueAsync(string ticket, CancellationToken token)
+```
+
+- [queue · 05](../flows/slot-queue.md)
+
+<a name="method-108"></a>
+
 ## `OpenAiLlmClient.SendForStreamAsync`
 
 `Shoggoth.Infrastructure.Llm` · `src/Shoggoth.Infrastructure/Llm/GatewayQueue.cs:13-33`
@@ -16,7 +40,7 @@ private async Task<HttpResponseMessage> SendForStreamAsync(HttpRequestMessage re
 
 - [queue · 04](../flows/slot-queue.md)
 
-<a name="method-107"></a>
+<a name="method-109"></a>
 
 ## `OpenAiLlmClient.StreamAsync`
 
@@ -31,7 +55,7 @@ public async IAsyncEnumerable<LlmChunk> StreamAsync(LlmRequest request, [Enumera
 - [inference · 09](../flows/inference.md)
 - [inference · 12](../flows/inference.md)
 
-<a name="method-108"></a>
+<a name="method-110"></a>
 
 ## `OpenAiLlmClient.TryBuildDataUrl`
 
@@ -43,7 +67,7 @@ private string? TryBuildDataUrl(ChatAttachment attachment)
 
 - [attachments · 11](../flows/attachments.md)
 
-<a name="method-109"></a>
+<a name="method-111"></a>
 
 ## `PlaywrightBrowserHub.GetOrCreateBrowserAsync`
 
@@ -55,7 +79,7 @@ private async Task<AgentBrowser> GetOrCreateBrowserAsync(AgentId agentId, Cancel
 
 - [browser · 02](../flows/browser.md)
 
-<a name="method-110"></a>
+<a name="method-112"></a>
 
 ## `PlaywrightBrowserHub.NavigateAsync`
 
@@ -67,7 +91,7 @@ public Task<BrowserOutcome<BrowserPageInfo>> NavigateAsync(AgentId agentId, stri
 
 - [browser · 03](../flows/browser.md)
 
-<a name="method-111"></a>
+<a name="method-113"></a>
 
 ## `PlaywrightBrowserHub.RunAsync`
 
@@ -79,7 +103,7 @@ private async Task<BrowserOutcome<T>> RunAsync<T>(AgentId agentId, Func<IPage, T
 
 - [browser · 04](../flows/browser.md)
 
-<a name="method-112"></a>
+<a name="method-114"></a>
 
 ## `PriorityGate.AcquireAsync`
 
@@ -91,7 +115,7 @@ public Task AcquireAsync(int priority, CancellationToken cancellationToken = def
 
 - [slot · 09](../flows/slot-manager.md)
 
-<a name="method-113"></a>
+<a name="method-115"></a>
 
 ## `PriorityGate.AcquireAsync`
 
@@ -103,7 +127,7 @@ internal async Task AcquireAsync(int priority, string? agentId, CancellationToke
 
 - [slot · 09](../flows/slot-manager.md)
 
-<a name="method-114"></a>
+<a name="method-116"></a>
 
 ## `PriorityGate.CompleteNext`
 
@@ -115,7 +139,7 @@ private void CompleteNext()
 
 - [slot · 14](../flows/slot-manager.md)
 
-<a name="method-115"></a>
+<a name="method-117"></a>
 
 ## `PriorityGate.PositionOf`
 
@@ -127,7 +151,7 @@ internal int? PositionOf(string agentId)
 
 - [queue · 02](../flows/slot-queue.md)
 
-<a name="method-116"></a>
+<a name="method-118"></a>
 
 ## `PriorityGate.Release`
 
@@ -139,7 +163,7 @@ public void Release()
 
 - [slot · 14](../flows/slot-manager.md)
 
-<a name="method-117"></a>
+<a name="method-119"></a>
 
 ## `PriorityGate.UpdateRemoteCapacity`
 
@@ -151,7 +175,7 @@ internal void UpdateRemoteCapacity(int total, int free)
 
 - [discovery · 10](../flows/discovery.md)
 
-<a name="method-118"></a>
+<a name="method-120"></a>
 
 ## `PriorityGate.Waiter.Precedes`
 
@@ -163,7 +187,7 @@ public bool Precedes(Waiter other)
 
 - [queue · 02](../flows/slot-queue.md)
 
-<a name="method-119"></a>
+<a name="method-121"></a>
 
 ## `ProjectContainer.Pause`
 
@@ -175,7 +199,7 @@ public void Pause()
 
 - [project · 11](../flows/project.md)
 
-<a name="method-120"></a>
+<a name="method-122"></a>
 
 ## `ProjectContainer.Resume`
 
@@ -187,7 +211,7 @@ public void Resume(CancellationToken hostToken)
 
 - [project · 12](../flows/project.md)
 
-<a name="method-121"></a>
+<a name="method-123"></a>
 
 ## `ProjectRegistry.LoadAll`
 
@@ -200,7 +224,7 @@ public int LoadAll()
 - [project · 05](../flows/project.md)
 - [project · 07](../flows/project.md)
 
-<a name="method-122"></a>
+<a name="method-124"></a>
 
 ## `ProjectRegistry.SetActive`
 
@@ -212,7 +236,7 @@ public bool SetActive(string projectId)
 
 - [project · 10](../flows/project.md)
 
-<a name="method-123"></a>
+<a name="method-125"></a>
 
 ## `ProjectWakeService.ExecuteAsync`
 
@@ -224,7 +248,7 @@ protected override Task ExecuteAsync(CancellationToken stoppingToken)
 
 - [project · 09](../flows/project.md)
 
-<a name="method-124"></a>
+<a name="method-126"></a>
 
 ## `RebuildGate.Check`
 
@@ -236,7 +260,7 @@ public static GateResult Check(AgentSupervisor supervisor, KanbanService kanban)
 
 - [build · 03](../flows/build.md)
 
-<a name="method-125"></a>
+<a name="method-127"></a>
 
 ## `RebuildService.RebuildAsync`
 
@@ -248,7 +272,7 @@ public async Task<RebuildResult> RebuildAsync(CancellationToken cancellationToke
 
 - [build · 02](../flows/build.md)
 
-<a name="method-126"></a>
+<a name="method-128"></a>
 
 ## `RebuildService.RebuildCoreAsync`
 
@@ -262,15 +286,3 @@ private async Task<RebuildResult> RebuildCoreAsync(CancellationToken cancellatio
 - [build · 05](../flows/build.md)
 - [build · 07](../flows/build.md)
 - [build · 08](../flows/build.md)
-
-<a name="method-127"></a>
-
-## `RebuildService.RunTestGateAsync`
-
-`Shoggoth.Core.SelfBuild` · `src/Shoggoth.Core/SelfBuild/RebuildService.cs:210-234`
-
-```csharp
-private Task<ProcessResult> RunTestGateAsync(CancellationToken cancellationToken, int attempt)
-```
-
-- [build · 06](../flows/build.md)

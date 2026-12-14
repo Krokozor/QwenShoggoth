@@ -42,37 +42,37 @@
 `DrainInbox(AgentSession, Action<AgentSession>) → bool` · `src/Shoggoth.Core/Runtime/AgentInbox.cs:258-286`
 
 **03 · B → C** · Ответ · Снять список сообщений\
-`ConversationSnapshot() · HistoryPersistedCount` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1832-1839`
+`ConversationSnapshot() · HistoryPersistedCount` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1823-1830`
 
 **04 · C → D** · Запись · Записать разницу\
-`AppendHistory(agentId, snapshot.Skip(persisted).ToList()) или SaveHistory(agentId, snapshot)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1841-1852`
+`AppendHistory(agentId, snapshot.Skip(persisted).ToList()) или SaveHistory(agentId, snapshot)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1832-1843`
 
 **05 · D → E** · Запись · Добавить или заменить JSONL\
 `WriteJsonl<T> → WriteText · AppendJsonl<T> → AppendText` · `src/Shoggoth.Infrastructure/Storage/FileAgentStore.cs:384-397`
 
 **06 · C → D** · Запись · Сохранить итог хода\
-`PersistHistory(session) → SaveState(ToRecord(session))` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1731-1742`
+`PersistHistory(session) → SaveState(ToRecord(session))` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1734-1745`
 
 **07 · D → E** · Запись · Заменить состояние\
 `SaveState(AgentStateRecord) → JsonFileStore.Write(…, WithRedactedReport(record))` · `src/Shoggoth.Infrastructure/Storage/FileAgentStore.cs:90-96`
 
 **08 · C → D** · Вызов · После старта загрузить\
-`LoadAllStates() → IReadOnlyList<AgentStateRecord>` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2494-2507`
+`LoadAllStates() → IReadOnlyList<AgentStateRecord>` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2485-2498`
 
 **09 · C → C** · Особый случай · Если профиль отсутствует\
-`IEventLog.Append(DomainEventTypes.AgentRestoreSkipped)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2507-2528`
+`IEventLog.Append(DomainEventTypes.AgentRestoreSkipped)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2498-2519`
 
 **10 · E → D** · Ответ · Прочитать строки\
 `ReadJsonl<T>(relativePath) → IReadOnlyList<T>` · `src/Shoggoth.Infrastructure/Storage/FileAgentStore.cs:328-364`
 
 **11 · C → B** · Ответ · Воссоздать диалог\
-`LoadHistory(id).ToList() → Conversation · NextMessageId · AgentState.Idle` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2530-2582`
+`LoadHistory(id).ToList() → Conversation · NextMessageId · AgentState.Idle` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2521-2573`
 
 **12 · C → B** · Вызов · Сверить доставку\
-`IAgentStore.LoadInbox(id) → session.Inbox.Enqueue(message) · DeliveryId · DecisionId` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2584-2601`
+`IAgentStore.LoadInbox(id) → session.Inbox.Enqueue(message) · DeliveryId · DecisionId` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2575-2592`
 
 **13 · C → B** · Событие · Вернуть сессию в работу\
-`_sessions[session.Agent.Id] = session · Wake(AgentId)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2639-2660`
+`_sessions[session.Agent.Id] = session · Wake(AgentId)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2630-2651`
 
 ## Связанные тесты
 
@@ -84,10 +84,10 @@
 
 - 01 · [AgentInbox.PersistInbox · 322-328](../catalog/methods-1.md#method-2)
 - 02 · [AgentInbox.DrainInbox · 258-288](../catalog/methods-1.md#method-1)
-- 03, 04 · [AgentSupervisor.PersistHistory · 1832-1853](../catalog/methods-1.md#method-20)
+- 03, 04 · [AgentSupervisor.PersistHistory · 1823-1844](../catalog/methods-1.md#method-20)
 - 05 · [FileAgentStore.AppendJsonl · 392-398](../catalog/methods-3.md#method-47)
 - 05 · [FileAgentStore.WriteJsonl · 384-390](../catalog/methods-3.md#method-51)
-- 06 · [AgentSupervisor.RunClaimedTurnAsync · 1430-1763](../catalog/methods-2.md#method-26)
+- 06 · [AgentSupervisor.RunClaimedTurnAsync · 1430-1766](../catalog/methods-2.md#method-25)
 - 07 · [FileAgentStore.SaveState · 90-96](../catalog/methods-3.md#method-49)
-- 08, 09, 11, 12, 13 · [AgentSupervisor.RestoreSessions · 2478-2671](../catalog/methods-2.md#method-23)
+- 08, 09, 11, 12, 13 · [AgentSupervisor.RestoreSessions · 2469-2662](../catalog/methods-2.md#method-23)
 - 10 · [FileAgentStore.ReadJsonl · 328-365](../catalog/methods-3.md#method-48)

@@ -85,12 +85,12 @@ Host создаёт отдельный набор сервисов для каж
 
 ## Методы C# в диапазонах шагов
 
-- 04 · [JsonProjectStore.Find · 33-39](../catalog/methods-4.md#method-66)
-- 04 · [JsonProjectStore.LoadAll · 25-31](../catalog/methods-4.md#method-67)
-- 05, 07 · [ProjectRegistry.LoadAll · 64-89](../catalog/methods-6.md#method-121)
-- 09 · [ProjectWakeService.ExecuteAsync · 13-18](../catalog/methods-6.md#method-123)
-- 10 · [ProjectRegistry.SetActive · 180-203](../catalog/methods-6.md#method-122)
-- 11 · [ProjectContainer.Pause · 158-203](../catalog/methods-6.md#method-119)
-- 12 · [ProjectContainer.Resume · 209-218](../catalog/methods-6.md#method-120)
-- 13 · [LiveHub.Attach · 103-115](../catalog/methods-4.md#method-79)
-- 13 · [LiveHub.OnActiveChanged · 93-101](../catalog/methods-4.md#method-81)
+- 04 · [JsonProjectStore.Find · 33-39](../catalog/methods-4.md#method-68)
+- 04 · [JsonProjectStore.LoadAll · 25-31](../catalog/methods-4.md#method-69)
+- 05, 07 · [ProjectRegistry.LoadAll · 64-89](../catalog/methods-6.md#method-123)
+- 09 · [ProjectWakeService.ExecuteAsync · 13-18](../catalog/methods-6.md#method-125)
+- 10 · [ProjectRegistry.SetActive · 180-203](../catalog/methods-6.md#method-124)
+- 11 · [ProjectContainer.Pause · 158-203](../catalog/methods-6.md#method-121)
+- 12 · [ProjectContainer.Resume · 209-218](../catalog/methods-6.md#method-122)
+- 13 · [LiveHub.Attach · 103-115](../catalog/methods-4.md#method-81)
+- 13 · [LiveHub.OnActiveChanged · 93-101](../catalog/methods-4.md#method-83)

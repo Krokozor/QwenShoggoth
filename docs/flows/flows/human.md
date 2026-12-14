@@ -76,7 +76,7 @@
 `AgentInbox.DrainInbox(session, persistHistory) → bool` · `src/Shoggoth.Core/Runtime/AgentInbox.cs:258-285`
 
 **14 · F → B** · Ответ · После сбоя сверить входящие\
-`LoadInbox(record.Id) · DecisionId → ConfirmDecision(id)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2584-2601`
+`LoadInbox(record.Id) · DecisionId → ConfirmDecision(id)` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2575-2592`
 
 ## Связанные тесты
 
@@ -86,13 +86,13 @@
 
 ## Методы C# в диапазонах шагов
 
-- 01 · [ToolPolicy.IsTerminalAllowed · 39-41](../catalog/methods-8.md#method-155)
+- 01 · [ToolPolicy.IsTerminalAllowed · 39-41](../catalog/methods-8.md#method-157)
 - 02, 03 · [AgentLoop.RunAsync · 22-529](../catalog/methods-1.md#method-8)
-- 04 · [TerminalRouter.RouteTerminal · 37-84](../catalog/methods-8.md#method-154)
-- 05 · [KanbanService.AskHuman · 106-123](../catalog/methods-4.md#method-73)
+- 04 · [TerminalRouter.RouteTerminal · 37-84](../catalog/methods-8.md#method-156)
+- 05 · [KanbanService.AskHuman · 106-123](../catalog/methods-4.md#method-75)
 - 08, 10, 12 · [AgentSupervisor.AnswerDecision · 1296-1320](../catalog/methods-1.md#method-11)
-- 09, 11 · [KanbanService.AnswerDecision · 127-137](../catalog/methods-4.md#method-72)
-- 11 · [KanbanService.ConfirmDecision · 139-144](../catalog/methods-4.md#method-74)
-- 12 · [AgentSupervisor.RunWakeLoopAsync · 1327-1351](../catalog/methods-2.md#method-29)
+- 09, 11 · [KanbanService.AnswerDecision · 127-137](../catalog/methods-4.md#method-74)
+- 11 · [KanbanService.ConfirmDecision · 139-144](../catalog/methods-4.md#method-76)
+- 12 · [AgentSupervisor.RunWakeLoopAsync · 1327-1351](../catalog/methods-2.md#method-28)
 - 13 · [AgentInbox.DrainInbox · 258-288](../catalog/methods-1.md#method-1)
-- 14 · [AgentSupervisor.RestoreSessions · 2478-2671](../catalog/methods-2.md#method-23)
+- 14 · [AgentSupervisor.RestoreSessions · 2469-2662](../catalog/methods-2.md#method-23)
