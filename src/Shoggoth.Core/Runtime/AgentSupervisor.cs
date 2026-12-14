@@ -17,6 +17,7 @@ using Shoggoth.Core.Slots;
 using Shoggoth.Core.Storage;
 using Shoggoth.Core.Tools;
 using Shoggoth.Core.Tools.Images;
+using Shoggoth.Core.Tools.Management;
 using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
 namespace Shoggoth.Core.Runtime;
@@ -555,12 +556,23 @@ public sealed class AgentSupervisor
     public async Task<AgentId> SpawnAndAssignAsync(
         string profileId, string name, bool persistent, string? taskId, string actor,
         int slotPriority = 0, AgentId? spawnedBy = null, bool notify = false,
-        string? taskNote = null, CancellationToken cancellationToken = default)
+        string? taskNote = null, CancellationToken cancellationToken = default, string? gatewayModel = null)
     {
         if (!string.IsNullOrWhiteSpace(taskId) && _kanban.Find(taskId) is null)
             throw new InvalidOperationException($"Задача {taskId} не найдена на доске");
 
-        var id = Spawn(profileId, name, persistent, slotPriority: slotPriority, spawnedBy: spawnedBy);
+        string? serverId = null;
+        if (gatewayModel != null)
+        {
+            if (spawnedBy is not { } parent || !_sessions.TryGetValue(parent, out var director)
+                || director.Profile.EffectiveRole != AgentRole.Director)
+                throw new InvalidOperationException("Выбирать модель шлюза при спавне может только директор.");
+            serverId = GatewayAssignments.Resolve(_slots, gatewayModel);
+            if (_profiles.TryGetValue(profileId, out var profile)
+                && !string.IsNullOrWhiteSpace(profile.ServerId) && profile.ServerId != serverId)
+                throw new InvalidOperationException("В профиле уже закреплён другой сервер.");
+        }
+        var id = Spawn(profileId, name, persistent, slotPriority: slotPriority, spawnedBy: spawnedBy, serverId: serverId);
         if (string.IsNullOrWhiteSpace(taskId)) return id;
 
         try
@@ -2955,9 +2967,11 @@ public sealed class AgentSupervisor
         bool llmVision)
     {
         var agentId = session.Agent.Id;
+        var tools = BuildToolDefinitions(session, out var gatewayCatalog);
         return new AgentLoopRequest
         {
             Conversation = session.Conversation,
+            TurnContext = gatewayCatalog,
             ConversationGate = session.ConversationGate,
             MessageIds = session.MessageIds,
             Llm = llm,
@@ -2967,7 +2981,7 @@ public sealed class AgentSupervisor
             // MULTIMODAL (волна 1): зрение endpoint'а хода — разрешает ли
             // слот картинки (иначе вложения деградируют в заглушку).
             AllowImages = llmVision,
-            Tools = BuildToolDefinitions(session),
+            Tools = tools,
             ToolRegistry = _tools,
             // TOOL_SHELVES: снапшот полок на старте хода — как Profile/Tools
             // (мутации в середине хода подействуют со следующего).
@@ -3101,8 +3115,9 @@ public sealed class AgentSupervisor
         }
     }
 
-    private IReadOnlyList<ToolDefinition> BuildToolDefinitions(AgentSession session)
+    private IReadOnlyList<ToolDefinition> BuildToolDefinitions(AgentSession session, out string? gatewayCatalog)
     {
+        gatewayCatalog = null;
         var profile = session.Profile;
         var definitions = new List<ToolDefinition>();
         foreach (var definition in _tools.Definitions)
@@ -3120,6 +3135,15 @@ public sealed class AgentSupervisor
                 continue;
             }
 
+            if (definition.Name == ToolNames.SpawnAgent && profile.EffectiveRole == AgentRole.Director)
+            {
+                gatewayCatalog = GatewayAssignments.ForTurn(_slots);
+                if (gatewayCatalog != null)
+                {
+                    definitions.Add(SpawnAgentTool.WithGatewayModel(definition));
+                    continue;
+                }
+            }
             definitions.Add(definition);
         }
 

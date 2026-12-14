@@ -14,6 +14,9 @@ public sealed class AgentLoopRequest
     /// <summary>Разговор; цикл мутирует его (добавляет assistant- и tool-сообщения).</summary>
     public required List<ChatMessage> Conversation { get; init; }
 
+    /// <summary>Справка рантайма на текущий ход. Не добавляется в историю или системную роль.</summary>
+    public string? TurnContext { get; init; }
+
     /// <summary>
     /// Gate мутаций разговора (волна 2, P1-3): UI-читатели берут снимок под тем
     /// же локом. Null — мутации без лока (тесты/прямой запуск цикла).

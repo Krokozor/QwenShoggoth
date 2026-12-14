@@ -268,6 +268,7 @@ public sealed class GatewayDiscovery : BackgroundService
             return (new ServerEndpoint
             {
                 GatewayManaged = true,
+                GatewayHints = m.Servers ?? [],
                 Id = m.Id,
                 BaseUrl = $"{root}/p/{encoded}/v1",
                 Model = m.Model,

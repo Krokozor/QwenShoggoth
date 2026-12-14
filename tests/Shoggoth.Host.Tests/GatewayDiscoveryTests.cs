@@ -245,4 +245,20 @@ public sealed class GatewayDiscoveryTests : IDisposable
         await gateway.RefreshAsync(default);
         Assert.Single(_slots.Endpoints);
     }
+
+    [Fact]
+    public async Task DirectorHintsFollowTheLatestCapacitySnapshot()
+    {
+        using var gateway = Create();
+        _stub.Slots = [new { engine = "Basalt", model = "test", description = "Ревью" }];
+        await gateway.ConfigureAsync(Url, "example");
+        var endpoint = _slots.Endpoints.Single(e => e.GatewayManaged);
+        Assert.Equal("Basalt · Ревью", Assert.Single(endpoint.GatewayHints));
+        _stub.Slots = [new { engine = "Basalt", model = "test", description = "Планирование" }];
+        await gateway.RefreshAsync(default);
+        Assert.Equal("Basalt · Планирование", Assert.Single(endpoint.GatewayHints));
+        _stub.Slots = [];
+        await gateway.RefreshAsync(default);
+        Assert.Empty(endpoint.GatewayHints);
+    }
 }
