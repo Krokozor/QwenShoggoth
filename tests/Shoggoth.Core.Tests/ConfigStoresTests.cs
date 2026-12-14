@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Git;
 using Shoggoth.Core.Slots;
@@ -240,17 +241,20 @@ public class ConfigStoresTests : IDisposable
             SystemPrompt = "prompt",
             AllowedTools = ["read_file"],
             DeniedTools = ["rebuild_harness"],
-            Limits = new AgentLimits { MaxTurns = 42 },
+            Limits = new AgentLimits { MaxIterationsPerTurn = 42 },
         };
 
         ProfileStore.Save(_dir, profile);
-        Assert.True(File.Exists(ProfileStore.PathFor(_dir, "tester")));
+        using var saved = JsonDocument.Parse(File.ReadAllText(ProfileStore.PathFor(_dir, "tester")));
+        var limits = saved.RootElement.GetProperty("limits");
+        Assert.Equal(42, limits.GetProperty("maxIterationsPerTurn").GetInt32());
+        Assert.False(limits.TryGetProperty("maxTurns", out _));
 
         var loaded = ProfileLoader.Load(_dir);
         var found = Assert.Single(loaded, p => p.Id == "tester");
         Assert.Equal("Тестер", found.Name);
         Assert.Equal(new[] { "read_file" }, found.AllowedTools);
-        Assert.Equal(42, found.Limits.MaxTurns);
+        Assert.Equal(42, found.Limits.MaxIterationsPerTurn);
 
         Assert.True(ProfileStore.Delete(_dir, "tester"));
         Assert.False(ProfileStore.Delete(_dir, "tester"));

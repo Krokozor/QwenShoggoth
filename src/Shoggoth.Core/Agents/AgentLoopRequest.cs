@@ -106,7 +106,7 @@ public sealed class AgentLoopRequest
     /// Лимит итераций цикла за ход. -1 — без лимита (профиль отвечает за то,
     /// чем зацикливание ловят вместо потолка).
     /// </summary>
-    public int MaxIterations { get; init; } = 50;
+    public int MaxIterations { get; init; } = AgentLimits.DefaultMaxIterationsPerTurn;
 
     /// <summary>
     /// Лимит tool-вызовов за ход. -1 — без лимита (см. <see cref="MaxIterations"/>).

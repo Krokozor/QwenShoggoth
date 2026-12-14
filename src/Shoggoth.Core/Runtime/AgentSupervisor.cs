@@ -3026,7 +3026,7 @@ public sealed class AgentSupervisor
             // ROSLYN.md волна 1: снапшот настроек Roslyn-диагностики (действует
             // со следующего хода — как ToolOutputCaps/Profile).
             Roslyn = _roslynOptions,
-            MaxIterations = session.Profile.Limits.MaxTurns,
+            MaxIterations = session.Profile.Limits.MaxIterationsPerTurn,
             MaxToolCalls = ResolveMaxToolCalls(_toolLimits),
             MaxEmptyRerolls = session.Profile.Limits.MaxEmptyRerolls,
             Temperature = session.Profile.Limits.Temperature,

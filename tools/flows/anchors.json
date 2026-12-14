@@ -61,6 +61,26 @@
    "source": "tests/Shoggoth.Core.Tests/ProjectRegistryTests.cs:227-245",
    "hash": "f113196d6807c12ef2714116929e429b59d316eef11e8111b96af5772b324f42"
   },
+  "project/test/03": {
+   "source": "tests/Shoggoth.Core.Tests/ProfileLoaderTests.cs:62-81",
+   "hash": "e133a025b468aec3ccc935e4b9866d6cba0e8b1450a0453fd15088a665324df4"
+  },
+  "project/test/04": {
+   "source": "tests/Shoggoth.Core.Tests/ProfileLoaderTests.cs:109-126",
+   "hash": "d048cde8f970efe249f2ffe616dac3993d33a3f0dbc26e5392f0144ac4aa17e2"
+  },
+  "project/evidence/01": {
+   "source": "src/Shoggoth.Infrastructure/Profiles/ProfileLoader.cs:17-54",
+   "hash": "fd3ce52bc4e9357afa9f9194e5940dae78776b84c14047e85182c9b6e59756e5"
+  },
+  "project/evidence/02": {
+   "source": "src/Shoggoth.Core/Agents/AgentProfile.cs:161-172",
+   "hash": "ffba19ee66b04a5a1a237b3f54fb0920a377c275328d2907e28a454d842e7098"
+  },
+  "project/evidence/03": {
+   "source": "src/Shoggoth.Host/Components/Pages/Settings.razor:2207-2213",
+   "hash": "1616a2d9ef56cac965ed65defc986ea2ca0baa24c196ada8c2592ee67f6aab3e"
+  },
   "turn/step/01": {
    "source": "src/Shoggoth.Host/Components/Pages/AgentChat.razor:1227-1257",
    "hash": "2cbad4bfd48a8cc883127493cc8b9dcb5f568c8ff7602783ff7c62d29aa4541e"
@@ -251,7 +271,7 @@
   },
   "loop/step/01": {
    "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3000-3058",
-   "hash": "8f61be9cc7a888a677899dc5bce95e7d4c03ff18091842527db3c7b0b232a276"
+   "hash": "c4504cb65d6c3f7ec12378a638833e11bd39881bcb515d3642a9834de398216b"
   },
   "loop/step/02": {
    "source": "src/Shoggoth.Core/Agents/AgentLoop.cs:45-72",
@@ -316,6 +336,30 @@
   "loop/test/03": {
    "source": "tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:273-293",
    "hash": "404f3c8ab176c450225ea8ffad70829bb0fcf60aa8dd3cf27d42c5c62d7bd40a"
+  },
+  "loop/test/04": {
+   "source": "tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:694-709",
+   "hash": "55552dc7de6e6e21cbe19b75b5ba5dd0fb53d238022f5c881a99bfe28b4acab1"
+  },
+  "loop/test/05": {
+   "source": "tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:711-721",
+   "hash": "80eed7c7977c40242981fc964b1a2ba6f9c839830aff12acaa15a6262e50b0a0"
+  },
+  "loop/evidence/01": {
+   "source": "src/Shoggoth.Core/Agents/AgentLoopRequest.cs:105-109",
+   "hash": "ec1ba1db53ea80e76f78ced2cdeb6870bc485d448c9b8738eb8db95c195505e8"
+  },
+  "loop/evidence/02": {
+   "source": "src/Shoggoth.Host/Components/Pages/Settings.razor:295-298",
+   "hash": "36b083fc20d9f0fbee421aab61ad93f0691219bdd316a61a04879b9b1129f66e"
+  },
+  "loop/evidence/03": {
+   "source": "src/Shoggoth.Host/Components/Pages/Settings.razor:2093-2097",
+   "hash": "188e051f5d4e60b62cb0c2f0035677efd19fbf0442c58aff16801422f8e1cb6e"
+  },
+  "loop/evidence/04": {
+   "source": "src/Shoggoth.Host/Components/Pages/Settings.razor:2119-2124",
+   "hash": "8ee8e24d9e5e16defafe8ed7fa3750ad4a1bffa8d5d840d19ecb25a8d0bb8248"
   },
   "delegation/step/01": {
    "source": "src/Shoggoth.Core/Tools/Management/ManagementTools.cs:316-347",

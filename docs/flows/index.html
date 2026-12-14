@@ -181,7 +181,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <li data-transition="project.3"><h3>Загрузить все проекты</h3>
 <p>Хост (Program · ProjectWakeService) → Реестр (ProjectRegistry) · Вызов</p>
 <code>ProfileLoader.Load(…) → projects.LoadAll()</code>
-<p>До сборки контейнеров Host загружает профили. Глобальный реестр позднее позволяет найти контейнер по AgentId.</p>
+<p>До сборки контейнеров Host загружает профили. Старое поле maxTurns игнорируется без перезаписи файлов. По умолчанию лимита итераций нет. Для maxIterationsPerTurn допустимы -1 и положительные числа. Профиль с недопустимым значением пропускается с предупреждением. Глобальный реестр позднее позволяет найти контейнер по AgentId.</p>
 <code class="thin">src/Shoggoth.Host/Program.cs:713-746</code></li>
 <li data-transition="project.4"><h3>Прочитать каталоги</h3>
 <p>Реестр (ProjectRegistry) → Метаданные (IProjectStore) · Вызов</p>
@@ -236,9 +236,14 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 </ol><h3>Условия и наблюдения</h3>
 <p>Источник метаданных — каталоги проектов. projects.json обновляется как кэш.</p>
 <p>Цикл получает связанный токен отмены. Его запуск и остановка относятся к контейнеру проекта.</p>
+<p>См. src/Shoggoth.Infrastructure/Profiles/ProfileLoader.cs:17-54</p>
+<p>См. src/Shoggoth.Core/Agents/AgentProfile.cs:161-172</p>
+<p>См. src/Shoggoth.Host/Components/Pages/Settings.razor:2207-2213</p>
 <h3>Связанные тесты</h3>
 <p>Выбор по LastActiveAt <code>tests/Shoggoth.Core.Tests/ProjectRegistryTests.cs:143-160</code></p>
 <p>Пауза и возобновление при смене <code>tests/Shoggoth.Core.Tests/ProjectRegistryTests.cs:227-245</code></p>
+<p>Старые лимиты штатных и пользовательских профилей отключены, исходные файлы сохранены. <code>tests/Shoggoth.Core.Tests/ProfileLoaderTests.cs:62-81</code></p>
+<p>При ошибке в новом лимите загрузчик предупреждает о пропущенном профиле. <code>tests/Shoggoth.Core.Tests/ProfileLoaderTests.cs:109-126</code></p>
 <a href="#home">↑ К оглавлению</a></article>
 <article class="card pad" id="turn"><h2>От сообщения до хода агента</h2>
 <p>Чат и API передают сообщение в очередь конкретной сессии. Сигнал пробуждения несёт только идентификатор агента, а содержимое забирает начавшийся ход.</p><p><a href="flows/agent-turn.md">Карточка Markdown</a></p>
@@ -494,8 +499,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 </div><ol>
 <li data-transition="loop.1"><h3>Собрать входы хода</h3>
 <p>Супервайзер (AgentSupervisor) → Цикл (AgentLoop) · Вызов</p>
-<code>AgentLoopRequest { Conversation, ConversationGate, MessageIds, Llm, Tools, Profile, Context }</code>
-<p>Сессия передаёт общий список истории, его блокировку и счётчик идентификаторов. Активные группы инструментов копируются, параметры генерации и лимиты цикла берутся из профиля; потолок tool-вызовов — из глобальных лимитов.</p>
+<code>AgentLoopRequest { Conversation, ConversationGate, MessageIds, Llm, Tools, Profile, Context, MaxIterations }</code>
+<p>Сессия передаёт историю, её блокировку и счётчик идентификаторов. Супервайзер копирует активные группы инструментов и берёт параметры генерации из профиля. MaxIterations получает MaxIterationsPerTurn из профиля. По умолчанию это -1, цикл работает без лимита итераций. Глобальный лимит вызовов инструментов действует отдельно.</p>
 <code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3000-3058</code></li>
 <li data-transition="loop.2"><h3>Прочитать контекст итерации</h3>
 <p>Цикл (AgentLoop) → История сессии (List&lt;ChatMessage&gt;) · Вызов</p>
@@ -566,10 +571,16 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Для вызовов из одного ответа цикл сохраняет порядок. Пропущенные из-за лимита вызовы получают заглушки, чтобы следующий запрос содержал ответы на все идентификаторы.</p>
 <p>После штатной группы вызовов отложенные изображения передаются одним сообщением роли User. Если ход завершается раньше, этот шаг пропускается.</p>
 <p>История в памяти меняется во время генерации. За её сохранение отвечает супервайзер.</p>
+<p>См. src/Shoggoth.Core/Agents/AgentLoopRequest.cs:105-109</p>
+<p>См. src/Shoggoth.Host/Components/Pages/Settings.razor:295-298</p>
+<p>См. src/Shoggoth.Host/Components/Pages/Settings.razor:2093-2097</p>
+<p>См. src/Shoggoth.Host/Components/Pages/Settings.razor:2119-2124</p>
 <h3>Связанные тесты</h3>
 <p>Обычный вызов возвращает результат модели до завершения хода. <code>tests/Shoggoth.Core.Tests/AgentLoopTests.cs:94-120</code></p>
 <p>Запрещённый терминальный вызов не маршрутизируется. <code>tests/Shoggoth.Core.Tests/AgentLoopTests.cs:146-177</code></p>
 <p>Повторный фрагмент начала вызова сохраняет накопленные аргументы. <code>tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:273-293</code></p>
+<p>При отключённом лимите вызовов инструментов агент со старым maxTurns завершает ход на 301-й итерации. <code>tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:694-709</code></p>
+<p>Явный лимит в одну итерацию останавливает цикл перед вторым запросом. <code>tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:711-721</code></p>
 <a href="#home">↑ К оглавлению</a></article>
 <article class="card pad" id="delegation"><h2>Поручение и возврат отчёта</h2>
 <p>При назначении карточки руководитель получает отчёт асинхронно через входящие. При delegate_task вызывающий инструмент сам ожидает завершения одного хода и возвращает его результат.</p><p><a href="flows/delegation.md">Карточка Markdown</a></p>
@@ -3710,7 +3721,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      1,
      "Загрузить все проекты",
      "ProfileLoader.Load(…) → projects.LoadAll()",
-     "До сборки контейнеров Host загружает профили. Глобальный реестр позднее позволяет найти контейнер по AgentId.",
+     "До сборки контейнеров Host загружает профили. Старое поле maxTurns игнорируется без перезаписи файлов. По умолчанию лимита итераций нет. Для maxIterationsPerTurn допустимы -1 и положительные числа. Профиль с недопустимым значением пропускается с предупреждением. Глобальный реестр позднее позволяет найти контейнер по AgentId.",
      "src/Shoggoth.Host/Program.cs:713-746",
      "call"
     ],
@@ -3807,7 +3818,10 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    ],
    "notes": [
     "Источник метаданных — каталоги проектов. projects.json обновляется как кэш.",
-    "Цикл получает связанный токен отмены. Его запуск и остановка относятся к контейнеру проекта."
+    "Цикл получает связанный токен отмены. Его запуск и остановка относятся к контейнеру проекта.",
+    "См. src/Shoggoth.Infrastructure/Profiles/ProfileLoader.cs:17-54",
+    "См. src/Shoggoth.Core/Agents/AgentProfile.cs:161-172",
+    "См. src/Shoggoth.Host/Components/Pages/Settings.razor:2207-2213"
    ],
    "tests": [
     [
@@ -3817,6 +3831,14 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
     [
      "Пауза и возобновление при смене",
      "tests/Shoggoth.Core.Tests/ProjectRegistryTests.cs:227-245"
+    ],
+    [
+     "Старые лимиты штатных и пользовательских профилей отключены, исходные файлы сохранены.",
+     "tests/Shoggoth.Core.Tests/ProfileLoaderTests.cs:62-81"
+    ],
+    [
+     "При ошибке в новом лимите загрузчик предупреждает о пропущенном профиле.",
+     "tests/Shoggoth.Core.Tests/ProfileLoaderTests.cs:109-126"
     ]
    ]
   },
@@ -4375,8 +4397,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      0,
      1,
      "Собрать входы хода",
-     "AgentLoopRequest { Conversation, ConversationGate, MessageIds, Llm, Tools, Profile, Context }",
-     "Сессия передаёт общий список истории, его блокировку и счётчик идентификаторов. Активные группы инструментов копируются, параметры генерации и лимиты цикла берутся из профиля; потолок tool-вызовов — из глобальных лимитов.",
+     "AgentLoopRequest { Conversation, ConversationGate, MessageIds, Llm, Tools, Profile, Context, MaxIterations }",
+     "Сессия передаёт историю, её блокировку и счётчик идентификаторов. Супервайзер копирует активные группы инструментов и берёт параметры генерации из профиля. MaxIterations получает MaxIterationsPerTurn из профиля. По умолчанию это -1, цикл работает без лимита итераций. Глобальный лимит вызовов инструментов действует отдельно.",
      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3000-3058",
      "call"
     ],
@@ -4501,7 +4523,11 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    "notes": [
     "Для вызовов из одного ответа цикл сохраняет порядок. Пропущенные из-за лимита вызовы получают заглушки, чтобы следующий запрос содержал ответы на все идентификаторы.",
     "После штатной группы вызовов отложенные изображения передаются одним сообщением роли User. Если ход завершается раньше, этот шаг пропускается.",
-    "История в памяти меняется во время генерации. За её сохранение отвечает супервайзер."
+    "История в памяти меняется во время генерации. За её сохранение отвечает супервайзер.",
+    "См. src/Shoggoth.Core/Agents/AgentLoopRequest.cs:105-109",
+    "См. src/Shoggoth.Host/Components/Pages/Settings.razor:295-298",
+    "См. src/Shoggoth.Host/Components/Pages/Settings.razor:2093-2097",
+    "См. src/Shoggoth.Host/Components/Pages/Settings.razor:2119-2124"
    ],
    "tests": [
     [
@@ -4515,6 +4541,14 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
     [
      "Повторный фрагмент начала вызова сохраняет накопленные аргументы.",
      "tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:273-293"
+    ],
+    [
+     "При отключённом лимите вызовов инструментов агент со старым maxTurns завершает ход на 301-й итерации.",
+     "tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:694-709"
+    ],
+    [
+     "Явный лимит в одну итерацию останавливает цикл перед вторым запросом.",
+     "tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:711-721"
     ]
    ]
   },

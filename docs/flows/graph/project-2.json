@@ -118,6 +118,19 @@
   {
    "label": "Пауза и возобновление при смене",
    "source": "tests/Shoggoth.Core.Tests/ProjectRegistryTests.cs:227-245"
+  },
+  {
+   "label": "Старые лимиты штатных и пользовательских профилей отключены, исходные файлы сохранены.",
+   "source": "tests/Shoggoth.Core.Tests/ProfileLoaderTests.cs:62-81"
+  },
+  {
+   "label": "При ошибке в новом лимите загрузчик предупреждает о пропущенном профиле.",
+   "source": "tests/Shoggoth.Core.Tests/ProfileLoaderTests.cs:109-126"
   }
+ ],
+ "evidence": [
+  "src/Shoggoth.Infrastructure/Profiles/ProfileLoader.cs:17-54",
+  "src/Shoggoth.Core/Agents/AgentProfile.cs:161-172",
+  "src/Shoggoth.Host/Components/Pages/Settings.razor:2207-2213"
  ]
 }

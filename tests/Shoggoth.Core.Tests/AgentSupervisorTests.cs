@@ -691,6 +691,45 @@ public class AgentSupervisorTests : IDisposable
         Assert.Equal(-1, AgentSupervisor.ResolveMaxToolCalls(null));
     }
 
+    [Fact]
+    public async Task RunTurn_LegacyProfile_CompletesBeyondFormerIterationLimits()
+    {
+        var id = SpawnWithProfile("""{"id":"legacy","limits":{"maxTurns":200}}""");
+        for (var i = 0; i < 300; i++)
+        {
+            _llm.EnqueueToolCall("probe", $"{{\"n\":{i}}}");
+        }
+        _llm.EnqueueText("Готово");
+
+        var outcome = await _supervisor.RunTurnAsync(id);
+
+        Assert.Null(outcome.Error);
+        Assert.Equal("Готово", outcome.FinalText);
+        Assert.Equal(301, _llm.Requests.Count);
+    }
+
+    [Fact]
+    public async Task RunTurn_ExplicitIterationLimit_StopsBeforeNextRequest()
+    {
+        var id = SpawnWithProfile("""{"id":"limited","limits":{"maxIterationsPerTurn":1}}""");
+        _llm.EnqueueToolCall("probe", "{}").EnqueueText("Лишний ответ");
+
+        var outcome = await _supervisor.RunTurnAsync(id);
+
+        Assert.Equal("reached iteration limit (1)", outcome.Error);
+        Assert.Single(_llm.Requests);
+    }
+
+    private AgentId SpawnWithProfile(string json)
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(_root, "profiles"));
+        File.WriteAllText(Path.Combine(directory.FullName, "profile.json"), json);
+        var profile = Assert.Single(Infrastructure.Profiles.ProfileLoader.Load(directory.FullName));
+        _supervisor.RegisterProfile(profile);
+        _tools.Register(new MidTurnProbeTool(() => { }));
+        return _supervisor.Spawn(profile.Id, "Probe");
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, true); }

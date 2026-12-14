@@ -221,7 +221,7 @@ else if (Tab == TabProfiles)
 
     <table class="data-table">
         <thead>
-        <tr><th>Id</th><th>Имя</th><th>Тулзы</th><th>Лимиты</th><th></th></tr>
+        <tr><th>Id</th><th>Имя</th><th>Тулзы</th><th>Итераций за ход</th><th></th></tr>
         </thead>
         <tbody>
         @foreach (var profile in Supervisor.Profiles.Values.OrderBy(p => p.Id, StringComparer.Ordinal))
@@ -244,7 +244,7 @@ else if (Tab == TabProfiles)
                         ? $" | denied: {string.Join(", ", profile.DeniedTools)}"
                         : "")
                 </td>
-                <td class="muted">@FormatLimit(profile.Limits.MaxTurns) ходов</td>
+                <td class="muted">@FormatLimit(profile.Limits.MaxIterationsPerTurn)</td>
                 <td>
                     <button class="btn" @onclick="() => StartEditProfile(profile)">править</button>
                     <button class="btn" @onclick="() => StartCopyProfile(profile)"
@@ -292,9 +292,9 @@ else if (Tab == TabProfiles)
                         <input @bind="ProfileFormColor" placeholder="#rrggbb или пусто" />
                     </span>
                 </label>
-                <label title="Сколько итераций модели (ходов) разрешено на задачу. Защита от бесконечных циклов: исчерпал — агент останавливается. -1 — без лимита (зацикливание ловим другими способами).">
-                    Макс. ходов на задачу
-                    <input type="number" class="@InvalidClass(IsUnlimitedCap(ProfileFormMaxTurns))" @bind="ProfileFormMaxTurns" />
+                <label title="За одну итерацию агент запрашивает ответ модели и выполняет вызванные ею инструменты. Укажите положительное число или -1 для работы без лимита.">
+                    Макс. итераций за ход (-1 = без лимита)
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(ProfileFormMaxIterationsPerTurn))" @bind="ProfileFormMaxIterationsPerTurn" />
                 </label>
                 <label title="Сколько раз переотправить запрос, если модель вернула пустой ответ (ни текста, ни тулзов). Пустое сообщение в разговор не добавляется. Защита от зацикливания сломанной модели. -1 — рероллы без лимита (зацикливание ловим другими способами).">
                     Макс. рероллов пустого ответа
@@ -1937,7 +1937,7 @@ else if (Tab == TabUi)
     private string ProfileFormDirectMcp = "";
     private string ProfileFormServerId = "";
     private string ProfileFormColor = "";
-    private int ProfileFormMaxTurns = 200;
+    private int ProfileFormMaxIterationsPerTurn = AgentLimits.DefaultMaxIterationsPerTurn;
     private int ProfileFormMaxEmptyRerolls = 2;
     private bool ProfileFormStopOnFailure;
     private double ProfileFormTemperature = 0.2;
@@ -1970,7 +1970,7 @@ else if (Tab == TabUi)
         ProfileFormDirectMcp = "";
         ProfileFormServerId = "";
         ProfileFormColor = "";
-        ProfileFormMaxTurns = 200;
+        ProfileFormMaxIterationsPerTurn = AgentLimits.DefaultMaxIterationsPerTurn;
         ProfileFormMaxEmptyRerolls = 2;
         ProfileFormStopOnFailure = false;
         ProfileFormTemperature = 0.2;
@@ -2026,7 +2026,7 @@ else if (Tab == TabUi)
         ProfileFormDirectMcp = string.Join(", ", profile.DirectMcpTools);
         ProfileFormServerId = profile.ServerId ?? "";
         ProfileFormColor = profile.Color ?? "";
-        ProfileFormMaxTurns = profile.Limits.MaxTurns;
+        ProfileFormMaxIterationsPerTurn = profile.Limits.MaxIterationsPerTurn;
         ProfileFormMaxEmptyRerolls = profile.Limits.MaxEmptyRerolls;
         ProfileFormStopOnFailure = profile.Limits.StopOnToolFailure;
         ProfileFormTemperature = profile.Limits.Temperature;
@@ -2049,8 +2049,8 @@ else if (Tab == TabUi)
 
     private void CancelProfileEdit() => EditingProfile = false;
 
-    /// <summary>Лимит в таблице профилей: -1 показываем как «∞».</summary>
-    private static string FormatLimit(int value) => value < 0 ? "∞" : value.ToString();
+    private static string FormatLimit(int value) =>
+        value < 0 ? "Без лимита" : value.ToString();
 
     private void SaveProfile() => SaveProfileCore(setBaselineAsDefault: false);
 
@@ -2090,9 +2090,9 @@ else if (Tab == TabUi)
         // Лимиты цикла: -1 — «без лимита», остальное — положительное. 0 и значения
         // глубже -1 — мусор (поле подсвечено красной рамкой): не сохраняем молча,
         // иначе -5 превратился бы в -1 (профиль стал бы безлимитным).
-        if (ProfileFormMaxTurns is 0 or < -1 || ProfileFormMaxEmptyRerolls is 0 or < -1)
+        if (!IsUnlimitedCap(ProfileFormMaxIterationsPerTurn) || !IsUnlimitedCap(ProfileFormMaxEmptyRerolls))
         {
-            status = "Ошибка: макс. ходов и рероллов — положительные значения или -1 (без лимита).";
+            status = "Для лимитов итераций и рероллов укажите положительное число или -1 (без лимита).";
             return;
         }
 
@@ -2119,7 +2119,7 @@ else if (Tab == TabUi)
             Limits = new AgentLimits
             {
                 // Валидация выше: -1 («без лимита») или положительное.
-                MaxTurns = ProfileFormMaxTurns,
+                MaxIterationsPerTurn = ProfileFormMaxIterationsPerTurn,
                 MaxEmptyRerolls = ProfileFormMaxEmptyRerolls,
                 StopOnToolFailure = ProfileFormStopOnFailure,
                 Temperature = ProfileFormTemperature,
@@ -2206,10 +2206,10 @@ else if (Tab == TabUi)
 
     private void ReloadProfiles()
     {
-        var loaded = ProfileLoader.Load(
-            Paths.ProfilesDirectory, message => status = $"Предупреждение: {message}");
+        var warnings = new List<string>();
+        var loaded = ProfileLoader.Load(Paths.ProfilesDirectory, warnings.Add);
         Supervisor.SyncProfiles(loaded);
-        status = $"С диска загружено профилей: {loaded.Count}.";
+        status = string.Join(" ", warnings.Prepend($"С диска загружено профилей: {loaded.Count}."));
     }
 
     private static List<string> ParseToolList(string text) =>

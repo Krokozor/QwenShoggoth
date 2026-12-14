@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.Json;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Tools;
 using Shoggoth.Infrastructure.Profiles;
@@ -29,6 +30,7 @@ public class ProfileLoaderTests : IDisposable
         var profiles = ProfileLoader.Load(_root);
 
         Assert.Equal(3, profiles.Count);
+        Assert.All(profiles, profile => Assert.Equal(-1, profile.Limits.MaxIterationsPerTurn));
         Assert.Contains(profiles, p => p.Id == "director");
         Assert.Contains(profiles, p => p.Id == "manager");
         var worker = profiles.Single(p => p.Id == "worker");
@@ -44,6 +46,54 @@ public class ProfileLoaderTests : IDisposable
     }
 
     [Fact]
+    public void Load_CustomProfileWithoutLimit_HasUnlimitedIterations()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(
+            Path.Combine(_root, "custom.json"),
+            """{"id":"custom","limits":{"maxTokens":1024}}""");
+
+        var profile = Assert.Single(ProfileLoader.Load(_root));
+
+        Assert.Equal(-1, profile.Limits.MaxIterationsPerTurn);
+        Assert.Equal(1024, profile.Limits.MaxTokens);
+    }
+
+    [Theory]
+    [InlineData("director", 300)]
+    [InlineData("manager", 250)]
+    [InlineData("worker", 200)]
+    [InlineData("custom", 37)]
+    public void Load_IgnoresLegacyMaxTurnsWithoutRewritingProfile(string id, int maxTurns)
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, $"{id}.json");
+        var json = JsonSerializer.Serialize(new { id, limits = new { maxTurns, maxTokens = 1024, maxEmptyRerolls = 5 } });
+        File.WriteAllText(path, json);
+
+        ProfileLoader.EnsureDefaults(_root);
+        var profile = Assert.Single(ProfileLoader.Load(_root), p => p.Id == id);
+
+        Assert.Equal(-1, profile.Limits.MaxIterationsPerTurn);
+        Assert.Equal(1024, profile.Limits.MaxTokens);
+        Assert.Equal(5, profile.Limits.MaxEmptyRerolls);
+        Assert.Equal(json, File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void Load_ExplicitIterationLimitWinsOverLegacyMaxTurns()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(
+            Path.Combine(_root, "worker.json"),
+            """{"id":"worker","limits":{"maxIterationsPerTurn":17,"maxTurns":200}}""");
+
+        var profile = Assert.Single(ProfileLoader.Load(_root));
+
+        Assert.Equal(17, profile.Limits.MaxIterationsPerTurn);
+    }
+
+    [Fact]
     public void Load_CorruptFile_SkippedWithWarning()
     {
         Directory.CreateDirectory(_root);
@@ -54,6 +104,25 @@ public class ProfileLoaderTests : IDisposable
 
         Assert.Empty(profiles);
         Assert.Single(warnings);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-2)]
+    public void Load_InvalidIterationLimit_SkipsOnlyInvalidProfileWithWarning(int value)
+    {
+        ProfileLoader.EnsureDefaults(_root);
+        File.WriteAllText(Path.Combine(_root, "custom.json"),
+            JsonSerializer.Serialize(new { id = "custom", limits = new { maxIterationsPerTurn = value } }));
+        var warnings = new List<string>();
+
+        var profiles = ProfileLoader.Load(_root, warnings.Add);
+
+        Assert.Equal(3, profiles.Count);
+        Assert.DoesNotContain(profiles, profile => profile.Id == "custom");
+        var warning = Assert.Single(warnings);
+        Assert.Contains("custom.json", warning);
+        Assert.Contains("maxIterationsPerTurn", warning);
     }
 
     [Fact]

@@ -61,8 +61,8 @@
    "to": "B",
    "kind": "call",
    "label": "Собрать входы хода",
-   "contract": "AgentLoopRequest { Conversation, ConversationGate, MessageIds, Llm, Tools, Profile, Context }",
-   "description": "Сессия передаёт общий список истории, его блокировку и счётчик идентификаторов. Активные группы инструментов копируются, параметры генерации и лимиты цикла берутся из профиля; потолок tool-вызовов — из глобальных лимитов.",
+   "contract": "AgentLoopRequest { Conversation, ConversationGate, MessageIds, Llm, Tools, Profile, Context, MaxIterations }",
+   "description": "Сессия передаёт историю, её блокировку и счётчик идентификаторов. Супервайзер копирует активные группы инструментов и берёт параметры генерации из профиля. MaxIterations получает MaxIterationsPerTurn из профиля. По умолчанию это -1, цикл работает без лимита итераций. Глобальный лимит вызовов инструментов действует отдельно.",
    "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3000-3058"
   },
   {

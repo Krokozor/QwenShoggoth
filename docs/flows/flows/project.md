@@ -82,6 +82,8 @@ Host создаёт отдельный набор сервисов для каж
 
 - Выбор по LastActiveAt `tests/Shoggoth.Core.Tests/ProjectRegistryTests.cs:143-160`
 - Пауза и возобновление при смене `tests/Shoggoth.Core.Tests/ProjectRegistryTests.cs:227-245`
+- Старые лимиты штатных и пользовательских профилей отключены, исходные файлы сохранены. `tests/Shoggoth.Core.Tests/ProfileLoaderTests.cs:62-81`
+- При ошибке в новом лимите загрузчик предупреждает о пропущенном профиле. `tests/Shoggoth.Core.Tests/ProfileLoaderTests.cs:109-126`
 
 ## Методы C# в диапазонах шагов
 

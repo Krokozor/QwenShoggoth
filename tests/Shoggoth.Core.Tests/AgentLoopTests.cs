@@ -200,12 +200,11 @@ public class AgentLoopTests
     }
 
     [Fact]
-    public async Task UnlimitedIterations_NegativeMaxIterations_NoCap()
+    public async Task DefaultIterations_CompletesBeyondFormerRequestLimit()
     {
-        // MaxIterations = -1 — без потолка итераций: 5 тулзов + финальный текст
-        // выполняются полностью, ошибки лимита нет.
+        // Финальный ответ приходит на 51-й итерации прямого запуска цикла.
         var client = new ScriptedLlmClient();
-        for (var i = 0; i < 5; i++)
+        for (var i = 0; i < 50; i++)
         {
             client.EnqueueToolCall("echo", $"{{\"n\":{i}}}");
         }
@@ -219,13 +218,12 @@ public class AgentLoopTests
             Conversation = [],
             Llm = client,
             ToolRegistry = registry,
-            MaxIterations = -1,
             Context = NewContext(),
         });
 
         Assert.DoesNotContain(events, e => e is AgentErrorEvent);
         Assert.Contains(events, e => e is AgentDoneEvent { FinalText: "Готово." });
-        Assert.Equal(6, client.Requests.Count); // 5 тулзов + финал
+        Assert.Equal(51, client.Requests.Count);
     }
 
     [Fact]

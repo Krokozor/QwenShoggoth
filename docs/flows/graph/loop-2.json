@@ -123,6 +123,20 @@
   {
    "label": "Повторный фрагмент начала вызова сохраняет накопленные аргументы.",
    "source": "tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:273-293"
+  },
+  {
+   "label": "При отключённом лимите вызовов инструментов агент со старым maxTurns завершает ход на 301-й итерации.",
+   "source": "tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:694-709"
+  },
+  {
+   "label": "Явный лимит в одну итерацию останавливает цикл перед вторым запросом.",
+   "source": "tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:711-721"
   }
+ ],
+ "evidence": [
+  "src/Shoggoth.Core/Agents/AgentLoopRequest.cs:105-109",
+  "src/Shoggoth.Host/Components/Pages/Settings.razor:295-298",
+  "src/Shoggoth.Host/Components/Pages/Settings.razor:2093-2097",
+  "src/Shoggoth.Host/Components/Pages/Settings.razor:2119-2124"
  ]
 }

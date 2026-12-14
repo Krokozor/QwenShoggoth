@@ -39,7 +39,7 @@
 Шаги с условиями обозначают ветви. Пути начинаются в QwenShoggoth, `@` указывает на Shoggoth-Connector.
 
 **01 · A → B** · Вызов · Собрать входы хода\
-`AgentLoopRequest { Conversation, ConversationGate, MessageIds, Llm, Tools, Profile, Context }` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3000-3058`
+`AgentLoopRequest { Conversation, ConversationGate, MessageIds, Llm, Tools, Profile, Context, MaxIterations }` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3000-3058`
 
 **02 · B → C** · Вызов · Прочитать контекст итерации\
 `IReadOnlyList<ChatMessage> messages · TurnContext · PromptSnapshot.Render(messages)` · `src/Shoggoth.Core/Agents/AgentLoop.cs:45-72`
@@ -85,6 +85,8 @@
 - Обычный вызов возвращает результат модели до завершения хода. `tests/Shoggoth.Core.Tests/AgentLoopTests.cs:94-120`
 - Запрещённый терминальный вызов не маршрутизируется. `tests/Shoggoth.Core.Tests/AgentLoopTests.cs:146-177`
 - Повторный фрагмент начала вызова сохраняет накопленные аргументы. `tests/Shoggoth.Core.Tests/Wave2RegressionTests.cs:273-293`
+- При отключённом лимите вызовов инструментов агент со старым maxTurns завершает ход на 301-й итерации. `tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:694-709`
+- Явный лимит в одну итерацию останавливает цикл перед вторым запросом. `tests/Shoggoth.Core.Tests/AgentSupervisorTests.cs:711-721`
 
 ## Методы C# в диапазонах шагов
 

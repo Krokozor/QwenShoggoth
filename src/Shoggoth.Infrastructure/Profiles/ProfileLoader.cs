@@ -34,6 +34,12 @@ public static class ProfileLoader
                     continue;
                 }
 
+                if (profile.Limits is { MaxIterationsPerTurn: 0 or < -1 })
+                {
+                    warning?.Invoke($"{Path.GetFileName(file)}: maxIterationsPerTurn должен быть положительным или -1. Профиль пропущен.");
+                    continue;
+                }
+
                 result.Add(profile);
             }
             catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
@@ -73,7 +79,7 @@ public static class ProfileLoader
           "allowedTools": [],
           "deniedTools": [],
           "serverId": null,
-          "limits": { "maxTurns": 300, "temperature": 0.3, "maxTokens": 4096 }
+          "limits": { "temperature": 0.3, "maxTokens": 4096 }
         }
         """;
 
@@ -87,7 +93,7 @@ public static class ProfileLoader
           "allowedTools": [],
           "deniedTools": ["rebuild_harness"],
           "serverId": null,
-          "limits": { "maxTurns": 250, "temperature": 0.3, "maxTokens": 4096 }
+          "limits": { "temperature": 0.3, "maxTokens": 4096 }
         }
         """;
 
@@ -101,7 +107,7 @@ public static class ProfileLoader
           "allowedTools": [],
           "deniedTools": ["create_task", "list_tasks", "move_task", "assign_task", "spawn_agent", "kill_agent", "send_to_agent", "list_agents", "set_slot_priority", "agent_status", "read_agent", "delegate_task", "merge_branch", "review_task", "rebuild_harness"],
           "serverId": null,
-          "limits": { "maxTurns": 200, "temperature": 0.2, "maxTokens": 4096 }
+          "limits": { "temperature": 0.2, "maxTokens": 4096 }
         }
         """;
 }
