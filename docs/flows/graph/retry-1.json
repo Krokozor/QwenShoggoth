@@ -17,9 +17,9 @@
  "part": 1,
  "title": "Повтор, отмена и завершение хода",
  "owner": "AgentSupervisor ведёт счётчик повторов хода, AgentSession хранит флаг WaitingForSlot и последнюю ошибку.",
- "input": "CanRetryTurn сверяет число повторов и время первого повтора с текущими HostRuntimeOptions.",
+ "input": "CanRetryTurn сверяет число повторов и время первого повтора со снапшотом политики, снятым на старте принятого хода.",
  "output": "RunTurnAsync возвращает TurnOutcome с результатом хода, статистикой, ошибкой или признаком отмены.",
- "invariant": "При каждом решении о повторе AgentSupervisor заново читает RetryMode, поэтому его смена может повлиять на текущий ход.",
+ "invariant": "Снапшот политики снимается на старте принятого хода (issue #51): смена настроек в UI действует со следующего хода, текущий идёт в стабильном наборе.",
  "error": "При отмене во время паузы WaitingForSlot сбрасывается, а TurnOutcome.Canceled получает значение true.",
  "nodes": {
   "A": {
@@ -66,7 +66,7 @@
    "kind": "write",
    "label": "Сохранить политику",
    "contract": "HostOptions.RetryMode, RetryMaxAttempts, RetryBackoffBaseMs, RetryBackoffMaxMs, PersistentRetryMaxMinutes",
-   "description": "Интерфейс меняет общий объект и сохраняет его в файл. Отдельно обновляет Slots.SlotWaitTimeout. Подтверждение в интерфейсе обещает применение со следующего хода.",
+   "description": "Интерфейс записывает весь набор политики одним ApplyRetryPolicy под тем же локом, что и снапшот хода, и сохраняет его в файл. Отдельно обновляет Slots.SlotWaitTimeout. Подтверждение в интерфейсе обещает применение со следующего хода.",
    "source": "src/Shoggoth.Host/Components/Pages/Settings.razor:2799-2812"
   },
   {
@@ -77,7 +77,7 @@
    "label": "Начать попытку",
    "contract": "_loop.RunAsync(request, linkedCts.Token) → IAsyncEnumerable<AgentEvent>",
    "description": "Счётчик повторов и время первого повтора принадлежат ходу. Каждая попытка снова запускает цикл с тем же AgentLoopRequest, накопленной историей и связанным токеном.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1535-1543"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1538-1546"
   },
   {
    "step": 3,
@@ -105,8 +105,8 @@
    "to": "B",
    "kind": "call",
    "label": "Можно ли повторить ход",
-   "contract": "IsRetryableTurnError(Exception) → CanRetryTurn(int attempts, DateTimeOffset? startedAt)",
-   "description": "Для таймаута слота и HTTP с IsClientError=false режим читается заново. Failfast запрещает повторы, bounded ограничивает их число, persistent проверяет время с первого повтора, когда решает, разрешать ли очередную попытку.",
+   "contract": "IsRetryableTurnError(Exception) → CanRetryTurn(int attempts, DateTimeOffset? startedAt, RetryPolicySnapshot)",
+   "description": "Для таймаута слота и HTTP с IsClientError=false решение принимается по снапшоту хода. Failfast запрещает повторы, bounded ограничивает их число, persistent проверяет время с первого повтора, когда решает, разрешать ли очередную попытку.",
    "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1769-1802"
   },
   {
@@ -115,7 +115,7 @@
    "to": "E",
    "kind": "event",
    "label": "Если повтор разрешён",
-   "contract": "SetWaitingForSlot(true) → SessionsChanged → Task.Delay(TurnRetryBackoff(serverRetries), linkedCts.Token)",
+   "contract": "SetWaitingForSlot(true) → SessionsChanged → Task.Delay(TurnRetryBackoff(serverRetries, retryPolicy), linkedCts.Token)",
    "description": "Супервайзер увеличивает счётчик и включает флаг на время задержки. В finally снимает его и повторно уведомляет подписчиков даже при отмене. После штатного ожидания начинается новая попытка.",
    "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1583-1611"
   },

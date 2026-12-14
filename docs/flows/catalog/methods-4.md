@@ -42,6 +42,30 @@ public async Task<GitResult> EnsureWorktreeAsync(RepoConfig repo, string taskId,
 
 <a name="method-64"></a>
 
+## `HostRuntimeOptions.ApplyRetryPolicy`
+
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/HostRuntimeOptions.cs:86-96`
+
+```csharp
+public void ApplyRetryPolicy(string mode, int maxAttempts, int backoffBaseMs, int backoffMaxMs, int persistentMaxMinutes)
+```
+
+- [retry · 15](../flows/retry-policy.md)
+
+<a name="method-65"></a>
+
+## `HostRuntimeOptions.SnapshotRetryPolicy`
+
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/HostRuntimeOptions.cs:72-83`
+
+```csharp
+public RetryPolicySnapshot SnapshotRetryPolicy()
+```
+
+- [retry · 15](../flows/retry-policy.md)
+
+<a name="method-66"></a>
+
 ## `InMemoryToolRegistry.ExecuteAsync`
 
 `Shoggoth.Core.Tools` · `src/Shoggoth.Core/Tools/IToolRegistry.cs:153-177`
@@ -52,7 +76,7 @@ public async Task<string> ExecuteAsync(string name, string argumentsJson, ToolCo
 
 - [loop · 11](../flows/agent-loop.md)
 
-<a name="method-65"></a>
+<a name="method-67"></a>
 
 ## `JsonProjectStore.Find`
 
@@ -64,7 +88,7 @@ public Project? Find(string projectId)
 
 - [project · 04](../flows/project.md)
 
-<a name="method-66"></a>
+<a name="method-68"></a>
 
 ## `JsonProjectStore.LoadAll`
 
@@ -76,7 +100,7 @@ public IReadOnlyList<Project> LoadAll()
 
 - [project · 04](../flows/project.md)
 
-<a name="method-67"></a>
+<a name="method-69"></a>
 
 ## `JsonTaskBoard.Load`
 
@@ -88,7 +112,7 @@ public IReadOnlyList<TaskCard> Load()
 
 - [board · 01](../flows/board.md)
 
-<a name="method-68"></a>
+<a name="method-70"></a>
 
 ## `JsonTaskBoard.Save`
 
@@ -100,7 +124,7 @@ public void Save(TaskCard card)
 
 - [board · 10](../flows/board.md)
 
-<a name="method-69"></a>
+<a name="method-71"></a>
 
 ## `KanbanBeautifyJobType.ApplyAsync`
 
@@ -112,7 +136,7 @@ public Task ApplyAsync(BackgroundJob job, string output, string? endpointId = nu
 
 - [jobs · 08](../flows/jobs.md)
 
-<a name="method-70"></a>
+<a name="method-72"></a>
 
 ## `KanbanBeautifyJobType.BuildPrompt`
 
@@ -124,7 +148,7 @@ public string BuildPrompt(BackgroundJob job, int stepIndex, BackgroundJobStep st
 
 - [jobs · 06](../flows/jobs.md)
 
-<a name="method-71"></a>
+<a name="method-73"></a>
 
 ## `KanbanService.AnswerDecision`
 
@@ -137,7 +161,7 @@ internal bool AnswerDecision(Guid id, Action<HumanDecision> deliver)
 - [human · 09](../flows/human.md)
 - [human · 11](../flows/human.md)
 
-<a name="method-72"></a>
+<a name="method-74"></a>
 
 ## `KanbanService.AskHuman`
 
@@ -150,7 +174,7 @@ internal void AskHuman(AgentId agent, string json)
 - [attention · 04](../flows/attention.md)
 - [human · 05](../flows/human.md)
 
-<a name="method-73"></a>
+<a name="method-75"></a>
 
 ## `KanbanService.ConfirmDecision`
 
@@ -162,7 +186,7 @@ internal void ConfirmDecision(Guid id)
 
 - [human · 11](../flows/human.md)
 
-<a name="method-74"></a>
+<a name="method-76"></a>
 
 ## `KanbanService.Create`
 
@@ -174,7 +198,7 @@ public TaskCard Create(string title, string actor = Actors.Human, string descrip
 
 - [board · 05](../flows/board.md)
 
-<a name="method-75"></a>
+<a name="method-77"></a>
 
 ## `KanbanService.IsTransitionAllowed`
 
@@ -186,7 +210,7 @@ public static bool IsTransitionAllowed(TaskStatus from, TaskStatus to)
 
 - [board · 08](../flows/board.md)
 
-<a name="method-76"></a>
+<a name="method-78"></a>
 
 ## `KanbanService.MoveCore`
 
@@ -198,7 +222,7 @@ private TaskCard? MoveCore(string taskId, TaskStatus status, string actor, strin
 
 - [board · 11](../flows/board.md)
 
-<a name="method-77"></a>
+<a name="method-79"></a>
 
 ## `LiveHub.AppendStream`
 
@@ -210,7 +234,7 @@ private void AppendStream(AgentId agentId, string text, bool reasoning)
 
 - [live · 06](../flows/live.md)
 
-<a name="method-78"></a>
+<a name="method-80"></a>
 
 ## `LiveHub.Attach`
 
@@ -222,7 +246,7 @@ private void Attach(ProjectContainer? container)
 
 - [project · 13](../flows/project.md)
 
-<a name="method-79"></a>
+<a name="method-81"></a>
 
 ## `LiveHub.Attach`
 
@@ -234,7 +258,7 @@ private void Attach(AgentSupervisor? supervisor, KanbanService? kanban, TodoServ
 
 - [live · 01](../flows/live.md)
 
-<a name="method-80"></a>
+<a name="method-82"></a>
 
 ## `LiveHub.OnActiveChanged`
 
@@ -246,7 +270,7 @@ private void OnActiveChanged()
 
 - [project · 13](../flows/project.md)
 
-<a name="method-81"></a>
+<a name="method-83"></a>
 
 ## `LiveHub.OnAgentEvent`
 
@@ -260,29 +284,3 @@ private void OnAgentEvent(AgentId agentId, AgentEvent agentEvent)
 - [live · 05](../flows/live.md)
 - [live · 09](../flows/live.md)
 - [live · 10](../flows/live.md)
-
-<a name="method-82"></a>
-
-## `LiveHub.OnSessionsChanged`
-
-`Shoggoth.Host` · `src/Shoggoth.Host/LiveHub.cs:188-192`
-
-```csharp
-private void OnSessionsChanged()
-```
-
-- [retry · 07](../flows/retry-policy.md)
-- [live · 11](../flows/live.md)
-
-<a name="method-83"></a>
-
-## `LiveHub.OnTurnEnded`
-
-`Shoggoth.Host` · `src/Shoggoth.Host/LiveHub.cs:179-186`
-
-```csharp
-private void OnTurnEnded(AgentId agentId)
-```
-
-- [retry · 07](../flows/retry-policy.md)
-- [live · 11](../flows/live.md)

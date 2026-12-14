@@ -120,7 +120,7 @@ public async IAsyncEnumerable<AgentEvent> RunAsync(AgentLoopRequest request, [En
 
 ## `AgentSupervisor.AcquireOrReuseTurnLease`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2697-2712`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2688-2703`
 
 ```csharp
 private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(AgentSession session)
@@ -132,7 +132,7 @@ private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(AgentSession session)
 
 ## `AgentSupervisor.AcquireTurnLeaseForSession`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2746-2754`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2737-2745`
 
 ```csharp
 private SlotManager.TurnSlotLease AcquireTurnLeaseForSession(AgentSession session)
@@ -158,7 +158,7 @@ public bool AnswerDecision(Guid id, string? answer)
 
 ## `AgentSupervisor.AssignTask`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2362-2438`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2353-2429`
 
 ```csharp
 public async Task AssignTask(AgentId id, string taskId, string actor = Actors.Human, bool notify = true, string? taskNote = null, CancellationToken cancellationToken = default)
@@ -173,7 +173,7 @@ public async Task AssignTask(AgentId id, string taskId, string actor = Actors.Hu
 
 ## `AgentSupervisor.BuildAssignmentMessage`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2446-2462`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2437-2453`
 
 ```csharp
 private static string BuildAssignmentMessage(string taskId, TaskCard card)
@@ -185,7 +185,7 @@ private static string BuildAssignmentMessage(string taskId, TaskCard card)
 
 ## `AgentSupervisor.BuildLoopRequest`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2993-3060`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2984-3051`
 
 ```csharp
 private AgentLoopRequest BuildLoopRequest(AgentSession session, ILlmClient llm, string? llmModel, string llmServerId, bool llmVision)
@@ -198,7 +198,7 @@ private AgentLoopRequest BuildLoopRequest(AgentSession session, ILlmClient llm, 
 
 ## `AgentSupervisor.CancelTurn`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2213-2230`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2204-2221`
 
 ```csharp
 public bool CancelTurn(AgentId id)
@@ -210,10 +210,10 @@ public bool CancelTurn(AgentId id)
 
 ## `AgentSupervisor.CanRetryTurn`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1779-1795`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1779-1794`
 
 ```csharp
-private bool CanRetryTurn(int attempts, DateTimeOffset? startedAt)
+private static bool CanRetryTurn(int attempts, DateTimeOffset? startedAt, RetryPolicySnapshot policy)
 ```
 
 - [retry · 05](../flows/retry-policy.md)
@@ -222,7 +222,7 @@ private bool CanRetryTurn(int attempts, DateTimeOffset? startedAt)
 
 ## `AgentSupervisor.HasActiveDescendant`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1889-1913`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1880-1904`
 
 ```csharp
 private bool HasActiveDescendant(AgentId id)
@@ -246,7 +246,7 @@ private static bool IsRetryableTurnError(Exception ex)
 
 ## `AgentSupervisor.NotifySpawnerOfFailure`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2042-2101`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2033-2092`
 
 ```csharp
 private void NotifySpawnerOfFailure(AgentSession session, TurnOutcome outcome)
@@ -259,7 +259,7 @@ private void NotifySpawnerOfFailure(AgentSession session, TurnOutcome outcome)
 
 ## `AgentSupervisor.PersistHistory`
 
-`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1824-1845`
+`Shoggoth.Core.Runtime` · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1815-1836`
 
 ```csharp
 private void PersistHistory(AgentSession session)

@@ -292,7 +292,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Супервайзер (AgentSupervisor) → Сессия (AgentSession) · Вызов</p>
 <code>_turnGates.AcquireAsync(id.Value, cancellationToken) → session.Inbox.Count</code>
 <p>Пробуждения одного агента выполняются по очереди. Под InboxGate читается число сообщений. Если сессия исчезла или очередь пуста, цикл завершается.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2301-2328</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2292-2319</code></li>
 <li data-transition="turn.10"><h3>Начать ход один раз</h3>
 <p>Супервайзер (AgentSupervisor) → Сессия (AgentSession) · Вызов</p>
 <code>RunTurnAsync(AgentId, CancellationToken, bool suppressFinalTextRouting) → Task&lt;TurnOutcome&gt;</code>
@@ -317,7 +317,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Супервайзер (AgentSupervisor) → Супервайзер (AgentSupervisor) · Ответ</p>
 <code>TurnOutcome.Busy · TurnOutcome.Error · TurnOutcome.Canceled · _turnGates.Release</code>
 <p>При Busy цикл ждёт и проверяет очередь заново. Ошибка и отмена останавливают эту обработку, при успехе цикл читает оставшиеся сообщения. Семафор освобождается в finally.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2328-2349</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2319-2340</code></li>
 </ol><h3>Условия и наблюдения</h3>
 <p>Данные в Inbox переживают сигнал пробуждения при подключённом хранилище. Проект может снова разбудить агентов с непустой очередью.</p>
 <p>После DrainInbox новые сообщения ждут следующего хода. Черновик интерфейса и очередь агента принадлежат разным владельцам.</p>
@@ -350,12 +350,12 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Сессия (AgentSession) → Супервайзер (AgentSupervisor) · Ответ</p>
 <code>ConversationSnapshot() · HistoryPersistedCount</code>
 <p>Супервизор сравнивает длину снимка с числом уже записанных сообщений. Равная длина завершает эту операцию.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1824-1831</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1815-1822</code></li>
 <li data-transition="state.4"><h3>Записать разницу</h3>
 <p>Супервайзер (AgentSupervisor) → Хранилище (IAgentStore) · Запись</p>
 <code>AppendHistory(agentId, snapshot.Skip(persisted).ToList()) или SaveHistory(agentId, snapshot)</code>
 <p>При росте дописывается хвост, при уменьшении переписывается весь список. Счётчик меняется после записи.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1833-1844</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1824-1835</code></li>
 <li data-transition="state.5"><h3>Добавить или заменить JSONL</h3>
 <p>Хранилище (IAgentStore) → Файлы (JSON · JSONL) · Запись</p>
 <code>WriteJsonl&lt;T&gt; → WriteText · AppendJsonl&lt;T&gt; → AppendText</code>
@@ -365,7 +365,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Супервайзер (AgentSupervisor) → Хранилище (IAgentStore) · Запись</p>
 <code>PersistHistory(session) → SaveState(ToRecord(session))</code>
 <p>В конце хода состояние пишется под блокировкой сессии после истории. Для убитого агента повторная запись состояния пропускается.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1723-1734</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1726-1737</code></li>
 <li data-transition="state.7"><h3>Заменить состояние</h3>
 <p>Хранилище (IAgentStore) → Файлы (JSON · JSONL) · Запись</p>
 <code>SaveState(AgentStateRecord) → JsonFileStore.Write(…, WithRedactedReport(record))</code>
@@ -375,12 +375,12 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Супервайзер (AgentSupervisor) → Хранилище (IAgentStore) · Вызов</p>
 <code>LoadAllStates() → IReadOnlyList&lt;AgentStateRecord&gt;</code>
 <p>Порядок задают SpawnOrder, UpdatedAt и Id. Для Dead идентификатор резервируется без создания сессии.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2486-2499</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2477-2490</code></li>
 <li data-transition="state.9"><h3>Если профиль отсутствует</h3>
 <p>Супервайзер (AgentSupervisor) → Супервайзер (AgentSupervisor) · Особый случай</p>
 <code>IEventLog.Append(DomainEventTypes.AgentRestoreSkipped)</code>
 <p>Идентификатор резервируется, пропуск попадает в журнал. Восстановление переходит к следующей записи.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2499-2520</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2490-2511</code></li>
 <li data-transition="state.10"><h3>Прочитать строки</h3>
 <p>Файлы (JSON · JSONL) → Хранилище (IAgentStore) · Ответ</p>
 <code>ReadJsonl&lt;T&gt;(relativePath) → IReadOnlyList&lt;T&gt;</code>
@@ -390,17 +390,17 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Супервайзер (AgentSupervisor) → Сессия (AgentSession) · Ответ</p>
 <code>LoadHistory(id).ToList() → Conversation · NextMessageId · AgentState.Idle</code>
 <p>История копируется в список. При необходимости добавляется системное сообщение. Рассчитывается следующий id. Незавершённый ход восстанавливается как Idle.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2522-2574</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2513-2565</code></li>
 <li data-transition="state.12"><h3>Сверить доставку</h3>
 <p>Супервайзер (AgentSupervisor) → Сессия (AgentSession) · Вызов</p>
 <code>IAgentStore.LoadInbox(id) → session.Inbox.Enqueue(message) · DeliveryId · DecisionId</code>
 <p>Совпадение DeliveryId исключает повтор. Для старых сообщений без id создаётся Guid. При необходимости подтверждается решение и перезаписывается очередь.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2576-2593</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2567-2584</code></li>
 <li data-transition="state.13"><h3>Вернуть сессию в работу</h3>
 <p>Супервайзер (AgentSupervisor) → Сессия (AgentSession) · Событие</p>
 <code>_sessions[session.Agent.Id] = session · Wake(AgentId)</code>
 <p>При наличии входящих запрашивается пробуждение. Выполнение зависит от работающего цикла проекта.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2631-2652</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2622-2643</code></li>
 </ol><h3>Условия и наблюдения</h3>
 <p>Блокировка отдельной записи файла не объединяет history.jsonl, state.json и inbox.jsonl в общую транзакцию.</p>
 <p>Текущая сессия живёт в памяти. Ротация событий не заменяет снимки разговоров и карточек.</p>
@@ -495,7 +495,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Супервайзер (AgentSupervisor) → Цикл (AgentLoop) · Вызов</p>
 <code>AgentLoopRequest { Conversation, ConversationGate, MessageIds, Llm, Tools, Profile, Context }</code>
 <p>Сессия передаёт общий список истории, его блокировку и счётчик идентификаторов. Активные группы инструментов копируются, параметры генерации и лимиты цикла берутся из профиля; потолок tool-вызовов — из глобальных лимитов.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3001-3059</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2992-3050</code></li>
 <li data-transition="loop.2"><h3>Прочитать контекст итерации</h3>
 <p>Цикл (AgentLoop) → История сессии (List&lt;ChatMessage&gt;) · Вызов</p>
 <code>IReadOnlyList&lt;ChatMessage&gt; messages · TurnContext · PromptSnapshot.Render(messages)</code>
@@ -520,7 +520,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Цикл (AgentLoop) → Супервайзер (AgentSupervisor) · Событие</p>
 <code>AgentLoop.RunAsync(request, linkedCts.Token) → IAsyncEnumerable&lt;AgentEvent&gt; → OnAgentEvent(id, agentEvent)</code>
 <p>Супервайзер суммирует Usage в ходе и сессии, учитывает сообщения и запуски инструментов, принимает финальный текст или ошибку. Каждое полученное событие передаёт подписчикам.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1541-1571</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1544-1574</code></li>
 <li data-transition="loop.7"><h3>Если ответ пуст</h3>
 <p>Цикл (AgentLoop) → Цикл (AgentLoop) · Особый случай</p>
 <code>LoopGuard.RemoveDuplicates(...) · MaxEmptyRerolls · AgentErrorEvent</code>
@@ -550,7 +550,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Инструмент (ITool) → Супервайзер (AgentSupervisor) · Событие</p>
 <code>ToolContext.ReportOutput → ToolOutputSink(callId, chunk) → ToolOutputEvent</code>
 <p>Инструмент может передавать вывод через супервайзер до возврата из ExecuteAsync. Канал привязан к идентификатору конкретного вызова.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3053-3059</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3044-3050</code></li>
 <li data-transition="loop.13"><h3>При отмене инструмента</h3>
 <p>Цикл (AgentLoop) → История сессии (List&lt;ChatMessage&gt;) · Особый случай</p>
 <code>OperationCanceledException → AddToolResponse(request, call.Id, content) → throw</code>
@@ -598,12 +598,12 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Супервайзер (AgentSupervisor) → Доска (KanbanService) · Запись</p>
 <code>TryBeginTurn() → EnsureWorktreeAsync(...) → KanbanService.Assign(taskId, id, actor)</code>
 <p>Для назначения требуется свободная сессия. При указанном репозитории сначала подготавливается рабочее дерево Git. Затем под блокировкой сессии обновляются доска, рабочий каталог и CurrentTaskId. В finally сессия освобождается.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2370-2426</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2361-2417</code></li>
 <li data-transition="delegation.5"><h3>Отправить одно задание</h3>
 <p>Супервайзер (AgentSupervisor) → Входящие (AgentInbox) · Вызов</p>
 <code>BuildAssignmentMessage(taskId, TaskCard) → Send(id, message, from: actor)</code>
 <p>При notify=true сообщение включает заголовок, статус и заполненные поля описания, критериев и уточнения. При first_message инструмент отключает стандартное уведомление и отправляет указанный текст.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2428-2462</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2419-2453</code></li>
 <li data-transition="delegation.6"><h3>Запустить автономный ход</h3>
 <p>Входящие (AgentInbox) → Исполнитель (AgentSession) · Запись</p>
 <code>DrainInbox(session, persistHistory) → bool hasNonHumanSource</code>
@@ -613,17 +613,17 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Исполнитель (AgentSession) → Супервайзер (AgentSupervisor) · Ответ</p>
 <code>RouteFinalText(AgentSession, string text, bool suppressPush, bool isUserTurn) → FinalTextRoute</code>
 <p>Чистовой текст становится LastReport и событием AgentFinalReport. При подавлении доставки он остаётся результатом инструмента. Настройка FinalAnswerToUser применима к ходу человека. Без живого руководителя ответ остаётся в чате.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-1993</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1921-1984</code></li>
 <li data-transition="delegation.8"><h3>Вернуть отчёт через входящие</h3>
 <p>Супервайзер (AgentSupervisor) → Руководитель (AgentSession) · Событие</p>
 <code>BuildSubordinateStatus(spawner) → EnqueueToAgent(spawner, InboxMessage) → Wake(spawner)</code>
 <p>Для живого руководителя добавляются сведения о подчинённых и, если у исполнителя есть задача, её текущий статус. Обновляется связь агентов. Руководитель читает входящие в следующем ходе.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1995-2015</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1986-2006</code></li>
 <li data-transition="delegation.9"><h3>Если исполнитель сообщил сбой</h3>
 <p>Супервайзер (AgentSupervisor) → Руководитель (AgentSession) · Особый случай</p>
 <code>NotifySpawnerOfFailure(session, outcome) → AgentTurnFailed · AttentionSignalKind.Failure · InboxMessage</code>
 <p>При ошибке живого исполнителя с доступным руководителем передаётся сводка с задачей, последним действием и прогрессом. Отмена, остановка агента и синхронное делегирование исключены из этой ветки.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2042-2101</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2033-2092</code></li>
 <li data-transition="delegation.10"><h3>Отдельная ветка делегирования</h3>
 <p>Инструменты (ManagementTools) → Супервайзер (AgentSupervisor) · Вызов</p>
 <code>delegate_task · task, profile, name, slot_priority → Send(id, task, context.Actor, wake: false) → RunTurnAsync(id, cancellationToken, suppressFinalTextRouting: true)</code>
@@ -661,12 +661,12 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Супервайзер (AgentSupervisor) → Супервайзер (AgentSupervisor) · Вызов</p>
 <code>AcquireOrReuseTurnLease(AgentSession) → SlotManager.TurnSlotLease</code>
 <p>Ход забирает HeldSlotLease у сессии. Если клиент пригоден и совпадает с закреплённым или резервным сервером либо включён автоматический выбор, он используется повторно. Иначе старая аренда освобождается.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2697-2712</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2688-2703</code></li>
 <li data-transition="slot.2"><h3>Если нужна новая аренда</h3>
 <p>Супервайзер (AgentSupervisor) → Выбор сервера (SlotManager) · Вызов</p>
 <code>AcquireTurnLease(string? pinnedServerId, int slotPriority, string? agentId) → TurnSlotLease</code>
 <p>Закрепление в чате приоритетнее сервера профиля. Приоритет агента и его идентификатор передаются отдельно. Супервайзер запоминает фактический сервер и отмечает смену резервного в журнале.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2746-2791</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2737-2782</code></li>
 <li data-transition="slot.3"><h3>Выбрать доступный сервер</h3>
 <p>Выбор сервера (SlotManager) → Выбор сервера (SlotManager) · Вызов</p>
 <code>ResolveEndpoint(string? pinnedServerId) → ServerEndpoint · HasFreeSlot(endpoint)</code>
@@ -721,7 +721,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Супервайзер (AgentSupervisor) → Аренда (SlotLeaseLlmClient) · Вызов</p>
 <code>migrator.CurrentLease → session.HeldSlotLease или lease.Release()</code>
 <p>Текущая аренда передаётся сессии только при ответе человеку от агента с живым руководителем и без остановки, паузы или отмены. Прочие исходы освобождают слот.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1665-1684</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1668-1687</code></li>
 <li data-transition="slot.14"><h3>Передать освободившееся место</h3>
 <p>Аренда (SlotLeaseLlmClient) → Очередь (PriorityGate) · Ответ</p>
 <code>ReleaseHeldSlot() → PriorityGate.Release() → CompleteNext() → TaskSource.TrySetResult()</code>
@@ -740,21 +740,21 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Клиент повторяет отдельный запрос при сбое до первых данных. Супервайзер отдельно решает, запускать ли цикл заново после ошибки сервера или таймаута аренды.</p><p><a href="flows/retry-policy.md">Карточка Markdown</a></p>
 <div class="facts">
 <p><b>Владелец состояния</b> — AgentSupervisor ведёт счётчик повторов хода, AgentSession хранит флаг WaitingForSlot и последнюю ошибку.</p>
-<p><b>Вход</b> — CanRetryTurn сверяет число повторов и время первого повтора с текущими HostRuntimeOptions.</p>
+<p><b>Вход</b> — CanRetryTurn сверяет число повторов и время первого повтора со снапшотом политики, снятым на старте принятого хода.</p>
 <p><b>Выход</b> — RunTurnAsync возвращает TurnOutcome с результатом хода, статистикой, ошибкой или признаком отмены.</p>
-<p><b>Правило</b> — При каждом решении о повторе AgentSupervisor заново читает RetryMode, поэтому его смена может повлиять на текущий ход.</p>
+<p><b>Правило</b> — Снапшот политики снимается на старте принятого хода (issue #51): смена настроек в UI действует со следующего хода, текущий идёт в стабильном наборе.</p>
 <p><b>Сбой или отмена</b> — При отмене во время паузы WaitingForSlot сбрасывается, а TurnOutcome.Canceled получает значение true.</p>
 </div><ol>
 <li data-transition="retry.1"><h3>Сохранить политику</h3>
 <p>Настройки (Settings.razor) → Параметры хоста (HostRuntimeOptions) · Запись</p>
 <code>HostOptions.RetryMode, RetryMaxAttempts, RetryBackoffBaseMs, RetryBackoffMaxMs, PersistentRetryMaxMinutes</code>
-<p>Интерфейс меняет общий объект и сохраняет его в файл. Отдельно обновляет Slots.SlotWaitTimeout. Подтверждение в интерфейсе обещает применение со следующего хода.</p>
+<p>Интерфейс записывает весь набор политики одним ApplyRetryPolicy под тем же локом, что и снапшот хода, и сохраняет его в файл. Отдельно обновляет Slots.SlotWaitTimeout. Подтверждение в интерфейсе обещает применение со следующего хода.</p>
 <code class="thin">src/Shoggoth.Host/Components/Pages/Settings.razor:2799-2812</code></li>
 <li data-transition="retry.2"><h3>Начать попытку</h3>
 <p>Супервайзер (AgentSupervisor) → Цикл (AgentLoop) · Вызов</p>
 <code>_loop.RunAsync(request, linkedCts.Token) → IAsyncEnumerable&lt;AgentEvent&gt;</code>
 <p>Счётчик повторов и время первого повтора принадлежат ходу. Каждая попытка снова запускает цикл с тем же AgentLoopRequest, накопленной историей и связанным токеном.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1535-1543</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1538-1546</code></li>
 <li data-transition="retry.3"><h3>При сетевом сбое до данных</h3>
 <p>Повтор запроса (RetryingLlmClient) → Повтор запроса (RetryingLlmClient) · Особый случай</p>
 <code>RetryingLlmClient.StreamAsync → MoveNextAsync() · IsRetryable(exception, cancellationToken)</code>
@@ -767,12 +767,12 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1575-1585</code></li>
 <li data-transition="retry.5"><h3>Можно ли повторить ход</h3>
 <p>Супервайзер (AgentSupervisor) → Параметры хоста (HostRuntimeOptions) · Вызов</p>
-<code>IsRetryableTurnError(Exception) → CanRetryTurn(int attempts, DateTimeOffset? startedAt)</code>
-<p>Для таймаута слота и HTTP с IsClientError=false режим читается заново. Failfast запрещает повторы, bounded ограничивает их число, persistent проверяет время с первого повтора, когда решает, разрешать ли очередную попытку.</p>
+<code>IsRetryableTurnError(Exception) → CanRetryTurn(int attempts, DateTimeOffset? startedAt, RetryPolicySnapshot)</code>
+<p>Для таймаута слота и HTTP с IsClientError=false решение принимается по снапшоту хода. Failfast запрещает повторы, bounded ограничивает их число, persistent проверяет время с первого повтора, когда решает, разрешать ли очередную попытку.</p>
 <code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1769-1802</code></li>
 <li data-transition="retry.6"><h3>Если повтор разрешён</h3>
 <p>Супервайзер (AgentSupervisor) → Сессия (AgentSession) · Событие</p>
-<code>SetWaitingForSlot(true) → SessionsChanged → Task.Delay(TurnRetryBackoff(serverRetries), linkedCts.Token)</code>
+<code>SetWaitingForSlot(true) → SessionsChanged → Task.Delay(TurnRetryBackoff(serverRetries, retryPolicy), linkedCts.Token)</code>
 <p>Супервайзер увеличивает счётчик и включает флаг на время задержки. В finally снимает его и повторно уведомляет подписчиков даже при отмене. После штатного ожидания начинается новая попытка.</p>
 <code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1583-1611</code></li>
 <li data-transition="retry.7"><h3>Что доступно интерфейсу</h3>
@@ -784,37 +784,42 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Супервайзер (AgentSupervisor) → Супервайзер (AgentSupervisor) · Вызов</p>
 <code>CancelTurn(AgentId id) → bool · CancellationTokenSource.Cancel()</code>
 <p>Супервайзер ищет источник токена по агенту. Если ход уже завершился и источника нет либо он освобождён, возвращается false. Отмена передаётся циклу и ожиданию повтора.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2213-2230</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2204-2221</code></li>
 <li data-transition="retry.9"><h3>Если цикл вернул результат</h3>
 <p>Цикл (AgentLoop) → Супервайзер (AgentSupervisor) · Ответ</p>
 <code>AgentDoneEvent → TurnOutcome.FinalText · AgentErrorEvent → TurnOutcome.Error</code>
 <p>Текст завершает обычный ответ. Ошибка, которую цикл вернул событием, заполняет поле Error и сама по себе не запускает обработчик исключений. Терминальный вызов обрабатывает маршрутизатор.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1557-1573</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1560-1576</code></li>
 <li data-transition="retry.10"><h3>При успешном ответе</h3>
 <p>Супервайзер (AgentSupervisor) → Сессия (AgentSession) · Запись</p>
 <code>RouteFinalText(session, text, suppressPush, isUserTurn) → FinalTextRoute</code>
 <p>Непустой текст сохраняется в LastReport и событии AgentFinalReport. При активном потомке сигнал FinalReport в этот момент пропускается. Для синхронного делегирования повторная отправка подавляется.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-1961</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1921-1952</code></li>
 <li data-transition="retry.11"><h3>Если попытка завершилась сбоем</h3>
 <p>Супервайзер (AgentSupervisor) → Супервайзер (AgentSupervisor) · Особый случай</p>
 <code>OperationCanceledException → TurnOutcome.Canceled или TurnOutcome.Error · Exception → Error</code>
 <p>При отменённом токене хода выставляется Canceled. Если операция прервалась без отмены токена хода, фиксируется таймаут запроса. Для прочих исключений сохраняется сообщение об ошибке.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1648-1662</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1651-1665</code></li>
 <li data-transition="retry.12"><h3>Сначала очистить поток</h3>
 <p>Супервайзер (AgentSupervisor) → Подписчики (LiveHub) · Событие</p>
 <code>TurnEnded(AgentId) → LiveHub.OnTurnEnded(AgentId)</code>
 <p>После решения о судьбе аренды супервайзер уведомляет о конце потока. Подписчик в этот момент ещё может видеть занятый ход и прежний LastError.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1686-1695</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1689-1698</code></li>
 <li data-transition="retry.13"><h3>Затем записать итог</h3>
 <p>Супервайзер (AgentSupervisor) → Сессия (AgentSession) · Запись</p>
 <code>AgentState.Idle · LastError · LastErrorAt · PersistHistory · SaveState · NotifySpawnerOfFailure</code>
 <p>Если агент жив, его состояние меняется на Idle. Наличие Error определяет метку сбоя. История и состояние сохраняются при наличии хранилища. При ошибке живого агента без отмены и подавления отправляется уведомление руководителю, если он доступен.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1699-1754</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1702-1757</code></li>
 <li data-transition="retry.14"><h3>Освободить сессию</h3>
 <p>Супервайзер (AgentSupervisor) → Подписчики (LiveHub) · Событие</p>
 <code>_turnCts.TryRemove(id, out _) → session.EndTurn() → SessionsChanged</code>
 <p>Внешний finally снимает занятость даже при сбое записи. После этого подписчик видит обновлённую сессию. При штатном возврате вызывающий код получает TurnOutcome.</p>
 <code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1408-1419</code></li>
+<li data-transition="retry.15"><h3>Снапшот политики ретраев</h3>
+<p>Параметры хоста (HostRuntimeOptions) → Супервайзер (AgentSupervisor) · Вызов</p>
+<code>SnapshotRetryPolicy() → RetryPolicySnapshot · ApplyRetryPolicy под локом</code>
+<p>Политика снимается одним куском на старте хода (issue #51); UI пишет весь набор через ApplyRetryPolicy — текущий ход идёт в стабильном профиле.</p>
+<code class="thin">src/Shoggoth.Core/Runtime/HostRuntimeOptions.cs:72-96</code></li>
 </ol><h3>Условия и наблюдения</h3>
 <p>Локальная проверка на b986aad с двумя сбоями. В bounded третий вызов успешен. Смена на failfast во время первой паузы завершила тот же ход ошибкой на втором вызове. Режим failfast с самого начала дал один вызов.</p>
 <p>Отмена в первой паузе после таймаута слота и после HTTP 500 в обоих случаях дала один вызов, Canceled=true, пустую ошибку и снятый WaitingForSlot.</p>
@@ -847,7 +852,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Агент (AgentSupervisor) → События (LiveHub) · Событие</p>
 <code>SafeEvents.Invoke(OnAgentEvent, id, agentEvent, OnEventError)</code>
 <p>До рассылки обработчик супервизора обновляет показатели хода. События модели и инструментов поступают с идентификатором агента.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1540-1571</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1543-1574</code></li>
 <li data-transition="live.4"><h3>Дописать фрагмент</h3>
 <p>События (LiveHub) → Буфер (StreamState) · Запись</p>
 <code>TokenEvent | ReasoningEvent → AppendStream(AgentId, string, bool)</code>
@@ -918,17 +923,17 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Источники (AgentSupervisor · Kanban) → Журнал проекта (FileEventLog) · Запись</p>
 <code>RouteFinalText → AgentFinalReport · {agent, report}</code>
 <p>Для успешного хода с непустым финальным текстом сохраняются LastReport и событие agent.final_report. Решение о показе сигнала в событие не входит.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-1944</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1921-1935</code></li>
 <li data-transition="attention.2"><h3>Проверить активность потомков</h3>
 <p>Источники (AgentSupervisor · Kanban) → Источники (AgentSupervisor · Kanban) · Вызов</p>
 <code>HasActiveDescendant(AgentId id) → bool</code>
 <p>Для каждой сессии проверяется цепочка SpawnedBy. Если найден работающий потомок, директор ещё может получить продолжение. Простаивающий исполнитель не мешает сигналу.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1889-1913</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1880-1904</code></li>
 <li data-transition="attention.3"><h3>Если потомки свободны</h3>
 <p>Источники (AgentSupervisor · Kanban) → Буфер сигналов (AttentionService) · Событие</p>
 <code>Record(agentId, AttentionSignalKind.FinalReport, text)</code>
 <p>Живой путь добавляет сигнал об отчёте только при отсутствии активного потомка. Иначе в журнале остаётся отчёт без уведомления.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1945-1954</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1936-1945</code></li>
 <li data-transition="attention.4"><h3>Если задан вопрос человеку</h3>
 <p>Источники (AgentSupervisor · Kanban) → Буфер сигналов (AttentionService) · Событие</p>
 <code>DecisionAsked → Record(agentId, Question, request.Questions[0].Question)</code>
@@ -938,7 +943,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Источники (AgentSupervisor · Kanban) → Буфер сигналов (AttentionService) · Событие</p>
 <code>AgentTurnFailed → Record(agentId, Failure, outcome.Error)</code>
 <p>При уведомлении живого родителя среда записывает ошибку хода, добавляет сигнал и ставит сообщение во входящие родителя. Отмена и остановка этот путь пропускают.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2080-2101</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2071-2092</code></li>
 <li data-transition="attention.6"><h3>Обновить буфер проекта</h3>
 <p>Буфер сигналов (AttentionService) → Буфер сигналов (AttentionService) · Запись</p>
 <code>Add(agentId, kind, ts, text, notify) → AttentionItem</code>
@@ -1425,7 +1430,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Почта агента (FileAgentStore) → Сеанс (AgentSupervisor) · Ответ</p>
 <code>LoadInbox(record.Id) · DecisionId → ConfirmDecision(id)</code>
 <p>При запуске сохранённый ответ на всё ещё открытый вопрос завершает подтверждение. Для сообщений с DeliveryId выполняется сверка с историей.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2576-2593</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2567-2584</code></li>
 </ol><h3>Условия и наблюдения</h3>
 <p>Запрос содержит от одного до пяти вопросов, в каждом от двух до шести разных вариантов. Поддерживаются одиночный выбор, несколько ответов и свой текст.</p>
 <p>Вопрос завершает ход и освобождает слот. Карточка канбана автоматически не меняется. Ответ не переадресуется другому директору.</p>
@@ -1453,7 +1458,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Агент (AgentSupervisor) → Рабочие копии (GitWorkspace) · Вызов</p>
 <code>TryBeginTurn() → ResolveRepo(card.Repo) → EnsureWorktreeAsync</code>
 <p>Занятый агент или неизвестное явное имя репозитория прерывают назначение. Результат подготовки рабочей копии фиксируется как worktree.ready или worktree.failed.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2370-2402</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2361-2393</code></li>
 <li data-transition="git.3"><h3>Проверить существующую копию</h3>
 <p>Рабочие копии (GitWorkspace) → Репозиторий (IGitService) · Вызов</p>
 <code>CheckWorktreeAsync(repo, path, branch, token) → GitResult</code>
@@ -1468,7 +1473,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>Агент (AgentSupervisor) → Доска (KanbanService) · Запись</p>
 <code>Assign(taskId, id, actor) → TaskCard · SaveState(ToRecord(session))</code>
 <p>После подготовки проверяются отмена и остановка. Сеанс сохраняет WorkDir и CurrentTaskId. При notify агент получает описание задания. Подготовка Git и сохранение выполняются отдельно.</p>
-<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2409-2437</code></li>
+<code class="thin">src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2400-2428</code></li>
 <li data-transition="git.6"><h3>Зафиксировать правки агента</h3>
 <p>Коммит (GitCommitTool) → Репозиторий (IGitService) · Запись</p>
 <code>git_commit(message, paths) → CommitAsync(context.WorkDir, message, paths, cancellationToken)</code>
@@ -2409,24 +2414,24 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 </section>
 <section class="card pad"><h3>agent.restore_skipped</h3>
 <p><code>AgentRestoreSkipped</code> · <code>src/Shoggoth.Core/Events/DomainEventTypes.cs:29-29</code></p>
-<p>AgentSupervisor.cs · 2508 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2508</code></p>
+<p>AgentSupervisor.cs · 2499 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2499</code></p>
 </section>
 <section class="card pad"><h3>agent.server_pinned</h3>
 <p><code>AgentServerPinned</code> · <code>src/Shoggoth.Core/Events/DomainEventTypes.cs:30-30</code></p>
-<p>AgentSupervisor.cs · 2854 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2854</code></p>
+<p>AgentSupervisor.cs · 2845 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2845</code></p>
 </section>
 <section class="card pad"><h3>agent.workdir_set</h3>
 <p><code>AgentWorkDirSet</code> · <code>src/Shoggoth.Core/Events/DomainEventTypes.cs:31-31</code></p>
-<p>AgentSupervisor.cs · 2933 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2933</code></p>
+<p>AgentSupervisor.cs · 2924 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2924</code></p>
 </section>
 <section class="card pad"><h3>agent.final_answer_target</h3>
 <p><code>AgentFinalAnswerTarget</code> · <code>src/Shoggoth.Core/Events/DomainEventTypes.cs:32-32</code></p>
-<p>AgentSupervisor.cs · 2961 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2961</code></p>
+<p>AgentSupervisor.cs · 2952 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2952</code></p>
 </section>
 <section class="card pad"><h3>agent.final_report</h3>
 <p><code>AgentFinalReport</code> · <code>src/Shoggoth.Core/Events/DomainEventTypes.cs:37-37</code></p>
 <p>AttentionService.cs · 70 · <code>src/Shoggoth.Core/Events/AttentionService.cs:70</code></p>
-<p>AgentSupervisor.cs · 1940 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1940</code></p>
+<p>AgentSupervisor.cs · 1931 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1931</code></p>
 </section>
 <section class="card pad"><h3>agent.reattached</h3>
 <p><code>AgentReattached</code> · <code>src/Shoggoth.Core/Events/DomainEventTypes.cs:38-38</code></p>
@@ -2439,7 +2444,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <section class="card pad"><h3>agent.turn_failed</h3>
 <p><code>AgentTurnFailed</code> · <code>src/Shoggoth.Core/Events/DomainEventTypes.cs:46-46</code></p>
 <p>AttentionService.cs · 93 · <code>src/Shoggoth.Core/Events/AttentionService.cs:93</code></p>
-<p>AgentSupervisor.cs · 2082 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2082</code></p>
+<p>AgentSupervisor.cs · 2073 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2073</code></p>
 <p>AttentionCase.cs · 122 · <code>src/Shoggoth.Host/AttentionCase.cs:122</code></p>
 <p>TaskAttention.cs · 32 · <code>src/Shoggoth.Host/TaskAttention.cs:32</code></p>
 <p>TaskAttention.cs · 125 · <code>src/Shoggoth.Host/TaskAttention.cs:125</code></p>
@@ -2517,7 +2522,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 </section>
 <section class="card pad"><h3>slot.fallback</h3>
 <p><code>SlotFallback</code> · <code>src/Shoggoth.Core/Events/DomainEventTypes.cs:76-76</code></p>
-<p>AgentSupervisor.cs · 2780 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2780</code></p>
+<p>AgentSupervisor.cs · 2771 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2771</code></p>
 </section>
 <section class="card pad"><h3>context.compacted</h3>
 <p><code>ContextCompacted</code> · <code>src/Shoggoth.Core/Events/DomainEventTypes.cs:79-79</code></p>
@@ -2530,11 +2535,11 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 </section>
 <section class="card pad"><h3>worktree.ready</h3>
 <p><code>WorktreeReady</code> · <code>src/Shoggoth.Core/Events/DomainEventTypes.cs:83-83</code></p>
-<p>AgentSupervisor.cs · 2392 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2392</code></p>
+<p>AgentSupervisor.cs · 2383 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2383</code></p>
 </section>
 <section class="card pad"><h3>worktree.failed</h3>
 <p><code>WorktreeFailed</code> · <code>src/Shoggoth.Core/Events/DomainEventTypes.cs:84-84</code></p>
-<p>AgentSupervisor.cs · 2392 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2392</code></p>
+<p>AgentSupervisor.cs · 2383 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2383</code></p>
 </section>
 <section class="card pad"><h3>worktree.removed</h3>
 <p><code>WorktreeRemoved</code> · <code>src/Shoggoth.Core/Events/DomainEventTypes.cs:85-85</code></p>
@@ -2613,7 +2618,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p><code>AgentEvent</code> · <code>src/Shoggoth.Core/Agents/AgentEvent.cs:19</code></p>
 <code class="member">AssistantMessageEvent(ChatMessage Message)</code>
 <p>AgentLoop.cs · 208 · <code>src/Shoggoth.Core/Agents/AgentLoop.cs:208</code></p>
-<p>AgentSupervisor.cs · 1545 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1545</code></p>
+<p>AgentSupervisor.cs · 1548 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1548</code></p>
 <p>ChatExport.cs · 72 · <code>src/Shoggoth.Host/ChatExport.cs:72</code></p>
 <p>LiveHub.cs · 261 · <code>src/Shoggoth.Host/LiveHub.cs:261</code></p>
 </section>
@@ -2621,7 +2626,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p><code>AgentEvent</code> · <code>src/Shoggoth.Core/Agents/AgentEvent.cs:22</code></p>
 <code class="member">ToolCallStartedEvent(string Name, string ArgumentsJson)</code>
 <p>AgentLoop.cs · 329 · <code>src/Shoggoth.Core/Agents/AgentLoop.cs:329</code></p>
-<p>AgentSupervisor.cs · 1548 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1548</code></p>
+<p>AgentSupervisor.cs · 1551 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1551</code></p>
 <p>ChatExport.cs · 73 · <code>src/Shoggoth.Host/ChatExport.cs:73</code></p>
 <p>LiveHub.cs · 248 · <code>src/Shoggoth.Host/LiveHub.cs:248</code></p>
 </section>
@@ -2635,7 +2640,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <section class="card pad"><h3>ToolOutputEvent</h3>
 <p><code>AgentEvent</code> · <code>src/Shoggoth.Core/Agents/AgentEvent.cs:39</code></p>
 <code class="member">ToolOutputEvent(string CallId, string Chunk)</code>
-<p>AgentSupervisor.cs · 3058 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3058</code></p>
+<p>AgentSupervisor.cs · 3049 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3049</code></p>
 <p>ChatExport.cs · 77 · <code>src/Shoggoth.Host/ChatExport.cs:77</code></p>
 <p>AgentChat.razor · 262 · <code>src/Shoggoth.Host/Components/Pages/AgentChat.razor:262</code></p>
 <p>LiveHub.cs · 254 · <code>src/Shoggoth.Host/LiveHub.cs:254</code></p>
@@ -2645,7 +2650,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p><code>AgentEvent</code> · <code>src/Shoggoth.Core/Agents/AgentEvent.cs:45</code></p>
 <code class="member">TerminalToolCalledEvent(string Name, string ArgumentsJson)</code>
 <p>AgentLoop.cs · 301 · <code>src/Shoggoth.Core/Agents/AgentLoop.cs:301</code></p>
-<p>AgentSupervisor.cs · 1560 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1560</code></p>
+<p>AgentSupervisor.cs · 1563 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1563</code></p>
 <p>TerminalRouter.cs · 37 · <code>src/Shoggoth.Core/Runtime/TerminalRouter.cs:37</code></p>
 <p>ChatExport.cs · 78 · <code>src/Shoggoth.Host/ChatExport.cs:78</code></p>
 </section>
@@ -2655,7 +2660,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>AgentLoop.cs · 213 · <code>src/Shoggoth.Core/Agents/AgentLoop.cs:213</code></p>
 <p>AgentLoop.cs · 302 · <code>src/Shoggoth.Core/Agents/AgentLoop.cs:302</code></p>
 <p>ProjectNameTrigger.cs · 37 · <code>src/Shoggoth.Core/Projects/ProjectNameTrigger.cs:37</code></p>
-<p>AgentSupervisor.cs · 1557 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1557</code></p>
+<p>AgentSupervisor.cs · 1560 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1560</code></p>
 <p>ChatExport.cs · 79 · <code>src/Shoggoth.Host/ChatExport.cs:79</code></p>
 <p>LiveHub.cs · 270 · <code>src/Shoggoth.Host/LiveHub.cs:270</code></p>
 </section>
@@ -2665,7 +2670,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p>AgentLoop.cs · 178 · <code>src/Shoggoth.Core/Agents/AgentLoop.cs:178</code></p>
 <p>AgentLoop.cs · 324 · <code>src/Shoggoth.Core/Agents/AgentLoop.cs:324</code></p>
 <p>AgentLoop.cs · 528 · <code>src/Shoggoth.Core/Agents/AgentLoop.cs:528</code></p>
-<p>AgentSupervisor.cs · 1565 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1565</code></p>
+<p>AgentSupervisor.cs · 1568 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1568</code></p>
 <p>ChatExport.cs · 82 · <code>src/Shoggoth.Host/ChatExport.cs:82</code></p>
 <p>LiveHub.cs · 270 · <code>src/Shoggoth.Host/LiveHub.cs:270</code></p>
 </section>
@@ -2673,7 +2678,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p><code>AgentEvent</code> · <code>src/Shoggoth.Core/Agents/AgentEvent.cs:57</code></p>
 <code class="member">TokenUsageEvent(LlmUsage Usage)</code>
 <p>AgentLoop.cs · 157 · <code>src/Shoggoth.Core/Agents/AgentLoop.cs:157</code></p>
-<p>AgentSupervisor.cs · 1552 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1552</code></p>
+<p>AgentSupervisor.cs · 1555 · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1555</code></p>
 <p>LiveHub.cs · 234 · <code>src/Shoggoth.Host/LiveHub.cs:234</code></p>
 </section>
 <h3>Методы C#</h3><p>Методы с телом в src, чьи строки пересекаются с шагами сценариев. Ссылка ведёт к определению. Совпадение строк само по себе не доказывает вызов. Для перегрузок сравните параметры и путь.</p>
@@ -2734,12 +2739,12 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <a href="#human">human · 03</a>
 </section>
 <section class="card pad"><h3>AgentSupervisor.AcquireOrReuseTurnLease</h3>
-<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2697-2712</code></p>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2688-2703</code></p>
 <code class="member">private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(AgentSession session)</code>
 <a href="#slot">slot · 01</a>
 </section>
 <section class="card pad"><h3>AgentSupervisor.AcquireTurnLeaseForSession</h3>
-<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2746-2754</code></p>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2737-2745</code></p>
 <code class="member">private SlotManager.TurnSlotLease AcquireTurnLeaseForSession(AgentSession session)</code>
 <a href="#slot">slot · 02</a>
 </section>
@@ -2751,7 +2756,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <a href="#human">human · 12</a>
 </section>
 <section class="card pad"><h3>AgentSupervisor.AssignTask</h3>
-<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2362-2438</code></p>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2353-2429</code></p>
 <code class="member">public async Task AssignTask(AgentId id, string taskId, string actor = Actors.Human, bool notify = true, string? taskNote = null, CancellationToken cancellationToken = default)</code>
 <a href="#delegation">delegation · 04</a>
 <a href="#delegation">delegation · 05</a>
@@ -2759,28 +2764,28 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <a href="#git">git · 05</a>
 </section>
 <section class="card pad"><h3>AgentSupervisor.BuildAssignmentMessage</h3>
-<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2446-2462</code></p>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2437-2453</code></p>
 <code class="member">private static string BuildAssignmentMessage(string taskId, TaskCard card)</code>
 <a href="#delegation">delegation · 05</a>
 </section>
 <section class="card pad"><h3>AgentSupervisor.BuildLoopRequest</h3>
-<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2993-3060</code></p>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2984-3051</code></p>
 <code class="member">private AgentLoopRequest BuildLoopRequest(AgentSession session, ILlmClient llm, string? llmModel, string llmServerId, bool llmVision)</code>
 <a href="#loop">loop · 01</a>
 <a href="#loop">loop · 12</a>
 </section>
 <section class="card pad"><h3>AgentSupervisor.CancelTurn</h3>
-<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2213-2230</code></p>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2204-2221</code></p>
 <code class="member">public bool CancelTurn(AgentId id)</code>
 <a href="#retry">retry · 08</a>
 </section>
 <section class="card pad"><h3>AgentSupervisor.CanRetryTurn</h3>
-<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1779-1795</code></p>
-<code class="member">private bool CanRetryTurn(int attempts, DateTimeOffset? startedAt)</code>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1779-1794</code></p>
+<code class="member">private static bool CanRetryTurn(int attempts, DateTimeOffset? startedAt, RetryPolicySnapshot policy)</code>
 <a href="#retry">retry · 05</a>
 </section>
 <section class="card pad"><h3>AgentSupervisor.HasActiveDescendant</h3>
-<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1889-1913</code></p>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1880-1904</code></p>
 <code class="member">private bool HasActiveDescendant(AgentId id)</code>
 <a href="#attention">attention · 02</a>
 </section>
@@ -2790,24 +2795,24 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <a href="#retry">retry · 05</a>
 </section>
 <section class="card pad"><h3>AgentSupervisor.NotifySpawnerOfFailure</h3>
-<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2042-2101</code></p>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2033-2092</code></p>
 <code class="member">private void NotifySpawnerOfFailure(AgentSession session, TurnOutcome outcome)</code>
 <a href="#delegation">delegation · 09</a>
 <a href="#attention">attention · 05</a>
 </section>
 <section class="card pad"><h3>AgentSupervisor.PersistHistory</h3>
-<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1824-1845</code></p>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1815-1836</code></p>
 <code class="member">private void PersistHistory(AgentSession session)</code>
 <a href="#state">state · 03</a>
 <a href="#state">state · 04</a>
 </section>
 <section class="card pad"><h3>AgentSupervisor.RecordServerFallback</h3>
-<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2761-2792</code></p>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2752-2783</code></p>
 <code class="member">private void RecordServerFallback(AgentSession session, string? pinned, string actualServerId)</code>
 <a href="#slot">slot · 02</a>
 </section>
 <section class="card pad"><h3>AgentSupervisor.RestoreSessions</h3>
-<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2470-2663</code></p>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2461-2654</code></p>
 <code class="member">public int RestoreSessions()</code>
 <a href="#state">state · 08</a>
 <a href="#state">state · 09</a>
@@ -2816,13 +2821,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <a href="#state">state · 13</a>
 <a href="#human">human · 14</a>
 </section>
-<section class="card pad"><h3>AgentSupervisor.RetryMode</h3>
-<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1797-1802</code></p>
-<code class="member">private RetryModeKind RetryMode()</code>
-<a href="#retry">retry · 05</a>
-</section>
 <section class="card pad"><h3>AgentSupervisor.RouteFinalText</h3>
-<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-2015</code></p>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1921-2006</code></p>
 <code class="member">private FinalTextRoute RouteFinalText(AgentSession session, string text, bool suppressPush, bool isUserTurn)</code>
 <a href="#delegation">delegation · 07</a>
 <a href="#delegation">delegation · 08</a>
@@ -2831,7 +2831,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <a href="#attention">attention · 03</a>
 </section>
 <section class="card pad"><h3>AgentSupervisor.RunClaimedTurnAsync</h3>
-<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1422-1755</code></p>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1422-1758</code></p>
 <code class="member">private async Task&lt;TurnOutcome&gt; RunClaimedTurnAsync(AgentSession session, CancellationToken cancellationToken, bool suppressFinalTextRouting)</code>
 <a href="#turn">turn · 11</a>
 <a href="#turn">turn · 13</a>
@@ -2855,7 +2855,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <a href="#retry">retry · 14</a>
 </section>
 <section class="card pad"><h3>AgentSupervisor.RunUntilIdleAsync</h3>
-<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2301-2350</code></p>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2292-2341</code></p>
 <code class="member">public async Task RunUntilIdleAsync(AgentId id, CancellationToken cancellationToken = default)</code>
 <a href="#turn">turn · 09</a>
 <a href="#turn">turn · 14</a>
@@ -2875,6 +2875,11 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:556-588</code></p>
 <code class="member">public async Task&lt;AgentId&gt; SpawnAndAssignAsync(string profileId, string name, bool persistent, string? taskId, string actor, int slotPriority = 0, AgentId? spawnedBy = null, bool notify = false, string? taskNote = null, CancellationToken cancellationToken = default, string? gatewayModel = null)</code>
 <a href="#delegation">delegation · 02</a>
+</section>
+<section class="card pad"><h3>AgentSupervisor.TurnRetryBackoff</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1800-1806</code></p>
+<code class="member">private static TimeSpan TurnRetryBackoff(int attempt, RetryPolicySnapshot policy)</code>
+<a href="#retry">retry · 05</a>
 </section>
 <section class="card pad"><h3>Api.FramePumpAsync</h3>
 <p><code>Shoggoth.Host</code> · <code>src/Shoggoth.Host/Api.cs:829-851</code></p>
@@ -3057,6 +3062,16 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
 <p><code>Shoggoth.Core.Git</code> · <code>src/Shoggoth.Core/Git/GitWorkspace.cs:116-167</code></p>
 <code class="member">public async Task&lt;GitResult&gt; EnsureWorktreeAsync(RepoConfig repo, string taskId, string agentId, CancellationToken cancellationToken = default)</code>
 <a href="#git">git · 04</a>
+</section>
+<section class="card pad"><h3>HostRuntimeOptions.ApplyRetryPolicy</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/HostRuntimeOptions.cs:86-96</code></p>
+<code class="member">public void ApplyRetryPolicy(string mode, int maxAttempts, int backoffBaseMs, int backoffMaxMs, int persistentMaxMinutes)</code>
+<a href="#retry">retry · 15</a>
+</section>
+<section class="card pad"><h3>HostRuntimeOptions.SnapshotRetryPolicy</h3>
+<p><code>Shoggoth.Core.Runtime</code> · <code>src/Shoggoth.Core/Runtime/HostRuntimeOptions.cs:72-83</code></p>
+<code class="member">public RetryPolicySnapshot SnapshotRetryPolicy()</code>
+<a href="#retry">retry · 15</a>
 </section>
 <section class="card pad"><h3>InMemoryToolRegistry.ExecuteAsync</h3>
 <p><code>Shoggoth.Core.Tools</code> · <code>src/Shoggoth.Core/Tools/IToolRegistry.cs:153-177</code></p>
@@ -3793,7 +3808,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Проверить очередь под защитой",
      "_turnGates.AcquireAsync(id.Value, cancellationToken) → session.Inbox.Count",
      "Пробуждения одного агента выполняются по очереди. Под InboxGate читается число сообщений. Если сессия исчезла или очередь пуста, цикл завершается.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2301-2328",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2292-2319",
      "call"
     ],
     [
@@ -3838,7 +3853,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "После возврата из хода",
      "TurnOutcome.Busy · TurnOutcome.Error · TurnOutcome.Canceled · _turnGates.Release",
      "При Busy цикл ждёт и проверяет очередь заново. Ошибка и отмена останавливают эту обработку, при успехе цикл читает оставшиеся сообщения. Семафор освобождается в finally.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2328-2349",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2319-2340",
      "return"
     ]
    ],
@@ -3919,7 +3934,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Снять список сообщений",
      "ConversationSnapshot() · HistoryPersistedCount",
      "Супервизор сравнивает длину снимка с числом уже записанных сообщений. Равная длина завершает эту операцию.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1824-1831",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1815-1822",
      "return"
     ],
     [
@@ -3928,7 +3943,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Записать разницу",
      "AppendHistory(agentId, snapshot.Skip(persisted).ToList()) или SaveHistory(agentId, snapshot)",
      "При росте дописывается хвост, при уменьшении переписывается весь список. Счётчик меняется после записи.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1833-1844",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1824-1835",
      "write"
     ],
     [
@@ -3946,7 +3961,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Сохранить итог хода",
      "PersistHistory(session) → SaveState(ToRecord(session))",
      "В конце хода состояние пишется под блокировкой сессии после истории. Для убитого агента повторная запись состояния пропускается.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1723-1734",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1726-1737",
      "write"
     ],
     [
@@ -3964,7 +3979,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "После старта загрузить",
      "LoadAllStates() → IReadOnlyList\u003cAgentStateRecord>",
      "Порядок задают SpawnOrder, UpdatedAt и Id. Для Dead идентификатор резервируется без создания сессии.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2486-2499",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2477-2490",
      "call"
     ],
     [
@@ -3973,7 +3988,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Если профиль отсутствует",
      "IEventLog.Append(DomainEventTypes.AgentRestoreSkipped)",
      "Идентификатор резервируется, пропуск попадает в журнал. Восстановление переходит к следующей записи.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2499-2520",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2490-2511",
      "error"
     ],
     [
@@ -3991,7 +4006,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Воссоздать диалог",
      "LoadHistory(id).ToList() → Conversation · NextMessageId · AgentState.Idle",
      "История копируется в список. При необходимости добавляется системное сообщение. Рассчитывается следующий id. Незавершённый ход восстанавливается как Idle.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2522-2574",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2513-2565",
      "return"
     ],
     [
@@ -4000,7 +4015,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Сверить доставку",
      "IAgentStore.LoadInbox(id) → session.Inbox.Enqueue(message) · DeliveryId · DecisionId",
      "Совпадение DeliveryId исключает повтор. Для старых сообщений без id создаётся Guid. При необходимости подтверждается решение и перезаписывается очередь.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2576-2593",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2567-2584",
      "call"
     ],
     [
@@ -4009,7 +4024,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Вернуть сессию в работу",
      "_sessions[session.Agent.Id] = session · Wake(AgentId)",
      "При наличии входящих запрашивается пробуждение. Выполнение зависит от работающего цикла проекта.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2631-2652",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2622-2643",
      "event"
     ]
    ],
@@ -4234,7 +4249,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Собрать входы хода",
      "AgentLoopRequest { Conversation, ConversationGate, MessageIds, Llm, Tools, Profile, Context }",
      "Сессия передаёт общий список истории, его блокировку и счётчик идентификаторов. Активные группы инструментов копируются, параметры генерации и лимиты цикла берутся из профиля; потолок tool-вызовов — из глобальных лимитов.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3001-3059",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2992-3050",
      "call"
     ],
     [
@@ -4279,7 +4294,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Передать события по мере чтения",
      "AgentLoop.RunAsync(request, linkedCts.Token) → IAsyncEnumerable\u003cAgentEvent> → OnAgentEvent(id, agentEvent)",
      "Супервайзер суммирует Usage в ходе и сессии, учитывает сообщения и запуски инструментов, принимает финальный текст или ошибку. Каждое полученное событие передаёт подписчикам.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1541-1571",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1544-1574",
      "event"
     ],
     [
@@ -4333,7 +4348,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Во время исполнения",
      "ToolContext.ReportOutput → ToolOutputSink(callId, chunk) → ToolOutputEvent",
      "Инструмент может передавать вывод через супервайзер до возврата из ExecuteAsync. Канал привязан к идентификатору конкретного вызова.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3053-3059",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3044-3050",
      "event"
     ],
     [
@@ -4446,7 +4461,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Связать задачу с исполнителем",
      "TryBeginTurn() → EnsureWorktreeAsync(...) → KanbanService.Assign(taskId, id, actor)",
      "Для назначения требуется свободная сессия. При указанном репозитории сначала подготавливается рабочее дерево Git. Затем под блокировкой сессии обновляются доска, рабочий каталог и CurrentTaskId. В finally сессия освобождается.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2370-2426",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2361-2417",
      "write"
     ],
     [
@@ -4455,7 +4470,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Отправить одно задание",
      "BuildAssignmentMessage(taskId, TaskCard) → Send(id, message, from: actor)",
      "При notify=true сообщение включает заголовок, статус и заполненные поля описания, критериев и уточнения. При first_message инструмент отключает стандартное уведомление и отправляет указанный текст.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2428-2462",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2419-2453",
      "call"
     ],
     [
@@ -4473,7 +4488,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Определить адресата ответа",
      "RouteFinalText(AgentSession, string text, bool suppressPush, bool isUserTurn) → FinalTextRoute",
      "Чистовой текст становится LastReport и событием AgentFinalReport. При подавлении доставки он остаётся результатом инструмента. Настройка FinalAnswerToUser применима к ходу человека. Без живого руководителя ответ остаётся в чате.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-1993",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1921-1984",
      "return"
     ],
     [
@@ -4482,7 +4497,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Вернуть отчёт через входящие",
      "BuildSubordinateStatus(spawner) → EnqueueToAgent(spawner, InboxMessage) → Wake(spawner)",
      "Для живого руководителя добавляются сведения о подчинённых и, если у исполнителя есть задача, её текущий статус. Обновляется связь агентов. Руководитель читает входящие в следующем ходе.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1995-2015",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1986-2006",
      "event"
     ],
     [
@@ -4491,7 +4506,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Если исполнитель сообщил сбой",
      "NotifySpawnerOfFailure(session, outcome) → AgentTurnFailed · AttentionSignalKind.Failure · InboxMessage",
      "При ошибке живого исполнителя с доступным руководителем передаётся сводка с задачей, последним действием и прогрессом. Отмена, остановка агента и синхронное делегирование исключены из этой ветки.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2042-2101",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2033-2092",
      "error"
     ],
     [
@@ -4586,7 +4601,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Проверить прошлую аренду",
      "AcquireOrReuseTurnLease(AgentSession) → SlotManager.TurnSlotLease",
      "Ход забирает HeldSlotLease у сессии. Если клиент пригоден и совпадает с закреплённым или резервным сервером либо включён автоматический выбор, он используется повторно. Иначе старая аренда освобождается.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2697-2712",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2688-2703",
      "call"
     ],
     [
@@ -4595,7 +4610,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Если нужна новая аренда",
      "AcquireTurnLease(string? pinnedServerId, int slotPriority, string? agentId) → TurnSlotLease",
      "Закрепление в чате приоритетнее сервера профиля. Приоритет агента и его идентификатор передаются отдельно. Супервайзер запоминает фактический сервер и отмечает смену резервного в журнале.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2746-2791",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2737-2782",
      "call"
     ],
     [
@@ -4694,7 +4709,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "В конце хода",
      "migrator.CurrentLease → session.HeldSlotLease или lease.Release()",
      "Текущая аренда передаётся сессии только при ответе человеку от агента с живым руководителем и без остановки, паузы или отмены. Прочие исходы освобождают слот.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1665-1684",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1668-1687",
      "call"
     ],
     [
@@ -4775,7 +4790,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      1,
      "Сохранить политику",
      "HostOptions.RetryMode, RetryMaxAttempts, RetryBackoffBaseMs, RetryBackoffMaxMs, PersistentRetryMaxMinutes",
-     "Интерфейс меняет общий объект и сохраняет его в файл. Отдельно обновляет Slots.SlotWaitTimeout. Подтверждение в интерфейсе обещает применение со следующего хода.",
+     "Интерфейс записывает весь набор политики одним ApplyRetryPolicy под тем же локом, что и снапшот хода, и сохраняет его в файл. Отдельно обновляет Slots.SlotWaitTimeout. Подтверждение в интерфейсе обещает применение со следующего хода.",
      "src/Shoggoth.Host/Components/Pages/Settings.razor:2799-2812",
      "write"
     ],
@@ -4785,7 +4800,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Начать попытку",
      "_loop.RunAsync(request, linkedCts.Token) → IAsyncEnumerable\u003cAgentEvent>",
      "Счётчик повторов и время первого повтора принадлежат ходу. Каждая попытка снова запускает цикл с тем же AgentLoopRequest, накопленной историей и связанным токеном.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1535-1543",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1538-1546",
      "call"
     ],
     [
@@ -4810,8 +4825,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      2,
      1,
      "Можно ли повторить ход",
-     "IsRetryableTurnError(Exception) → CanRetryTurn(int attempts, DateTimeOffset? startedAt)",
-     "Для таймаута слота и HTTP с IsClientError=false режим читается заново. Failfast запрещает повторы, bounded ограничивает их число, persistent проверяет время с первого повтора, когда решает, разрешать ли очередную попытку.",
+     "IsRetryableTurnError(Exception) → CanRetryTurn(int attempts, DateTimeOffset? startedAt, RetryPolicySnapshot)",
+     "Для таймаута слота и HTTP с IsClientError=false решение принимается по снапшоту хода. Failfast запрещает повторы, bounded ограничивает их число, persistent проверяет время с первого повтора, когда решает, разрешать ли очередную попытку.",
      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1769-1802",
      "call"
     ],
@@ -4819,7 +4834,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      2,
      4,
      "Если повтор разрешён",
-     "SetWaitingForSlot(true) → SessionsChanged → Task.Delay(TurnRetryBackoff(serverRetries), linkedCts.Token)",
+     "SetWaitingForSlot(true) → SessionsChanged → Task.Delay(TurnRetryBackoff(serverRetries, retryPolicy), linkedCts.Token)",
      "Супервайзер увеличивает счётчик и включает флаг на время задержки. В finally снимает его и повторно уведомляет подписчиков даже при отмене. После штатного ожидания начинается новая попытка.",
      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1583-1611",
      "event"
@@ -4839,7 +4854,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Если человек отменил ход",
      "CancelTurn(AgentId id) → bool · CancellationTokenSource.Cancel()",
      "Супервайзер ищет источник токена по агенту. Если ход уже завершился и источника нет либо он освобождён, возвращается false. Отмена передаётся циклу и ожиданию повтора.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2213-2230",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2204-2221",
      "call"
     ],
     [
@@ -4848,7 +4863,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Если цикл вернул результат",
      "AgentDoneEvent → TurnOutcome.FinalText · AgentErrorEvent → TurnOutcome.Error",
      "Текст завершает обычный ответ. Ошибка, которую цикл вернул событием, заполняет поле Error и сама по себе не запускает обработчик исключений. Терминальный вызов обрабатывает маршрутизатор.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1557-1573",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1560-1576",
      "return"
     ],
     [
@@ -4857,7 +4872,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "При успешном ответе",
      "RouteFinalText(session, text, suppressPush, isUserTurn) → FinalTextRoute",
      "Непустой текст сохраняется в LastReport и событии AgentFinalReport. При активном потомке сигнал FinalReport в этот момент пропускается. Для синхронного делегирования повторная отправка подавляется.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-1961",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1921-1952",
      "write"
     ],
     [
@@ -4866,7 +4881,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Если попытка завершилась сбоем",
      "OperationCanceledException → TurnOutcome.Canceled или TurnOutcome.Error · Exception → Error",
      "При отменённом токене хода выставляется Canceled. Если операция прервалась без отмены токена хода, фиксируется таймаут запроса. Для прочих исключений сохраняется сообщение об ошибке.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1648-1662",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1651-1665",
      "error"
     ],
     [
@@ -4875,7 +4890,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Сначала очистить поток",
      "TurnEnded(AgentId) → LiveHub.OnTurnEnded(AgentId)",
      "После решения о судьбе аренды супервайзер уведомляет о конце потока. Подписчик в этот момент ещё может видеть занятый ход и прежний LastError.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1686-1695",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1689-1698",
      "event"
     ],
     [
@@ -4884,7 +4899,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Затем записать итог",
      "AgentState.Idle · LastError · LastErrorAt · PersistHistory · SaveState · NotifySpawnerOfFailure",
      "Если агент жив, его состояние меняется на Idle. Наличие Error определяет метку сбоя. История и состояние сохраняются при наличии хранилища. При ошибке живого агента без отмены и подавления отправляется уведомление руководителю, если он доступен.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1699-1754",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1702-1757",
      "write"
     ],
     [
@@ -4895,6 +4910,15 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Внешний finally снимает занятость даже при сбое записи. После этого подписчик видит обновлённую сессию. При штатном возврате вызывающий код получает TurnOutcome.",
      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1408-1419",
      "event"
+    ],
+    [
+     1,
+     2,
+     "Снапшот политики ретраев",
+     "SnapshotRetryPolicy() → RetryPolicySnapshot · ApplyRetryPolicy под локом",
+     "Политика снимается одним куском на старте хода (issue #51); UI пишет весь набор через ApplyRetryPolicy — текущий ход идёт в стабильном профиле.",
+     "src/Shoggoth.Core/Runtime/HostRuntimeOptions.cs:72-96",
+     "call"
     ]
    ],
    "notes": [
@@ -4974,7 +4998,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Передать событие",
      "SafeEvents.Invoke(OnAgentEvent, id, agentEvent, OnEventError)",
      "До рассылки обработчик супервизора обновляет показатели хода. События модели и инструментов поступают с идентификатором агента.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1540-1571",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1543-1574",
      "event"
     ],
     [
@@ -5127,7 +5151,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Сохранить отчёт",
      "RouteFinalText → AgentFinalReport · {agent, report}",
      "Для успешного хода с непустым финальным текстом сохраняются LastReport и событие agent.final_report. Решение о показе сигнала в событие не входит.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-1944",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1921-1935",
      "write"
     ],
     [
@@ -5136,7 +5160,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Проверить активность потомков",
      "HasActiveDescendant(AgentId id) → bool",
      "Для каждой сессии проверяется цепочка SpawnedBy. Если найден работающий потомок, директор ещё может получить продолжение. Простаивающий исполнитель не мешает сигналу.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1889-1913",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1880-1904",
      "call"
     ],
     [
@@ -5145,7 +5169,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Если потомки свободны",
      "Record(agentId, AttentionSignalKind.FinalReport, text)",
      "Живой путь добавляет сигнал об отчёте только при отсутствии активного потомка. Иначе в журнале остаётся отчёт без уведомления.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1945-1954",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1936-1945",
      "event"
     ],
     [
@@ -5163,7 +5187,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "При сообщении об ошибке",
      "AgentTurnFailed → Record(agentId, Failure, outcome.Error)",
      "При уведомлении живого родителя среда записывает ошибку хода, добавляет сигнал и ставит сообщение во входящие родителя. Отмена и остановка этот путь пропускают.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2080-2101",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2071-2092",
      "event"
     ],
     [
@@ -6176,7 +6200,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "После сбоя сверить входящие",
      "LoadInbox(record.Id) · DecisionId → ConfirmDecision(id)",
      "При запуске сохранённый ответ на всё ещё открытый вопрос завершает подтверждение. Для сообщений с DeliveryId выполняется сверка с историей.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2576-2593",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2567-2584",
      "return"
     ]
    ],
@@ -6258,7 +6282,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Зарезервировать сеанс",
      "TryBeginTurn() → ResolveRepo(card.Repo) → EnsureWorktreeAsync",
      "Занятый агент или неизвестное явное имя репозитория прерывают назначение. Результат подготовки рабочей копии фиксируется как worktree.ready или worktree.failed.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2370-2402",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2361-2393",
      "call"
     ],
     [
@@ -6285,7 +6309,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      "Зафиксировать назначение",
      "Assign(taskId, id, actor) → TaskCard · SaveState(ToRecord(session))",
      "После подготовки проверяются отмена и остановка. Сеанс сохраняет WorkDir и CurrentTaskId. При notify агент получает описание задания. Подготовка Git и сохранение выполняются отдельно.",
-     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2409-2437",
+     "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2400-2428",
      "write"
     ],
     [
@@ -8452,8 +8476,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
     "members": [],
     "links": [
      [
-      "AgentSupervisor.cs · 2508",
-      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2508"
+      "AgentSupervisor.cs · 2499",
+      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2499"
      ]
     ]
    },
@@ -8464,8 +8488,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
     "members": [],
     "links": [
      [
-      "AgentSupervisor.cs · 2854",
-      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2854"
+      "AgentSupervisor.cs · 2845",
+      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2845"
      ]
     ]
    },
@@ -8476,8 +8500,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
     "members": [],
     "links": [
      [
-      "AgentSupervisor.cs · 2933",
-      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2933"
+      "AgentSupervisor.cs · 2924",
+      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2924"
      ]
     ]
    },
@@ -8488,8 +8512,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
     "members": [],
     "links": [
      [
-      "AgentSupervisor.cs · 2961",
-      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2961"
+      "AgentSupervisor.cs · 2952",
+      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2952"
      ]
     ]
    },
@@ -8504,8 +8528,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
       "src/Shoggoth.Core/Events/AttentionService.cs:70"
      ],
      [
-      "AgentSupervisor.cs · 1940",
-      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1940"
+      "AgentSupervisor.cs · 1931",
+      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1931"
      ]
     ]
    },
@@ -8544,8 +8568,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
       "src/Shoggoth.Core/Events/AttentionService.cs:93"
      ],
      [
-      "AgentSupervisor.cs · 2082",
-      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2082"
+      "AgentSupervisor.cs · 2073",
+      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2073"
      ],
      [
       "AttentionCase.cs · 122",
@@ -8791,8 +8815,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
     "members": [],
     "links": [
      [
-      "AgentSupervisor.cs · 2780",
-      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2780"
+      "AgentSupervisor.cs · 2771",
+      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2771"
      ]
     ]
    },
@@ -8831,8 +8855,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
     "members": [],
     "links": [
      [
-      "AgentSupervisor.cs · 2392",
-      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2392"
+      "AgentSupervisor.cs · 2383",
+      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2383"
      ]
     ]
    },
@@ -8843,8 +8867,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
     "members": [],
     "links": [
      [
-      "AgentSupervisor.cs · 2392",
-      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2392"
+      "AgentSupervisor.cs · 2383",
+      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2383"
      ]
     ]
    },
@@ -9083,8 +9107,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
       "src/Shoggoth.Core/Agents/AgentLoop.cs:208"
      ],
      [
-      "AgentSupervisor.cs · 1545",
-      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1545"
+      "AgentSupervisor.cs · 1548",
+      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1548"
      ],
      [
       "ChatExport.cs · 72",
@@ -9109,8 +9133,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
       "src/Shoggoth.Core/Agents/AgentLoop.cs:329"
      ],
      [
-      "AgentSupervisor.cs · 1548",
-      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1548"
+      "AgentSupervisor.cs · 1551",
+      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1551"
      ],
      [
       "ChatExport.cs · 73",
@@ -9153,8 +9177,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
     ],
     "links": [
      [
-      "AgentSupervisor.cs · 3058",
-      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3058"
+      "AgentSupervisor.cs · 3049",
+      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3049"
      ],
      [
       "ChatExport.cs · 77",
@@ -9187,8 +9211,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
       "src/Shoggoth.Core/Agents/AgentLoop.cs:301"
      ],
      [
-      "AgentSupervisor.cs · 1560",
-      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1560"
+      "AgentSupervisor.cs · 1563",
+      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1563"
      ],
      [
       "TerminalRouter.cs · 37",
@@ -9221,8 +9245,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
       "src/Shoggoth.Core/Projects/ProjectNameTrigger.cs:37"
      ],
      [
-      "AgentSupervisor.cs · 1557",
-      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1557"
+      "AgentSupervisor.cs · 1560",
+      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1560"
      ],
      [
       "ChatExport.cs · 79",
@@ -9255,8 +9279,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
       "src/Shoggoth.Core/Agents/AgentLoop.cs:528"
      ],
      [
-      "AgentSupervisor.cs · 1565",
-      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1565"
+      "AgentSupervisor.cs · 1568",
+      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1568"
      ],
      [
       "ChatExport.cs · 82",
@@ -9281,8 +9305,8 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
       "src/Shoggoth.Core/Agents/AgentLoop.cs:157"
      ],
      [
-      "AgentSupervisor.cs · 1552",
-      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1552"
+      "AgentSupervisor.cs · 1555",
+      "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1555"
      ],
      [
       "LiveHub.cs · 234",
@@ -9479,7 +9503,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    {
     "name": "AgentSupervisor.AcquireOrReuseTurnLease",
     "sub": "Shoggoth.Core.Runtime",
-    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2697-2712",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2688-2703",
     "members": [
      "private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(AgentSession session)"
     ],
@@ -9494,7 +9518,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    {
     "name": "AgentSupervisor.AcquireTurnLeaseForSession",
     "sub": "Shoggoth.Core.Runtime",
-    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2746-2754",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2737-2745",
     "members": [
      "private SlotManager.TurnSlotLease AcquireTurnLeaseForSession(AgentSession session)"
     ],
@@ -9532,7 +9556,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    {
     "name": "AgentSupervisor.AssignTask",
     "sub": "Shoggoth.Core.Runtime",
-    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2362-2438",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2353-2429",
     "members": [
      "public async Task AssignTask(AgentId id, string taskId, string actor = Actors.Human, bool notify = true, string? taskNote = null, CancellationToken cancellationToken = default)"
     ],
@@ -9559,7 +9583,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    {
     "name": "AgentSupervisor.BuildAssignmentMessage",
     "sub": "Shoggoth.Core.Runtime",
-    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2446-2462",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2437-2453",
     "members": [
      "private static string BuildAssignmentMessage(string taskId, TaskCard card)"
     ],
@@ -9574,7 +9598,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    {
     "name": "AgentSupervisor.BuildLoopRequest",
     "sub": "Shoggoth.Core.Runtime",
-    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2993-3060",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2984-3051",
     "members": [
      "private AgentLoopRequest BuildLoopRequest(AgentSession session, ILlmClient llm, string? llmModel, string llmServerId, bool llmVision)"
     ],
@@ -9593,7 +9617,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    {
     "name": "AgentSupervisor.CancelTurn",
     "sub": "Shoggoth.Core.Runtime",
-    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2213-2230",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2204-2221",
     "members": [
      "public bool CancelTurn(AgentId id)"
     ],
@@ -9608,9 +9632,9 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    {
     "name": "AgentSupervisor.CanRetryTurn",
     "sub": "Shoggoth.Core.Runtime",
-    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1779-1795",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1779-1794",
     "members": [
-     "private bool CanRetryTurn(int attempts, DateTimeOffset? startedAt)"
+     "private static bool CanRetryTurn(int attempts, DateTimeOffset? startedAt, RetryPolicySnapshot policy)"
     ],
     "links": [],
     "steps": [
@@ -9623,7 +9647,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    {
     "name": "AgentSupervisor.HasActiveDescendant",
     "sub": "Shoggoth.Core.Runtime",
-    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1889-1913",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1880-1904",
     "members": [
      "private bool HasActiveDescendant(AgentId id)"
     ],
@@ -9653,7 +9677,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    {
     "name": "AgentSupervisor.NotifySpawnerOfFailure",
     "sub": "Shoggoth.Core.Runtime",
-    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2042-2101",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2033-2092",
     "members": [
      "private void NotifySpawnerOfFailure(AgentSession session, TurnOutcome outcome)"
     ],
@@ -9672,7 +9696,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    {
     "name": "AgentSupervisor.PersistHistory",
     "sub": "Shoggoth.Core.Runtime",
-    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1824-1845",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1815-1836",
     "members": [
      "private void PersistHistory(AgentSession session)"
     ],
@@ -9691,7 +9715,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    {
     "name": "AgentSupervisor.RecordServerFallback",
     "sub": "Shoggoth.Core.Runtime",
-    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2761-2792",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2752-2783",
     "members": [
      "private void RecordServerFallback(AgentSession session, string? pinned, string actualServerId)"
     ],
@@ -9706,7 +9730,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    {
     "name": "AgentSupervisor.RestoreSessions",
     "sub": "Shoggoth.Core.Runtime",
-    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2470-2663",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2461-2654",
     "members": [
      "public int RestoreSessions()"
     ],
@@ -9739,24 +9763,9 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
     ]
    },
    {
-    "name": "AgentSupervisor.RetryMode",
-    "sub": "Shoggoth.Core.Runtime",
-    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1797-1802",
-    "members": [
-     "private RetryModeKind RetryMode()"
-    ],
-    "links": [],
-    "steps": [
-     [
-      "retry",
-      5
-     ]
-    ]
-   },
-   {
     "name": "AgentSupervisor.RouteFinalText",
     "sub": "Shoggoth.Core.Runtime",
-    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1930-2015",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1921-2006",
     "members": [
      "private FinalTextRoute RouteFinalText(AgentSession session, string text, bool suppressPush, bool isUserTurn)"
     ],
@@ -9787,7 +9796,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    {
     "name": "AgentSupervisor.RunClaimedTurnAsync",
     "sub": "Shoggoth.Core.Runtime",
-    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1422-1755",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1422-1758",
     "members": [
      "private async Task\u003cTurnOutcome> RunClaimedTurnAsync(AgentSession session, CancellationToken cancellationToken, bool suppressFinalTextRouting)"
     ],
@@ -9873,7 +9882,7 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
    {
     "name": "AgentSupervisor.RunUntilIdleAsync",
     "sub": "Shoggoth.Core.Runtime",
-    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2301-2350",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2292-2341",
     "members": [
      "public async Task RunUntilIdleAsync(AgentId id, CancellationToken cancellationToken = default)"
     ],
@@ -9935,6 +9944,21 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      [
       "delegation",
       2
+     ]
+    ]
+   },
+   {
+    "name": "AgentSupervisor.TurnRetryBackoff",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1800-1806",
+    "members": [
+     "private static TimeSpan TurnRetryBackoff(int attempt, RetryPolicySnapshot policy)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "retry",
+      5
      ]
     ]
    },
@@ -10498,6 +10522,36 @@ footer{margin-top:26px;padding-top:15px;border-top:1px solid var(--line);color:v
      [
       "git",
       4
+     ]
+    ]
+   },
+   {
+    "name": "HostRuntimeOptions.ApplyRetryPolicy",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/HostRuntimeOptions.cs:86-96",
+    "members": [
+     "public void ApplyRetryPolicy(string mode, int maxAttempts, int backoffBaseMs, int backoffMaxMs, int persistentMaxMinutes)"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "retry",
+      15
+     ]
+    ]
+   },
+   {
+    "name": "HostRuntimeOptions.SnapshotRetryPolicy",
+    "sub": "Shoggoth.Core.Runtime",
+    "ref": "src/Shoggoth.Core/Runtime/HostRuntimeOptions.cs:72-83",
+    "members": [
+     "public RetryPolicySnapshot SnapshotRetryPolicy()"
+    ],
+    "links": [],
+    "steps": [
+     [
+      "retry",
+      15
      ]
     ]
    },

@@ -80,7 +80,7 @@
    "label": "Зарезервировать сеанс",
    "contract": "TryBeginTurn() → ResolveRepo(card.Repo) → EnsureWorktreeAsync",
    "description": "Занятый агент или неизвестное явное имя репозитория прерывают назначение. Результат подготовки рабочей копии фиксируется как worktree.ready или worktree.failed.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2370-2402"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2361-2393"
   },
   {
    "step": 3,
@@ -110,7 +110,7 @@
    "label": "Зафиксировать назначение",
    "contract": "Assign(taskId, id, actor) → TaskCard · SaveState(ToRecord(session))",
    "description": "После подготовки проверяются отмена и остановка. Сеанс сохраняет WorkDir и CurrentTaskId. При notify агент получает описание задания. Подготовка Git и сохранение выполняются отдельно.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2409-2437"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2400-2428"
   },
   {
    "step": 6,

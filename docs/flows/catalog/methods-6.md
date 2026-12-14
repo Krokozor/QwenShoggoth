@@ -4,7 +4,19 @@
 
 Методы с телом в src, чьи строки пересекаются с шагами сценариев. Ссылка ведёт к определению. Совпадение строк само по себе не доказывает вызов. Для перегрузок сравните параметры и путь.
 
-<a name="method-105"></a>
+<a name="method-106"></a>
+
+## `OpenAiLlmClient.TryBuildDataUrl`
+
+`Shoggoth.Infrastructure.Llm` · `src/Shoggoth.Infrastructure/Llm/OpenAiLlmClient.cs:411-434`
+
+```csharp
+private string? TryBuildDataUrl(ChatAttachment attachment)
+```
+
+- [attachments · 11](../flows/attachments.md)
+
+<a name="method-107"></a>
 
 ## `PlaywrightBrowserHub.GetOrCreateBrowserAsync`
 
@@ -16,7 +28,7 @@ private async Task<AgentBrowser> GetOrCreateBrowserAsync(AgentId agentId, Cancel
 
 - [browser · 02](../flows/browser.md)
 
-<a name="method-106"></a>
+<a name="method-108"></a>
 
 ## `PlaywrightBrowserHub.NavigateAsync`
 
@@ -28,7 +40,7 @@ public Task<BrowserOutcome<BrowserPageInfo>> NavigateAsync(AgentId agentId, stri
 
 - [browser · 03](../flows/browser.md)
 
-<a name="method-107"></a>
+<a name="method-109"></a>
 
 ## `PlaywrightBrowserHub.RunAsync`
 
@@ -40,7 +52,7 @@ private async Task<BrowserOutcome<T>> RunAsync<T>(AgentId agentId, Func<IPage, T
 
 - [browser · 04](../flows/browser.md)
 
-<a name="method-108"></a>
+<a name="method-110"></a>
 
 ## `PriorityGate.AcquireAsync`
 
@@ -52,7 +64,7 @@ public async Task AcquireAsync(int priority, CancellationToken cancellationToken
 
 - [slot · 09](../flows/slot-manager.md)
 
-<a name="method-109"></a>
+<a name="method-111"></a>
 
 ## `PriorityGate.CompleteNext`
 
@@ -64,7 +76,7 @@ private void CompleteNext()
 
 - [slot · 14](../flows/slot-manager.md)
 
-<a name="method-110"></a>
+<a name="method-112"></a>
 
 ## `PriorityGate.Release`
 
@@ -76,7 +88,7 @@ public void Release()
 
 - [slot · 14](../flows/slot-manager.md)
 
-<a name="method-111"></a>
+<a name="method-113"></a>
 
 ## `PriorityGate.UpdateRemoteCapacity`
 
@@ -88,7 +100,7 @@ internal void UpdateRemoteCapacity(int total, int free)
 
 - [discovery · 10](../flows/discovery.md)
 
-<a name="method-112"></a>
+<a name="method-114"></a>
 
 ## `ProjectContainer.Pause`
 
@@ -100,7 +112,7 @@ public void Pause()
 
 - [project · 11](../flows/project.md)
 
-<a name="method-113"></a>
+<a name="method-115"></a>
 
 ## `ProjectContainer.Resume`
 
@@ -112,7 +124,7 @@ public void Resume(CancellationToken hostToken)
 
 - [project · 12](../flows/project.md)
 
-<a name="method-114"></a>
+<a name="method-116"></a>
 
 ## `ProjectRegistry.LoadAll`
 
@@ -125,7 +137,7 @@ public int LoadAll()
 - [project · 05](../flows/project.md)
 - [project · 07](../flows/project.md)
 
-<a name="method-115"></a>
+<a name="method-117"></a>
 
 ## `ProjectRegistry.SetActive`
 
@@ -137,7 +149,7 @@ public bool SetActive(string projectId)
 
 - [project · 10](../flows/project.md)
 
-<a name="method-116"></a>
+<a name="method-118"></a>
 
 ## `ProjectWakeService.ExecuteAsync`
 
@@ -149,7 +161,7 @@ protected override Task ExecuteAsync(CancellationToken stoppingToken)
 
 - [project · 09](../flows/project.md)
 
-<a name="method-117"></a>
+<a name="method-119"></a>
 
 ## `RebuildGate.Check`
 
@@ -161,7 +173,7 @@ public static GateResult Check(AgentSupervisor supervisor, KanbanService kanban)
 
 - [build · 03](../flows/build.md)
 
-<a name="method-118"></a>
+<a name="method-120"></a>
 
 ## `RebuildService.RebuildAsync`
 
@@ -173,7 +185,7 @@ public async Task<RebuildResult> RebuildAsync(CancellationToken cancellationToke
 
 - [build · 02](../flows/build.md)
 
-<a name="method-119"></a>
+<a name="method-121"></a>
 
 ## `RebuildService.RebuildCoreAsync`
 
@@ -188,7 +200,7 @@ private async Task<RebuildResult> RebuildCoreAsync(CancellationToken cancellatio
 - [build · 07](../flows/build.md)
 - [build · 08](../flows/build.md)
 
-<a name="method-120"></a>
+<a name="method-122"></a>
 
 ## `RebuildService.RunTestGateAsync`
 
@@ -200,7 +212,7 @@ private Task<ProcessResult> RunTestGateAsync(CancellationToken cancellationToken
 
 - [build · 06](../flows/build.md)
 
-<a name="method-121"></a>
+<a name="method-123"></a>
 
 ## `RebuildTool.ExecuteAsync`
 
@@ -213,7 +225,7 @@ public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context
 - [build · 01](../flows/build.md)
 - [build · 09](../flows/build.md)
 
-<a name="method-122"></a>
+<a name="method-124"></a>
 
 ## `RetryingLlmClient.IsRetryable`
 
@@ -226,7 +238,7 @@ private static bool IsRetryable(Exception exception, CancellationToken cancellat
 - [retry · 03](../flows/retry-policy.md)
 - [inference · 13](../flows/inference.md)
 
-<a name="method-123"></a>
+<a name="method-125"></a>
 
 ## `RetryingLlmClient.StreamAsync`
 
@@ -239,7 +251,7 @@ public async IAsyncEnumerable<LlmChunk> StreamAsync(LlmRequest request, [Enumera
 - [retry · 03](../flows/retry-policy.md)
 - [inference · 13](../flows/inference.md)
 
-<a name="method-124"></a>
+<a name="method-126"></a>
 
 ## `ReviewService.CheckMergeAsync`
 
@@ -251,7 +263,7 @@ public async Task<MergeCheckResult> CheckMergeAsync(string taskId, IShellService
 
 - [git · 07](../flows/git.md)
 
-<a name="method-125"></a>
+<a name="method-127"></a>
 
 ## `ReviewService.CleanupDoneTaskAsync`
 
@@ -262,15 +274,3 @@ private async Task CleanupDoneTaskAsync(RepoConfig repo, string taskId, string a
 ```
 
 - [git · 14](../flows/git.md)
-
-<a name="method-126"></a>
-
-## `ReviewService.MergeCandidateAsync`
-
-`Shoggoth.Core.Review` · `src/Shoggoth.Core/Review/MergeCheck.cs:113-122`
-
-```csharp
-private async Task<GitResult> MergeCandidateAsync(string dir, MergeInputs inputs, CancellationToken token)
-```
-
-- [git · 07](../flows/git.md)

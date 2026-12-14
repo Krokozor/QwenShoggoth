@@ -73,7 +73,7 @@
    "label": "Передать событие",
    "contract": "SafeEvents.Invoke(OnAgentEvent, id, agentEvent, OnEventError)",
    "description": "До рассылки обработчик супервизора обновляет показатели хода. События модели и инструментов поступают с идентификатором агента.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1540-1571"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1543-1574"
   },
   {
    "step": 4,

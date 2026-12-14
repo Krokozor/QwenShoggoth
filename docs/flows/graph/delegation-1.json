@@ -94,7 +94,7 @@
    "label": "Связать задачу с исполнителем",
    "contract": "TryBeginTurn() → EnsureWorktreeAsync(...) → KanbanService.Assign(taskId, id, actor)",
    "description": "Для назначения требуется свободная сессия. При указанном репозитории сначала подготавливается рабочее дерево Git. Затем под блокировкой сессии обновляются доска, рабочий каталог и CurrentTaskId. В finally сессия освобождается.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2370-2426"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2361-2417"
   },
   {
    "step": 5,
@@ -104,7 +104,7 @@
    "label": "Отправить одно задание",
    "contract": "BuildAssignmentMessage(taskId, TaskCard) → Send(id, message, from: actor)",
    "description": "При notify=true сообщение включает заголовок, статус и заполненные поля описания, критериев и уточнения. При first_message инструмент отключает стандартное уведомление и отправляет указанный текст.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2428-2462"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2419-2453"
   },
   {
    "step": 6,

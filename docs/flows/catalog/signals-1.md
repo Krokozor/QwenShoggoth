@@ -37,7 +37,7 @@ AssistantMessageEvent(ChatMessage Message)
 ```
 
 - AgentLoop.cs · 208 · `src/Shoggoth.Core/Agents/AgentLoop.cs:208`
-- AgentSupervisor.cs · 1545 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1545`
+- AgentSupervisor.cs · 1548 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1548`
 - ChatExport.cs · 72 · `src/Shoggoth.Host/ChatExport.cs:72`
 - LiveHub.cs · 261 · `src/Shoggoth.Host/LiveHub.cs:261`
 
@@ -50,7 +50,7 @@ ToolCallStartedEvent(string Name, string ArgumentsJson)
 ```
 
 - AgentLoop.cs · 329 · `src/Shoggoth.Core/Agents/AgentLoop.cs:329`
-- AgentSupervisor.cs · 1548 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1548`
+- AgentSupervisor.cs · 1551 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1551`
 - ChatExport.cs · 73 · `src/Shoggoth.Host/ChatExport.cs:73`
 - LiveHub.cs · 248 · `src/Shoggoth.Host/LiveHub.cs:248`
 
@@ -74,7 +74,7 @@ ToolCallFinishedEvent(string Name, string Result, long? DurationMs = null)
 ToolOutputEvent(string CallId, string Chunk)
 ```
 
-- AgentSupervisor.cs · 3058 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3058`
+- AgentSupervisor.cs · 3049 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:3049`
 - ChatExport.cs · 77 · `src/Shoggoth.Host/ChatExport.cs:77`
 - AgentChat.razor · 262 · `src/Shoggoth.Host/Components/Pages/AgentChat.razor:262`
 - LiveHub.cs · 254 · `src/Shoggoth.Host/LiveHub.cs:254`
@@ -89,7 +89,7 @@ TerminalToolCalledEvent(string Name, string ArgumentsJson)
 ```
 
 - AgentLoop.cs · 301 · `src/Shoggoth.Core/Agents/AgentLoop.cs:301`
-- AgentSupervisor.cs · 1560 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1560`
+- AgentSupervisor.cs · 1563 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1563`
 - TerminalRouter.cs · 37 · `src/Shoggoth.Core/Runtime/TerminalRouter.cs:37`
 - ChatExport.cs · 78 · `src/Shoggoth.Host/ChatExport.cs:78`
 
@@ -104,7 +104,7 @@ AgentDoneEvent(string? FinalText)
 - AgentLoop.cs · 213 · `src/Shoggoth.Core/Agents/AgentLoop.cs:213`
 - AgentLoop.cs · 302 · `src/Shoggoth.Core/Agents/AgentLoop.cs:302`
 - ProjectNameTrigger.cs · 37 · `src/Shoggoth.Core/Projects/ProjectNameTrigger.cs:37`
-- AgentSupervisor.cs · 1557 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1557`
+- AgentSupervisor.cs · 1560 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1560`
 - ChatExport.cs · 79 · `src/Shoggoth.Host/ChatExport.cs:79`
 - LiveHub.cs · 270 · `src/Shoggoth.Host/LiveHub.cs:270`
 
@@ -119,7 +119,7 @@ AgentErrorEvent(string Message)
 - AgentLoop.cs · 178 · `src/Shoggoth.Core/Agents/AgentLoop.cs:178`
 - AgentLoop.cs · 324 · `src/Shoggoth.Core/Agents/AgentLoop.cs:324`
 - AgentLoop.cs · 528 · `src/Shoggoth.Core/Agents/AgentLoop.cs:528`
-- AgentSupervisor.cs · 1565 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1565`
+- AgentSupervisor.cs · 1568 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1568`
 - ChatExport.cs · 82 · `src/Shoggoth.Host/ChatExport.cs:82`
 - LiveHub.cs · 270 · `src/Shoggoth.Host/LiveHub.cs:270`
 
@@ -132,5 +132,5 @@ TokenUsageEvent(LlmUsage Usage)
 ```
 
 - AgentLoop.cs · 157 · `src/Shoggoth.Core/Agents/AgentLoop.cs:157`
-- AgentSupervisor.cs · 1552 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1552`
+- AgentSupervisor.cs · 1555 · `src/Shoggoth.Core/Runtime/AgentSupervisor.cs:1555`
 - LiveHub.cs · 234 · `src/Shoggoth.Host/LiveHub.cs:234`

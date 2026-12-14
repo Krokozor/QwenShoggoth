@@ -86,7 +86,7 @@
 
 При запуске сохранённый ответ на всё ещё открытый вопрос завершает подтверждение. Для сообщений с DeliveryId выполняется сверка с историей.
 
-`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2576-2593`
+`src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2567-2584`
 
 ## Условия и наблюдения
 

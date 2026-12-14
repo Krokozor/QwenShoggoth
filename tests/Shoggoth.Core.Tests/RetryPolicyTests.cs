@@ -107,6 +107,46 @@ public class RetryPolicyTests : IDisposable
     }
 
     [Fact]
+    public async Task MidTurnSettingsChange_DoesNotAffectCurrentTurn()
+    {
+        // Issue #51: политика снимается снапшотом на старте хода. Переключение
+        // на failfast посреди хода не убивает текущий ход (bounded-бюджет 2 —
+        // успех на третьей попытке), хотя UI уже сохранил failfast.
+        var llm = new FlakyLlmClient(2, new SlotWaitTimeoutException("нет свободного слота"));
+        var options = new HostRuntimeOptions { RetryMaxAttempts = 2, RetryBackoffBaseMs = 1, RetryBackoffMaxMs = 1 };
+        var supervisor = CreateSupervisor(llm, null, options);
+        llm.OnAttempt = _ => options.RetryMode = RetryModes.FailFast; // «сохранение в UI» на первой попытке
+        var id = supervisor.Spawn("worker", "Воркер");
+
+        var outcome = await supervisor.RunTurnAsync(id);
+
+        Assert.Null(outcome.Error);
+        Assert.Equal(3, llm.Attempts);
+    }
+
+    [Fact]
+    public async Task NextTurn_UsesNewSettings()
+    {
+        // Сохранённый mid-turn failfast действует со следующего хода: второй ход
+        // падает на первой ошибке.
+        // 1-2 попытки падают, 3-я успешна, 4-я снова падает: первый ход
+        // (bounded-2) завершается успехом, второй (failfast) — ошибкой.
+        var llm = new FlakyLlmClient(2, new SlotWaitTimeoutException("нет свободного слота"), failuresAfterSuccess: 1);
+        var options = new HostRuntimeOptions { RetryMaxAttempts = 2, RetryBackoffBaseMs = 1, RetryBackoffMaxMs = 1 };
+        var supervisor = CreateSupervisor(llm, null, options);
+        llm.OnAttempt = _ => options.RetryMode = RetryModes.FailFast;
+        var id = supervisor.Spawn("worker", "Воркер");
+
+        var first = await supervisor.RunTurnAsync(id); // bounded: успех на 3-й попытке
+        Assert.Null(first.Error);
+        llm.OnAttempt = null;
+        var second = await supervisor.RunTurnAsync(id); // failfast: ошибка на первой
+
+        Assert.NotNull(second.Error);
+        Assert.Equal(4, llm.Attempts);
+    }
+
+    [Fact]
     public async Task Persistent_TimeCap_StopsRetries()
     {
         // Кап от бесконечных циклов (критерий приёмки issue #48):
@@ -130,7 +170,7 @@ public class RetryPolicyTests : IDisposable
     }
 
     private AgentSupervisor CreateSupervisor(
-        ILlmClient llm, Action<HostRuntimeOptions>? configure)
+        ILlmClient llm, Action<HostRuntimeOptions>? configure, HostRuntimeOptions? existing = null)
     {
         var root = Path.Combine(
             Path.GetTempPath(), "shoggoth_retry_" + Guid.NewGuid().ToString("N")[..8]);
@@ -142,7 +182,7 @@ public class RetryPolicyTests : IDisposable
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => llm);
-        var options = new HostRuntimeOptions();
+        var options = existing ?? new HostRuntimeOptions();
         configure?.Invoke(options);
         var supervisor = new AgentSupervisor(
             new InMemoryToolRegistry(), events, kanban, slots, hostOptions: options);
@@ -173,12 +213,18 @@ public class RetryPolicyTests : IDisposable
     {
         private readonly Exception _failure;
         private readonly int _failuresBeforeSuccess;
+        private int _failuresAfterSuccess;
+        private bool _succeeded;
 
         public int Attempts { get; private set; }
 
-        public FlakyLlmClient(int failuresBeforeSuccess, Exception failure)
+        /// <summary>Хук на каждую попытку: позволяет менять настройки mid-turn.</summary>
+        public Action<int>? OnAttempt { get; set; }
+
+        public FlakyLlmClient(int failuresBeforeSuccess, Exception failure, int failuresAfterSuccess = 0)
         {
             _failuresBeforeSuccess = failuresBeforeSuccess;
+            _failuresAfterSuccess = failuresAfterSuccess;
             _failure = failure;
         }
 
@@ -187,11 +233,19 @@ public class RetryPolicyTests : IDisposable
             [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             Attempts++;
+            OnAttempt?.Invoke(Attempts);
             if (Attempts <= _failuresBeforeSuccess)
             {
                 throw _failure;
             }
 
+            if (_succeeded && _failuresAfterSuccess > 0)
+            {
+                _failuresAfterSuccess--;
+                throw _failure;
+            }
+
+            _succeeded = true;
             yield return new LlmChunk { Kind = LlmChunkKind.ContentDelta, Text = "ок" };
             yield return new LlmChunk { Kind = LlmChunkKind.Final, FinishReason = "stop" };
         }

@@ -103,7 +103,7 @@
    "label": "После сбоя сверить входящие",
    "contract": "LoadInbox(record.Id) · DecisionId → ConfirmDecision(id)",
    "description": "При запуске сохранённый ответ на всё ещё открытый вопрос завершает подтверждение. Для сообщений с DeliveryId выполняется сверка с историей.",
-   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2576-2593"
+   "source": "src/Shoggoth.Core/Runtime/AgentSupervisor.cs:2567-2584"
   }
  ],
  "notes": [

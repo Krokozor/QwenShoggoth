@@ -27,7 +27,7 @@ QwenShoggoth `main` · Shoggoth-Connector `b521594`
 5. [Генерация и выполнение инструментов](flows/agent-loop.md) · `loop` · 14 шагов
 6. [Поручение и возврат отчёта](flows/delegation.md) · `delegation` · 12 шагов
 7. [Выбор модели и срок аренды слота](flows/slot-manager.md) · `slot` · 14 шагов
-8. [Повтор, отмена и завершение хода](flows/retry-policy.md) · `retry` · 14 шагов
+8. [Повтор, отмена и завершение хода](flows/retry-policy.md) · `retry` · 15 шагов
 9. [Поток ответа в чате](flows/live.md) · `live` · 13 шагов
 10. [Сигналы внимания и восстановление](flows/attention.md) · `attention` · 14 шагов
 
@@ -74,10 +74,10 @@ QwenShoggoth `main` · Shoggoth-Connector `b521594`
   - [AgentInbox.DrainInbox … AgentSupervisor.PersistHistory](catalog/methods-1.md)
   - [AgentSupervisor.RecordServerFallback … AttentionService.Snippet](catalog/methods-2.md)
   - [BackgroundJobQueue.Enqueue … GatewayRedaction.Visit](catalog/methods-3.md)
-  - [GitCommitTool.ExecuteAsync … LiveHub.OnTurnEnded](catalog/methods-4.md)
-  - [McpClient.CallToolAsync … OpenAiLlmClient.TryBuildDataUrl](catalog/methods-5.md)
-  - [PlaywrightBrowserHub.GetOrCreateBrowserAsync … ReviewService.MergeCandidateAsync](catalog/methods-6.md)
-  - [ReviewService.MergeManuallyAsync … WatchdogLoop.RunAsync](catalog/methods-7.md)
+  - [GitCommitTool.ExecuteAsync … LiveHub.OnAgentEvent](catalog/methods-4.md)
+  - [LiveHub.OnSessionsChanged … OpenAiLlmClient.StreamAsync](catalog/methods-5.md)
+  - [OpenAiLlmClient.TryBuildDataUrl … ReviewService.CleanupDoneTaskAsync](catalog/methods-6.md)
+  - [ReviewService.MergeCandidateAsync … WatchdogLoop.RunAsync](catalog/methods-7.md)
 
 ## Проверка актуальности
 

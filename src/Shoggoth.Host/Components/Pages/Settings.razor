@@ -2796,14 +2796,11 @@ else if (Tab == TabUi)
             return;
         }
 
-        // Write-through: мутабельный синглтон + файл. Супервайзер читает
-        // политику при каждом ходе, SlotManager — при каждой аренде слота:
-        // действует немедленно, без рестарта хоста.
-        HostOptions.RetryMode = mode;
-        HostOptions.RetryMaxAttempts = RetryMaxAttempts;
-        HostOptions.RetryBackoffBaseMs = RetryBackoffBaseMs;
-        HostOptions.RetryBackoffMaxMs = RetryBackoffMaxMs;
-        HostOptions.PersistentRetryMaxMinutes = PersistentRetryMaxMinutes;
+        // Write-through: мутабельный синглтон + файл. Политика ретраев пишется
+        // одним набором под тем же локом, что и снапшот хода (issue #51):
+        // супервайзер снимает её на старте хода — действует со следующего хода;
+        // SlotManager читает таймаут слота при каждой аренде.
+        HostOptions.ApplyRetryPolicy(mode, RetryMaxAttempts, RetryBackoffBaseMs, RetryBackoffMaxMs, PersistentRetryMaxMinutes);
         HostOptions.SlotWaitTimeoutSeconds = SlotWaitTimeoutSeconds;
         Slots.SlotWaitTimeout = TimeSpan.FromSeconds(SlotWaitTimeoutSeconds);
         HostSettingsStore.Save(Paths.SettingsFile, HostOptions);
