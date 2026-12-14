@@ -3,11 +3,80 @@ using Shoggoth.Core.Llm;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Testing;
 using Shoggoth.Infrastructure.Config;
+using Shoggoth.Infrastructure.Llm;
 
 namespace Shoggoth.Core.Tests;
 
 public sealed class GatewaySlotTests
 {
+    internal sealed class BusyHandler(string reason) : HttpMessageHandler
+    {
+        public int Attempts { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Attempts++;
+            if (Attempts > 1)
+                return Task.FromResult(new HttpResponseMessage { Content = new StringContent("data: [DONE]\n\n") });
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.TooManyRequests)
+            {
+                Content = new StringContent($$$"""{"error":{"message":"{{{reason}}}"}}"""),
+            };
+            response.Headers.RetryAfter = new(TimeSpan.FromSeconds(2));
+            return Task.FromResult(response);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task BusyGateway_WaitsForFreshCapacityAndKeepsServerHealthy(bool holdSlot)
+    {
+        using var handler = new BusyHandler("all_slots_busy");
+        using var client = new OpenAiLlmClient(Remote().BaseUrl, handler, gateway: true);
+        var slots = new SlotManager([], _ => client, failureThreshold: 1);
+        slots.SyncGateway([(Remote(), 1)]);
+        var gate = slots.GetGate("remote")!;
+        var lease = holdSlot ? slots.AcquireTurnLease("remote", 0, "agent") : null;
+        var llm = lease?.Client ?? slots.Resolve("remote", 0, "agent");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        async Task Run()
+        {
+            await foreach (var _ in llm.StreamAsync(new LlmRequest { Messages = [] }, timeout.Token)) { }
+        }
+
+        await Assert.ThrowsAsync<LlmHttpStatusException>(Run);
+        Assert.Equal(EndpointState.Up, slots.GetState("remote"));
+        Assert.Equal(0, gate.Active);
+        Assert.False(lease?.IsHeld ?? false);
+        var next = Run();
+        Assert.Equal(1, gate.WaitCount);
+        slots.SyncGateway([(Remote(), 0)]);
+        Assert.Equal(1, handler.Attempts);
+        slots.SyncGateway([(Remote(), 1)]);
+        await next;
+        Assert.Equal(2, handler.Attempts);
+        lease?.Release();
+        Assert.Equal(0, gate.Active);
+    }
+
+    [Theory]
+    [InlineData(false, "all_slots_busy")]
+    [InlineData(true, "engine_busy")]
+    public async Task OtherRateLimits_KeepExistingHealthPolicy(bool gateway, string reason)
+    {
+        using var handler = new BusyHandler(reason);
+        using var client = new OpenAiLlmClient(Remote().BaseUrl, handler, gateway: gateway);
+        var slots = new SlotManager([], _ => client, failureThreshold: 1);
+        slots.SyncGateway([(Remote(), 1)]);
+        await Assert.ThrowsAsync<LlmHttpStatusException>(async () =>
+        {
+            await foreach (var _ in slots.Resolve("remote").StreamAsync(new LlmRequest { Messages = [] })) { }
+        });
+        Assert.Equal(EndpointState.Down, slots.GetState("remote"));
+        Assert.Equal(1, slots.GetGate("remote")!.Capacity);
+    }
+
     private static ServerEndpoint Manual() => new()
     {
         Id = "manual",

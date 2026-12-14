@@ -9,6 +9,12 @@ public sealed class LlmHttpStatusException : Exception
 {
     public int StatusCode { get; }
 
+    /// <summary>
+    /// Только для all_slots_busy на шлюзе. Ноль означает, что шлюз не указал
+    /// паузу в секундах. Для прочих отказов, включая 429 движка, значение null.
+    /// </summary>
+    public TimeSpan? GatewayBusyRetryAfter { get; init; }
+
     public LlmHttpStatusException(int statusCode, string message)
         : base(message) => StatusCode = statusCode;
 

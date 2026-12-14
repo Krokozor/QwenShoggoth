@@ -1607,7 +1607,14 @@ public sealed class AgentSupervisor
                     SafeEvents.Invoke(SessionsChanged, OnEventError);
                     try
                     {
-                        await Task.Delay(TurnRetryBackoff(serverRetries, retryPolicy), linkedCts.Token);
+                        var delay = TurnRetryBackoff(serverRetries, retryPolicy);
+                        if (ex is LlmHttpStatusException { GatewayBusyRetryAfter: { } suggested } && suggested > delay)
+                        {
+                            // Подсказка шлюза не расширяет бюджет и предел паузы из настроек.
+                            var limit = Math.Max(retryPolicy.BackoffBaseMs, retryPolicy.BackoffMaxMs);
+                            delay = TimeSpan.FromMilliseconds(Math.Min(suggested.TotalMilliseconds, limit));
+                        }
+                        await Task.Delay(delay, linkedCts.Token);
                     }
                     finally
                     {
