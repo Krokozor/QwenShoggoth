@@ -13,7 +13,7 @@ namespace Shoggoth.Infrastructure.Llm;
 /// точный бюджет компакции, QP-паттерн; отсутствие эндпоинта деградирует в null).
 /// Шов для тестов: инъекция HttpMessageHandler (паттерн ICompletionSource, §16.2).
 /// </summary>
-public sealed class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
+public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
 {
     /// <summary>Дефолтный idle-таймаут стрима: нет данных 120с — обрыв (волна 2, P2-6).</summary>
     public static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromSeconds(120);
@@ -76,8 +76,7 @@ public sealed class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
                 "application/json"),
         };
 
-        using var response = await _http.SendAsync(
-            httpRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        using var response = await SendForStreamAsync(httpRequest, request.ReportGatewayPosition, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
             // Тело ошибки сервера — ценная диагностика (400 с описанием проблемы

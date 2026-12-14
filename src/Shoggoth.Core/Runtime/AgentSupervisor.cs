@@ -430,6 +430,14 @@ public sealed class AgentSupervisor
     /// <summary>Состав сессий изменился (spawn/kill/send/assign/конец хода) — для live-UI.</summary>
     public event Action? SessionsChanged;
 
+    public SlotWait? QueueFor(AgentId id) => _slots.QueueFor(id.Value);
+
+    public event Action? SlotQueueChanged
+    {
+        add => _slots.QueueChanged += value;
+        remove => _slots.QueueChanged -= value;
+    }
+
     /// <summary>
     /// Агент убит (kill_agent/UI). Хук для пост-уборки, привязанной к личности
     /// агента, а не к его вкладке: архивация скачиваний (BROWSER.md §4.4 —
@@ -1532,6 +1540,9 @@ public sealed class AgentSupervisor
             // persistent (пока не освободится слот или не выйдет
             // PersistentRetryMaxMinutes — кап от бесконечных циклов). По
             // исчерпании бюджета — ошибка (исключение уйдёт во внешний catch).
+            // Снапшот на старте хода (issue #51, DESIGN §16.1): смена настроек
+            // в UI действует со следующего хода, текущий идёт в стабильном наборе.
+            var retryPolicy = _hostOptions?.SnapshotRetryPolicy() ?? RetryPolicySnapshot.Default;
             var serverRetries = 0;
             DateTimeOffset? retryStartedAt = null;
             while (true)
@@ -1581,7 +1592,7 @@ public sealed class AgentSupervisor
                         session, linkedCts.Token, migrator);
                 }
                 catch (Exception ex) when (IsRetryableTurnError(ex)
-                    && CanRetryTurn(serverRetries, retryStartedAt)
+                    && CanRetryTurn(serverRetries, retryStartedAt, retryPolicy)
                     && !linkedCts.IsCancellationRequested)
                 {
                     // Серверная ошибка (5xx) или насыщенный endpoint (слот-таймаут) —
@@ -1596,7 +1607,7 @@ public sealed class AgentSupervisor
                     SafeEvents.Invoke(SessionsChanged, OnEventError);
                     try
                     {
-                        await Task.Delay(TurnRetryBackoff(serverRetries), linkedCts.Token);
+                        await Task.Delay(TurnRetryBackoff(serverRetries, retryPolicy), linkedCts.Token);
                     }
                     finally
                     {
@@ -1756,9 +1767,6 @@ public sealed class AgentSupervisor
 
     // — Политика ошибок хода (DIRECTOR_PROTOCOL волна 4, issue #48) —————————
 
-    /// <summary>Режим политики ретраев хода (HostRuntimeOptions.RetryMode).</summary>
-    private enum RetryModeKind { FailFast, Bounded, Persistent }
-
     /// <summary>
     /// Повторяемая ли ошибка хода: серверная (5xx/408/429 —
     /// <see cref="LlmHttpStatusException"/> с <c>IsClientError=false</c>, вина
@@ -1771,45 +1779,36 @@ public sealed class AgentSupervisor
             or LlmHttpStatusException { IsClientError: false };
 
     /// <summary>
-    /// Разрешён ли повтор хода политикой (config/settings.json): failfast —
-    /// никогда; bounded — до RetryMaxAttempts; persistent — пока суммарное
-    /// ожидание не выйдет за PersistentRetryMaxMinutes (кап от бесконечных
-    /// циклов — критерий приёмки issue #48).
+    /// Разрешён ли повтор хода снапшотом политики, снятым на старте хода
+    /// (issue #51): failfast — никогда; bounded — до MaxAttempts; persistent —
+    /// пока суммарное ожидание не выйдет за PersistentMaxMinutes (кап от
+    /// бесконечных циклов — критерий приёмки issue #48).
     /// </summary>
-    private bool CanRetryTurn(int attempts, DateTimeOffset? startedAt)
+    private static bool CanRetryTurn(int attempts, DateTimeOffset? startedAt, RetryPolicySnapshot policy)
     {
-        switch (RetryMode())
+        switch (policy.Mode)
         {
-            case RetryModeKind.FailFast:
+            case RetryModes.FailFast:
                 return false;
-            case RetryModeKind.Persistent:
+            case RetryModes.Persistent:
                 // Кап от бесконечных циклов (issue #48). 0 допустим только из
                 // тестов: Sanitize конфига и валидация UI не пропускают < 1.
                 return startedAt is null
                     || DateTimeOffset.UtcNow - startedAt.Value
-                        < TimeSpan.FromMinutes(
-                            Math.Max(0, _hostOptions?.PersistentRetryMaxMinutes ?? 30));
+                        < TimeSpan.FromMinutes(Math.Max(0, policy.PersistentMaxMinutes));
             default:
-                return attempts < Math.Max(0, _hostOptions?.RetryMaxAttempts ?? 3);
+                return attempts < Math.Max(0, policy.MaxAttempts);
         }
     }
 
-    private RetryModeKind RetryMode() => RetryModes.Normalize(_hostOptions?.RetryMode) switch
-    {
-        RetryModes.FailFast => RetryModeKind.FailFast,
-        RetryModes.Persistent => RetryModeKind.Persistent,
-        _ => RetryModeKind.Bounded,
-    };
-
     /// <summary>
     /// Экспоненциальный бэкофф ретрая хода (волна 4): base·2^(n-1) с кэпом
-    /// RetryBackoffMaxMs (config/settings.json) — даёт серверу/слоту передышку
-    /// перед повтором.
+    /// снапшота — даёт серверу/слоту передышку перед повтором.
     /// </summary>
-    private TimeSpan TurnRetryBackoff(int attempt)
+    private static TimeSpan TurnRetryBackoff(int attempt, RetryPolicySnapshot policy)
     {
-        var baseMs = Math.Max(1, _hostOptions?.RetryBackoffBaseMs ?? 200);
-        var maxMs = Math.Max(baseMs, _hostOptions?.RetryBackoffMaxMs ?? 2000);
+        var baseMs = Math.Max(1, policy.BackoffBaseMs);
+        var maxMs = Math.Max(baseMs, policy.BackoffMaxMs);
         var ms = Math.Min(maxMs, baseMs * Math.Pow(2, attempt - 1));
         return TimeSpan.FromMilliseconds(ms);
     }

@@ -41,7 +41,11 @@ hangstack.txt
 
 # Tool caches
 .ruff_cache/
-/tools/flows/__pycache__/
 
 # Local bug-hunting artifacts
 reports/
+
+# Локальные бэкапы модулей перед рефакторингом (снапшоты + инструкция).
+# Не версионируются: это страховка, а не часть проекта. Git-тег
+# backup/flow-map-pre-refactor держит тот же снапшот на remote.
+backups/

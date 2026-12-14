@@ -152,7 +152,11 @@ else
                             процессы: @detachedCount
                         </a>
                     }
-                    @if (SlotChip(session) is { } slotChip)
+                    @if (Slots.QueueFor(session.Agent.Id.Value) is { } wait)
+                    {
+                        <span class="badge state-Waiting" role="status" title="Сервер @wait.ServerId · занятые слоты в число ожидающих не входят">@wait.Label</span>
+                    }
+                    else if (SlotChip(session) is { } slotChip)
                     {
                         <span class="badge ws-slot-chip" title="@slotChip.Title">
                             <span class="ws-slot-dot @slotChip.DotClass"></span>🖥 @slotChip.ServerId @slotChip.Slot

@@ -527,7 +527,7 @@ public sealed class ListAgentsTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.ListAgents,
-        Description = "List live agents: id, name, state, task, last report.",
+        Description = "List live agents: id, name, state, task, slot queue position if waiting, last report.",
         ParametersJsonSchema = """{"type":"object","properties":{}}""",
     };
 
@@ -543,6 +543,8 @@ public sealed class ListAgentsTool : ITool
         {
             var line = $"{session.Agent.Id.Value} {session.Agent.Name} [{session.Agent.State}] " +
                        $"профиль={session.Agent.ProfileId}";
+            if (_supervisor.QueueFor(session.Agent.Id) is { } wait)
+                line += $" {wait.Label} ({wait.ServerId})";
             if (session.Agent.SlotPriority != 0)
             {
                 line += $" приоритет_слотов={session.Agent.SlotPriority}";
@@ -675,7 +677,7 @@ public sealed class AgentStatusTool : ITool
     {
         Name = ToolNames.AgentStatus,
         Description = "Agent diagnostics (by id or name): state, whether a turn is running, " +
-                      "last report, token usage, errors. No side effects.",
+                      "slot queue position and requests ahead if waiting, last report, token usage, errors. No side effects.",
         ParametersJsonSchema =
             """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"}},"required":["agent"]}""",
     };
@@ -705,6 +707,9 @@ public sealed class AgentStatusTool : ITool
             $"- Токены: prompt={session.PromptTokens}, completion={session.CompletionTokens}",
             $"- Сообщений в истории: {session.ConversationSnapshot().Count}",
         };
+
+        if (_supervisor.QueueFor(agent.Id) is { } wait)
+            lines.Add($"- {wait.Label} ({wait.ServerId})");
 
         lines.Add(session.LastReport is { } report
             ? $"- Последний отчёт: {Truncate(report, 300)}"

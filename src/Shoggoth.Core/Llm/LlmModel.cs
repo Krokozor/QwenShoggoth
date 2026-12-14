@@ -6,6 +6,10 @@ namespace Shoggoth.Core.Llm;
 /// <summary>Запрос к модели: сообщения + тулзы + семплер (DESIGN.md §5.1).</summary>
 public sealed record LlmRequest
 {
+    /// <summary>Служебное уведомление о месте на шлюзе. null снимает ожидание.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Action<int?>? ReportGatewayPosition { get; init; }
+
     public required IReadOnlyList<ChatMessage> Messages { get; init; }
 
     /// <summary>
