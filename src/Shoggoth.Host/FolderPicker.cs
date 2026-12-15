@@ -127,8 +127,20 @@ public static class FolderPicker
     }
 
     // ── COM-интерфейс IFileOpenDialog (shelldialog.h) ──────────────────────
-    // Порядок методов повторяет vtable 1-в-1 (включая переобъявленные в
-    // IFileOpenDialog методы IFileDialog — они занимают отдельные слоты).
+    // ПЛОСКИЙ интерфейс: все методы объявлены в точном порядке реального vtable
+    // COM-объекта FileOpenDialog, без наследования от IFileDialog/IModalWindow.
+    //
+    // Почему плоско: CLR раскладывает vtable иерархии [ComImport]-интерфейсов
+    // (IFileOpenDialog : IFileDialog : IModalWindow) НЕ так же, как реальный
+    // COM-объект — вызовы уходят в соседние слоты vtable (проверено: SetOptions
+    // попадал в Unadvise, GetFolder — в SetFolder и т.д.). Плоское объявление
+    // гарантирует, что метод с индексом N занимает слот vtable 3+N.
+    //
+    // Реальный vtable FileOpenDialog (IID_IFileOpenDialog):
+    //   слоты 0-2   IUnknown (QueryInterface/AddRef/Release) — добавляет рантайм
+    //   слот 3      IModalWindow::Show
+    //   слоты 4-26  IFileDialog (23 метода: SetFileTypes … SetFilter)
+    //   слоты 27-28 IFileOpenDialog (GetResults, GetSelectedItems)
 
     private const uint FOS_PICKFOLDERS = 0x00000020;
     private const uint FOS_FORCEFILESYSTEM = 0x00000040;
@@ -146,60 +158,39 @@ public static class FolderPicker
     }
 
     [ComImport]
-    [Guid("D57C75F1-D1AD-42DC-9F46-832D2B83C9B7")]
+    [Guid("D57C7288-D4AD-4768-BE02-9D969532D960")] // IID_IFileOpenDialog
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IFileOpenDialog : IFileDialog
+    private interface IFileOpenDialog
     {
-        [PreserveSig] int SetOptions(uint fFlags);
-        [PreserveSig] int GetOptions(out uint pcfFlags);
+        // слот 3 — IModalWindow::Show
+        [PreserveSig] int Show(IntPtr hwndOwner);
+        // слоты 4-26 — IFileDialog
         [PreserveSig] int SetFileTypes(uint cFileTypes, IntPtr rgFilterSpec);
         [PreserveSig] int SetFileTypeIndex(uint iFileType);
         [PreserveSig] int GetFileTypeIndex(out uint piFileType);
         [PreserveSig] int Advise(IntPtr pfde, out uint pdwCookie);
         [PreserveSig] int Unadvise(uint dwCookie);
+        [PreserveSig] int SetOptions(uint fFlags);
+        [PreserveSig] int GetOptions(out uint pfFlags);
         [PreserveSig] int SetDefaultFolder(IShellItem psi);
         [PreserveSig] int SetFolder(IShellItem psi);
         [PreserveSig] int GetFolder(out IShellItem ppsi);
-        [PreserveSig] new int GetCurrentSelection(out IShellItem ppsi);
-        [PreserveSig] new int SetFileName([MarshalAs(UnmanagedType.LPWStr)] string pszName);
-        [PreserveSig] new int GetFileName(out IntPtr pszName);
+        [PreserveSig] int GetCurrentSelection(out IShellItem ppsi);
+        [PreserveSig] int SetFileName([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+        [PreserveSig] int GetFileName(out IntPtr pszName);
         [PreserveSig] int SetTitle([MarshalAs(UnmanagedType.LPWStr)] string pszTitle);
         [PreserveSig] int SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string pszText);
         [PreserveSig] int SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string pszLabel);
         [PreserveSig] int GetResult(out IShellItem ppsi);
         [PreserveSig] int AddPlace(IShellItem psi, int fdDefaultPlace);
-        [PreserveSig] new int SetDefaultExtension([MarshalAs(UnmanagedType.LPWStr)] string pszDefaultExtension);
-        [PreserveSig] new int Close(int hr);
-        [PreserveSig] new int SetClientGuid(Guid guid);
-        [PreserveSig] new int ClearClientData();
-        [PreserveSig] new int SetFilter(IntPtr pFilter);
-        [PreserveSig] int GetResults(out IntPtr ppenum);
-        [PreserveSig] int GetSelectedItems(out IntPtr ppsai);
-    }
-
-    [ComImport]
-    [Guid("42F8559B-82B0-4B68-810C-8D1AE98595E6")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IFileDialog : IModalWindow
-    {
-        [PreserveSig] int GetFolderType(out Guid pgft);
-        [PreserveSig] int SetFolderType(Guid gft);
-        [PreserveSig] int GetCurrentSelection(out IShellItem ppsi);
-        [PreserveSig] int SetFileName([MarshalAs(UnmanagedType.LPWStr)] string pszName);
-        [PreserveSig] int GetFileName(out IntPtr pszName);
         [PreserveSig] int SetDefaultExtension([MarshalAs(UnmanagedType.LPWStr)] string pszDefaultExtension);
         [PreserveSig] int Close(int hr);
         [PreserveSig] int SetClientGuid(Guid guid);
         [PreserveSig] int ClearClientData();
         [PreserveSig] int SetFilter(IntPtr pFilter);
-    }
-
-    [ComImport]
-    [Guid("CD3F7888-6967-431F-8EAA-548FC3D73718")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IModalWindow
-    {
-        [PreserveSig] int Show(IntPtr hwndOwner);
+        // слоты 27-28 — IFileOpenDialog
+        [PreserveSig] int GetResults(out IntPtr ppenum);
+        [PreserveSig] int GetSelectedItems(out IntPtr ppsai);
     }
 
     [ComImport]

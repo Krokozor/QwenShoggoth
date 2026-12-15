@@ -1,4 +1,5 @@
 @page "/settings"
+@implements IDisposable
 @using Shoggoth.Core.Background
 @inject ConfigPaths Paths
 @inject SlotManager Slots
@@ -8,6 +9,8 @@
 @inject IJSRuntime JS
 @inject HostRuntimeOptions HostOptions
 @inject McpServerManager Mcp
+@inject RoutingConfig Routing
+@inject GatewayDiscovery Gateway
 
 @code {
     // PROJECTS (волна 2, PROJECTS.md): супервайзер/git-воркспейс/типы джоб —
@@ -27,9 +30,10 @@
 <div class="toolbar">
     <button class="btn @(Tab == TabServers ? "btn-primary" : "")" @onclick="() => Tab = TabServers">
         Серверы (LLM)
-    </button>
-    <button class="btn @(Tab == TabModels ? "btn-primary" : "")" @onclick="() => Tab = TabModels">
-        Профили моделей
+        @if (NoServers)
+        {
+            <span class="tab-alert" title="@NoServersReason">!</span>
+        }
     </button>
     <button class="btn @(Tab == TabProfiles ? "btn-primary" : "")" @onclick="() => Tab = TabProfiles">
         Профили агентов
@@ -61,156 +65,161 @@
 
 @if (Tab == TabServers)
 {
-    <GatewayPanel />
-    <h3>Прямые подключения</h3>
-    <table class="data-table">
-        <thead>
-        <tr>
-            <th>Id</th><th>Base URL</th><th>Модель</th>
-            <th title="Чем больше число — тем выше приоритет: при нехватке слотов endpoint'ы с большим приоритетом обслуживаются раньше. Таблица отсортирована: сверху — выбирается первым.">Приоритет ▾</th>
-            <th>Слотов</th><th>Лимиты (ctx/out)</th><th>Зрение</th><th>Статус</th><th></th>
-        </tr>
-        </thead>
-        <tbody>
-        @foreach (var endpoint in Slots.Endpoints.Where(e => !e.GatewayManaged)
-                     .OrderByDescending(e => e.Priority)
-                     .ThenBy(e => e.Id, StringComparer.Ordinal))
-        {
+    <div class="toolbar route-bar">
+        <span class="route-group">
+            <button type="button" class="btn route-pick @(ServerSub == 0 ? "btn-primary" : "")"
+                    aria-pressed="@(ServerSub == 0 ? "true" : "false")" @onclick="() => ServerSub = 0">
+                Напрямую
+            </button>
+            <button type="button" class="btn route-power @(Routing.DirectEnabled ? "on" : "")"
+                    title="@(Routing.DirectEnabled ? "Выключить прямые подключения: перестанут выбираться для новых запросов" : "Включить прямые подключения")"
+                    @onclick="() => SetDirect(!Routing.DirectEnabled)">
+                <svg class="power-icon" aria-hidden="true"><use href="#i-power" /></svg>
+            </button>
+        </span>
+        <span class="route-group">
+            <button type="button" class="btn route-pick @(ServerSub == 1 ? "btn-primary" : "")"
+                    aria-pressed="@(ServerSub == 1 ? "true" : "false")" @onclick="() => ServerSub = 1">
+                Гейтвей
+            </button>
+            <button type="button" class="btn route-power @(Routing.GatewayEnabled ? "on" : "")"
+                    title="@(Routing.GatewayEnabled ? "Выключить гейтвей: опрос приостановится, серверы выпадут из маршрутизации" : "Включить гейтвей")"
+                    @onclick="() => SetGateway(!Routing.GatewayEnabled)">
+                <svg class="power-icon" aria-hidden="true"><use href="#i-power" /></svg>
+            </button>
+        </span>
+    </div>
+    <p class="muted route-hint">@RouteHint</p>
+
+    @if (ServerSub == 0)
+    {
+        <h3>Прямые подключения</h3>
+        <div class="toolbar">
+            <button class="btn btn-primary" @onclick="StartAddServer">+ Добавить endpoint</button>
+        </div>
+        <table class="data-table">
+            <thead>
             <tr>
-                <td><code>@endpoint.Id</code></td>
-                <td>@endpoint.BaseUrl</td>
-                <td>@(string.IsNullOrEmpty(endpoint.Model) ? "—" : endpoint.Model)</td>
-                <td>@endpoint.Priority</td>
-                <td>@endpoint.MaxParallel</td>
-                <td class="muted">
-                    @(endpoint.ContextLimit > 0 ? endpoint.ContextLimit.ToString("N0") : "—")
-                    /
-                    @(endpoint.OutputLimit > 0 ? endpoint.OutputLimit.ToString("N0") : "—")
-                </td>
-                <td>
-                    @if (endpoint.Vision)
-                    {
-                        <span class="badge badge-ok" title="Сервер поддерживает мультимодальные запросы — картинки уходят модели как есть.">зрение</span>
-                    }
-                    else
-                    {
-                        <span class="badge badge-down" title="Нет зрения: картинки заменяются текстовой заглушкой ([изображение недоступно: …]) — модель их не видит. Включите галочкой «Зрение» в форме правки.">нет зрения</span>
-                    }
-                </td>
-                <td>
-                    @if (!endpoint.Enabled)
-                    {
-                        <span class="badge badge-down"
-                              title="Сервер выключен вручную (SERVER_TOGGLE): не выбирается ни в авто-режиме, ни для пиннинга; агенты с пином на него ушли на доступные серверы.">
-                            выключен
-                        </span>
-                    }
-                    <span class="badge @(Slots.GetState(endpoint.Id) == EndpointState.Up ? "badge-ok" : "badge-down")">
-                        @(Slots.GetState(endpoint.Id) == EndpointState.Up ? "Up" : "Down")
-                    </span>
-                    @if (pingResults.TryGetValue(endpoint.Id, out var ping))
-                    {
-                        <span class="muted" title="@(ping.Error ?? ping.Model)">
-                            @(ping.Success ? $"{ping.LatencyMs} ms" : "ping ✗")
-                        </span>
-                    }
-                </td>
-                <td>
-                    <button class="btn" @onclick="() => PingAsync(endpoint)">ping</button>
-                    <button class="btn" @onclick="() => DetectLimitsForEndpointAsync(endpoint)"
-                            title="Опросить сервер: llama.cpp /props (контекст, слоты), /v1/models (имя модели), проба картинкой (зрение). Откроет форму с заполненными значениями — проверь и сохрани.">
-                        определить
-                    </button>
-                    <button class="btn" @onclick="() => ToggleServerEnabled(endpoint.Id)"
-                            title="@(endpoint.Enabled
-                                ? "Выключить сервер: перестанет выбираться автоматически и для пиннинга (конфиг сохраняется — включите обратно одной кнопкой)"
-                                : "Включить сервер: вернётся в маршрутизацию, пины на него снова заработают")">
-                        @(endpoint.Enabled ? "выключить" : "включить")
-                    </button>
-                    <button class="btn" @onclick="() => StartEditServer(endpoint)">править</button>
-                    <button class="btn btn-danger" @onclick="() => DeleteServer(endpoint.Id)">удалить</button>
-                </td>
+                <th>Id</th><th>Base URL</th><th>Модель</th>
+                <th title="Чем больше число — тем выше приоритет: при нехватке слотов endpoint'ы с большим приоритетом обслуживаются раньше. Таблица отсортирована: сверху — выбирается первым.">Приоритет ▾</th>
+                <th>Слотов</th>
+                <th title="Занятые слоты / ёмкость и очередь ожидания — живой снимок маршрутизации.">Занято</th>
+                <th>Лимиты (ctx/out)</th><th>Зрение</th><th>Статус</th><th></th>
             </tr>
+            </thead>
+            <tbody>
+            @foreach (var endpoint in Slots.Endpoints.Where(e => !e.GatewayManaged)
+                         .OrderByDescending(e => e.Priority)
+                         .ThenBy(e => e.Id, StringComparer.Ordinal))
+            {
+                <tr>
+                    <td><code>@endpoint.Id</code></td>
+                    <td>@endpoint.BaseUrl</td>
+                    <td>@(string.IsNullOrEmpty(endpoint.Model) ? "—" : endpoint.Model)</td>
+                    <td>@endpoint.Priority</td>
+                    <td>@endpoint.MaxParallel</td>
+                    <td class="muted" title="Занятые слоты / ёмкость; очередь ожидания.">
+                        @{ var gate = Slots.GetGate(endpoint.Id); }
+                        @if (gate is null)
+                        {
+                            <text>—</text>
+                        }
+                        else
+                        {
+                            @($"{gate.Active}/{gate.Capacity}")
+                            @if (gate.WaitCount > 0)
+                            {
+                                <text> · очередь @gate.WaitCount</text>
+                            }
+                        }
+                    </td>
+                    <td class="muted">
+                        @(endpoint.ContextLimit > 0 ? endpoint.ContextLimit.ToString("N0") : "—")
+                        /
+                        @(endpoint.OutputLimit > 0 ? endpoint.OutputLimit.ToString("N0") : "—")
+                    </td>
+                    <td>
+                        @if (endpoint.Vision)
+                        {
+                            <span class="badge badge-ok" title="Сервер поддерживает мультимодальные запросы — картинки уходят модели как есть.">зрение</span>
+                        }
+                        else
+                        {
+                            <span class="badge badge-down" title="Нет зрения: картинки заменяются текстовой заглушкой ([изображение недоступно: …]) — модель их не видит. Включите галочкой «Зрение» в форме правки.">нет зрения</span>
+                        }
+                    </td>
+                    <td>
+                        @if (!endpoint.Enabled)
+                        {
+                            <span class="badge badge-down"
+                                  title="Сервер выключен вручную (SERVER_TOGGLE): не выбирается ни в авто-режиме, ни для пиннинга; агенты с пином на него ушли на доступные серверы.">
+                                выключен
+                            </span>
+                        }
+                        <span class="badge @(Slots.GetState(endpoint.Id) == EndpointState.Up ? "badge-ok" : "badge-down")">
+                            @(Slots.GetState(endpoint.Id) == EndpointState.Up ? "Up" : "Down")
+                        </span>
+                        @if (pingResults.TryGetValue(endpoint.Id, out var ping))
+                        {
+                            <span class="muted" title="@(ping.Error ?? ping.Model)">
+                                @(ping.Success ? $"{ping.LatencyMs} ms" : "ping ✗")
+                            </span>
+                        }
+                    </td>
+                    <td>
+                        <button class="btn" @onclick="() => PingAsync(endpoint)">ping</button>
+                        <button class="btn" @onclick="() => ToggleServerEnabled(endpoint.Id)"
+                                title="@(endpoint.Enabled
+                                    ? "Выключить сервер: перестанет выбираться автоматически и для пиннинга (конфиг сохраняется — включите обратно одной кнопкой)"
+                                    : "Включить сервер: вернётся в маршрутизацию, пины на него снова заработают")">
+                            @(endpoint.Enabled ? "выключить" : "включить")
+                        </button>
+                        <button class="btn" @onclick="() => StartEditServer(endpoint)">править</button>
+                        <button class="btn btn-danger" @onclick="() => DeleteServer(endpoint.Id)">удалить</button>
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+
+        @* Ветка «Напрямую» рендерит только прямые endpoint'ы (и форму добавления);
+           гейтвеевый редактор живёт в ветке «Гейтвей» — deep-link на него не должен
+           оставаться открытым после переключения суб-меню. *@
+        @if (EditorOpen && EditorEndpoint is not { GatewayManaged: true })
+        {
+            <EndpointEditor @key="@(EditorEndpoint?.Id ?? "new")" Endpoint="EditorEndpoint"
+                            OnClosed="CloseEditor" OnRenamed="OnEndpointRenamed" />
         }
-        </tbody>
-    </table>
 
-    <div class="panel">
-        <h2>@(EditingServerId is null ? "Добавить endpoint" : $"Правка endpoint'а: {EditingServerId}")</h2>
-        <div class="form-grid">
-            <label title="Уникальный идентификатор endpoint'а (латиница, без пробелов). Используется в профилях для пина сервера. При переименовании пины профилей, агентов и фоновых джоб переезжают на новый Id автоматически.">
-                Id
-                <input @bind="ServerFormId" placeholder="qwen-main" />
-            </label>
-            <label title="Base URL OpenAI-совместимого API — без суффикса /chat/completions (клиент добавит его сам).">
-                Base URL
-                <input @bind="ServerFormUrl" placeholder="http://127.0.0.1:8000/v1" />
-            </label>
-            <label title="Имя модели в запросах. Пусто — модель по умолчанию сервера.">
-                Модель
-                <input @bind="ServerFormModel" placeholder="(опционально)" />
-            </label>
-            <label title="Приоритет выбора endpoint'а: больше — раньше берут при нескольких доступных серверах.">
-                Приоритет (больше = выше)
-                <input type="number" @bind="ServerFormPriority" />
-            </label>
-            <label title="Сколько параллельных генераций держит endpoint (аналог -np у llama-server). Слоты делятся между агентами по приоритету.">
-                MaxParallel (слоты, -np)
-                <input type="number" @bind="ServerFormMaxParallel" />
-            </label>
-            <label title="Контекст модели в токенах — сколько сервер физически держит. 0 = неизвестен (справочно, на маршрутизацию не влияет).">
-                Контекст (токенов, 0 = неизвестен)
-                <input type="number" @bind="ServerFormContextLimit" />
-            </label>
-            <label title="Сколько токенов модель может сгенерировать в ответе. 0 = неизвестен (справочно).">
-                Выход (токенов, 0 = неизвестен)
-                <input type="number" @bind="ServerFormOutputLimit" />
-            </label>
-            <label class="checkbox-row" title="Сервер поддерживает картинки (мультимодальные запросы). Выключено — изображения, отправленные агентам, заменяются текстовой заглушкой: модель их не видит.">
-                <input type="checkbox" @bind="ServerFormVision" />
-                Зрение (мультимодальность)
-            </label>
-            <label title="Bearer-ключ для серверов, требующих авторизацию (OpenRouter, прокси с токеном). Пусто — без заголовка Authorization (локальные llama.cpp/vLLM).">
-                API-ключ
-                <input type="password" @bind="ServerFormApiKey" placeholder="(опционально, Bearer)" autocomplete="off" />
-            </label>
-        </div>
-        <div class="toolbar">
-            <button class="btn" @onclick="DetectLimitsAsync" disabled="@Detecting"
-                    title="Опросить сервер полей формы: llama.cpp /props (контекст, слоты), /v1/models (имя модели), проба картинкой (зрение). Значения подставятся в форму — проверь и сохрани.">
-                @(Detecting ? "определяю…" : "определить лимиты")
-            </button>
-            <button class="btn btn-primary" @onclick="SaveServer">
-                @(EditingServerId is null ? "Добавить" : "Сохранить")
-            </button>
-            @if (EditingServerId is not null)
-            {
-                <button class="btn" @onclick="CancelServerEdit">Отмена</button>
-            }
-        </div>
-    </div>
-
-    <div class="panel">
-        <h2>Импорт конфигов (Shoggoth)</h2>
-        <p class="muted">
-            Вставь JSON из экспорта бота (<code>/provider shoggoth_config</code>) — массив
-            endpoint'ов. Endpoint'ы с уже существующими Id пропускаются, новые добавляются
-            в конфиг и сохраняются на диск.
-        </p>
-        <textarea rows="6" @bind="ImportJson"
-                  placeholder='[{"Id":"...","BaseUrl":"http://...","Model":"..."}]'></textarea>
-        <div class="toolbar">
-            <button class="btn btn-primary" @onclick="ImportServers">Импортировать</button>
-            @if (ImportJson.Length > 0)
-            {
-                <button class="btn" @onclick="ClearImport">Очистить</button>
-            }
-        </div>
-    </div>
-}
-else if (Tab == TabModels)
-{
-    <ModelProfilesPanel ServerId="@ModelServer" />
+        <details class="import-details">
+            <summary>Импорт конфигов (Shoggoth)</summary>
+            <p class="muted">
+                Вставь JSON из экспорта бота (<code>/provider shoggoth_config</code>) — массив
+                endpoint'ов. Endpoint'ы с уже существующими Id пропускаются, новые добавляются
+                в конфиг и сохраняются на диск.
+            </p>
+            <textarea rows="6" @bind="ImportJson"
+                      placeholder='[{"Id":"...","BaseUrl":"http://...","Model":"..."}]'></textarea>
+            <div class="toolbar">
+                <button class="btn btn-primary" @onclick="ImportServers">Импортировать</button>
+                @if (ImportJson.Length > 0)
+                {
+                    <button class="btn" @onclick="ClearImport">Очистить</button>
+                }
+            </div>
+        </details>
+    }
+    else
+    {
+        <GatewayPanel />
+        @* Deep-link ?server=<гейтвеевый endpoint>: редактор открывается и здесь —
+           в ветке «Напрямую» рендерятся только прямые endpoint'ы. *@
+        @if (EditorOpen && EditorEndpoint is { GatewayManaged: true })
+        {
+            <EndpointEditor @key="EditorEndpoint.Id" Endpoint="EditorEndpoint"
+                            OnClosed="CloseEditor" />
+        }
+    }
 }
 else if (Tab == TabProfiles)
 {
@@ -221,7 +230,7 @@ else if (Tab == TabProfiles)
 
     <table class="data-table">
         <thead>
-        <tr><th>Id</th><th>Имя</th><th>Тулзы</th><th>Лимиты</th><th></th></tr>
+        <tr><th>Id</th><th>Имя</th><th>Тулзы</th><th></th></tr>
         </thead>
         <tbody>
         @foreach (var profile in Supervisor.Profiles.Values.OrderBy(p => p.Id, StringComparer.Ordinal))
@@ -244,7 +253,6 @@ else if (Tab == TabProfiles)
                         ? $" | denied: {string.Join(", ", profile.DeniedTools)}"
                         : "")
                 </td>
-                <td class="muted">@FormatLimit(profile.Limits.MaxTurns) ходов</td>
                 <td>
                     <button class="btn" @onclick="() => StartEditProfile(profile)">править</button>
                     <button class="btn" @onclick="() => StartCopyProfile(profile)"
@@ -291,10 +299,6 @@ else if (Tab == TabProfiles)
                                title="Пикер: выбрать цвет рамочки сообщений и шапки ноды" />
                         <input @bind="ProfileFormColor" placeholder="#rrggbb или пусто" />
                     </span>
-                </label>
-                <label title="Сколько итераций модели (ходов) разрешено на задачу. Защита от бесконечных циклов: исчерпал — агент останавливается. -1 — без лимита (зацикливание ловим другими способами).">
-                    Макс. ходов на задачу
-                    <input type="number" class="@InvalidClass(IsUnlimitedCap(ProfileFormMaxTurns))" @bind="ProfileFormMaxTurns" />
                 </label>
                 <label title="Сколько раз переотправить запрос, если модель вернула пустой ответ (ни текста, ни тулзов). Пустое сообщение в разговор не добавляется. Защита от зацикливания сломанной модели. -1 — рероллы без лимита (зацикливание ловим другими способами).">
                     Макс. рероллов пустого ответа
@@ -1200,6 +1204,11 @@ else if (Tab == TabUi)
             историю раздувает history.jsonl. Дефолт — выкл. Действует на новые
             сообщения (старые снапшоты не ретроактивны).
         </p>
+        <label title="Сколько итераций модели (ходов) разрешено на задачу. Защита от бесконечных циклов: исчерпал — агент останавливается. Глобальный потолок — единственный: пер-профильных лимитов нет (решение владельца 2026-12-14 — пер-ролевые лимиты ходов вредят автономии). -1 — без лимита (зацикливание ловим другими способами).">
+            Макс. ходов на задачу (-1 = без лимита)
+            <input type="number" class="@InvalidClass(IsUnlimitedCap(MaxTurns))"
+                   @bind="MaxTurns" @bind:after="PersistMaxTurns" />
+        </label>
         <label title="Сколько секунд LLM-стрим может молчать, прежде чем соединение оборвётся (зависший SSE-стрим не должен вечно держать слот). -1 = без таймаута (ждать сколько нужно; отмена хода всё равно убивает запрос). Действует на новые генерации: закэшированные клиенты подменяются.">
             Idle-таймаут LLM-стрима, с (-1 = без таймаута)
             <input type="number" class="@InvalidClass(IsUnlimitedCap(LlmIdleTimeout))"
@@ -1256,7 +1265,6 @@ else if (Tab == TabUi)
     private const int TabUi = 5;
     private const int TabMcp = 6;
     private const int TabBrowser = 7;
-    private const int TabModels = 8;
 
     [SupplyParameterFromQuery(Name = "server")]
     public string? ModelServer { get; set; }
@@ -1288,8 +1296,8 @@ else if (Tab == TabUi)
 
         if (string.Equals(TabQuery, "models", StringComparison.OrdinalIgnoreCase))
         {
-            Tab = TabModels;
-            return;
+            // Алиас: «Профили моделей» влиты в суб-меню «Серверы (LLM)».
+            Tab = TabServers;
         }
 
         if (string.Equals(TabQuery, "profiles", StringComparison.OrdinalIgnoreCase))
@@ -1303,295 +1311,110 @@ else if (Tab == TabUi)
             Tab = TabProfiles;
             StartNewProfile();
         }
+
+        // ?server=<id> — открыть редактор endpoint'а (ссылки из SystemDock).
+        if (ModelServer is not null && Tab == TabServers)
+        {
+            var endpoint = Slots.Endpoints.FirstOrDefault(e => e.Id == ModelServer);
+            if (endpoint is not null)
+            {
+                ServerSub = endpoint.GatewayManaged ? 1 : 0;
+                EditorEndpoint = endpoint;
+                EditorOpen = true;
+            }
+        }
     }
 
     // ── Серверы ───────────────────────────────────────────────────────────
 
     private readonly Dictionary<string, PingResult> pingResults = new();
-    private string? EditingServerId;
-    private string ServerFormId = "";
-    private string ServerFormUrl = "";
-    private string ServerFormModel = "";
-    private string ServerFormApiKey = "";
-    private int ServerFormPriority;
-    private int ServerFormMaxParallel = 4;
-    private int ServerFormContextLimit;
-    private int ServerFormOutputLimit;
-    private bool ServerFormVision;
+    private bool EditorOpen;
+    private ServerEndpoint? EditorEndpoint;
+
+    private void StartEditServer(ServerEndpoint endpoint)
+    {
+        EditorEndpoint = endpoint;
+        EditorOpen = true;
+    }
+
+    private void StartAddServer()
+    {
+        EditorEndpoint = null;
+        EditorOpen = true;
+    }
+
+    private void CloseEditor()
+    {
+        EditorOpen = false;
+        EditorEndpoint = null;
+    }
+
+    // ── Серверы: суб-меню способов подключения ────────────────────────────
+
+    private int ServerSub;
+
+    /// <summary>Тонкая строка под суб-меню: смысл комбинации выключателей.</summary>
+    private string RouteHint => (Routing.DirectEnabled, Routing.GatewayEnabled) switch
+    {
+        (true, true) => "Маршрут выбирает пул по приоритету, пинам и свободным слотам.",
+        (true, false) => "Запросы идут на прямые серверы.",
+        (false, true) => "Для новых запросов доступны только серверы гейтвея.",
+        _ => "Ни один способ подключения не включён.",
+    };
+
+    /// <summary>
+    /// «!» на вкладке: роутеру некуда отправлять запросы. RoutedEndpoints
+    /// учитывает способ подключения (Allows), но не ручной выключатель —
+    /// Enabled проверяем здесь (иначе «все серверы выключены вручную»
+    /// молчало бы, хотя ходам некуда идти).
+    /// </summary>
+    private bool NoServers => !Slots.RoutedEndpoints.Any(e => e.Enabled);
+
+    private string NoServersReason
+    {
+        get
+        {
+            if (!Routing.DirectEnabled && !Routing.GatewayEnabled)
+                return "Оба способа подключения выключены.";
+            if (Slots.Endpoints.Count == 0)
+                return "Не настроено ни одного сервера.";
+            if (!Slots.Endpoints.Any(e => e.Enabled))
+                return "Все серверы выключены вручную.";
+            return "Нет доступных серверов: проверьте способ подключения и статус гейтвея.";
+        }
+    }
+
+    private void SetDirect(bool on)
+    {
+        try { Routing.Set(on, Routing.GatewayEnabled); status = null; }
+        catch (ArgumentException ex) { status = ex.Message; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Переключение применено в памяти, но файл не записался: после
+            // рестарта вернётся старое состояние — скажи юзеру честно.
+            status = "Способ переключён, но routing.json не записался — проверь права на папку config.";
+        }
+    }
+
+    private void SetGateway(bool on)
+    {
+        if (on && Gateway.Status.Url.Length == 0)
+        {
+            status = "Сначала подключите гейтвей — откройте суб-меню «Гейтвей».";
+            return;
+        }
+        try { Routing.Set(Routing.DirectEnabled, on); status = null; }
+        catch (ArgumentException ex) { status = ex.Message; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            status = "Способ переключён, но routing.json не записался — проверь права на папку config.";
+        }
+    }
 
     private async Task PingAsync(ServerEndpoint endpoint)
     {
         pingResults[endpoint.Id] = await LlmPing.PingAsync(
             endpoint.BaseUrl, endpoint.Model, endpoint.ApiKey);
-    }
-
-    // ── Авто-определение лимитов (LlmProbe) ────────────────────────────────
-
-    private bool Detecting;
-
-    /// <summary>
-    /// Кнопка «определить» в строке таблицы: открыть форму endpoint'а и сразу
-    /// опросить сервер — значения встанут в поля, сохранение ручное (юзер
-    /// проверяет, что подставилось, прежде чем перезаписать конфиг).
-    /// </summary>
-    private async Task DetectLimitsForEndpointAsync(ServerEndpoint endpoint)
-    {
-        StartEditServer(endpoint);
-        await DetectLimitsAsync();
-    }
-
-    private async Task DetectLimitsAsync()
-    {
-        if (Detecting)
-        {
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(ServerFormUrl))
-        {
-            status = "Ошибка: сначала укажи Base URL — опрашивать нечего.";
-            return;
-        }
-
-        Detecting = true;
-        try
-        {
-            var probe = await LlmProbe.ProbeAsync(
-                ServerFormUrl.Trim(),
-                ServerFormModel,
-                string.IsNullOrWhiteSpace(ServerFormApiKey) ? null : ServerFormApiKey.Trim());
-
-            if (probe.ContextTokens is > 0)
-            {
-                ServerFormContextLimit = probe.ContextTokens.Value;
-            }
-
-            if (probe.ParallelSlots is > 0)
-            {
-                ServerFormMaxParallel = probe.ParallelSlots.Value;
-            }
-
-            // Имя модели подставляем только в пустое поле: явно введённое имя
-            // юзера не перетираем серверным.
-            if (string.IsNullOrWhiteSpace(ServerFormModel) && !string.IsNullOrWhiteSpace(probe.ModelName))
-            {
-                ServerFormModel = probe.ModelName;
-            }
-
-            if (probe.Vision is bool vision)
-            {
-                ServerFormVision = vision;
-            }
-
-            status = FormatProbeStatus(probe);
-        }
-        catch (Exception ex)
-        {
-            status = $"Ошибка определения лимитов: {ex.Message}";
-        }
-        finally
-        {
-            Detecting = false;
-        }
-    }
-
-    /// <summary>Короткий отчёт «что определили» для строки статуса.</summary>
-    private static string FormatProbeStatus(ProbeResult probe)
-    {
-        var found = new List<string>();
-        if (probe.ContextTokens is > 0)
-        {
-            found.Add($"контекст = {probe.ContextTokens.Value:N0}");
-        }
-
-        if (probe.ParallelSlots is > 0)
-        {
-            found.Add($"слоты = {probe.ParallelSlots.Value}");
-        }
-
-        if (!string.IsNullOrWhiteSpace(probe.ModelName))
-        {
-            found.Add($"модель = {probe.ModelName}");
-        }
-
-        var vision = probe.Vision switch
-        {
-            true => "зрение = да",
-            false => "зрение = нет",
-            _ => null,
-        };
-        if (vision is not null)
-        {
-            found.Add(vision);
-        }
-
-        if (found.Count == 0)
-        {
-            var hint = probe.Notes.Count > 0
-                ? $" ({string.Join("; ", probe.Notes.Take(2))})"
-                : string.Empty;
-            return $"Ничего не определено{hint} — заполни лимиты вручную.";
-        }
-
-        return $"Определено: {string.Join("; ", found)} — проверь поля и нажми «Сохранить».";
-    }
-
-    private void StartEditServer(ServerEndpoint endpoint)
-    {
-        EditingServerId = endpoint.Id;
-        ServerFormId = endpoint.Id;
-        ServerFormUrl = endpoint.BaseUrl;
-        ServerFormModel = endpoint.Model;
-        ServerFormApiKey = endpoint.ApiKey ?? "";
-        ServerFormPriority = endpoint.Priority;
-        ServerFormMaxParallel = endpoint.MaxParallel;
-        ServerFormContextLimit = endpoint.ContextLimit;
-        ServerFormOutputLimit = endpoint.OutputLimit;
-        ServerFormVision = endpoint.Vision;
-    }
-
-    private void CancelServerEdit()
-    {
-        EditingServerId = null;
-        ServerFormId = "";
-        ServerFormUrl = "";
-        ServerFormModel = "";
-        ServerFormApiKey = "";
-        ServerFormPriority = 0;
-        ServerFormMaxParallel = 4;
-        ServerFormContextLimit = 0;
-        ServerFormOutputLimit = 0;
-        ServerFormVision = false;
-    }
-
-    private void SaveServer()
-    {
-        if (string.IsNullOrWhiteSpace(ServerFormId) || string.IsNullOrWhiteSpace(ServerFormUrl))
-        {
-            status = "Ошибка: Id и Base URL обязательны.";
-            return;
-        }
-
-        var id = ServerFormId.Trim();
-        var url = ServerFormUrl.Trim();
-
-        if (Slots.Endpoints.Any(e => e.Id == id && e.Id != EditingServerId))
-        {
-            status = $"Ошибка: endpoint '{id}' уже существует.";
-            return;
-        }
-
-        var renamed = false;
-        var oldId = EditingServerId;
-        if (oldId is not null && !string.Equals(oldId, id, StringComparison.Ordinal))
-        {
-            // Id — ключ пиннинга (профили, агенты, фоновые джобы): переименовываем
-            // в SlotManager и переносим все ссылки со старого Id на новый.
-            if (!Slots.RenameEndpoint(oldId, id))
-            {
-                status = $"Ошибка: не удалось переименовать endpoint '{oldId}'.";
-                return;
-            }
-
-            RenameServerReferences(oldId, id);
-            renamed = true;
-        }
-
-        var apiKey = string.IsNullOrWhiteSpace(ServerFormApiKey) ? null : ServerFormApiKey.Trim();
-        if (EditingServerId is null)
-        {
-            Slots.AddEndpoint(new ServerEndpoint
-            {
-                Id = id,
-                BaseUrl = url,
-                Model = ServerFormModel.Trim(),
-                MaxParallel = Math.Max(1, ServerFormMaxParallel),
-                Priority = ServerFormPriority,
-                ContextLimit = ServerFormContextLimit,
-                OutputLimit = ServerFormOutputLimit,
-                ApiKey = apiKey,
-                Vision = ServerFormVision,
-            });
-        }
-        else
-        {
-            Slots.UpdateEndpoint(
-                id, url, ServerFormModel.Trim(),
-                Math.Max(1, ServerFormMaxParallel), ServerFormPriority,
-                ServerFormContextLimit, ServerFormOutputLimit,
-                apiKey, ServerFormVision);
-        }
-
-        // Цензура секретов: ключ, добавленный/сменённый через UI в рантайме,
-        // регистрируется для Redact'а (стартовый набор регистрирует Program).
-        // Иначе ключ нового endpoint'а не редактировался бы из history/inbox.
-        SecretRedactor.Register(apiKey);
-
-        ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
-        status = renamed
-            ? $"Endpoint переименован: '{oldId}' → '{id}'."
-            : $"Endpoint '{id}' сохранён.";
-        CancelServerEdit();
-    }
-
-    /// <summary>
-    /// Переносит ссылки на старый Id endpoint'а после переименования:
-    /// пины агентов (state.json), профильный ServerId (config/profiles),
-    /// AllowedEndpoints фоновых джоб (config/background.json) и кэш ping'ов.
-    /// </summary>
-    private void RenameServerReferences(string oldId, string newId)
-    {
-        // Пины агентов: горячо + write-through в state.json.
-        Supervisor.RenameServerPin(oldId, newId);
-
-        // Профили: пиннинг сервера в config/profiles/*.json.
-        foreach (var profile in Supervisor.Profiles.Values)
-        {
-            if (string.Equals(profile.ServerId, oldId, StringComparison.Ordinal))
-            {
-                profile.ServerId = newId;
-                ProfileStore.Save(Paths.ProfilesDirectory, profile);
-            }
-        }
-
-        // Фоновые джобы: разрешённые endpoint'ы в config/background.json.
-        var backgroundChanged = false;
-        foreach (var type in BackgroundOptions.Types.Values)
-        {
-            for (var i = 0; i < type.AllowedEndpoints.Count; i++)
-            {
-                if (string.Equals(type.AllowedEndpoints[i], oldId, StringComparison.Ordinal))
-                {
-                    type.AllowedEndpoints[i] = newId;
-                    backgroundChanged = true;
-                }
-            }
-        }
-
-        if (backgroundChanged)
-        {
-            BackgroundConfigStore.Save(Paths.BackgroundFile, BackgroundOptions);
-        }
-
-        // Текст вкладки «Фоновые задачи» (загружается один раз при инициализации
-        // страницы): без правки SaveBackground вернул бы старый Id обратно.
-        foreach (var key in AllowedEndpointsText.Keys.ToList())
-        {
-            var parts = AllowedEndpointsText[key].Split(
-                ',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Contains(oldId))
-            {
-                AllowedEndpointsText[key] = string.Join(
-                    ", ", parts.Select(p => p == oldId ? newId : p));
-            }
-        }
-
-        // Кэш ping-результатов таблицы — под новым Id.
-        if (pingResults.TryGetValue(oldId, out var ping))
-        {
-            pingResults.Remove(oldId);
-            pingResults[newId] = ping;
-        }
     }
 
     private void DeleteServer(string id)
@@ -1600,6 +1423,34 @@ else if (Tab == TabUi)
         ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
         pingResults.Remove(id);
         status = $"Endpoint '{id}' удалён.";
+    }
+
+    /// <summary>
+    /// Endpoint переименован в редакторе (EndpointEditor.OnRenamed): буферы
+    /// страницы — под новый Id. Текст вкладки «Фоновые задачи» загружается
+    /// один раз при инициализации: без правки SaveBackground вернул бы старый
+    /// Id обратно в background.json (переименование затёрлось бы при первом
+    /// же сохранении вкладки).
+    /// </summary>
+    private void OnEndpointRenamed((string OldId, string NewId) rename)
+    {
+        foreach (var key in AllowedEndpointsText.Keys.ToList())
+        {
+            var parts = AllowedEndpointsText[key].Split(
+                ',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Contains(rename.OldId))
+            {
+                AllowedEndpointsText[key] = string.Join(
+                    ", ", parts.Select(p => p == rename.OldId ? rename.NewId : p));
+            }
+        }
+
+        // Кэш ping-результатов таблицы — под новым Id.
+        if (pingResults.TryGetValue(rename.OldId, out var ping))
+        {
+            pingResults.Remove(rename.OldId);
+            pingResults[rename.NewId] = ping;
+        }
     }
 
     /// <summary>
@@ -1937,7 +1788,6 @@ else if (Tab == TabUi)
     private string ProfileFormDirectMcp = "";
     private string ProfileFormServerId = "";
     private string ProfileFormColor = "";
-    private int ProfileFormMaxTurns = 200;
     private int ProfileFormMaxEmptyRerolls = 2;
     private bool ProfileFormStopOnFailure;
     private double ProfileFormTemperature = 0.2;
@@ -1970,7 +1820,6 @@ else if (Tab == TabUi)
         ProfileFormDirectMcp = "";
         ProfileFormServerId = "";
         ProfileFormColor = "";
-        ProfileFormMaxTurns = 200;
         ProfileFormMaxEmptyRerolls = 2;
         ProfileFormStopOnFailure = false;
         ProfileFormTemperature = 0.2;
@@ -2026,7 +1875,6 @@ else if (Tab == TabUi)
         ProfileFormDirectMcp = string.Join(", ", profile.DirectMcpTools);
         ProfileFormServerId = profile.ServerId ?? "";
         ProfileFormColor = profile.Color ?? "";
-        ProfileFormMaxTurns = profile.Limits.MaxTurns;
         ProfileFormMaxEmptyRerolls = profile.Limits.MaxEmptyRerolls;
         ProfileFormStopOnFailure = profile.Limits.StopOnToolFailure;
         ProfileFormTemperature = profile.Limits.Temperature;
@@ -2048,9 +1896,6 @@ else if (Tab == TabUi)
     }
 
     private void CancelProfileEdit() => EditingProfile = false;
-
-    /// <summary>Лимит в таблице профилей: -1 показываем как «∞».</summary>
-    private static string FormatLimit(int value) => value < 0 ? "∞" : value.ToString();
 
     private void SaveProfile() => SaveProfileCore(setBaselineAsDefault: false);
 
@@ -2087,12 +1932,13 @@ else if (Tab == TabUi)
             return;
         }
 
-        // Лимиты цикла: -1 — «без лимита», остальное — положительное. 0 и значения
-        // глубже -1 — мусор (поле подсвечено красной рамкой): не сохраняем молча,
-        // иначе -5 превратился бы в -1 (профиль стал бы безлимитным).
-        if (ProfileFormMaxTurns is 0 or < -1 || ProfileFormMaxEmptyRerolls is 0 or < -1)
+        // Лимит рероллов: -1 — «без лимита», остальное — положительное. 0 и
+        // значения глубже -1 — мусор (поле подсвечено красной рамкой): не
+        // сохраняем молча, иначе -5 превратился бы в -1 (профиль стал бы
+        // безлимитным). Потолок ходов — глобальный (Рантайм), не профильный.
+        if (ProfileFormMaxEmptyRerolls is 0 or < -1)
         {
-            status = "Ошибка: макс. ходов и рероллов — положительные значения или -1 (без лимита).";
+            status = "Ошибка: макс. рероллов пустого ответа — положительное значение или -1 (без лимита).";
             return;
         }
 
@@ -2119,7 +1965,6 @@ else if (Tab == TabUi)
             Limits = new AgentLimits
             {
                 // Валидация выше: -1 («без лимита») или положительное.
-                MaxTurns = ProfileFormMaxTurns,
                 MaxEmptyRerolls = ProfileFormMaxEmptyRerolls,
                 StopOnToolFailure = ProfileFormStopOnFailure,
                 Temperature = ProfileFormTemperature,
@@ -2391,12 +2236,26 @@ else if (Tab == TabUi)
         // Серверная настройка рантайма (мутабельный синглтон HostRuntimeOptions).
         SavePrompts = HostOptions.SavePrompts;
         LlmIdleTimeout = HostOptions.LlmStreamIdleTimeoutSeconds;
+        MaxTurns = HostOptions.MaxTurns;
         RetryMode = RetryModes.Normalize(HostOptions.RetryMode);
         RetryMaxAttempts = HostOptions.RetryMaxAttempts;
         RetryBackoffBaseMs = HostOptions.RetryBackoffBaseMs;
         RetryBackoffMaxMs = HostOptions.RetryBackoffMaxMs;
         PersistentRetryMaxMinutes = HostOptions.PersistentRetryMaxMinutes;
         SlotWaitTimeoutSeconds = HostOptions.SlotWaitTimeoutSeconds;
+        // Живой индикатор «!» на вкладке «Серверы»: слоты и гейтвей меняются в фоне.
+        Gateway.Changed += OnRoutingChanged;
+        Routing.Changed += OnRoutingChanged;
+        Slots.QueueChanged += OnRoutingChanged;
+    }
+
+    private void OnRoutingChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Gateway.Changed -= OnRoutingChanged;
+        Routing.Changed -= OnRoutingChanged;
+        Slots.QueueChanged -= OnRoutingChanged;
     }
 
     // ── Интерфейс (CHAT_STYLE_EDGES волна 3) ──────────────────────────────
@@ -2406,6 +2265,7 @@ else if (Tab == TabUi)
     private bool IgnoreReducedMotion;
     private bool SavePrompts;
     private int LlmIdleTimeout;
+    private int MaxTurns;
 
     // Политика ретраев хода (issue #48): серверные настройки рантайма
     // (config/settings.json), write-through в HostOptions + SlotManager.
@@ -2762,6 +2622,25 @@ else if (Tab == TabUi)
         status = LlmIdleTimeout < 0
             ? "Idle-таймаут LLM-стрима выключен (действует на новые генерации)."
             : $"Idle-таймаут LLM-стрима: {LlmIdleTimeout}с (действует на новые генерации).";
+    }
+
+    private void PersistMaxTurns()
+    {
+        if (MaxTurns is 0 or < -1)
+        {
+            status = "Ошибка: макс. ходов — положительное значение или -1 (без лимита).";
+            MaxTurns = HostOptions.MaxTurns; // откат поля
+            return;
+        }
+
+        // Write-through: мутабельный синглтон + файл. Потолок итераций читается
+        // при сборке запроса цикла (AgentSupervisor.BuildLoopRequest): правка
+        // действует со следующего хода, без рестарта.
+        HostOptions.MaxTurns = MaxTurns;
+        HostSettingsStore.Save(Paths.SettingsFile, HostOptions);
+        status = MaxTurns < 0
+            ? "Лимит ходов выключен (действует со следующего хода)."
+            : $"Макс. ходов на задачу: {MaxTurns} (действует со следующего хода).";
     }
 
     private void PersistRetryPolicy()

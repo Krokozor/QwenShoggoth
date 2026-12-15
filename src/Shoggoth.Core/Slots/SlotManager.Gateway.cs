@@ -1,10 +1,15 @@
 namespace Shoggoth.Core.Slots;
 
-public enum ServerRoute { Direct, Gateway, Both }
-
 public sealed partial class SlotManager
 {
-    private ServerRoute _route = ServerRoute.Both;
+    // Два независимых выключателя способа подключения (config/routing.json,
+    // RoutingConfig): комбинация — это старый трёхпозиционный ServerRoute
+    // (вкл+выкл = Напрямую, выкл+вкл = Гейтвей, вкл+вкл = Оба).
+    private bool _directEnabled = true;
+    private bool _gatewayEnabled = true;
+
+    public bool DirectEnabled { get { lock (_gate) return _directEnabled; } }
+    public bool GatewayEnabled { get { lock (_gate) return _gatewayEnabled; } }
 
     /// <summary>Серверы для выбора в текущем режиме. Для сохранения настроек нужен полный список Endpoints.</summary>
     public IReadOnlyList<ServerEndpoint> RoutedEndpoints
@@ -18,12 +23,16 @@ public sealed partial class SlotManager
         }
     }
 
-    public void SetRoute(ServerRoute route)
+    /// <summary>Переключает способы подключения; хотя бы один обязан остаться включённым.</summary>
+    public void SetRouting(bool direct, bool gateway)
     {
+        if (!direct && !gateway)
+            throw new ArgumentException("Хотя бы один способ подключения должен быть включён.");
         lock (_gate)
         {
-            if (_route == route) return;
-            _route = route;
+            if (_directEnabled == direct && _gatewayEnabled == gateway) return;
+            _directEnabled = direct;
+            _gatewayEnabled = gateway;
             foreach (var endpoint in _endpoints)
             {
                 if (!Allows(endpoint))
@@ -35,12 +44,7 @@ public sealed partial class SlotManager
     }
 
     private bool Allows(ServerEndpoint endpoint) =>
-        endpoint.GatewayOnline && _route switch
-        {
-            ServerRoute.Direct => !endpoint.GatewayManaged,
-            ServerRoute.Gateway => endpoint.GatewayManaged,
-            _ => true,
-        };
+        endpoint.GatewayOnline && (endpoint.GatewayManaged ? _gatewayEnabled : _directEnabled);
 
     private bool RouteAllows(string serverId)
     {

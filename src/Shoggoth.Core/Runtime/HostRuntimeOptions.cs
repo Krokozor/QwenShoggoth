@@ -28,6 +28,23 @@ public sealed class HostRuntimeOptions
     public int LlmStreamIdleTimeoutSeconds { get; set; } = 120;
 
     /// <summary>
+    /// Глобальный потолок итераций агентного цикла за ход
+    /// (AgentLoop.MaxIterations): одна итерация = один вызов LLM + исполнение
+    /// его тулз. Защита от бесконечных циклов: исчерпал — агент останавливается.
+    /// -1 — без лимита (зацикливание ловят другими способами: sanity-check,
+    /// отмена, idle-таймаут стрима). 0 и значения &lt; -1 — мусор (ручная
+    /// правка файла) → дефолт при загрузке (Sanitize).
+    ///
+    /// Единственный источник потолка: пер-профильных капов нет — решение
+    /// владельца 2026-12-14 (пер-ролевые лимиты, в т.ч. ходов, вредят
+    /// автономии; тот же принцип, что у MaxToolCallsPerTurn в tools.json).
+    /// Имя «MaxTurns» — ради совместимости wire-словаря профилей
+    /// (config/profiles/*.json исторически звал это maxTurns); семантически
+    /// это «итерации цикла», а не «ходы диалога».
+    /// </summary>
+    public int MaxTurns { get; set; } = 300;
+
+    /// <summary>
     /// Политика ретраев хода при серверных ошибках (5xx) и нехватке слотов
     /// (issue #48): «failfast» — ход падает на первой ошибке; «bounded» —
     /// бюджет <see cref="RetryMaxAttempts"/> повторов с бэкоффом (дефолт,
@@ -101,6 +118,13 @@ public sealed class HostRuntimeOptions
         if (LlmStreamIdleTimeoutSeconds is 0 or < -1)
         {
             LlmStreamIdleTimeoutSeconds = 120;
+        }
+
+        // Потолок ходов: -1 («без лимита») или положительное; 0 и мусор глубже -1
+        // (ручная правка settings.json) → дефолт (иначе -5 стал бы безлимитом).
+        if (MaxTurns is 0 or < -1)
+        {
+            MaxTurns = 300;
         }
 
         RetryMode = RetryModes.Normalize(RetryMode);

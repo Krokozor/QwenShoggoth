@@ -22,6 +22,38 @@ public class HostSettingsStoreTests : IDisposable
         Assert.False(options.SavePrompts);
         // Idle-таймаут LLM-стрима: 120с дефолт (OpenAiLlmClient.DefaultIdleTimeout).
         Assert.Equal(120, options.LlmStreamIdleTimeoutSeconds);
+        // Глобальный потолок ходов: дефолт 300 (единственный источник потолка —
+        // решение владельца 2026-12-14: пер-ролевые лимиты вредят автономии).
+        Assert.Equal(300, options.MaxTurns);
+    }
+
+    [Fact]
+    public void Load_MinusOneMaxTurns_KeptAsUnlimited()
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "settings.json");
+        File.WriteAllText(path, """{ "maxTurns": -1 }""");
+
+        var options = HostSettingsStore.Load(path);
+
+        // -1 = «без лимита» — легальное значение (тот же паттерн, что у
+        // idle-таймаута и MaxToolCallsPerTurn).
+        Assert.Equal(-1, options.MaxTurns);
+    }
+
+    [Fact]
+    public void Load_InvalidMaxTurns_SanitizedToDefault()
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "settings.json");
+
+        // 0 и значения глубже -1 — мусор ручной правки → дефолт (Sanitize);
+        // иначе -5 превратился бы в -1 (потолок стал бы безлимитным).
+        File.WriteAllText(path, """{ "maxTurns": 0 }""");
+        Assert.Equal(300, HostSettingsStore.Load(path).MaxTurns);
+
+        File.WriteAllText(path, """{ "maxTurns": -7 }""");
+        Assert.Equal(300, HostSettingsStore.Load(path).MaxTurns);
     }
 
     [Fact]

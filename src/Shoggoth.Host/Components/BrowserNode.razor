@@ -7,6 +7,7 @@
    Оболочка ноды (атрибуты, заголовок, ручка ресайза) — общий WorkspaceNode. *@
 <WorkspaceNode NodeId="@NodeId"
                ParentId="@ParentId"
+               FlowIn="@FlowIn"
                AutoX="@AutoX"
                AutoY="@AutoY"
                CssClass="ws-node ws-node-browser">
@@ -31,6 +32,13 @@
 @code {
     [Parameter] public required string NodeId { get; init; }
     [Parameter] public string? ParentId { get; init; }
+
+    /// <summary>
+    /// Рёбра-потоки «кто писал в эту ноду» ("fromId:epochMs,..."): щупальце
+    /// «агент↔браузер» дёргается кометой на вызов браузерного тулза (вниз) и
+    /// на ответ из браузера (вверх). null — атрибут не рендерится.
+    /// </summary>
+    [Parameter] public string? FlowIn { get; set; }
     [Parameter] public required string AgentId { get; init; }
     [Parameter] public double AutoX { get; init; }
     [Parameter] public double AutoY { get; init; }

@@ -1,0 +1,104 @@
+@implements IDisposable
+@inject IJSRuntime JS
+
+@* Оверлей консоли фонового процесса (летающая нода 🖥 → «Открыть»): полный
+   живой лог (тик ~1.5 с, автопрокрутка вниз) + «Убить» (принудительно
+   завершить процесс) + «Закрыть». По образцу BrowserOverlay, но без WS и
+   takeover — здесь только чтение и один выстрел. *@
+<div class="console-overlay" @onclick="CloseRequested">
+    <div class="console-overlay-panel" @onclick:stopPropagation="true">
+        <div class="console-overlay-head">
+            <strong>🖥 @AgentName</strong>
+            <code class="console-overlay-cmd" title="@Command">@Command</code>
+            <span class="muted">pid @Pid</span>
+            <button class="btn btn-danger btn-xs"
+                    title="Принудительно завершить процесс (дерево). Агент получит уведомление о выходе."
+                    @onclick="KillRequested">Убить</button>
+            <button class="btn" title="Закрыть оверлей" @onclick="CloseRequested">✕</button>
+        </div>
+        <pre class="console-overlay-log" id="console-log">@_content</pre>
+    </div>
+</div>
+
+@code {
+    [Parameter] public required string AgentName { get; init; }
+    [Parameter] public required string Command { get; init; }
+    [Parameter] public required int Pid { get; init; }
+
+    /// <summary>Читает полный лог процесса (Workspace.razor привязывает к файлу).</summary>
+    [Parameter] public required Func<string> ReadLog { get; init; }
+
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnKill { get; set; }
+
+    private string _content = "";
+    private Timer? _timer;
+    private bool _disposed;
+
+    protected override void OnInitialized()
+    {
+        Refresh();
+        _timer = new Timer(_ =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            try
+            {
+                _ = InvokeAsync(async () =>
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    Refresh();
+                    StateHasChanged();
+                    await ScrollToBottomAsync();
+                });
+            }
+            catch (ObjectDisposedException)
+            {
+                // Рендерер уже мёртв — тик догонял.
+            }
+        }, null, TimeSpan.FromMilliseconds(1500), TimeSpan.FromMilliseconds(1500));
+    }
+
+    private void Refresh()
+    {
+        try
+        {
+            _content = ReadLog();
+        }
+        catch
+        {
+            _content = "";
+        }
+    }
+
+    /// <summary>Держим лог прижатым к низу (свежий вывод всегда виден).</summary>
+    private async Task ScrollToBottomAsync()
+    {
+        try
+        {
+            // scroll.js (App.razor, глобально): тот же scrollToBottom, что у чата.
+            await JS.InvokeVoidAsync("scrollToBottom", "console-log");
+        }
+        catch
+        {
+            // JS недоступен — не критично, прокрутим руками.
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _timer?.Dispose();
+    }
+
+    private Task CloseRequested() => OnClose.InvokeAsync();
+
+    private Task KillRequested() => OnKill.InvokeAsync();
+}

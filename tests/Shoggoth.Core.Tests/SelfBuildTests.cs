@@ -582,6 +582,47 @@ public class RebuildServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RunTestsDisabled_SkipsTestGate_DeploysWithTestsSkippedFlag()
+    {
+        // Тумблер «🧪 тесты» в лаунчере выключен: dotnet test не запускается
+        // вовсе, версия деплоится, а журнал честно помечает «без тестов».
+        _service.RunTests = false;
+        RebuildProgress? gate = null;
+        _service.OnProgress = progress =>
+        {
+            if (progress.Stage == RebuildStage.TestGate)
+            {
+                gate = progress;
+            }
+        };
+
+        var result = await _service.RebuildAsync();
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(result.VersionId, VersionPointer.Read(_runDir));
+        Assert.DoesNotContain(_runner.Calls, call => call.Arguments.Contains("test"));
+
+        // Наблюдатель видит, что гейт был именно пропущен, а не «не показан».
+        Assert.NotNull(gate);
+        Assert.Contains("пропущен", gate!.Detail);
+
+        var journal = Assert.Single(BuildJournal.Read(_runDir));
+        Assert.Equal(BuildStatus.Deployed, journal.Status);
+        Assert.True(journal.TestsSkipped);
+    }
+
+    [Fact]
+    public async Task RunTestsEnabled_JournalMarksTested()
+    {
+        // Дефолт: тесты прогоняются, журнал помечает, что версия проверена.
+        var result = await _service.RebuildAsync();
+
+        Assert.True(result.Success, result.Message);
+        var journal = Assert.Single(BuildJournal.Read(_runDir));
+        Assert.False(journal.TestsSkipped);
+    }
+
+    [Fact]
     public async Task GateNotQuiet_NothingRuns()
     {
         var id = _supervisor.Spawn("worker", "Worker-1");

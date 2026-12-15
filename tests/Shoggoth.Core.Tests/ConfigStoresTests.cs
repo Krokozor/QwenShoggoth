@@ -240,7 +240,7 @@ public class ConfigStoresTests : IDisposable
             SystemPrompt = "prompt",
             AllowedTools = ["read_file"],
             DeniedTools = ["rebuild_harness"],
-            Limits = new AgentLimits { MaxTurns = 42 },
+            Limits = new AgentLimits { MaxEmptyRerolls = 42 },
         };
 
         ProfileStore.Save(_dir, profile);
@@ -250,11 +250,25 @@ public class ConfigStoresTests : IDisposable
         var found = Assert.Single(loaded, p => p.Id == "tester");
         Assert.Equal("Тестер", found.Name);
         Assert.Equal(new[] { "read_file" }, found.AllowedTools);
-        Assert.Equal(42, found.Limits.MaxTurns);
+        Assert.Equal(42, found.Limits.MaxEmptyRerolls);
 
         Assert.True(ProfileStore.Delete(_dir, "tester"));
         Assert.False(ProfileStore.Delete(_dir, "tester"));
         Assert.DoesNotContain(ProfileLoader.Load(_dir), p => p.Id == "tester");
+    }
+
+    [Fact]
+    public void ProfileLoader_LegacyMaxTurnsFile_IgnoredNotFatal()
+    {
+        // Потолок ходов стал глобальным (HostRuntimeOptions.MaxTurns, решение
+        // владельца 2026-12-14): легаси-файлы профилей с "maxTurns" в limits
+        // грузятся без краха — поле молча игнорируется, остальные лимиты целы.
+        File.WriteAllText(
+            Path.Combine(_dir, "legacy.json"),
+            """{"id":"legacy","limits":{"maxTurns":300,"temperature":0.3}}""");
+
+        var found = Assert.Single(ProfileLoader.Load(_dir), p => p.Id == "legacy");
+        Assert.Equal(0.3, found.Limits.Temperature);
     }
 
     [Fact]

@@ -491,12 +491,53 @@ public sealed class AgentSupervisor
     }
 
     /// <summary>
-    /// Поточные связи агент→агент (CHAT_STYLE_EDGES волна 4): рёбра-потоки
-    /// графа /workspace. Пишется из Send (отправитель «agent:{id}»),
-    /// читается Workspace.razor. В памяти — иерархия персистится в state.json,
-    /// поток сообщений — эфемерная визуализация.
+    /// Поточные связи для рёбер-потоков графа /workspace (CHAT_STYLE_EDGES
+    /// волна 4). Источники: межагентская почта (Send) и потоки браузерных
+    /// тулзов (RecordBrowserToolFlow — «агент↔браузер»). Читает Workspace.razor
+    /// (data-flow-in → workspace.js: комета по щупальцу). В памяти — иерархия
+    /// персистится в state.json, поток — эфемерная визуализация.
     /// </summary>
     public AgentLinkTracker Links { get; } = new();
+
+    /// <summary>
+    /// Поток браузерного тулза в щупальце «агент↔браузер» (стандартизация
+    /// импульсов): старт — агент → browser-{агент} (нисходящий импульс, запрос
+    /// в браузер), финиш — browser-{агент} → агент (восходящий, ответ пришёл).
+    /// Принадлежность к браузеру определяется полкой (ToolGroup.Browser), а не
+    /// префиксом имени — MCP-тулз теоретически может носить префикс browser_.
+    /// </summary>
+    private void RecordBrowserToolFlow(AgentId agentId, string toolName, bool started)
+    {
+        if (!IsBrowserTool(toolName))
+        {
+            return;
+        }
+
+        var browserNodeId = BrowserNodeIds.For(agentId.Value);
+        var at = DateTimeOffset.UtcNow;
+        if (started)
+        {
+            Links.Record(agentId.Value, browserNodeId, at);
+        }
+        else
+        {
+            Links.Record(browserNodeId, agentId.Value, at);
+        }
+    }
+
+    /// <summary>Тулуза на браузерной полке (ToolGroup.Browser)?</summary>
+    private bool IsBrowserTool(string toolName)
+    {
+        foreach (var definition in _tools.Definitions)
+        {
+            if (definition.Name == toolName)
+            {
+                return definition.Group == ToolGroup.Browser;
+            }
+        }
+
+        return false;
+    }
 
     // Пауза перепроверки inbox, когда агента занял прямой ход (M-1).
     private static readonly TimeSpan BusyRetryDelay = TimeSpan.FromMilliseconds(200);
@@ -1559,6 +1600,15 @@ public sealed class AgentSupervisor
                             case ToolCallStartedEvent toolCall:
                                 outcome.ToolCalls++;
                                 outcome.LastToolCall = toolCall.Name;
+                                // Щупальце «агент↔браузер»: запрос в браузер —
+                                // нисходящий импульс (агент → browser-{агент}).
+                                RecordBrowserToolFlow(id, toolCall.Name, started: true);
+                                break;
+                            case ToolCallFinishedEvent finished:
+                                // Ответ из браузера — восходящий импульс
+                                // (browser-{агент} → агент). Эмитится на каждом
+                                // вызове (в т.ч. denied) — FlushBatch гарантирован.
+                                RecordBrowserToolFlow(id, finished.Name, started: false);
                                 break;
                             case TokenUsageEvent usage:
                                 outcome.PromptTokens += usage.Usage.PromptTokens;
@@ -2983,6 +3033,17 @@ public sealed class AgentSupervisor
         toolLimits?.MaxToolCallsPerTurn ?? -1;
 
     /// <summary>
+    /// Потолок итераций агентного цикла за ход: единственный источник —
+    /// глобальное значение из config/settings.json (Настройки → Интерфейс →
+    /// Рантайм). -1 — лимит отключён полностью. Пер-профильных капов нет —
+    /// решение владельца 2026-12-14 (пер-ролевые лимиты, в т.ч. ходов, вредят
+    /// автономии; тот же принцип, что у <see cref="ResolveMaxToolCalls"/>).
+    /// Нет синглтона настроек (тесты) — дефолт HostRuntimeOptions.
+    /// </summary>
+    internal static int ResolveMaxTurns(HostRuntimeOptions? hostOptions) =>
+        hostOptions?.MaxTurns ?? new HostRuntimeOptions().MaxTurns;
+
+    /// <summary>
     /// Собирает запрос агентного цикла для хода: сессия → разговор, профиль →
     /// лимиты, зарезолвленный LLM → слот/подпись. Вынесено из RunTurnAsync
     /// (аудит): тело хода не тонет в 60-строчном инициализаторе, а маппинг
@@ -3032,7 +3093,9 @@ public sealed class AgentSupervisor
             // ROSLYN.md волна 1: снапшот настроек Roslyn-диагностики (действует
             // со следующего хода — как ToolOutputCaps/Profile).
             Roslyn = _roslynOptions,
-            MaxIterations = session.Profile.Limits.MaxTurns,
+            // Потолок итераций — глобальный (config/settings.json), не профильный
+            // (решение владельца 2026-12-14): читается при сборке запроса хода.
+            MaxIterations = ResolveMaxTurns(_hostOptions),
             MaxToolCalls = ResolveMaxToolCalls(_toolLimits),
             MaxEmptyRerolls = session.Profile.Limits.MaxEmptyRerolls,
             Temperature = session.Profile.Limits.Temperature,

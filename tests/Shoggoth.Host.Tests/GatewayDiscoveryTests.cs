@@ -12,7 +12,10 @@ public sealed class GatewayDiscoveryTests : IDisposable
     private readonly SlotManager _slots = new([new ServerEndpoint { Id = "manual", BaseUrl = "http://local/v1" }],
         _ => throw new InvalidOperationException());
     private readonly Stub _stub = new();
-    private GatewayDiscovery Create() => new(_slots, Path.Combine(_dir, "gateway.json"), _stub);
+    private RoutingConfig? _routing;
+    private RoutingConfig Routing =>
+        _routing ??= new(_slots, Path.Combine(_dir, "routing.json"), Path.Combine(_dir, "gateway.json"));
+    private GatewayDiscovery Create() => new(_slots, Routing, Path.Combine(_dir, "gateway.json"), _stub);
     public void Dispose() => Directory.Delete(_dir, true);
 
     private sealed class Stub : HttpMessageHandler
@@ -103,7 +106,7 @@ public sealed class GatewayDiscoveryTests : IDisposable
         var details = await gateway.GetServersAsync();
         Assert.Contains("32768", details);
         Assert.Contains("qwen:7b", details);
-        await gateway.SwitchAsync(ServerRoute.Direct);
+        Routing.Set(true, false);
         int calls = _stub.Calls;
         await Assert.ThrowsAsync<InvalidOperationException>(() => gateway.GetServersAsync());
         Assert.Equal(calls, _stub.Calls);
@@ -115,7 +118,7 @@ public sealed class GatewayDiscoveryTests : IDisposable
         using var gateway = Create();
         _stub.ServersCode = HttpStatusCode.NotFound;
         await gateway.ConfigureAsync(Url, "example");
-        await gateway.SwitchAsync(ServerRoute.Gateway);
+        Routing.Set(false, true);
         var model = Assert.Single(gateway.Status.Models);
 
         var error = await Assert.ThrowsAsync<HttpRequestException>(() => gateway.GetServersAsync());
@@ -137,16 +140,18 @@ public sealed class GatewayDiscoveryTests : IDisposable
         using var gateway = Create();
         await gateway.ConfigureAsync(Url, "example");
         var id = gateway.Status.Models.Single().Id;
-        await gateway.SwitchAsync(ServerRoute.Direct);
+        Routing.Set(true, false);
         Assert.Equal("manual", _slots.ResolveEndpoint(id).Id);
         Assert.True(_slots.IsEndpointDisabled(id));
         using var restored = Create();
-        Assert.Equal(ServerRoute.Direct, restored.Route);
+        Assert.True(Routing.DirectEnabled);
+        Assert.False(Routing.GatewayEnabled);
         var calls = _stub.Calls;
         await restored.RefreshAsync(default);
         Assert.Equal(calls, _stub.Calls);
         Assert.Empty(restored.Status.Models);
-        await restored.SwitchAsync(ServerRoute.Gateway);
+        Routing.Set(false, true);
+        await restored.RefreshAsync(default);
         Assert.Equal(id, Assert.Single(_slots.RoutedEndpoints).Id);
         Assert.Contains(_slots.Endpoints, endpoint => endpoint.Id == "manual");
         Assert.Equal(id, _slots.ResolveEndpoint("manual").Id);
@@ -155,7 +160,8 @@ public sealed class GatewayDiscoveryTests : IDisposable
         await restored.RefreshAsync(default);
         Assert.Throws<InvalidOperationException>(() => _slots.ResolveEndpoint(null));
         _stub.Rows = [Stub.Row()];
-        await restored.SwitchAsync(ServerRoute.Both);
+        Routing.Set(true, true);
+        await restored.RefreshAsync(default);
         Assert.Equal(2, _slots.RoutedEndpoints.Count);
         Assert.Equal("manual", _slots.ResolveEndpoint("manual").Id);
         Assert.Equal(id, _slots.ResolveEndpoint(id).Id);

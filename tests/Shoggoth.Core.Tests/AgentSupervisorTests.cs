@@ -1,5 +1,7 @@
+using System.Text.Json;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
+using Shoggoth.Core.Browser;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Git;
@@ -585,6 +587,61 @@ public class AgentSupervisorTests : IDisposable
     }
 
     [Fact]
+    public async Task SendMessage_ResolvesAgentActorPrefix()
+    {
+        // SEND_ADDRESSING: «agent:{id}» — канонный формат актора («[сообщение
+        // от agent:{id}]», события, промпты источников): модель естественно
+        // передаёт его в to. Инцидент: без снятия префикса адрес не резолвился,
+        // сообщение терялось молча (ответ директору не доходил).
+        var alice = _supervisor.Spawn("worker", "Alice");
+        var bob = _supervisor.Spawn("worker", "Bob");
+        _llm.EnqueueToolCall(TerminalTools.SendMessage,
+            JsonSerializer.Serialize(new { to = $"agent:{bob.Value}", text = "Привет" }));
+
+        await _supervisor.RunTurnAsync(alice);
+
+        var bobSession = _supervisor.GetSession(bob);
+        Assert.Single(bobSession.Inbox);
+        Assert.Equal("Привет", bobSession.Inbox.Peek().Text);
+        Assert.Contains(_events.Read(), e => e.Type == DomainEventTypes.AgentSentMessage);
+    }
+
+    [Fact]
+    public async Task SendMessage_UnknownRecipient_JournalsDropAndNotifiesSender()
+    {
+        // SEND_ADDRESSING: неизвестный получатель — НЕ молчаливый пропуск.
+        // Журнал (audit-след дропа) + уведомление отправителю в inbox: тот
+        // узнаёт о недоставке и может поправить адрес или ответить чистовым
+        // текстом (он маршрутизируется начальству).
+        var alice = _supervisor.Spawn("worker", "Alice");
+        _llm.EnqueueToolCall(TerminalTools.SendMessage,
+            JsonSerializer.Serialize(new { to = "ghost", text = "Привет" }));
+
+        await _supervisor.RunTurnAsync(alice);
+
+        Assert.Contains(_events.Read(),
+            e => e.Type == DomainEventTypes.AgentMessageDropped && e.PayloadJson.Contains("ghost"));
+        var aliceSession = _supervisor.GetSession(alice);
+        Assert.Contains(aliceSession.Inbox, m => m.Text.Contains("send_message не доставлен"));
+    }
+
+    [Fact]
+    public async Task SendMessage_MissingTextParameter_NotifiesSender()
+    {
+        // Вызов без text — тоже дроп с журналом и уведомлением (раньше — тишина).
+        var alice = _supervisor.Spawn("worker", "Alice");
+        var bob = _supervisor.Spawn("worker", "Bob");
+        _llm.EnqueueToolCall(TerminalTools.SendMessage, "{\"to\":\"Bob\"}");
+
+        await _supervisor.RunTurnAsync(alice);
+
+        Assert.Empty(_supervisor.GetSession(bob).Inbox);
+        Assert.Contains(_events.Read(), e => e.Type == DomainEventTypes.AgentMessageDropped);
+        Assert.Contains(_supervisor.GetSession(alice).Inbox,
+            m => m.Text.Contains("send_message не доставлен"));
+    }
+
+    [Fact]
     public async Task Inbox_DrainedIntoConversationAsUserMessages()
     {
         var id = _supervisor.Spawn("worker", "Worker-1");
@@ -727,6 +784,46 @@ public class AgentSupervisorTests : IDisposable
         // Синглтон лимитов не передан (тестовая сборка) — потолка нет
         // (пер-профильных капов больше нет, решение владельца 2026-12-14).
         Assert.Equal(-1, AgentSupervisor.ResolveMaxToolCalls(null));
+    }
+
+    // ── Глобальный потолок ходов (settings.json → Настройки → Интерфейс → Рантайм) ──
+
+    [Theory]
+    [InlineData(300, 300)]  // потолок задан → значение из settings.json
+    [InlineData(-1, -1)]    // глобальный -1 → лимит выключен полностью
+    public void ResolveMaxTurns_GlobalOnly(int globalCap, int expected)
+    {
+        var options = new HostRuntimeOptions { MaxTurns = globalCap };
+
+        Assert.Equal(expected, AgentSupervisor.ResolveMaxTurns(options));
+    }
+
+    [Fact]
+    public void ResolveMaxTurns_NoHostOptions_Default()
+    {
+        // Синглтон настроек не передан (тестовая сборка) — дефолтный потолок
+        // (пер-профильных капов больше нет, решение владельца 2026-12-14).
+        Assert.Equal(300, AgentSupervisor.ResolveMaxTurns(null));
+    }
+
+    [Fact]
+    public async Task RunTurn_BrowserToolCall_RecordsAgentBrowserFlows()
+    {
+        // Щупальце «агент↔браузер»: вызов браузерного тулза пишет поток
+        // агент→browser (старт, нисходящий импульс) и browser→агент (финиш,
+        // восходящий) — по ним workspace.js дёргает комету в обе стороны.
+        _tools.Register(new GroupedTestTool()); // полка ToolGroup.Browser
+        var id = _supervisor.Spawn("worker", "Worker-1");
+        _supervisor.ActivateShelf(id, ToolGroup.Browser);
+        _llm.EnqueueToolCall("grouped_tool", "{}");
+        _llm.EnqueueText("готово");
+
+        await _supervisor.RunTurnAsync(id);
+
+        var browserId = BrowserNodeIds.For(id.Value);
+        var links = _supervisor.Links.List();
+        Assert.Contains(links, l => l.FromAgentId == id.Value && l.ToAgentId == browserId);
+        Assert.Contains(links, l => l.FromAgentId == browserId && l.ToAgentId == id.Value);
     }
 
     public void Dispose()

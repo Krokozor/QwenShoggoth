@@ -34,6 +34,14 @@ public sealed class RebuildService
     public TimeSpan TestRetryDelay { get; set; } = TimeSpan.FromSeconds(10);
 
     /// <summary>
+    /// Прогонять ли тест-гейт при пересборке. false — гейт пропускается
+    /// (тумблер «🧪» в лаунчере): быстрая пересборка для тех, кто не меняет
+    /// код, версия деплоится без проверки тестами (в журнале — TestsSkipped).
+    /// По умолчанию true: тест-гейт защищает от деплоя сломанной версии.
+    /// </summary>
+    public bool RunTests { get; set; } = true;
+
+    /// <summary>
     /// Прогресс-колбэк наблюдателя (лаунчер: статус-бар сборки и тест-гейта).
     /// Вызывается из потоков пула (чтение пайпов тест-гейта) — потребитель
     /// маршалит в свой контекст сам. null — наблюдателя нет (дефолт).
@@ -167,35 +175,44 @@ public sealed class RebuildService
         }
 
         // 5. Тест-гейт: не деплоим версию, не прошедшую тесты.
-        var tests = await RunTestGateAsync(cancellationToken, attempt: 1);
+        //    RunTests=false (тумблер «🧪» в лаунчере) — гейт пропускается:
+        //    версия деплоится без проверки тестами.
         var flaky = false;
-        if (!tests.Success)
+        if (RunTests)
         {
-            // Flaky-страховка (порт QP SelfBuildService): один повторный прогон
-            // после паузы — flaky падает однажды, реальный — дважды.
-            Console.Error.WriteLine(
-                "[rebuild] тест-гейт не пройден — повторный прогон (flaky?)");
-            if (TestRetryDelay > TimeSpan.Zero)
+            var tests = await RunTestGateAsync(cancellationToken, attempt: 1);
+            if (!tests.Success)
             {
-                await Task.Delay(TestRetryDelay, cancellationToken);
+                // Flaky-страховка (порт QP SelfBuildService): один повторный прогон
+                // после паузы — flaky падает однажды, реальный — дважды.
+                Console.Error.WriteLine(
+                    "[rebuild] тест-гейт не пройден — повторный прогон (flaky?)");
+                if (TestRetryDelay > TimeSpan.Zero)
+                {
+                    await Task.Delay(TestRetryDelay, cancellationToken);
+                }
+
+                tests = await RunTestGateAsync(cancellationToken, attempt: 2);
+                flaky = tests.Success;
             }
 
-            tests = await RunTestGateAsync(cancellationToken, attempt: 2);
-            flaky = tests.Success;
+            if (!tests.Success)
+            {
+                Journal(versionId, BuildStatus.FailedTests);
+                Notify(new RebuildProgress(RebuildStage.Failed, "тест-гейт не пройден"));
+                return RebuildResult.Fail(
+                    $"Тест-гейт не пройден — версия {versionId} не задеплоен:\n{Tail(tests.Output + "\n" + tests.Error)}");
+            }
         }
-
-        if (!tests.Success)
+        else
         {
-            Journal(versionId, BuildStatus.FailedTests);
-            Notify(new RebuildProgress(RebuildStage.Failed, "тест-гейт не пройден"));
-            return RebuildResult.Fail(
-                $"Тест-гейт не пройден — версия {versionId} не задеплоен:\n{Tail(tests.Output + "\n" + tests.Error)}");
+            Notify(new RebuildProgress(RebuildStage.TestGate, "пропущен — тесты выключены"));
         }
 
         // 6. Pointer + журнал.
         Notify(new RebuildProgress(RebuildStage.Deploy, $"run/{versionId}"));
         VersionPointer.Write(RunDir, versionId);
-        Journal(versionId, BuildStatus.Deployed);
+        Journal(versionId, BuildStatus.Deployed, testsSkipped: !RunTests);
         Notify(new RebuildProgress(RebuildStage.Done, versionId));
         return flaky
             ? RebuildResult.Ok(versionId, "тест-гейт прошёл с повторного прогона (первый — flaky)")
@@ -235,8 +252,13 @@ public sealed class RebuildService
 
     private void Notify(RebuildProgress progress) => OnProgress?.Invoke(progress);
 
-    private void Journal(string versionId, BuildStatus status) =>
-        BuildJournal.Append(RunDir, new BuildJournalEntry { Id = versionId, Status = status });
+    private void Journal(string versionId, BuildStatus status, bool testsSkipped = false) =>
+        BuildJournal.Append(RunDir, new BuildJournalEntry
+        {
+            Id = versionId,
+            Status = status,
+            TestsSkipped = testsSkipped,
+        });
 
     /// <summary>
     /// Вычистка старых версий и снапшотов (P2-гигиена): храним последние

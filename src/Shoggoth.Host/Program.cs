@@ -86,6 +86,7 @@ var profilesDir = Path.Combine(configDirectory, "profiles.local");
 if (!Directory.Exists(profilesDir)) profilesDir = Path.Combine(configDirectory, "profiles");
 var serversFile = Path.Combine(configDirectory, "servers.json");
 var gatewayFile = Path.Combine(configDirectory, "gateway.json");
+var routingFile = Path.Combine(configDirectory, "routing.json");
 var reposFile = Path.Combine(configDirectory, "repos.json");
 var toolsFile = Path.Combine(configDirectory, "tools.json");
 var toolsOrderFile = Path.Combine(configDirectory, "tools-order.json");
@@ -599,7 +600,10 @@ builder.Services.AddSingleton<ProjectRegistry>(sp =>
 // LiveHub следует за активным проектом (PROJECTS.md волна 2).
 builder.Services.AddSingleton(sp => new LiveHub(sp.GetRequiredService<ProjectRegistry>()));
 
-builder.Services.AddSingleton(sp => new GatewayDiscovery(sp.GetRequiredService<SlotManager>(), gatewayFile));
+builder.Services.AddSingleton(sp => new RoutingConfig(
+    sp.GetRequiredService<SlotManager>(), routingFile, gatewayFile));
+builder.Services.AddSingleton(sp => new GatewayDiscovery(
+    sp.GetRequiredService<SlotManager>(), sp.GetRequiredService<RoutingConfig>(), gatewayFile));
 builder.Services.AddHostedService(sp => sp.GetRequiredService<GatewayDiscovery>());
 builder.Services.AddHostedService<BackgroundJobRunnerService>();
 builder.Services.AddHostedService<ProjectWakeService>();

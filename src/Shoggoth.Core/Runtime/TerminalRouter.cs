@@ -16,8 +16,14 @@ namespace Shoggoth.Core.Runtime;
 /// текст хода маршрутизирует начальству RouteFinalText.
 ///
 /// Границы с супервайзером: inbox-операции (EnqueueToAgent/FindAgent) — через
-/// <see cref="AgentInbox"/>. Ход не ломается на неизвестном получателе
-/// (best-effort).
+/// <see cref="AgentInbox"/>.
+///
+/// Недоставка (SEND_ADDRESSING): неизвестный получатель или вызов без
+/// to/text больше НЕ глотается молча (раньше сообщение терялось бесследно —
+/// ответ директору через to: «agent:{id}» не доходил, а модель считала его
+/// отправленным). Каждый дроп пишется в журнал (agent.message_dropped) и
+/// отправителю — уведомление в его inbox (wake): адресат не найден, поправить
+/// адрес или ответить чистовым текстом (он маршрутизируется начальству).
 /// </summary>
 public sealed class TerminalRouter
 {
@@ -54,6 +60,8 @@ public sealed class TerminalRouter
         var text = ExtractString(called.ArgumentsJson, "text");
         if (to is null || text is null)
         {
+            DropMessage(session, to ?? "", "вызов без обязательного параметра to/text",
+                "Проверь параметры тулзы: to — получатель, text — сообщение.");
             return;
         }
 
@@ -61,13 +69,20 @@ public sealed class TerminalRouter
         // попавшегося агента — FindAgent("") → StartsWith("") истина для всех.
         if (string.IsNullOrWhiteSpace(to))
         {
+            DropMessage(session, to, "пустой получатель",
+                "Получатель (to) обязателен: id агента или имя.");
             return;
         }
 
         var target = _inbox.FindAgent(to);
         if (target is null)
         {
-            return; // неизвестный получатель — молча пропускаем (инцидент позже)
+            // SEND_ADDRESSING: неизвестный получатель — не молча пропускаем
+            // (инцидент: ответ директору через to: «agent:{id}» терялся, а
+            // модель считала его отправленным). Журнал + уведомление отправителю.
+            DropMessage(session, to, "получатель не найден",
+                $"Проверь адрес «{to}»: id агента или имя (формат «agent:{{id}}» тоже принимается).");
+            return;
         }
 
         _inbox.EnqueueToAgent(
@@ -81,6 +96,37 @@ public sealed class TerminalRouter
                 DomainJson.Options),
             Actor = actor,
         });
+    }
+
+    /// <summary>
+    /// Недоставка send_message (SEND_ADDRESSING): событие в журнал (audit-след
+    /// «сообщение отправляли, но оно не дошло») + уведомление отправителю в
+    /// его inbox (wake — отправитель узнаёт о дропе на следующем ходе и может
+    /// поправить адрес или ответить чистовым текстом). Уведомление — от
+    /// «runtime»: источник системный, не агент.
+    /// </summary>
+    /// <param name="hint">Конкретная подсказка отправителю (какой параметр/адрес починить).</param>
+    private void DropMessage(AgentSession session, string to, string reason, string hint)
+    {
+        var actor = Actors.Agent(session.Agent.Id.Value);
+        _events.Append(new DomainEvent
+        {
+            Type = DomainEventTypes.AgentMessageDropped,
+            PayloadJson = JsonSerializer.Serialize(
+                new { from = session.Agent.Id.Value, to, reason },
+                DomainJson.Options),
+            Actor = actor,
+        });
+
+        var notice = string.Concat(
+            "⚠️ Твой вызов send_message не доставлен: ", reason, ". ",
+            hint, " ",
+            "Не повторяй этот вызов с тем же адресом. ",
+            "Чтобы ответить начальству (тому, кто тебя заспавнил), — просто напиши ",
+            "чистовой текст хода: он маршрутизируется начальству автоматически.");
+        _inbox.EnqueueToAgent(
+            session.Agent.Id,
+            new InboxMessage(notice, Actors.Runtime, DateTimeOffset.UtcNow));
     }
 
     private static string? ExtractString(string argumentsJson, string property)

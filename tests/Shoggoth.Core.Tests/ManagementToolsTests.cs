@@ -92,7 +92,7 @@ public class ManagementToolsTests : IDisposable
     public async Task DirectRouteKeepsOriginalSpawnSchemaAndNoCatalog()
     {
         var director = StartDirector();
-        _slots.SetRoute(ServerRoute.Direct);
+        _slots.SetRouting(true, false);
         _llm.EnqueueText("Ок");
         _supervisor.Send(director, "Назначь ревью");
         await _supervisor.RunTurnAsync(director);
@@ -133,7 +133,7 @@ public class ManagementToolsTests : IDisposable
         var director = StartDirector();
         if (scenario == "profile")
             _supervisor.RegisterProfile(new AgentProfile { Id = "worker", ServerId = "test" });
-        if (scenario == "direct") _slots.SetRoute(ServerRoute.Direct);
+        if (scenario == "direct") _slots.SetRouting(true, false);
         if (scenario == "offline") _slots.SyncGateway([]);
         if (scenario == "disabled") _slots.SetEnabled("gw-code", false);
         var parent = scenario == "worker" ? _supervisor.Spawn("worker", "Worker") : director;

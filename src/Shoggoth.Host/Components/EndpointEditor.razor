@@ -1,0 +1,419 @@
+@inject SlotManager Slots
+@inject ConfigPaths Paths
+@inject ProjectRegistry Projects
+@inject BackgroundJobOptions BackgroundOptions
+
+<div class="panel endpoint-editor">
+    <h2>@(Endpoint is null
+        ? "Добавить endpoint"
+        : Endpoint.GatewayManaged
+            ? $"Профиль: {Endpoint.Id}"
+            : $"Правка endpoint'а: {Endpoint.Id}")</h2>
+
+    @if (Endpoint is null or { GatewayManaged: false })
+    {
+        <h3>Подключение</h3>
+        <div class="form-grid">
+            <label title="Уникальный идентификатор endpoint'а (латиница, без пробелов). Используется в профилях для пина сервера. При переименовании пины профилей, агентов и фоновых джоб переезжают на новый Id автоматически.">
+                Id
+                <input @bind="FormId" placeholder="qwen-main" />
+            </label>
+            <label title="Base URL OpenAI-совместимого API — без суффикса /chat/completions (клиент добавит его сам).">
+                Base URL
+                <input @bind="FormUrl" placeholder="http://127.0.0.1:8000/v1" />
+            </label>
+            <label title="Имя модели в запросах. Пусто — модель по умолчанию сервера.">
+                Модель
+                <input @bind="FormModel" placeholder="(опционально)" />
+            </label>
+            <label title="Bearer-ключ для серверов, требующих авторизацию (OpenRouter, прокси с токеном). Пусто — без заголовка Authorization (локальные llama.cpp/vLLM).">
+                API-ключ
+                <input type="password" @bind="FormApiKey" placeholder="(опционально, Bearer)" autocomplete="off" />
+            </label>
+        </div>
+
+        <h3>Ёмкость и маршрутизация</h3>
+        <div class="form-grid">
+            <label title="Приоритет выбора endpoint'а: больше — раньше берут при нескольких доступных серверах.">
+                Приоритет (больше = выше)
+                <input type="number" @bind="FormPriority" />
+            </label>
+            <label title="Сколько параллельных генераций держит endpoint (аналог -np у llama-server). Слоты делятся между агентами по приоритету.">
+                MaxParallel (слоты, -np)
+                <input type="number" @bind="FormMaxParallel" />
+            </label>
+        </div>
+
+        <h3>Лимиты сервера</h3>
+        <div class="form-grid">
+            <label title="Контекст модели в токенах — сколько сервер физически держит. 0 = неизвестен (справочно, на маршрутизацию не влияет).">
+                Контекст (токенов, 0 = неизвестен)
+                <input type="number" @bind="FormContextLimit" />
+            </label>
+            <label title="Сколько токенов модель может сгенерировать в ответе. 0 = неизвестен (справочно).">
+                Выход (токенов, 0 = неизвестен)
+                <input type="number" @bind="FormOutputLimit" />
+            </label>
+            <label class="checkbox-row" title="Сервер поддерживает картинки (мультимодальные запросы). Выключено — изображения, отправленные агентам, заменяются текстовой заглушкой: модель их не видит.">
+                <input type="checkbox" @bind="FormVision" />
+                Зрение (мультимодальность)
+            </label>
+        </div>
+        <div class="toolbar">
+            <button class="btn" @onclick="DetectLimitsAsync" disabled="@Detecting"
+                    title="Опросить сервер полей формы: llama.cpp /props (контекст, слоты), /v1/models (имя модели), проба картинкой (зрение). Значения подставятся в форму — проверь и сохрани.">
+                @(Detecting ? "определяю…" : "определить лимиты")
+            </button>
+        </div>
+    }
+    else
+    {
+        <p class="muted">
+            URL и ключ приходят из шлюза, слоты — из его снимка: настраивается только профиль
+            модели и параметры генерации.
+        </p>
+    }
+
+    <h3>Профиль для директора</h3>
+    <div class="form-grid">
+        <label title="Локальное название модели в UI и в справке директора. Пусто — имя сервера.">
+            Локальное название
+            <input @bind="draft.Name" maxlength="80" placeholder="@(Endpoint is null ? "как у сервера" : Label(Endpoint))" />
+        </label>
+    </div>
+    <label class="field" title="Для каких задач подходит модель, что стоит учитывать. Получит модель директора, в том числе внешняя. Не указывайте секреты.">
+        Описание для директора
+        <textarea @bind="draft.Description" rows="3" maxlength="600"
+                  placeholder="Для каких задач подходит модель, что стоит учитывать"></textarea>
+    </label>
+    <p class="muted">Название и описание получит модель директора, в том числе внешняя. Не указывайте секреты. ID для запросов не меняется.</p>
+
+    <h3>Лимиты профиля</h3>
+    <div class="form-grid">
+        <label title="Контекст для автосжатия разговора. Пусто — контекст сервера.">
+            Контекст для автосжатия
+            <input type="number" @bind="draft.ContextLimit" min="512"
+                   placeholder="@(Endpoint is null ? "512…" : Limit(Endpoint.ContextLimit))" />
+        </label>
+        <label title="Максимум токенов ответа модели. Пусто — из профиля агента.">
+            Максимум токенов ответа
+            <input type="number" @bind="draft.MaxTokens" min="1" placeholder="Из профиля агента" />
+        </label>
+    </div>
+
+    <h3>Семплер</h3>
+    <p class="muted">Заполненные поля заменяют настройки агента со следующего запроса. Для рассуждения приоритет имеет ручной выбор в чате.</p>
+    <div class="form-grid">
+        <label title="Температура сэмплинга: 0 — детерминированно, выше — разнообразнее.">
+            Температура
+            <input type="number" step="any" @bind="draft.Temperature" min="0" max="2" placeholder="Из профиля агента" />
+        </label>
+        <label title="Nucleus-сэмплинг: доля вероятностной массы (0–1). Пусто — решает сервер.">
+            Top P
+            <input type="number" step="any" @bind="draft.TopP" min="0" max="1" />
+        </label>
+        <label title="Учитывать только top-K токенов по вероятности. Пусто — решает сервер.">
+            Top K
+            <input type="number" @bind="draft.TopK" min="0" />
+        </label>
+        <label title="Минимальная вероятность относительно топ-токена (0–1). Пусто — решает сервер.">
+            Min P
+            <input type="number" step="any" @bind="draft.MinP" min="0" max="1" />
+        </label>
+        <label title="Интенсивность размышлений для reasoning-моделей. Пусто — выкл (серверный дефолт).">
+            Рассуждение
+            <select @bind="draft.ReasoningEffort">
+                <option value="">Из профиля агента</option>
+                @foreach (var effort in new[] { "none", "minimal", "low", "medium", "high", "xhigh" })
+                {
+                    <option value="@effort">@effort</option>
+                }
+            </select>
+        </label>
+    </div>
+
+    <h3>Штрафы и seed</h3>
+    <div class="form-grid">
+        <label title="Штраф за уже упомянутые в ответе токены: поощряет уход от повторов. Пусто — дефолт сервера.">
+            Presence penalty
+            <input type="number" step="any" @bind="draft.PresencePenalty" min="-2" max="2" />
+        </label>
+        <label title="Штраф, пропорциональный числу повторений токена: гасит тавтологию. Пусто — дефолт сервера.">
+            Frequency penalty
+            <input type="number" step="any" @bind="draft.FrequencyPenalty" min="-2" max="2" />
+        </label>
+        <label title="Штраф за повторение токенов, уже встречающихся в контексте (llama.cpp repetition_penalty). Пусто — дефолт сервера.">
+            Repetition penalty
+            <input type="number" step="any" @bind="draft.RepetitionPenalty" />
+        </label>
+        <label title="Зерно генератора: при одном и том же seed ответы воспроизводимы. Пусто — случайный seed.">
+            Seed
+            <input type="number" @bind="draft.Seed" />
+        </label>
+    </div>
+
+    <div class="toolbar">
+        <button class="btn btn-primary" @onclick="Save">
+            @(Endpoint is null ? "Добавить" : "Сохранить")
+        </button>
+        <button class="btn" @onclick="Cancel">Отмена</button>
+        @if (original is not null)
+        {
+            <button class="btn btn-danger" @onclick="ClearProfile"
+                    title="Очистить локальное название, описание и переопределения — сохранение вернёт настройки агента.">
+                сбросить профиль
+            </button>
+        }
+    </div>
+    @if (feedback.Length > 0)
+    {
+        <div role="status" class="@(failed ? "error" : "model-saved")">@feedback</div>
+    }
+</div>
+
+@code {
+    [Parameter] public ServerEndpoint? Endpoint { get; set; }
+    [Parameter] public EventCallback OnClosed { get; set; }
+
+    /// <summary>
+    /// Endpoint переименован (Id — ключ пиннинга). Страница настроек обновляет
+    /// свои буферы под новый Id: текст вкладки «Фоновые задачи» (загружается
+    /// один раз при инициализации — без правки SaveBackground вернул бы старый
+    /// Id обратно в background.json) и кэш ping-результатов таблицы.
+    /// </summary>
+    [Parameter] public EventCallback<(string OldId, string NewId)> OnRenamed { get; set; }
+
+    private string FormId = "";
+    private string FormUrl = "";
+    private string FormModel = "";
+    private string FormApiKey = "";
+    private int FormPriority;
+    private int FormMaxParallel = 4;
+    private int FormContextLimit;
+    private int FormOutputLimit;
+    private bool FormVision;
+    private ModelProfile draft = new();
+    private ModelProfile? original;
+    private string feedback = "";
+    private bool failed;
+    private bool Detecting;
+    private bool initialized;
+
+    private static string Label(ServerEndpoint e) => string.IsNullOrEmpty(e.Model) ? "Модель сервера" : e.Model;
+    private static string Limit(int value) => value > 0 ? value.ToString("N0") : "не указан";
+
+    protected override void OnParametersSet()
+    {
+        // Инстанс пересоздаётся по @key — инициализация ровно один раз.
+        if (initialized) return;
+        initialized = true;
+        if (Endpoint is { } e)
+        {
+            FormId = e.Id;
+            FormUrl = e.BaseUrl;
+            FormModel = e.Model;
+            FormApiKey = e.ApiKey ?? "";
+            FormPriority = e.Priority;
+            FormMaxParallel = e.MaxParallel;
+            FormContextLimit = e.ContextLimit;
+            FormOutputLimit = e.OutputLimit;
+            FormVision = e.Vision;
+            original = Slots.ModelProfiles.Find(e);
+            draft = original is null ? new() : original with { };
+        }
+    }
+
+    private async Task Save()
+    {
+        feedback = "";
+        failed = false;
+        try
+        {
+            // Id endpoint'а ПОСЛЕ сохранения: при переименовании меняется. Профиль
+            // ищется по нему — старый Endpoint.Id после RenameEndpoint уже не
+            // существует, и правка профиля молча терялась бы.
+            var effectiveId = Endpoint?.Id ?? FormId.Trim();
+            if (Endpoint is null or { GatewayManaged: false })
+            {
+                if (string.IsNullOrWhiteSpace(FormId) || string.IsNullOrWhiteSpace(FormUrl))
+                    throw new ArgumentException("Id и Base URL обязательны.");
+                var id = FormId.Trim();
+                effectiveId = id;
+                var url = FormUrl.Trim();
+                var apiKey = string.IsNullOrWhiteSpace(FormApiKey) ? null : FormApiKey.Trim();
+
+                if (Endpoint is null)
+                {
+                    if (Slots.Endpoints.Any(e => e.Id == id))
+                        throw new ArgumentException($"Endpoint '{id}' уже существует.");
+                    Slots.AddEndpoint(new ServerEndpoint
+                    {
+                        Id = id,
+                        BaseUrl = url,
+                        Model = FormModel.Trim(),
+                        MaxParallel = Math.Max(1, FormMaxParallel),
+                        Priority = FormPriority,
+                        ContextLimit = FormContextLimit,
+                        OutputLimit = FormOutputLimit,
+                        ApiKey = apiKey,
+                        Vision = FormVision,
+                    });
+                }
+                else
+                {
+                    var oldId = Endpoint.Id;
+                    if (!string.Equals(oldId, id, StringComparison.Ordinal))
+                    {
+                        // Id — ключ пиннинга: переименовываем и переносим ссылки
+                        // (пины агентов, профили, фоновые джобы).
+                        if (!Slots.RenameEndpoint(oldId, id))
+                            throw new ArgumentException($"Не удалось переименовать endpoint '{oldId}'.");
+                        RenameServerReferences(oldId, id);
+                        await OnRenamed.InvokeAsync((oldId, id));
+                    }
+                    if (!Slots.UpdateEndpoint(id, url, FormModel.Trim(), Math.Max(1, FormMaxParallel), FormPriority,
+                            FormContextLimit, FormOutputLimit, apiKey, FormVision))
+                        throw new InvalidOperationException(
+                            $"Endpoint '{id}' исчез из списка — изменения не сохранены.");
+                }
+
+                // Цензура секретов: ключ, добавленный/сменённый через UI в рантайме,
+                // регистрируется для Redact'а.
+                SecretRedactor.Register(apiKey);
+                ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
+            }
+
+            var target = Slots.Endpoints.FirstOrDefault(e => e.Id == effectiveId);
+            if (target is null)
+                throw new InvalidOperationException(
+                    $"Endpoint '{effectiveId}' исчез из списка — профиль не сохранён.");
+            Slots.ModelProfiles.Save(target, draft);
+
+            feedback = "Сохранено.";
+            await OnClosed.InvokeAsync();
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException
+            or IOException or UnauthorizedAccessException)
+        {
+            failed = true;
+            feedback = ex.Message;
+        }
+    }
+
+    private void ClearProfile()
+    {
+        draft = new();
+        feedback = "Профиль очищен — нажмите «Сохранить», чтобы удалить переопределения.";
+    }
+
+    private void Cancel() => _ = OnClosed.InvokeAsync();
+
+    // ── Авто-определение лимитов (LlmProbe) ────────────────────────────────
+
+    private async Task DetectLimitsAsync()
+    {
+        if (Detecting) return;
+        if (string.IsNullOrWhiteSpace(FormUrl))
+        {
+            feedback = "Ошибка: сначала укажи Base URL — опрашивать нечего.";
+            failed = true;
+            return;
+        }
+
+        Detecting = true;
+        try
+        {
+            var probe = await LlmProbe.ProbeAsync(
+                FormUrl.Trim(),
+                FormModel,
+                string.IsNullOrWhiteSpace(FormApiKey) ? null : FormApiKey.Trim());
+
+            if (probe.ContextTokens is > 0) FormContextLimit = probe.ContextTokens.Value;
+            if (probe.ParallelSlots is > 0) FormMaxParallel = probe.ParallelSlots.Value;
+
+            // Имя модели подставляем только в пустое поле: явно введённое имя
+            // юзера не перетираем серверным.
+            if (string.IsNullOrWhiteSpace(FormModel) && !string.IsNullOrWhiteSpace(probe.ModelName))
+                FormModel = probe.ModelName;
+
+            if (probe.Vision is bool vision) FormVision = vision;
+
+            failed = false;
+            feedback = FormatProbeStatus(probe);
+        }
+        catch (Exception ex)
+        {
+            failed = true;
+            feedback = $"Ошибка определения лимитов: {ex.Message}";
+        }
+        finally
+        {
+            Detecting = false;
+        }
+    }
+
+    private static string FormatProbeStatus(ProbeResult probe)
+    {
+        var found = new List<string>();
+        if (probe.ContextTokens is > 0) found.Add($"контекст = {probe.ContextTokens.Value:N0}");
+        if (probe.ParallelSlots is > 0) found.Add($"слоты = {probe.ParallelSlots.Value}");
+        if (!string.IsNullOrWhiteSpace(probe.ModelName)) found.Add($"модель = {probe.ModelName}");
+        var vision = probe.Vision switch
+        {
+            true => "зрение = да",
+            false => "зрение = нет",
+            _ => null,
+        };
+        if (vision is not null) found.Add(vision);
+
+        if (found.Count == 0)
+        {
+            var hint = probe.Notes.Count > 0
+                ? $" ({string.Join("; ", probe.Notes.Take(2))})"
+                : string.Empty;
+            return $"Ничего не определено{hint} — заполни лимиты вручную.";
+        }
+
+        return $"Определено: {string.Join("; ", found)} — проверь поля и нажми «Сохранить».";
+    }
+
+    // ── Перенос ссылок при переименовании Id ──────────────────────────────
+
+    private void RenameServerReferences(string oldId, string newId)
+    {
+        var supervisor = Projects.Active?.Supervisor;
+        if (supervisor is null) return;
+
+        // Пины агентов: горячо + write-through в state.json.
+        supervisor.RenameServerPin(oldId, newId);
+
+        // Профили: пиннинг сервера в config/profiles/*.json.
+        foreach (var profile in supervisor.Profiles.Values)
+        {
+            if (string.Equals(profile.ServerId, oldId, StringComparison.Ordinal))
+            {
+                profile.ServerId = newId;
+                ProfileStore.Save(Paths.ProfilesDirectory, profile);
+            }
+        }
+
+        // Фоновые джобы: разрешённые endpoint'ы в config/background.json.
+        var backgroundChanged = false;
+        foreach (var type in BackgroundOptions.Types.Values)
+        {
+            for (var i = 0; i < type.AllowedEndpoints.Count; i++)
+            {
+                if (string.Equals(type.AllowedEndpoints[i], oldId, StringComparison.Ordinal))
+                {
+                    type.AllowedEndpoints[i] = newId;
+                    backgroundChanged = true;
+                }
+            }
+        }
+
+        if (backgroundChanged)
+        {
+            BackgroundConfigStore.Save(Paths.BackgroundFile, BackgroundOptions);
+        }
+    }
+}

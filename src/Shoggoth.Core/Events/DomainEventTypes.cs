@@ -39,6 +39,15 @@ public static class DomainEventTypes
     public const string AgentSentMessage = "agent.sent_message";
 
     /// <summary>
+    /// send_message не доставлен (SEND_ADDRESSING): получатель не найден или
+    /// тулза вызвана без to/text. Раньше такой вызов молча глотался — модель
+    /// считала сообщение отправленным, адресат не получал ничего (инцидент:
+    /// ответ директору через to: «agent:{id}» — префикс не резолвился). Теперь
+    /// каждый дроп виден в журнале, а отправитель получает уведомление в inbox.
+    /// </summary>
+    public const string AgentMessageDropped = "agent.message_dropped";
+
+    /// <summary>
     /// Ход завершился ошибкой (FAILURE_NOTIFICATION): рантайм уведомил спавнера
     /// (inbox + wake). Ошибка больше не глотается молча внутри сессии — директор
     /// видит, кто и на чём упал, и решает: разбудить / переделывать / убить.

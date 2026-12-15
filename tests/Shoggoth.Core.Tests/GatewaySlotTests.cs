@@ -25,14 +25,14 @@ public sealed class GatewaySlotTests
     };
 
     [Theory]
-    [InlineData(ServerRoute.Direct)]
-    [InlineData(ServerRoute.Gateway)]
-    public async Task SwitchRejectsRequestsQueuedForPreviousRoute(ServerRoute destination)
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task SwitchRejectsRequestsQueuedForPreviousRoute(bool direct, bool gateway)
     {
         var client = new ScriptedLlmClient();
         var slots = new SlotManager([Manual()], _ => client);
         slots.SyncGateway([(Remote(), 1)]);
-        var sourceId = destination == ServerRoute.Direct ? "remote" : "manual";
+        var sourceId = direct && !gateway ? "remote" : "manual";
         var gate = slots.GetGate(sourceId)!;
         await gate.AcquireAsync(1);
         var request = new LlmRequest { Messages = [new ChatMessage { Role = ChatRole.User, Content = "test" }] };
@@ -41,7 +41,7 @@ public sealed class GatewaySlotTests
         var pending = stream.MoveNextAsync().AsTask();
         Assert.Equal(1, gate.WaitCount);
         Assert.Equal(new SlotWait(sourceId, false, 1), slots.QueueFor("agent"));
-        slots.SetRoute(destination);
+        slots.SetRouting(direct, gateway);
         await Assert.ThrowsAsync<InvalidOperationException>(() => pending);
         Assert.Null(slots.QueueFor("agent"));
         Assert.Equal(0, gate.WaitCount);
@@ -94,7 +94,7 @@ public sealed class GatewaySlotTests
         var manual = Manual();
         var slots = new SlotManager([manual], _ => new ScriptedLlmClient());
         slots.SyncGateway([(Remote(), 1)]);
-        slots.SetRoute(ServerRoute.Gateway);
+        slots.SetRouting(false, true);
         var gate = slots.GetGate("remote");
         Assert.Equal("remote", Assert.Single(slots.RoutedEndpoints).Id);
         Assert.Null(slots.TryResolveFromAllowed(["manual"], 1));
@@ -114,7 +114,7 @@ public sealed class GatewaySlotTests
         Assert.Throws<InvalidOperationException>(() => slots.ResolveEndpoint(null));
         slots.SyncGateway([(Remote(), 1)]);
         Assert.Same(gate, slots.GetGate("remote"));
-        slots.SetRoute(ServerRoute.Both);
+        slots.SetRouting(true, true);
         Assert.Same(manual, slots.ResolveEndpoint("manual"));
     }
 }

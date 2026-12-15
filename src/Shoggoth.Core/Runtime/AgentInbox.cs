@@ -287,7 +287,13 @@ public sealed class AgentInbox
         }
     }
 
-    /// <summary>Поиск агента по id (точному или префиксу) либо по имени.</summary>
+    /// <summary>
+    /// Поиск агента по id (точному или префиксу) либо по имени. Принимает и
+    /// канонный формат актора «agent:{id}» (SEND_ADDRESSING): префикс
+    /// используется повсеместно («[сообщение от agent:{id}]», события, промпты
+    /// источников) — модель естественно передаёт его в to/agent тулз доставки,
+    /// а без снятия префикса адрес не резолвился и сообщение терялось.
+    /// </summary>
     public AgentSession? FindAgent(string reference)
     {
         // Пустой reference — никого: StartsWith("") истина для всех, и находился
@@ -298,10 +304,15 @@ public sealed class AgentInbox
             return null;
         }
 
+        // «agent:{id}» → id. Для «human»/«runtime»/«system» и голого «agent:»
+        // ParseAgentId возвращает null — остаётся исходная строка (никого не
+        // найдёт, но и не сломает сопоставление).
+        var normalized = Actors.ParseAgentId(reference) ?? reference;
+
         foreach (var session in _sessions.Values)
         {
-            if (string.Equals(session.Agent.Id.Value, reference, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(session.Agent.Name, reference, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(session.Agent.Id.Value, normalized, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(session.Agent.Name, normalized, StringComparison.OrdinalIgnoreCase))
             {
                 return session;
             }
@@ -309,7 +320,7 @@ public sealed class AgentInbox
 
         foreach (var session in _sessions.Values)
         {
-            if (session.Agent.Id.Value.StartsWith(reference, StringComparison.OrdinalIgnoreCase))
+            if (session.Agent.Id.Value.StartsWith(normalized, StringComparison.OrdinalIgnoreCase))
             {
                 return session;
             }

@@ -39,9 +39,9 @@ public sealed class AgentLoop
             }
         }
 
-        // MaxIterations < 0 — без потолка итераций: профиль отвечает за то,
-        // чем зацикливание ловят вместо потолка (sanity-check, отмена,
-        // idle-таймаут стрима).
+        // MaxIterations < 0 — без потолка итераций: глобальная настройка
+        // (HostRuntimeOptions.MaxTurns) отвечает за то, чем зацикливание ловят
+        // вместо потолка (sanity-check, отмена, idle-таймаут стрима).
         for (var iteration = 0; request.MaxIterations < 0 || iteration < request.MaxIterations; iteration++)
         {
             IReadOnlyList<ChatMessage> messages = conversation;

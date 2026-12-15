@@ -1,0 +1,100 @@
+@implements IDisposable
+
+@* 🖥 Летающая нода фонового процесса (shell detach / PTY): «чем агент занят»
+   на канвасе — по аналогии с нодой 🌐 браузера. Живой хвост лога (тик ~1.5 с)
+   + кнопка «Открыть» → оверлей консоли (полный лог + убийство процесса).
+   Оболочка ноды — общий WorkspaceNode (атрибуты, заголовок, ручка ресайза). *@
+<WorkspaceNode NodeId="@NodeId"
+               ParentId="@ParentId"
+               AutoX="@AutoX"
+               AutoY="@AutoY"
+               CssClass="ws-node ws-node-process">
+    <Header>
+        <span class="ws-node-title" title="@Command">🖥 @Truncate(Command, 24)</span>
+        <small class="muted">#@Pid</small>
+    </Header>
+    <Body>
+        <div class="ws-node-body">
+            <pre class="ws-process-tail">@_tail</pre>
+            <button class="btn btn-xs ws-process-open"
+                    title="Открыть полный лог процесса (оверлей)"
+                    @onclick="OpenClicked">Открыть</button>
+        </div>
+    </Body>
+</WorkspaceNode>
+
+@code {
+    [Parameter] public required string NodeId { get; init; }
+    [Parameter] public string? ParentId { get; init; }
+    [Parameter] public required string Command { get; init; }
+    [Parameter] public required int Pid { get; init; }
+    [Parameter] public double AutoX { get; init; }
+    [Parameter] public double AutoY { get; init; }
+    [Parameter] public EventCallback OnOpen { get; set; }
+
+    /// <summary>
+    /// Читает хвост лога процесса (Workspace.razor привязывает к файлу:
+    /// агент + путь). Вызывается на тикере и при первом рендере.
+    /// </summary>
+    [Parameter] public Func<string>? ReadTail { get; set; }
+
+    private string _tail = "";
+    private Timer? _timer;
+    private bool _disposed;
+
+    protected override void OnInitialized()
+    {
+        Refresh();
+        // Живой хвост: перечитываем лог раз в 1.5 с (дешевле — ReadDataFile
+        // тримит большие файлы; дороже — дёргать канвас целиком незачем).
+        _timer = new Timer(_ =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            try
+            {
+                _ = InvokeAsync(() =>
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    Refresh();
+                    StateHasChanged();
+                });
+            }
+            catch (ObjectDisposedException)
+            {
+                // Рендерер уже мёртв — тик догонял.
+            }
+        }, null, TimeSpan.FromMilliseconds(1500), TimeSpan.FromMilliseconds(1500));
+    }
+
+    private void Refresh()
+    {
+        try
+        {
+            _tail = ReadTail?.Invoke() ?? "";
+        }
+        catch
+        {
+            // Лог недоступен (процесс умер, файл удалён) — показываем пустое.
+            _tail = "";
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _timer?.Dispose();
+    }
+
+    private Task OpenClicked() => OnOpen.InvokeAsync();
+
+    private static string Truncate(string s, int max) =>
+        string.IsNullOrEmpty(s) || s.Length <= max ? s : s[..max] + "…";
+}

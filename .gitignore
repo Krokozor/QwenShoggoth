@@ -24,6 +24,8 @@ src/Shoggoth.Host/config/repos.json
 /config/model-profiles.json
 /config/profiles.local/
 /config/repos.json
+# Маршрутизация (прямые/гейтвей): user-состояние, создаётся RoutingConfig при первом запуске.
+/config/routing.json
 # MCP-конфиг: user-данные, в Env возможны секреты (ключи серверов).
 /config/mcp.json
 # Пользовательские настройки UI (создаются сохранением из настроек):

@@ -25,6 +25,13 @@ public sealed class BuildJournalEntry
     public DateTimeOffset Timestamp { get; set; } = DateTimeOffset.UtcNow;
 
     public required BuildStatus Status { get; set; }
+
+    /// <summary>
+    /// Тесты были пропущены (RunTests=false — тумблер «🧪» в лаунчере):
+    /// версия задеплоена без проверки тест-гейта. У старых записей поля
+    /// нет — при чтении получается false (дефолт System.Text.Json).
+    /// </summary>
+    public bool TestsSkipped { get; set; }
 }
 
 /// <summary>Журнал сборок: append-only список с капом (старые записи выпадают).</summary>

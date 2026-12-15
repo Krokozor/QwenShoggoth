@@ -3,8 +3,10 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net.Http;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Shoggoth.Core.SelfBuild;
@@ -32,6 +34,10 @@ public partial class MainWindow : Window
     private static readonly Brush MutedBrush =
         new SolidColorBrush(Color.FromRgb(0x9a, 0xa0, 0xa8));
 
+    /// <summary>Светлый текст (паттерн QwenPlayground: эмодзи в WPF monochrome — красим Foreground'ом).</summary>
+    private static readonly Brush LightBrush =
+        new SolidColorBrush(Color.FromRgb(0xe6, 0xe8, 0xec));
+
     private static readonly Brush SuccessBrush =
         new SolidColorBrush(Color.FromRgb(0x5c, 0xbc, 0x6a));
 
@@ -43,6 +49,17 @@ public partial class MainWindow : Window
     private readonly HttpClient _health = new() { Timeout = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer _pollTimer;
     private readonly DispatcherTimer _tickTimer;
+
+    /// <summary>Чекбокс «🤖 автоскачивать с гита»: раз в 5 минут pull + пересборка.</summary>
+    private readonly DispatcherTimer _autoUpdateTimer;
+
+    /// <summary>
+    /// Чекбокс «🧪 тесты»: состояние живёт в run/launcher-settings.json.
+    /// Флаг гасит обработчик на начальной загрузке (не логируем и не
+    /// пересохраняем то, что просто прочитали из файла).
+    /// </summary>
+    private bool _settingsLoaded;
+
     private Process? _watchdog;
     private bool _rebuilding;
     private bool _updatingFromGit;
@@ -51,12 +68,12 @@ public partial class MainWindow : Window
     private GitAction _gitAction;
     private string ConversionScript => Path.Combine(_repoRoot, "tools", "Convert-ZipToGit.ps1");
 
-    // Прогресс длительных операций (пересборка, установка Chromium): таймер
-    // тикает раз в секунду и обновляет «прошло мм:сс», пока что-то идёт.
+    // Прогресс длительных операций (пересборка, установка артефактов Playwright):
+    // таймер тикает раз в секунду и обновляет «прошло мм:сс», пока что-то идёт.
     private DateTime _rebuildStartedUtc;
-    private DateTime _chromiumStartedUtc;
-    private string _chromiumStatus = "запуск инсталлера…";
-    private Process? _chromiumProcess;
+    private DateTime _installStartedUtc;
+    private string _installStatus = "запуск инсталлера…";
+    private Process? _installProcess;
     private readonly DispatcherTimer _hideBuildProgressTimer;
 
     public MainWindow()
@@ -67,12 +84,22 @@ public partial class MainWindow : Window
             ?? throw new InvalidOperationException("Корень репозитория не найден (шёл вверх от каталога лаунчера)");
         _runDir = Path.Combine(_repoRoot, "run");
 
+        // Тумблер «🧪 тесты»: состояние переживает перезапуски лаунчера.
+        // Дефолт — включён: тест-гейт защищает от деплоя сломанной версии.
+        // Обработчик на этой строке ещё глушится (_settingsLoaded == false).
+        RunTestsCheckBox.IsChecked = LoadRunTestsPref();
+        _settingsLoaded = true;
+
         _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         _pollTimer.Tick += async (_, _) => await PollStatusAsync();
         _pollTimer.Start();
 
         _tickTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _tickTimer.Tick += (_, _) => UpdateElapsed();
+
+        // Автоскачивание с гита: стартует чекбоксом, не сам по себе.
+        _autoUpdateTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
+        _autoUpdateTimer.Tick += async (_, _) => await AutoUpdatePassAsync();
 
         // Финальное состояние панели прогресса показываем 8 с, затем прячем.
         _hideBuildProgressTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
@@ -92,6 +119,7 @@ public partial class MainWindow : Window
             _pollTimer.Stop();
             _tickTimer.Stop();
             _hideBuildProgressTimer.Stop();
+            _autoUpdateTimer.Stop();
         };
 
         RunLog("лаунчер запущен");
@@ -209,6 +237,8 @@ public partial class MainWindow : Window
             RunLog($"пересборка: {header}");
             var service = new RebuildService(_repoRoot, _runDir, new ProcessRunner(log: Log))
             {
+                // Тумблер «🧪 тесты»: выключен — пересборка без тест-гейта.
+                RunTests = RunTestsCheckBox.IsChecked == true,
                 // Колбэк приходит из потоков пула (чтение пайпов тест-гейта) —
                 // маршалим в UI-поток.
                 OnProgress = progress => Dispatcher.BeginInvoke(() => RenderRebuildProgress(progress)),
@@ -374,74 +404,16 @@ public partial class MainWindow : Window
 
             Log("=== Обновление с гита ===");
             RunLog("git update: старт");
-
-            var (statusExit, status) = await RunGitAsync("status --porcelain --untracked-files=no");
-            if (statusExit != 0)
+            if (await PullFromGitAsync())
             {
-                // Сам git упал (не репозиторий / нет git / …) — это НЕ
-                // «незакоммиченные изменения»: раньше ошибка git печаталась
-                // как список правок и юзер не мог понять, что не так.
-                Log($"git status не сработал (код {statusExit}):");
-                foreach (var line in status.Split('\n').Take(5))
+                var answer = MessageBox.Show(this,
+                    "Код обновлён. Пересобрать харнесс сейчас?\n" +
+                    "(лаунчер и watchdog так не обновляются — для них bootstrap.ps1 после остановки)",
+                    "Shoggoth", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (answer == MessageBoxResult.Yes)
                 {
-                    if (!string.IsNullOrWhiteSpace(line))
-                    {
-                        Log("  " + line.TrimEnd());
-                    }
+                    await RunRebuildAsync("Пересборка после обновления с гита");
                 }
-
-                Log("=== Похоже, папка не git-репозиторий (ZIP вместо clone?) — так обновиться не получится ===");
-                RunLog($"git update: отменён — git status не сработал (код {statusExit})");
-                return;
-            }
-
-            if (!string.IsNullOrWhiteSpace(status))
-            {
-                Log("Есть незакоммиченные изменения в tracked-файлах — закоммить или откати, потом повтори:");
-                foreach (var line in status.Split('\n').Take(10))
-                {
-                    Log("  " + line.TrimEnd());
-                }
-
-                RunLog("git update: отменён — незакоммиченные изменения");
-                return;
-            }
-
-            var (branchExit, branch) = await RunGitAsync("rev-parse --abbrev-ref HEAD");
-            if (branchExit != 0)
-            {
-                Log($"=== Не удалось определить ветку (код {branchExit}) — обнови вручную ===");
-                RunLog("git update: отменён — ветка не определена");
-                return;
-            }
-
-            Log($"Ветка: {branch.Trim()}");
-
-            var (exitCode, output) = await RunGitAsync("pull --ff-only");
-            foreach (var line in output.Split('\n'))
-            {
-                if (!string.IsNullOrWhiteSpace(line))
-                {
-                    Log(line.TrimEnd());
-                }
-            }
-
-            if (exitCode != 0)
-            {
-                Log("=== Pull не удался (ветка разошлась с origin или нет сети?) — разберись вручную ===");
-                RunLog("git update: pull не удался");
-                return;
-            }
-
-            Log("=== Код обновлён ===");
-            RunLog("git update: код обновлён");
-            var answer = MessageBox.Show(this,
-                "Код обновлён. Пересобрать харнесс сейчас?\n" +
-                "(лаунчер и watchdog так не обновляются — для них bootstrap.ps1 после остановки)",
-                "Shoggoth", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (answer == MessageBoxResult.Yes)
-            {
-                await RunRebuildAsync("Пересборка после обновления с гита");
             }
         }
         catch (Win32Exception) when (action == GitAction.Pull)
@@ -462,11 +434,237 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// Ядро «скачать с гита»: чистое дерево → pull --ff-only текущей ветки.
+    /// Возвращает true, если на origin были новые коммиты (HEAD сдвинулся) —
+    /// вызывающий решает, пересобирать ли харнесс. quiet=true (авто-режим):
+    /// причины «не обновилось» только в run/launcher.log, чтобы poll не спамил
+    /// лог-бокс каждые 5 минут.
+    /// </summary>
+    private async Task<bool> PullFromGitAsync(bool quiet = false)
+    {
+        var (_, headBefore) = await RunGitAsync("rev-parse HEAD");
+
+        var (statusExit, status) = await RunGitAsync("status --porcelain --untracked-files=no");
+        if (statusExit != 0)
+        {
+            // Сам git упал (не репозиторий / нет git / …) — это НЕ
+            // «незакоммиченные изменения»: раньше ошибка git печаталась
+            // как список правок и юзер не мог понять, что не так.
+            if (!quiet)
+            {
+                Log($"git status не сработал (код {statusExit}):");
+                foreach (var line in status.Split('\n').Take(5))
+                {
+                    if (!string.IsNullOrWhiteSpace(line))
+                    {
+                        Log("  " + line.TrimEnd());
+                    }
+                }
+
+                Log("=== Похоже, папка не git-репозиторий (ZIP вместо clone?) — так обновиться не получится ===");
+            }
+
+            RunLog($"git update: отменён — git status не сработал (код {statusExit})");
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            if (!quiet)
+            {
+                Log("Есть незакоммиченные изменения в tracked-файлах — закоммить или откати, потом повтори:");
+                foreach (var line in status.Split('\n').Take(10))
+                {
+                    Log("  " + line.TrimEnd());
+                }
+            }
+
+            RunLog("git update: отменён — незакоммиченные изменения");
+            return false;
+        }
+
+        var (branchExit, branch) = await RunGitAsync("rev-parse --abbrev-ref HEAD");
+        if (branchExit != 0)
+        {
+            if (!quiet)
+            {
+                Log($"=== Не удалось определить ветку (код {branchExit}) — обнови вручную ===");
+            }
+
+            RunLog("git update: отменён — ветка не определена");
+            return false;
+        }
+
+        if (!quiet)
+        {
+            Log($"Ветка: {branch.Trim()}");
+        }
+
+        var (exitCode, output) = await RunGitAsync("pull --ff-only");
+        if (!quiet)
+        {
+            foreach (var line in output.Split('\n'))
+            {
+                if (!string.IsNullOrWhiteSpace(line))
+                {
+                    Log(line.TrimEnd());
+                }
+            }
+        }
+
+        if (exitCode != 0)
+        {
+            if (!quiet)
+            {
+                Log("=== Pull не удался (ветка разошлась с origin или нет сети?) — разберись вручную ===");
+            }
+
+            RunLog($"git update: pull не удался (код {exitCode})");
+            return false;
+        }
+
+        var (_, headAfter) = await RunGitAsync("rev-parse HEAD");
+        if (string.Equals(headBefore.Trim(), headAfter.Trim(), StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        Log("=== Код обновлён ===");
+        RunLog("git update: код обновлён");
+        return true;
+    }
+
+    // ── «🤖 автоскачивать с гита» ─────────────────────────────────────────
+
+    private void AutoGit_Checked(object sender, RoutedEventArgs e)
+    {
+        AutoGitCheckBox.Foreground = SuccessBrush; // зелёный робот = включено
+        _autoUpdateTimer.Start();
+        Log("Автоскачивание с гита включено — проверка каждые 5 минут (pull + пересборка)");
+        RunLog("автоскачивание: включено");
+        _ = AutoUpdatePassAsync(); // первая проверка — сразу, не ждать 5 минут
+    }
+
+    private void AutoGit_Unchecked(object sender, RoutedEventArgs e)
+    {
+        AutoGitCheckBox.Foreground = LightBrush;
+        _autoUpdateTimer.Stop();
+        Log("Автоскачивание с гита выключено");
+        RunLog("автоскачивание: выключено");
+    }
+
+    // ── «🧪 тесты» ────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Тумблер «🧪 тесты»: прогонять ли тест-гейт при пересборке. Состояние
+    /// сохраняется в run/launcher-settings.json (best-effort: битый файл →
+    /// дефолт). Влияет на все пересборки лаунчера: ручную, после обновления
+    /// с гита и автообновления. Агентский rebuild_harness (хост) всегда
+    /// прогоняет тесты — у него свой RebuildService с дефолтом.
+    /// </summary>
+    private void RunTests_Changed(object sender, RoutedEventArgs e)
+    {
+        var enabled = RunTestsCheckBox.IsChecked == true;
+        RunTestsCheckBox.Foreground = enabled ? SuccessBrush : LightBrush; // зелёный = включено (как 🤖)
+        if (!_settingsLoaded)
+        {
+            return; // начальная загрузка из файла — не логируем и не пересохраняем
+        }
+
+        SaveRunTestsPref(enabled);
+        Log(enabled
+            ? "Тесты при пересборке включены — будет прогоняться тест-гейт"
+            : "Тесты при пересборке выключены — пересборка без тест-гейта (быстрее, без проверки)");
+        RunLog(enabled ? "тесты: включены" : "тесты: выключены");
+    }
+
+    private sealed record LauncherSettings(bool RunTests);
+
+    private string SettingsFile => Path.Combine(_runDir, "launcher-settings.json");
+
+    private bool LoadRunTestsPref()
+    {
+        try
+        {
+            if (File.Exists(SettingsFile))
+            {
+                var settings = JsonSerializer.Deserialize<LauncherSettings>(File.ReadAllText(SettingsFile));
+                if (settings is not null)
+                {
+                    return settings.RunTests;
+                }
+            }
+        }
+        catch
+        {
+            // Битый файл настроек → дефолт (тесты включены).
+        }
+
+        return true;
+    }
+
+    private void SaveRunTestsPref(bool enabled)
+    {
+        try
+        {
+            File.WriteAllText(SettingsFile,
+                JsonSerializer.Serialize(new LauncherSettings(enabled),
+                    new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch
+        {
+            // Настройки — best-effort: не сохранились, но лаунчер работает.
+        }
+    }
+
+    /// <summary>
+    /// Тик автоскачивания: тихий pull без вопросов. Новые коммиты → пересборка
+    /// (то же, что ручная кнопка, но без MessageBox). Пропускаем, если что-то
+    /// уже идёт (пересборка/ручное обновление/установка) или это не git-репозиторий.
+    /// </summary>
+    private async Task AutoUpdatePassAsync()
+    {
+        if (_rebuilding || _updatingFromGit || _installing || _gitAction != GitAction.Pull)
+        {
+            return;
+        }
+
+        _updatingFromGit = true;
+        RefreshGitButton();
+        // Та же защита, что у ручной кнопки: пересборка во время pull собрала
+        // бы половину старого и половину нового кода.
+        RebuildButton.IsEnabled = false;
+        try
+        {
+            if (await PullFromGitAsync(quiet: true))
+            {
+                RunLog("автообновление: код обновлён — пересборка");
+                await RunRebuildAsync("Пересборка после автообновления с гита");
+            }
+            else
+            {
+                RunLog("автообновление: новых коммитов нет");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log($"=== Исключение автообновления: {ex.Message} ===");
+            RunLog($"автообновление: исключение — {ex.Message}");
+        }
+        finally
+        {
+            _updatingFromGit = false;
+            RefreshGitButton();
+            RebuildButton.IsEnabled = true;
+        }
+    }
+
     private void StartZipConversion()
     {
-        if (_chromiumInstalling)
+        if (_installing)
         {
-            Log("Дождитесь завершения установки Chromium.");
+            Log("Дождитесь завершения установки.");
             return;
         }
 
@@ -582,7 +780,7 @@ public partial class MainWindow : Window
 
     // ── Внешние ресурсы (QP-паттерн external/: юзер качает сам или кнопкой) ──
 
-    private bool _chromiumInstalling;
+    private bool _installing;
 
     /// <summary>
     /// Браузеры Playwright в external/ (конвенция репозитория: лаунчер
@@ -605,7 +803,7 @@ public partial class MainWindow : Window
 
     private async Task RefreshResourcesAsync()
     {
-        RefreshChromium();
+        RefreshBrowserArtifacts();
         GitStatus.Text = "проверяю…";
         await RefreshGitStatusAsync();
     }
@@ -614,7 +812,7 @@ public partial class MainWindow : Window
     {
         UpdateGitButton.Content = _gitAction == GitAction.ConvertZip ? "Перейти на Git…" : "⬇ Скачать с гита";
         UpdateGitButton.IsEnabled = _gitAction != GitAction.None && !_rebuilding && !_updatingFromGit
-            && !(_gitAction == GitAction.ConvertZip && _chromiumInstalling);
+            && !(_gitAction == GitAction.ConvertZip && _installing);
     }
 
     private async Task RefreshGitStatusAsync()
@@ -652,26 +850,42 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Статус + кнопка Chromium по факту: установленная сборка меняет
+    /// Статусы артефактов Playwright по факту: установленная сборка меняет
     /// состояние кнопки («✔ Установлен», выключена — ставить нечего).
     /// Вызывается при загрузке, после установки и в poll-таймере —
     /// ручная установка (playwright install вручную) тоже видна.
     /// </summary>
-    private void RefreshChromium()
+    private void RefreshBrowserArtifacts()
     {
-        var (text, installed) = DetectChromium();
+        var (text, chromiumInstalled) = DetectChromium();
         ChromiumStatus.Text = text;
 
-        if (_chromiumInstalling)
+        var shell = FindBrowserDir("chromium_headless_shell-*");
+        var ffmpeg = FindBrowserDir("ffmpeg-*");
+        var winldd = FindBrowserDir("winldd-*");
+        ShellStatus.Text = InstalledText(shell);
+        FfmpegStatus.Text = InstalledText(ffmpeg);
+        WinlddStatus.Text = InstalledText(winldd);
+
+        if (_installing)
         {
-            return; // идёт установка — кнопку не трогаем (её состояние задаёт InstallChromium_Click)
+            return; // идёт установка — кнопки не трогаем (их состояние задаёт StartInstallAsync)
         }
 
-        InstallChromiumButton.Content = installed
-            ? "✔ Chromium установлен"
-            : "⬇ Установить Chromium";
-        InstallChromiumButton.IsEnabled = !installed;
+        SetInstallButton(InstallChromiumButton, chromiumInstalled);
+        SetInstallButton(InstallShellButton, shell is not null);
+        SetInstallButton(InstallFfmpegButton, ffmpeg is not null);
+        SetInstallButton(InstallWinlddButton, winldd is not null);
     }
+
+    private static void SetInstallButton(Button button, bool installed)
+    {
+        button.Content = installed ? "✔ Установлен" : "⬇ Установить";
+        button.IsEnabled = !installed;
+    }
+
+    private static string InstalledText(string? directory) =>
+        directory is null ? "не установлен" : $"установен ({Path.GetFileName(directory)})";
 
     /// <summary>
     /// Статус Chromium для браузера агентов (BROWSER.md): bundled-браузеры
@@ -681,26 +895,7 @@ public partial class MainWindow : Window
     /// </summary>
     private (string Text, bool Installed) DetectChromium()
     {
-        string? chromium = null;
-        foreach (var msPlaywright in BrowserDirs)
-        {
-            if (!Directory.Exists(msPlaywright))
-            {
-                continue;
-            }
-
-            // По номеру сборки (chromium-1234), а не по строке: ordinal-сортировка
-            // поставила бы chromium-999 выше chromium-1234.
-            chromium = Directory.EnumerateDirectories(msPlaywright, "chromium-*")
-                .OrderByDescending(BuildNumber)
-                .ThenByDescending(candidate => candidate, StringComparer.Ordinal)
-                .FirstOrDefault();
-            if (chromium is not null)
-            {
-                break;
-            }
-        }
-
+        var chromium = FindBrowserDir("chromium-*");
         var parts = new List<string>
         {
             chromium is null
@@ -716,15 +911,43 @@ public partial class MainWindow : Window
         return (string.Join("; ", parts), chromium is not null);
     }
 
+    /// <summary>
+    /// Последний установленный каталог сборки по шаблону (chromium-*, ffmpeg-*…)
+    /// в каталогах поиска браузеров; null — ничего не установлено.
+    /// </summary>
+    private string? FindBrowserDir(string pattern)
+    {
+        string? best = null;
+        foreach (var msPlaywright in BrowserDirs)
+        {
+            if (!Directory.Exists(msPlaywright))
+            {
+                continue;
+            }
+
+            // По номеру сборки (chromium-1234), а не по строке: ordinal-сортировка
+            // поставила бы chromium-999 выше chromium-1234.
+            var candidate = Directory.EnumerateDirectories(msPlaywright, pattern)
+                .OrderByDescending(BuildNumber)
+                .ThenByDescending(c => c, StringComparer.Ordinal)
+                .FirstOrDefault();
+            if (candidate is not null && (best is null || BuildNumber(candidate) > BuildNumber(best)))
+            {
+                best = candidate;
+            }
+        }
+
+        return best;
+    }
+
     /// <summary>Номер сборки из имени каталога Playwright (chromium-1234 → 1234); 0 — не парсится.</summary>
     private static long BuildNumber(string directory)
     {
         var name = Path.GetFileName(directory);
-        const string prefix = "chromium-";
-        return name.Length > prefix.Length
-            && long.TryParse(name[prefix.Length..], out var build)
-                ? build
-                : 0;
+        var dash = name.LastIndexOf('-');
+        return dash >= 0 && long.TryParse(name[(dash + 1)..], out var build)
+            ? build
+            : 0;
     }
 
     private static string? FindEdge()
@@ -772,29 +995,43 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Установка bundled Chromium официальным инсталлером Playwright
-    /// (playwright.ps1 install chromium — скрипт копируется в bin лаунчера
-    /// вместе с Microsoft.Playwright.dll). Вывод инсталлера — в лог-бокс;
-    /// строки прогресса (проценты скачивания) разбираются в прогресс-бар.
+    /// Установка одного артефакта официальным инсталлером Playwright
+    /// (playwright.ps1 install TARGET — скрипт копируется в bin лаунчера
+    /// вместе с Microsoft.Playwright.dll). Таргет — в Tag кнопки.
+    /// Вывод инсталлера — в лог-бокс; строки прогресса (проценты скачивания)
+    /// разбираются в прогресс-бар.
     /// </summary>
-    private async void InstallChromium_Click(object sender, RoutedEventArgs e)
+    private async void Install_Click(object sender, RoutedEventArgs e)
     {
-        if (_chromiumInstalling)
+        if (sender is not Button button)
         {
             return;
         }
 
-        _chromiumInstalling = true;
+        await StartInstallAsync(button.Tag as string ?? "chromium");
+    }
+
+    private async Task StartInstallAsync(string target)
+    {
+        if (_installing)
+        {
+            return;
+        }
+
+        _installing = true;
         RefreshGitButton();
-        InstallChromiumButton.IsEnabled = false;
-        InstallChromiumButton.Content = "⏳ Устанавливается…";
-        CancelChromiumButton.Visibility = Visibility.Visible;
-        ChromiumInstallProgress.Visibility = Visibility.Visible;
-        ChromiumInstallBar.IsIndeterminate = true;
-        ChromiumInstallBar.Value = 0;
-        _chromiumStatus = "запуск инсталлера…";
-        _chromiumStartedUtc = DateTime.UtcNow;
-        RenderChromiumStatus();
+        foreach (var button in new[] { InstallChromiumButton, InstallShellButton, InstallFfmpegButton, InstallWinlddButton })
+        {
+            button.IsEnabled = false;
+        }
+
+        CancelInstallButton.Visibility = Visibility.Visible;
+        InstallProgress.Visibility = Visibility.Visible;
+        InstallProgressBar.IsIndeterminate = true;
+        InstallProgressBar.Value = 0;
+        _installStatus = "запуск инсталлера…";
+        _installStartedUtc = DateTime.UtcNow;
+        RenderInstallStatus();
         UpdateTickTimer();
         try
         {
@@ -805,11 +1042,14 @@ public partial class MainWindow : Window
                 return;
             }
 
-            Log("=== Установка Chromium (playwright install chromium, ~300 МБ) ===");
-            RunLog("установка Chromium: старт");
+            // Chromium всегда тянет ffmpeg и winldd как зависимости Playwright;
+            // headless shell у кнопки своя — не тащим его (--no-shell).
+            var targetArgs = target == "chromium" ? "chromium --no-shell" : target;
+            Log($"=== Установка {target} (playwright install {targetArgs}) ===");
+            RunLog($"установка {target}: старт");
             var psi = new ProcessStartInfo(
                 "powershell.exe",
-                $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\" install chromium")
+                $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\" install {targetArgs}")
             {
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
@@ -829,7 +1069,7 @@ public partial class MainWindow : Window
             psi.EnvironmentVariables["TEMP"] = downloadTmp;
 
             using var process = Process.Start(psi);
-            _chromiumProcess = process;
+            _installProcess = process;
             if (process is null)
             {
                 Log("Не удалось запустить инсталлер");
@@ -841,7 +1081,7 @@ public partial class MainWindow : Window
                 if (args.Data is not null)
                 {
                     Log(args.Data);
-                    ParseChromiumProgress(args.Data);
+                    ParseInstallProgress(args.Data);
                 }
             };
             process.ErrorDataReceived += (_, args) =>
@@ -860,44 +1100,44 @@ public partial class MainWindow : Window
             process.WaitForExit(5000);
 
             Log(process.ExitCode == 0
-                ? "=== Chromium установлен ==="
+                ? $"=== {target} установлен ==="
                 : $"=== Инсталлер завершился с кодом {process.ExitCode} ===");
             RunLog(process.ExitCode == 0
-                ? "установка Chromium: успех"
-                : $"установка Chromium: код выхода {process.ExitCode}");
+                ? $"установка {target}: успех"
+                : $"установка {target}: код выхода {process.ExitCode}");
         }
         catch (Exception ex)
         {
-            Log($"=== Исключение установки Chromium: {ex.Message} ===");
-            RunLog($"установка Chromium: исключение — {ex.Message}");
+            Log($"=== Исключение установки {target}: {ex.Message} ===");
+            RunLog($"установка {target}: исключение — {ex.Message}");
         }
         finally
         {
-            _chromiumProcess = null;
-            _chromiumInstalling = false;
+            _installProcess = null;
+            _installing = false;
             RefreshGitButton();
-            CancelChromiumButton.Visibility = Visibility.Collapsed;
-            ChromiumInstallProgress.Visibility = Visibility.Collapsed;
+            CancelInstallButton.Visibility = Visibility.Collapsed;
+            InstallProgress.Visibility = Visibility.Collapsed;
             UpdateTickTimer();
-            RefreshChromium(); // статус + состояние кнопки по факту (успех/провал/исключение)
+            RefreshBrowserArtifacts(); // статусы + состояние кнопок по факту (успех/провал/исключение)
         }
     }
 
     /// <summary>
     /// Отмена установки: убиваем дерево (powershell → node → playwright).
-    /// В external/ может остаться недокачанный каталог chromium-*: если после
+    /// В external/ может остаться недокачанный каталог артефакта: если после
     /// отмены браузер не заведётся — удали его и установи заново.
     /// </summary>
-    private void CancelChromium_Click(object sender, RoutedEventArgs e)
+    private void CancelInstall_Click(object sender, RoutedEventArgs e)
     {
-        var process = _chromiumProcess;
+        var process = _installProcess;
         if (process is null || process.HasExited)
         {
             return;
         }
 
-        Log("Отмена установки Chromium — дерево процессов инсталлера убивается");
-        RunLog("установка Chromium: отменена пользователем");
+        Log("Отмена установки — дерево процессов инсталлера убивается");
+        RunLog("установка: отменена пользователем");
         try
         {
             process.Kill(entireProcessTree: true);
@@ -914,59 +1154,59 @@ public partial class MainWindow : Window
     /// режем по \r/\n, берём последний процент — «45% of 112Mb» → 45%.
     /// Строк без процента («Downloading Chromium …») показываем как есть.
     /// </summary>
-    private void ParseChromiumProgress(string raw)
+    private void ParseInstallProgress(string raw)
     {
         // OutputDataReceived приходит из потоков пула — обновления контролов
         // только через UI-поток (Log это делает сам, здесь — свои бары/тексты).
         if (!Dispatcher.CheckAccess())
         {
-            Dispatcher.BeginInvoke(() => ParseChromiumProgress(raw));
+            Dispatcher.BeginInvoke(() => ParseInstallProgress(raw));
             return;
         }
 
         foreach (var segment in raw.Split('\r', '\n'))
         {
-            var text = ChromiumAnsi.Replace(segment, string.Empty).Trim();
+            var text = InstallAnsi.Replace(segment, string.Empty).Trim();
             if (text.Length == 0)
             {
                 continue;
             }
 
-            var percents = ChromiumPercent.Matches(text);
+            var percents = InstallPercent.Matches(text);
             if (percents.Count > 0)
             {
                 var value = double.Parse(
                     percents[^1].Groups[1].Value, CultureInfo.InvariantCulture);
-                ChromiumInstallBar.IsIndeterminate = false;
-                ChromiumInstallBar.Maximum = 100;
-                ChromiumInstallBar.Value = Math.Clamp(value, 0, 100);
-                var size = ChromiumSize.Match(text);
-                _chromiumStatus = size.Success
+                InstallProgressBar.IsIndeterminate = false;
+                InstallProgressBar.Maximum = 100;
+                InstallProgressBar.Value = Math.Clamp(value, 0, 100);
+                var size = InstallSize.Match(text);
+                _installStatus = size.Success
                     ? $"скачивание: {value:0.#}% из {size.Groups[1].Value} {size.Groups[2].Value}"
                     : $"скачивание: {value:0.#}%";
-                RenderChromiumStatus();
+                RenderInstallStatus();
                 continue;
             }
 
-            _chromiumStatus = text.Length > 140 ? text[..140] + "…" : text;
-            RenderChromiumStatus();
+            _installStatus = text.Length > 140 ? text[..140] + "…" : text;
+            RenderInstallStatus();
         }
     }
 
-    private static readonly Regex ChromiumAnsi = new(
+    private static readonly Regex InstallAnsi = new(
         @"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)",
         RegexOptions.Compiled);
 
-    private static readonly Regex ChromiumPercent = new(
+    private static readonly Regex InstallPercent = new(
         @"(\d+(?:[.,]\d+)?)\s*%", RegexOptions.Compiled);
 
-    private static readonly Regex ChromiumSize = new(
+    private static readonly Regex InstallSize = new(
         @"(\d+(?:[.,]\d+)?)\s*([KMGT]?i?B)\b", RegexOptions.Compiled);
 
-    private void RenderChromiumStatus()
+    private void RenderInstallStatus()
     {
-        ChromiumInstallText.Text =
-            $"{_chromiumStatus}  ({FormatElapsed(DateTime.UtcNow - _chromiumStartedUtc)})";
+        InstallProgressText.Text =
+            $"{_installStatus}  ({FormatElapsed(DateTime.UtcNow - _installStartedUtc)})";
     }
 
     private void GitDocs_Click(object sender, RoutedEventArgs e)
@@ -1039,9 +1279,9 @@ public partial class MainWindow : Window
         LastBuildText.Text = lastText;
         LastBuildText.Foreground = lastBrush;
 
-        // Chromium ставится и не только кнопкой (playwright install вручную) —
-        // poll раз в 5 с держит статус и состояние кнопки в актуальном виде.
-        RefreshChromium();
+        // Артефакты Playwright ставятся и не только кнопкой (playwright install
+        // вручную) — poll раз в 5 с держит статусы и кнопки в актуальном виде.
+        RefreshBrowserArtifacts();
     }
 
     /// <summary>
@@ -1060,7 +1300,9 @@ public partial class MainWindow : Window
 
             var description = last.Status switch
             {
-                BuildStatus.Deployed => "задеплоена ✔",
+                BuildStatus.Deployed => last.TestsSkipped
+                    ? "задеплоена ✔ (без тестов)"
+                    : "задеплоена ✔",
                 BuildStatus.FailedBuild => "сборка провалена ✘",
                 BuildStatus.FailedTests => "тесты провалены ✘",
                 BuildStatus.FailedGate => "квота тишины ✘",
@@ -1102,7 +1344,7 @@ public partial class MainWindow : Window
     /// <summary>Тикер идёт, пока идёт хоть одна длительная операция.</summary>
     private void UpdateTickTimer()
     {
-        if (_rebuilding || _chromiumInstalling)
+        if (_rebuilding || _installing)
         {
             _tickTimer.Start();
         }
@@ -1119,9 +1361,9 @@ public partial class MainWindow : Window
             BuildElapsedText.Text = $"прошло {FormatElapsed(DateTime.UtcNow - _rebuildStartedUtc)}";
         }
 
-        if (_chromiumInstalling)
+        if (_installing)
         {
-            RenderChromiumStatus();
+            RenderInstallStatus();
         }
     }
 

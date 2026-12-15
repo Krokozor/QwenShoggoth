@@ -418,9 +418,10 @@ public sealed class SendToAgentTool : ITool
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.SendToAgent,
-        Description = "Send a message to an agent (by id or name). The agent wakes up and processes it.",
+        Description = "Send a message to an agent (by id, name, or «agent:{id}» actor format). " +
+                      "The agent wakes up and processes it.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"},"text":{"type":"string","description":"Message text"},"attachments":{"type":"array","items":{"type":"string"},"description":"Image paths to attach (data-root-relative: agents/<id>/uploads/... or agents/<id>/attachments/...). Only your own files, only png/jpeg/gif/webp."}},"required":["agent","text"]}""",
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id, name, or «agent:{id}»"},"text":{"type":"string","description":"Message text"},"attachments":{"type":"array","items":{"type":"string"},"description":"Image paths to attach (data-root-relative: agents/<id>/uploads/... or agents/<id>/attachments/...). Only your own files, only png/jpeg/gif/webp."}},"required":["agent","text"]}""",
     };
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)

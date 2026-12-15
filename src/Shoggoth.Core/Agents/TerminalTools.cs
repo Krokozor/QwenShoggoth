@@ -23,10 +23,14 @@ public static class TerminalTools
         new()
         {
             Name = SendMessage,
-            Description = "Send a message to another agent (by id or name) or to the human. " +
-                          "The turn ends; the message lands in the recipient's inbox.",
+            Description = "Send an addressed message to ANOTHER AGENT. Recipient: agent id, name, " +
+                          "or «agent:{id}» actor format (as in incoming «[сообщение от agent:{id}]» " +
+                          "prefixes). Unknown recipient → the message is dropped and you get a " +
+                          "notification. The turn ends; the message lands in the recipient's inbox. " +
+                          "To answer your boss (who spawned you) no tool is needed: your clean final " +
+                          "text of the turn is routed to them automatically.",
             ParametersJsonSchema =
-                """{"type":"object","properties":{"to":{"type":"string","description":"Recipient: agent id or name"},"text":{"type":"string","description":"Message text"}},"required":["to","text"]}""",
+                """{"type":"object","properties":{"to":{"type":"string","description":"Recipient: agent id, name, or «agent:{id}»"},"text":{"type":"string","description":"Message text"}},"required":["to","text"]}""",
         },
         new()
         {

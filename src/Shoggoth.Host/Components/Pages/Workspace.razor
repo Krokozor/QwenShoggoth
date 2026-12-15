@@ -124,10 +124,25 @@
                 <BrowserNode NodeId="@node.Id"
                              ParentId="@node.ParentId"
                              AgentId="@node.ParentId"
+                             FlowIn="@node.FlowIn"
                              AutoX="@node.AutoX"
                              AutoY="@node.AutoY"
                              OnOpen="() => OpenBrowserOverlay(node.ParentId)"
                              OnClose="() => CloseBrowserTab(node.ParentId)" />
+            }
+            else if (node.Kind == NodeKind.Process)
+            {
+                @* 🖥 Летающая нода фонового процесса (shell detach / PTY):
+                   «чем агент занят» — живой хвост лога + «Открыть» (оверлей
+                   консоли с полным логом и убийством процесса). *@
+                <ProcessNode NodeId="@node.Id"
+                             ParentId="@node.ParentId"
+                             Command="@node.Command"
+                             Pid="@node.Pid"
+                             AutoX="@node.AutoX"
+                             AutoY="@node.AutoY"
+                             ReadTail="@(() => ReadProcessTail(node.ParentId, node.LogPath))"
+                             OnOpen="() => OpenConsole(node)" />
             }
             else
             {
@@ -781,8 +796,19 @@
                     OnClose="CloseBrowserOverlay" />
 }
 
+@* Оверлей консоли фонового процесса: полный живой лог + убийство. *@
+@if (_console is not null)
+{
+    <ConsoleOverlay AgentName="@_console.AgentName"
+                    Command="@_console.Command"
+                    Pid="@_console.Pid"
+                    ReadLog="@(() => ReadProcessLog(_console.AgentId, _console.LogPath))"
+                    OnClose="CloseConsole"
+                    OnKill="KillConsoleProcess" />
+}
+
 @code {
-    private enum NodeKind { Agent, Files, Browser }
+    private enum NodeKind { Agent, Files, Browser, Process }
 
     private sealed class NodeModel
     {
@@ -818,6 +844,14 @@
         /// от обычных нод (замок в заголовке), чтобы «важные» ноды не терялись.
         /// </summary>
         public bool Locked { get; init; }
+
+        /// <summary>
+        /// Фоновый процесс (NodeKind.Process): pid, команда и путь к логу —
+        /// летающая нода «чем агент занят» (живой хвост лога + оверлей консоли).
+        /// </summary>
+        public int Pid { get; init; }
+        public string Command { get; init; } = "";
+        public string LogPath { get; init; } = "";
     }
 
     /// <summary>
@@ -882,6 +916,16 @@
     /// <summary>Оверлей браузера (BROWSER.md §7.2): id агента, либо null.</summary>
     private string? _browserOverlayAgentId;
     private string? _browserOverlayAgentName;
+
+    /// <summary>
+    /// Оверлей консоли фонового процесса: какой процесс смотрим, либо null.
+    /// Снимок полей ноды — нода может исчезнуть (процесс вышел), а лог-файл
+    /// остаётся читаемым.
+    /// </summary>
+    private ConsoleTarget? _console;
+
+    private sealed record ConsoleTarget(
+        string AgentId, string AgentName, string Command, int Pid, string LogPath);
 
     // CHAT_STYLE_EDGES (волна 3): личные настройки отображения (localStorage,
     // UiPrefs — тот же ключ, что у страницы чата и Settings). Волна 4: стиль
@@ -1027,6 +1071,76 @@
 
     private void CloseBrowserOverlay() => _browserOverlayAgentId = null;
 
+    // — Оверлей консоли фонового процесса (летающая нода 🖥) —
+
+    /// <summary>Открыть консоль процесса: «Открыть» на летающей ноде.</summary>
+    private void OpenConsole(NodeModel node)
+    {
+        if (node.ParentId is null)
+        {
+            return;
+        }
+
+        var agentName = Supervisor.Sessions
+            .FirstOrDefault(s => s.Agent.Id.Value == node.ParentId)?.Agent.Name
+            ?? node.ParentId;
+        _console = new ConsoleTarget(
+            node.ParentId, agentName, node.Command, node.Pid, node.LogPath);
+    }
+
+    private void CloseConsole() => _console = null;
+
+    /// <summary>
+    /// Убить процесс из оверлея. Живость подхватит вотчер (≤2 с) → wake агента
+    /// → Hub.Changed → Rebuild, и летающая нода исчезнет. Оверлей закрываем
+    /// сразу: смотреть на умирающий лог смысла нет.
+    /// </summary>
+    private void KillConsoleProcess()
+    {
+        if (_console is null)
+        {
+            return;
+        }
+
+        Detached.Kill(new AgentId(_console.AgentId), _console.Pid);
+        _console = null;
+        Rebuild();
+        StateHasChanged();
+    }
+
+    /// <summary>
+    /// Хвост лога для летающей ноды (последние <paramref name="lines"/> строк).
+    /// ReadDataFile уже отдаёт хвост больших файлов и читает с FileShare.ReadWrite
+    /// (лог пишет живой процесс) — безопасно тикать.
+    /// </summary>
+    private string ReadProcessTail(string? agentId, string logPath, int lines = 8)
+    {
+        if (agentId is null || string.IsNullOrEmpty(logPath))
+        {
+            return "";
+        }
+
+        var (ok, content, _) = Files.ReadDataFile(new AgentId(agentId), logPath);
+        if (!ok || string.IsNullOrEmpty(content))
+        {
+            return "";
+        }
+
+        return string.Join("\n", content.Split('\n').TakeLast(lines));
+    }
+
+    /// <summary>Полный лог для оверлея консоли (ReadDataFile тримит большие файлы).</summary>
+    private string ReadProcessLog(string? agentId, string logPath)
+    {
+        if (agentId is null || string.IsNullOrEmpty(logPath))
+        {
+            return "";
+        }
+
+        var (ok, content, _) = Files.ReadDataFile(new AgentId(agentId), logPath);
+        return ok ? content : "";
+    }
+
     /// <summary>
     /// Issue #46: закрыть вкладку браузера агента из интерфейса (✕ на ноде 🌐).
     /// Нода исчезнет после Rebuild — HasPage станет false; оверлей этого агента
@@ -1111,21 +1225,51 @@
 
         // BROWSER.md §7.1: нода 🌐 — рядом с агентом, только когда вкладка
         // заспавнена (ленивый спавн). Рёбра агент→браузер рисует workspace.js
-        // по data-parent. Превью и редкий ре-рендер — внутри BrowserNode.
+        // по data-parent. FlowIn — потоки браузерных тулзов (AgentSupervisor
+        // пишет agent→browser на вызов и browser→agent на ответ): щупальце
+        // дёргается кометой в обе стороны. Превью и редкий ре-рендер — внутри
+        // BrowserNode.
         if (_browserHub is not null)
         {
             foreach (var session in Supervisor.Sessions)
             {
                 if (_browserHub.HasPage(session.Agent.Id))
                 {
+                    var browserNodeId = BrowserNodeIds.For(session.Agent.Id.Value);
                     nodes.Add(new NodeModel
                     {
-                        Id = "browser-" + session.Agent.Id.Value,
+                        Id = browserNodeId,
                         ParentId = session.Agent.Id.Value,
                         Name = "Браузер",
                         Kind = NodeKind.Browser,
+                        FlowIn = string.Join(",", links
+                            .Where(l => l.ToAgentId == browserNodeId)
+                            .Select(l => $"{l.FromAgentId}:{l.LastAt.ToUnixTimeMilliseconds()}")),
                     });
                 }
+            }
+        }
+
+        // Летающие ноды фоновых процессов (shell detach / PTY): «чем агент
+        // занят» на канвасе — по аналогии с нодой 🌐. Одна нода на ЖИВОЙ
+        // процесс (Detached.List — только живые); процесс вышел — нода
+        // исчезнет при следующем Rebuild (выход подхватит вотчер → wake →
+        // Hub.Changed). Мёртвые агенты сюда не попадают: их сироты живут на
+        // /processes.
+        foreach (var session in Supervisor.Sessions)
+        {
+            foreach (var proc in Detached.List(session.Agent.Id))
+            {
+                nodes.Add(new NodeModel
+                {
+                    Id = $"proc-{session.Agent.Id.Value}-{proc.Pid}",
+                    ParentId = session.Agent.Id.Value,
+                    Name = proc.Command,
+                    Kind = NodeKind.Process,
+                    Pid = proc.Pid,
+                    Command = proc.Command,
+                    LogPath = proc.LogPath,
+                });
             }
         }
 

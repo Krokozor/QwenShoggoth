@@ -26,35 +26,43 @@ public sealed record GatewayStatus(string Url, string Message, IReadOnlyList<Gat
 /// <summary>Один источник динамических моделей на хост. Снимки не попадают в servers.json.</summary>
 public sealed class GatewayDiscovery : BackgroundService
 {
-    private sealed record Source(string Url, string ApiKey, ServerRoute Route = ServerRoute.Both);
-    public ServerRoute Route => _source?.Route ?? ServerRoute.Direct;
+    private sealed record Source(string Url, string ApiKey);
     private readonly SlotManager _slots;
+    private readonly RoutingConfig _routing;
     private readonly string _file;
     private readonly HttpClient _http;
     private readonly SemaphoreSlim _sync = new(1, 1);
     private Source? _source;
     private int _failures;
+
+    /// <summary>
+    /// ConfigureAsync/DisconnectAsync сами меняют routing (включают/выключают
+    /// способ) — OnRoutingChanged на их Set() не должен запускать лишний
+    /// RefreshAsync: снимок уже применён внутри, а двойной прогон тратил бы
+    /// счётчик _failures (гейтвей «отваливался» на отказ раньше времени).
+    /// </summary>
+    private bool _routingSelfChange;
     public GatewayStatus Status { get; private set; } = new("", "Не подключён", []);
     public event Action? Changed;
 
-    public GatewayDiscovery(SlotManager slots, string file, HttpMessageHandler? handler = null)
+    public GatewayDiscovery(SlotManager slots, RoutingConfig routing, string file, HttpMessageHandler? handler = null)
     {
         _slots = slots;
+        _routing = routing;
         _file = file;
         _http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         {
             Timeout = TimeSpan.FromSeconds(5),
             MaxResponseContentBufferSize = 1024 * 1024,
         };
+        routing.Changed += OnRoutingChanged;
         if (!File.Exists(file)) return;
         try
         {
             var stored = JsonSerializer.Deserialize<Source>(File.ReadAllText(file));
             if (stored is null) return;
-            if (!Enum.IsDefined(stored.Route)) throw new ArgumentException("Неизвестный режим подключения");
-            _source = Validate(stored.Url, stored.ApiKey) with { Route = stored.Route };
-            _slots.SetRoute(Route);
-            Status = new(_source.Url, Route == ServerRoute.Direct ? "Опрос приостановлен" : "Получаем список моделей…", []);
+            _source = Validate(stored.Url, stored.ApiKey);
+            Status = new(_source.Url, _routing.GatewayEnabled ? "Получаем список моделей…" : "Опрос приостановлен", []);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
@@ -78,53 +86,62 @@ public sealed class GatewayDiscovery : BackgroundService
     public async Task ConfigureAsync(string url, string key, CancellationToken ct = default)
     {
         await _sync.WaitAsync(ct);
+        _routingSelfChange = true;
         try
         {
-            var source = Validate(url, key.Trim()) with { Route = _source?.Route ?? ServerRoute.Both };
+            var source = Validate(url, key.Trim());
             var models = await FetchAsync(source, ct);
             AtomicFile.WriteAllText(_file, JsonSerializer.Serialize(source));
             _source = source;
-            _slots.SetRoute(Route);
-            if (Route == ServerRoute.Direct) Status = new(source.Url, "Проверено. Опрос приостановлен", []);
-            else Apply(source, models);
+            // Подключение — явное намерение пользоваться шлюзом: включаем способ.
+            if (!_routing.GatewayEnabled) _routing.Set(_routing.DirectEnabled, true);
+            if (_routing.GatewayEnabled) Apply(source, models);
+            else Status = new(source.Url, "Проверено. Опрос приостановлен", []);
         }
-        finally { _sync.Release(); }
-        Changed?.Invoke();
-    }
-
-    public async Task SwitchAsync(ServerRoute route)
-    {
-        await _sync.WaitAsync();
-        try
+        finally
         {
-            if (_source is null || !Enum.IsDefined(route)) throw new ArgumentException("Сначала подключите шлюз.");
-            var source = _source with { Route = route };
-            AtomicFile.WriteAllText(_file, JsonSerializer.Serialize(source));
-            _source = source;
-            _slots.SetRoute(route);
-            if (route == ServerRoute.Direct)
-            {
-                _slots.SyncGateway([]);
-                Status = new(source.Url, "Опрос приостановлен", []);
-            }
+            _routingSelfChange = false;
+            _sync.Release();
         }
-        finally { _sync.Release(); }
-        if (route == ServerRoute.Direct) Changed?.Invoke();
-        else await RefreshAsync(default);
+        Changed?.Invoke();
     }
 
     public async Task DisconnectAsync()
     {
         await _sync.WaitAsync();
+        _routingSelfChange = true;
         try
         {
             File.Delete(_file);
             _source = null;
-            _slots.SetRoute(ServerRoute.Direct);
+            // Отключение шлюза не должно оставлять хоста без источников:
+            // прямые остаются включёнными.
+            _routing.Set(true, false);
             _slots.SyncGateway([]);
             Status = new("", "Не подключён", []);
         }
-        finally { _sync.Release(); }
+        finally
+        {
+            _routingSelfChange = false;
+            _sync.Release();
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>Реакция на переключение способов: выключенный шлюз гасит снимок, включённый — переподхватывает.</summary>
+    private void OnRoutingChanged()
+    {
+        // Собственные переключения Configure/Disconnect уже обслуживаются там
+        // (см. _routingSelfChange) — лишний опрос не нужен.
+        if (_routingSelfChange) return;
+        if (_routing.GatewayEnabled) _ = RefreshAsync(default);
+        else
+        {
+            _slots.SyncGateway([]);
+            Status = _source is { } source
+                ? new(source.Url, "Опрос приостановлен (способ выключен)", [])
+                : Status;
+        }
         Changed?.Invoke();
     }
 
@@ -140,7 +157,7 @@ public sealed class GatewayDiscovery : BackgroundService
         await _sync.WaitAsync(ct);
         try
         {
-            if (_source is not { } source || source.Route == ServerRoute.Direct) return;
+            if (_source is not { } source || !_routing.GatewayEnabled) return;
             try { Apply(source, await FetchAsync(source, ct)); }
             catch (Exception ex) when (!ct.IsCancellationRequested && ex is
                 HttpRequestException or TaskCanceledException or JsonException or InvalidDataException)
@@ -169,8 +186,8 @@ public sealed class GatewayDiscovery : BackgroundService
     public async Task<string> GetServersAsync(CancellationToken ct = default)
     {
         var source = _source;
-        if (source is null || source.Route == ServerRoute.Direct)
-            throw new InvalidOperationException("Шлюз отключён");
+        if (source is null || !_routing.GatewayEnabled)
+            throw new InvalidOperationException("Шлюз отключён или выключен");
         using var request = new HttpRequestMessage(HttpMethod.Get, source.Url + "/servers");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", source.ApiKey);
         using var response = await _http.SendAsync(request, ct);
@@ -283,6 +300,7 @@ public sealed class GatewayDiscovery : BackgroundService
 
     public override void Dispose()
     {
+        _routing.Changed -= OnRoutingChanged;
         _http.Dispose();
         base.Dispose();
     }

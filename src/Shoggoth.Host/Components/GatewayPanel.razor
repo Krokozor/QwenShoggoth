@@ -1,31 +1,36 @@
 @implements IDisposable
 @inject GatewayDiscovery Gateway
+@inject RoutingConfig Routing
+@inject SlotManager Slots
 
 <div class="panel">
-    <div class="toolbar" role="group" aria-label="Способ подключения">
-        <strong>Подключение моделей</strong>
-        @foreach (var (value, label) in Routes)
+    <h3>Подключение шлюза</h3>
+    <p class="muted">Укажите общий адрес /v1 и ключ харнеса. Шлюз и участники пула получат контекст направленных им запросов.</p>
+    <div class="form-grid">
+        <label>URL <input @bind="url" placeholder="https://host/gpu/v1" /></label>
+        <label>Ключ харнеса <input type="password" autocomplete="off" @bind="key" /></label>
+    </div>
+    <div class="toolbar">
+        <button class="btn" disabled="@busy" @onclick="Connect">Проверить и подключить</button>
+        @if (Gateway.Status.Url.Length > 0)
         {
-            <button type="button" class="btn @(value == Gateway.Route ? "btn-primary" : "")"
-                    aria-pressed="@(value == Gateway.Route ? "true" : "false")"
-                    disabled="@(busy || (Gateway.Status.Url.Length == 0 && value != ServerRoute.Direct))"
-                    @onclick="() => Switch(value)">@label</button>
+            <button class="btn" disabled="@busy" @onclick="Disconnect">Забыть шлюз</button>
         }
     </div>
-    <p class="muted">@Hint</p>
+
     <strong>Шлюз GPU</strong>
     <span class="muted">@Gateway.Status.Message</span>
     @if (Gateway.Status.Url.Length > 0)
     {
-        <div><code>@Gateway.Status.Url</code> <button class="btn" disabled="@busy" @onclick="Disconnect">Забыть шлюз</button></div>
-        @if (Gateway.Route != ServerRoute.Direct && Gateway.Status.Models.Count == 0)
+        <div><code>@Gateway.Status.Url</code></div>
+        @if (Routing.GatewayEnabled && Gateway.Status.Models.Count == 0)
         {
             <p class="muted">Сейчас нет доступных моделей. Список обновится автоматически.</p>
         }
         else if (Gateway.Status.Models.Count > 0)
         {
             <table class="data-table">
-                <thead><tr><th>Модель и ID для пина</th><th>Свободно слотов</th><th>В очереди</th><th>Свободно мест ожидания</th><th>Контекст</th></tr></thead>
+                <thead><tr><th>Модель и ID для пина</th><th>Свободно слотов</th><th>В очереди</th><th>Свободно мест ожидания</th><th>Контекст</th><th></th></tr></thead>
                 <tbody>
                 @foreach (var m in Gateway.Status.Models)
                 {
@@ -35,7 +40,8 @@
                             <div class="muted">@server.Caption</div>
                         }
                     </td><td>@m.Free / @m.Physical</td>
-                        <td>@m.Queued / @m.QueueLimit</td><td>@m.QueueFree</td><td>@m.Context</td></tr>
+                        <td>@m.Queued / @m.QueueLimit</td><td>@m.QueueFree</td><td>@m.Context</td>
+                        <td><button class="btn" @onclick="() => editingGateway = m.Id">профиль</button></td></tr>
                 }
                 </tbody>
             </table>
@@ -46,34 +52,40 @@
                 <button type="button" class="btn" @onclick="() => serverDetails = string.Empty">Скрыть</button>
                 <pre style="max-height:24rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere">@serverDetails</pre>
             }
+            @if (editingGateway is not null
+                  && Slots.Endpoints.FirstOrDefault(e => e.Id == editingGateway) is { } gwEndpoint)
+            {
+                <EndpointEditor @key="gwEndpoint.Id" Endpoint="gwEndpoint"
+                                OnClosed="() => editingGateway = null" />
+            }
         }
     }
-    <details open="@(Gateway.Status.Url.Length == 0)">
-        <summary>Подключить или сменить шлюз</summary>
-        <p class="muted">Укажите общий адрес /v1 и ключ харнеса. Шлюз и участники пула получат контекст направленных им запросов.</p>
-        <label class="field">URL <input @bind="url" placeholder="https://host/gpu/v1" /></label>
-        <label class="field">Ключ харнеса <input type="password" autocomplete="off" @bind="key" /></label>
-        <button class="btn" disabled="@busy" @onclick="Connect">Проверить и подключить</button>
-    </details>
     @if (error.Length > 0) { <p class="message">@error</p> }
 </div>
 
 @code {
-    private static readonly (ServerRoute, string)[] Routes =
-    [
-        (ServerRoute.Direct, "Напрямую"),
-        (ServerRoute.Gateway, "Через шлюз"),
-        (ServerRoute.Both, "Оба способа"),
-    ];
-
-    private string Hint => Gateway.Route switch
-    {
-        ServerRoute.Gateway => "Для новых запросов доступны только серверы шлюза. Прямые подключения сохранены.",
-        ServerRoute.Both => "Выбор между шлюзом и прямыми серверами по приоритету, пинам и свободным слотам.",
-        _ => "Запросы идут на серверы по указанным ниже URL. Для работы через шлюз достаточно подключить его один раз."
-    };
-
+    private string url = "";
+    private string key = "";
+    private string error = "";
+    private bool busy;
     private string serverDetails = "";
+    private string? editingGateway;
+
+    protected override void OnInitialized()
+    {
+        url = Gateway.Status.Url;
+        Gateway.Changed += OnChange;
+        Routing.Changed += OnChange;
+    }
+
+    private void OnChange() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Gateway.Changed -= OnChange;
+        Routing.Changed -= OnChange;
+    }
+
     private async Task ShowServers()
     {
         busy = true;
@@ -81,32 +93,6 @@
         serverDetails = "";
         try { serverDetails = await Gateway.GetServersAsync(); }
         catch (Exception) { error = "Не удалось получить сведения. Обновите шлюз до версии 1.2 или проверьте соединение."; }
-        finally { busy = false; }
-    }
-
-    private string url = "";
-    private string key = "";
-    private string error = "";
-    private bool busy;
-
-    protected override void OnInitialized()
-    {
-        url = Gateway.Status.Url;
-        Gateway.Changed += OnChange;
-    }
-
-    private void OnChange() => _ = InvokeAsync(StateHasChanged);
-
-    public void Dispose() => Gateway.Changed -= OnChange;
-
-    private async Task Switch(ServerRoute route)
-    {
-        if (Gateway.Route == route) return;
-        busy = true;
-        error = "";
-        serverDetails = "";
-        try { await Gateway.SwitchAsync(route); }
-        catch (Exception) { error = "Не удалось переключить маршрут. Проверьте конфигурацию."; }
         finally { busy = false; }
     }
 

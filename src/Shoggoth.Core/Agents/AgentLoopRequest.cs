@@ -103,8 +103,10 @@ public sealed class AgentLoopRequest
     public RoslynService? RoslynHome { get; init; }
 
     /// <summary>
-    /// Лимит итераций цикла за ход. -1 — без лимита (профиль отвечает за то,
-    /// чем зацикливание ловят вместо потолка).
+    /// Лимит итераций цикла за ход. Единственный источник — глобальная настройка
+    /// (HostRuntimeOptions.MaxTurns, config/settings.json). -1 — без лимита
+    /// (глобальная настройка отвечает за то, чем зацикливание ловят вместо
+    /// потолка).
     /// </summary>
     public int MaxIterations { get; init; } = 50;
 
