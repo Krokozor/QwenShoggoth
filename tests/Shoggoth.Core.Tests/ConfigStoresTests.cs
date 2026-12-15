@@ -272,12 +272,12 @@ public class ConfigStoresTests : IDisposable
     }
 
     [Fact]
-    public void ProfileStore_Save_WritesReadableVersionedFormat()
+    public void ProfileStore_Save_WritesReadableFormat()
     {
-        // config/profiles/*.json версионируются: сохранение из UI обязано
-        // держать формат файлов репозитория — camelCase, отступы, кириллица
-        // без \u-эскейпов. Производные поля (EffectiveStance/EffectiveRole)
-        // на диск не пишутся — это вычисляемое значение, не данные.
+        // Формат профилей — читаемый для человека: camelCase, отступы, кириллица
+        // без \u-эскейпов (файлы правят руками и смотрят диффы). Производные поля
+        // (EffectiveStance/EffectiveRole) на диск не пишутся — это вычисляемое
+        // значение, не данные.
         var profile = new AgentProfile
         {
             Id = "tester",
@@ -300,7 +300,7 @@ public class ConfigStoresTests : IDisposable
         Assert.Contains("\n", json); // отступы — читаемый вид
 
         // Enum'ы — строки snake_case (конвертер тот же, что у DomainJson):
-        // числа сломали бы читаемый вид версионируемых файлов.
+        // числа сломали бы читаемый вид файлов профилей.
         Assert.Contains("\"stance\": \"deny\"", json);
         Assert.Contains("\"role\": \"manager\"", json);
 
@@ -308,6 +308,29 @@ public class ConfigStoresTests : IDisposable
         var loaded = Assert.Single(ProfileLoader.Load(_dir), p => p.Id == "tester");
         Assert.Equal(ToolStance.Deny, loaded.Stance);
         Assert.Equal(AgentRole.Manager, loaded.Role);
+    }
+
+    [Fact]
+    public void ProfileLoader_RestoreDefault_OverwritesEditedProfile()
+    {
+        // «Восстановить дефолт» перезаписывает файл кодовым дефолтом и отказывает
+        // пользовательским профилям (нет кодового дефолта — ничего не пишем).
+        ProfileLoader.EnsureDefaults(_dir);
+        File.WriteAllText(
+            Path.Combine(_dir, "worker.json"),
+            """{"id":"worker","name":"свой","systemPrompt":"кастом"}""");
+
+        Assert.True(ProfileLoader.RestoreDefault(_dir, "worker"));
+        var restored = Assert.Single(ProfileLoader.Load(_dir), p => p.Id == "worker");
+        Assert.Equal("Исполнитель", restored.Name);
+        Assert.Contains("автономно", restored.SystemPrompt); // дефолтный промпт вернулся
+
+        // Остальные дефолты не тронуты.
+        Assert.Equal(3, ProfileLoader.Load(_dir).Count);
+
+        // Пользовательский профиль — false, файл не создаётся.
+        Assert.False(ProfileLoader.RestoreDefault(_dir, "no-such-profile"));
+        Assert.False(File.Exists(Path.Combine(_dir, "no-such-profile.json")));
     }
 
     public void Dispose()

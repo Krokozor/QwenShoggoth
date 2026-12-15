@@ -14,7 +14,10 @@ run/
 
 # User-specific config (создаётся автоматически при первом запуске).
 # C-1: канонический config — в корне репозитория (config/), legacy — в src/.
-# Профили (config/profiles/) версионируются (DESIGN §11), user-конфиг — нет.
+# Профили (config/profiles/) — user-данные: создаются из кодовых дефолтов
+# (ProfileLoader.EnsureDefaults) при первом запуске, не версионируются —
+# локальные правки не должны блокировать git pull (лаунчер требует чистое дерево).
+/config/profiles/
 src/Shoggoth.Host/config/servers.json
 src/Shoggoth.Host/config/gateway.json
 src/Shoggoth.Host/config/model-profiles.json

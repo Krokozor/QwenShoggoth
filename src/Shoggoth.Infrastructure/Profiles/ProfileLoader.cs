@@ -50,10 +50,41 @@ public static class ProfileLoader
     public static void EnsureDefaults(string profilesDir)
     {
         Directory.CreateDirectory(profilesDir);
-        WriteDefault(Path.Combine(profilesDir, "director.json"), DirectorProfile);
-        WriteDefault(Path.Combine(profilesDir, "manager.json"), ManagerProfile);
-        WriteDefault(Path.Combine(profilesDir, "worker.json"), WorkerProfile);
+        WriteDefault(Path.Combine(profilesDir, $"{DefaultProfiles.Director}.json"), DirectorProfile);
+        WriteDefault(Path.Combine(profilesDir, $"{DefaultProfiles.Manager}.json"), ManagerProfile);
+        WriteDefault(Path.Combine(profilesDir, $"{DefaultProfiles.Worker}.json"), WorkerProfile);
     }
+
+    /// <summary>
+    /// Восстановление профиля к кодовому дефолту (кнопка «восстановить дефолт»
+    /// в редакторе профилей): файл перезаписывается дефолтным JSON целиком.
+    /// Для id без кодового дефолта (пользовательский профиль) — false, ничего
+    /// не пишем. Дефолты не версионируются в git: файлы профилей — user-данные,
+    /// дефолты живут в коде и обновляются сборкой.
+    /// </summary>
+    public static bool RestoreDefault(string profilesDir, string profileId)
+    {
+        string? json = profileId switch
+        {
+            DefaultProfiles.Director => DirectorProfile,
+            DefaultProfiles.Manager => ManagerProfile,
+            DefaultProfiles.Worker => WorkerProfile,
+            _ => null,
+        };
+
+        if (json is null)
+        {
+            return false;
+        }
+
+        Directory.CreateDirectory(profilesDir);
+        AtomicFile.WriteAllText(Path.Combine(profilesDir, $"{profileId}.json"), json);
+        return true;
+    }
+
+    /// <summary>Есть ли для id кодовый дефолт (для кнопки «восстановить дефолт»).</summary>
+    public static bool HasDefault(string? profileId) =>
+        profileId is DefaultProfiles.Director or DefaultProfiles.Manager or DefaultProfiles.Worker;
 
     private static void WriteDefault(string path, string json)
     {
