@@ -14,6 +14,17 @@ public sealed record ModelProfile
 {
     public string? Name { get; set; }
     public string? Description { get; set; }
+
+    /// <summary>
+    /// Показывать ли модель сервера рядом с именем (локальным оверрайдом или Id).
+    /// Выкл — в списках серверов и в справке директора только имя; стабильным
+    /// серверам с неизменной моделью этого достаточно. Вкл — добавляется модель
+    /// (те, кто часто меняет модели, видят, какая именно сейчас крутится).
+    /// Дефолт false. Влияет и на UI, и на <see cref="ModelProfiles.DirectorNote"/>,
+    /// чтобы юзер и директор видели одну и ту же картину.
+    /// </summary>
+    public bool ShowModelInfo { get; set; }
+
     public int? ContextLimit { get; set; }
     public int? MaxTokens { get; set; }
     public double? Temperature { get; set; }
@@ -163,9 +174,12 @@ public sealed class ModelProfiles
             if (!endpoint.Enabled || slots.GetState(endpoint.Id) != EndpointState.Up) continue;
             var profile = Find(endpoint);
             if (profile is null || (profile.Name is null && profile.Description is null)) continue;
+            // Имя и модель — из единого источника ServerDisplay: директор видит
+            // ровно то, что показывает юзеру UI (модель — только при ShowModelInfo).
             var row = JsonSerializer.Serialize(new
             {
-                server = endpoint.Id, model = endpoint.Model, name = profile.Name,
+                server = endpoint.Id, name = profile.Name,
+                model = ServerDisplay.VisibleModel(endpoint, profile),
                 description = profile.Description, context = profile.ContextFor(endpoint), maxTokens = profile.MaxTokens
             }, Json);
             if (rows.Length + row.Length <= 4096) rows.AppendLine(row);

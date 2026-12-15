@@ -1,3 +1,5 @@
+using Shoggoth.Core.Tools.Images;
+
 namespace Shoggoth.Core.Chat;
 
 /// <summary>
@@ -14,21 +16,20 @@ public sealed class MultimodalOptions
     /// <summary>
     /// Whitelist MIME-типов загрузок. Скоуп волны 2 — только картинки; прочее
     /// отклоняется с 400 (шов под text/*-инлайн — бэклог, см. план MULTIMODAL).
+    /// Дефолт — из <see cref="ImageMimes.DefaultAllowedMimeTypes"/> (единый
+    /// источник с ext→mime-картой и рендером markdown); конфиг может переопределить.
     /// </summary>
     public List<string> AllowedMimeTypes { get; set; } =
-    [
-        "image/png",
-        "image/jpeg",
-        "image/gif",
-        "image/webp",
-    ];
+        ImageMimes.DefaultAllowedMimeTypes.ToList();
 
     /// <summary>
     /// Токен-оценка на одно вложение для компакции (MULTIMODAL волна 4):
     /// ContextCompactor не знает реальный размер картинки в токенах, поэтому
     /// прибавляет эту константу на attachment.
     /// </summary>
-    public int ImageTokenEstimate { get; set; } = 1024;
+    public const int DefaultImageTokenEstimate = 1024;
+
+    public int ImageTokenEstimate { get; set; } = DefaultImageTokenEstimate;
 
     /// <summary>Нелегитимные значения (правки руками) → дефолты класса.</summary>
     public void Sanitize()

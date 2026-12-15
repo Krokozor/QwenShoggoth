@@ -398,10 +398,12 @@ public sealed partial class SlotManager
     }
 
     /// <summary>
-    /// Endpoint + клиент из РАЗРЕШЁННОГО списка (фоновые джобы, BACKGROUND_JOBS.md):
-    /// лучший доступный из <paramref name="allowedIds"/> (по priority, затем id).
-    /// Пустой/null список — любой доступный endpoint. Null — в списке нет доступного
-    /// endpoint'а: джоба ждёт (это НЕ отказ, попытка не тратится).
+    /// Endpoint + клиент из РАЗРЕШЁННОГО списка (фоновые джобы, BACKGROUND_JOBS.md).
+    /// Пустой/null список (авто) — лучший доступный по глобальному <see cref="ServerEndpoint.Priority"/>.
+    /// Непустой список — первый доступный в порядке списка (порядок = приоритет,
+    /// задаётся перетаскиванием в селекторе); если в списке нет доступного сервера —
+    /// null и джоба ждёт (это НЕ отказ, попытка не тратится): список — ограничение,
+    /// на авто он не падает.
     /// </summary>
     public (ServerEndpoint Endpoint, ILlmClient Client)? TryResolveFromAllowed(
         IReadOnlyList<string>? allowedIds, int slotPriority, string? actorId = null)
@@ -409,12 +411,32 @@ public sealed partial class SlotManager
         ServerEndpoint? endpoint;
         lock (_gate)
         {
-            endpoint = _endpoints
-                .Where(e => (allowedIds is null || allowedIds.Count == 0 || allowedIds.Contains(e.Id))
-                            && IsAvailable(e))
-                .OrderByDescending(e => e.Priority)
-                .ThenBy(e => e.Id, StringComparer.Ordinal)
-                .FirstOrDefault();
+            if (allowedIds is null || allowedIds.Count == 0)
+            {
+                // Авто: явного списка нет — выбор по глобальному приоритету.
+                endpoint = _endpoints
+                    .Where(IsAvailable)
+                    .OrderByDescending(e => e.Priority)
+                    .ThenBy(e => e.Id, StringComparer.Ordinal)
+                    .FirstOrDefault();
+            }
+            else
+            {
+                // Явный whitelist: приоритет = позиция в списке (порядок из
+                // селектора), а не глобальный Priority. Позиции кладём в словарь
+                // (первое вхождение побеждает) — IReadOnlyList.IndexOf нет.
+                var position = new Dictionary<string, int>(StringComparer.Ordinal);
+                for (var i = 0; i < allowedIds.Count; i++)
+                {
+                    position.TryAdd(allowedIds[i], i);
+                }
+
+                endpoint = _endpoints
+                    .Where(e => IsAvailable(e) && position.ContainsKey(e.Id))
+                    .OrderBy(e => position[e.Id])
+                    .ThenBy(e => e.Id, StringComparer.Ordinal)
+                    .FirstOrDefault();
+            }
         }
 
         if (endpoint is null)

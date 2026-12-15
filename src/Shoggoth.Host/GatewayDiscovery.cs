@@ -36,6 +36,21 @@ public sealed class GatewayDiscovery : BackgroundService
     private int _failures;
 
     /// <summary>
+    /// Интервал опроса шлюза capacity. Тот же интервал декларируется в статусе
+    /// UI — строка берётся из этой константы, чтобы не разойтись.
+    /// </summary>
+    private static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(5);
+
+    /// <summary>Таймаут одного HTTP-запроса к шлюзу (capacity/servers — лёгкие GET).</summary>
+    private static readonly TimeSpan HttpRequestTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>Кап буфера ответа capacity/servers (списки моделей невелики).</summary>
+    private const int MaxResponseBufferBytes = 1024 * 1024;
+
+    /// <summary>Сколько опросов подряд без ответа — объявить шлюз недоступным.</summary>
+    private const int MaxPollFailures = 3;
+
+    /// <summary>
     /// ConfigureAsync/DisconnectAsync сами меняют routing (включают/выключают
     /// способ) — OnRoutingChanged на их Set() не должен запускать лишний
     /// RefreshAsync: снимок уже применён внутри, а двойной прогон тратил бы
@@ -52,8 +67,8 @@ public sealed class GatewayDiscovery : BackgroundService
         _file = file;
         _http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         {
-            Timeout = TimeSpan.FromSeconds(5),
-            MaxResponseContentBufferSize = 1024 * 1024,
+            Timeout = HttpRequestTimeout,
+            MaxResponseContentBufferSize = MaxResponseBufferBytes,
         };
         routing.Changed += OnRoutingChanged;
         if (!File.Exists(file)) return;
@@ -147,7 +162,7 @@ public sealed class GatewayDiscovery : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        using var timer = new PeriodicTimer(RefreshInterval);
         do { await RefreshAsync(stoppingToken); }
         while (await timer.WaitForNextTickAsync(stoppingToken));
     }
@@ -163,7 +178,7 @@ public sealed class GatewayDiscovery : BackgroundService
                 HttpRequestException or TaskCanceledException or JsonException or InvalidDataException)
             {
                 bool denied = ex is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden };
-                if (denied || ++_failures >= 3)
+                if (denied || ++_failures >= MaxPollFailures)
                 {
                     _slots.SyncGateway([]);
                     Status = new(source.Url, denied ? "Проверьте ключ шлюза" : "Шлюз недоступен. Повторяем подключение", []);
@@ -295,7 +310,7 @@ public sealed class GatewayDiscovery : BackgroundService
             }, m.Free + m.QueueFree);
         }).ToArray());
         _failures = 0;
-        Status = new(source.Url, $"Обновлено в {DateTime.Now:HH:mm:ss} · каждые 5 с", models);
+        Status = new(source.Url, $"Обновлено в {DateTime.Now:HH:mm:ss} · каждые {RefreshInterval.TotalSeconds:F0} с", models);
     }
 
     public override void Dispose()

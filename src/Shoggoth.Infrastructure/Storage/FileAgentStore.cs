@@ -30,23 +30,22 @@ public sealed class FileAgentStore : IAgentStore
 
     private readonly HashSet<string> _warnedCorrupt = new(StringComparer.Ordinal);
 
-    // Имена файлов/каталогов внутри agents/<id>/ (wire-формат, DESIGN.md §8.2).
-    private const string AgentsDir = "agents";
+    // Имена файлов внутри agents/<id>/ (wire-формат, DESIGN.md §8.2). Каталоги
+    // agents/attachments/uploads — в AgentFileNames (их строят и снаружи:
+    // upload-песочница Host, OutputSearch).
     private const string StateFileName = "state.json";
     private const string HistoryFileName = "history.jsonl";
     private const string HistoryBackupFileName = "history.backup.jsonl";
     private const string InboxFileName = "inbox.jsonl";
     private const string LayersFileName = "layers.json";
     private const string TodoFileName = "todo.json";
-    private const string AttachmentsDir = "attachments";
-    private const string UploadsDir = "uploads";
 
     public FileAgentStore(JsonFileStore store) => _store = store;
 
     /// <summary>Хранилище закрыто (проект удаляется): записи глушатся.</summary>
     public bool IsClosed => _store.IsClosed;
 
-    private static string AgentDir(string agentId) => Path.Combine(AgentsDir, agentId);
+    private static string AgentDir(string agentId) => Path.Combine(AgentFileNames.AgentsDir, agentId);
 
     public AgentStateRecord? LoadState(string agentId)
     {
@@ -60,7 +59,7 @@ public sealed class FileAgentStore : IAgentStore
     {
         lock (_gate)
         {
-            var root = _store.Resolve(AgentsDir);
+            var root = _store.Resolve(AgentFileNames.AgentsDir);
             if (!Directory.Exists(root))
             {
                 return [];
@@ -200,7 +199,7 @@ public sealed class FileAgentStore : IAgentStore
             }
 
             var name = $"att_{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}_{Guid.NewGuid().ToString("N")[..8]}.txt";
-            var relative = Path.Combine(AgentDir(agentId), AttachmentsDir, name);
+            var relative = Path.Combine(AgentDir(agentId), AgentFileNames.AttachmentsDir, name);
             // Цензура секретов (волна S): артефакт вывода тулзы — персистентный
             // файл, зарегистрированные credentials в него не пишем.
             _store.WriteText(relative, SecretRedactor.Redact(content));
@@ -224,7 +223,7 @@ public sealed class FileAgentStore : IAgentStore
             var safeName = SanitizeUploadName(fileName);
             var name =
                 $"up_{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}_{Guid.NewGuid().ToString("N")[..8]}_{safeName}";
-            var relative = Path.Combine(AgentDir(agentId), UploadsDir, name);
+            var relative = Path.Combine(AgentDir(agentId), AgentFileNames.UploadsDir, name);
 
             // Resolve валидирует песочницу (путь под корнем хранилища); каталог
             // uploads/ может не существовать — создаём.

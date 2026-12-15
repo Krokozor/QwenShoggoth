@@ -230,7 +230,7 @@ public class BackgroundJobTests : IDisposable
     // ── Резолв endpoint'а из разрешённого списка ───────────────────────────
 
     [Fact]
-    public void ResolveFromAllowed_PicksBestAvailableFromList()
+    public void ResolveFromAllowed_ListOrderBeatsGlobalPriority()
     {
         var slots = new SlotManager(
             [
@@ -239,9 +239,27 @@ public class BackgroundJobTests : IDisposable
             ],
             _ => new ScriptedLlmClient());
 
+        // «low» стоит в списке первым, хотя его глобальный Priority ниже, чем у «high».
+        // Порядок в списке (приоритет из селектора) важнее глобального Priority.
         var resolved = slots.TryResolveFromAllowed(["low", "high"], slotPriority: -10);
         Assert.NotNull(resolved);
-        Assert.Equal("high", resolved!.Value.Endpoint.Id); // лучший из списка
+        Assert.Equal("low", resolved!.Value.Endpoint.Id);
+    }
+
+    [Fact]
+    public void ResolveFromAllowed_EmptyList_UsesGlobalPriority()
+    {
+        var slots = new SlotManager(
+            [
+                new ServerEndpoint { Id = "low", BaseUrl = "http://low/v1", Priority = 1 },
+                new ServerEndpoint { Id = "high", BaseUrl = "http://high/v1", Priority = 10 },
+            ],
+            _ => new ScriptedLlmClient());
+
+        // Пустой список = авто: выбор по глобальному Priority, а не по порядку.
+        var resolved = slots.TryResolveFromAllowed([], slotPriority: -10);
+        Assert.NotNull(resolved);
+        Assert.Equal("high", resolved!.Value.Endpoint.Id);
     }
 
     [Fact]

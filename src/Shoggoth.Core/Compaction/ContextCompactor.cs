@@ -98,7 +98,7 @@ public sealed class ContextCompactor
     /// </remarks>
     public static int EstimateTokens(
         IReadOnlyList<ChatMessage> messages,
-        int imageTokenEstimate = 1024)
+        int imageTokenEstimate = MultimodalOptions.DefaultImageTokenEstimate)
     {
         var chars = 0;
         var images = 0;

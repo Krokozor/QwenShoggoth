@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Markdig;
+using Shoggoth.Core.Tools.Images;
 
 namespace Shoggoth.Host;
 
@@ -53,9 +54,11 @@ public static partial class AgentMarkdown
     }
 
     /// <summary>
-    /// Разрешены: http/https/mailto (href); http/https и data:image/(png|jpeg|jpg|gif|
-    /// webp|avif|bmp) (src); относительные URL (без схемы). Браузерные трюки (регистр,
-    /// ведущие/хвостовые пробелы, control-символы внутри схемы) вычищаются до проверки.
+    /// Разрешены: http/https/mailto (href); http/https и data:image/&lt;mime из
+    /// whitelist картинок&gt; (src); относительные URL (без схемы). Whitelist —
+    /// <see cref="ImageMimes"/> (единый источник с загрузками и тулзами;
+    /// «image/jpg» — легаси-алиас jpeg). Браузерные трюки (регистр, ведущие/
+    /// хвостовые пробелы, control-символы внутри схемы) вычищаются до проверки.
     /// </summary>
     private static bool IsAllowedUrl(string url, bool isSrc)
     {
@@ -88,8 +91,7 @@ public static partial class AgentMarkdown
             var rest = cleaned[(colon + 1)..];
             var semicolon = rest.IndexOf(';');
             var mime = (semicolon >= 0 ? rest[..semicolon] : rest).ToLowerInvariant();
-            return mime is "image/png" or "image/jpeg" or "image/jpg" or "image/gif"
-                or "image/webp" or "image/avif" or "image/bmp";
+            return ImageMimes.IsAllowed(mime);
         }
 
         return false;

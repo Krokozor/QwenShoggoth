@@ -1,0 +1,326 @@
+@*
+    Стандартизированный селектор серверов (волна «стандартизируем селектор» +
+    SERVER_PREFERENCE: упорядоченный белый список).
+
+    Три режима (Mode):
+      • Single  — пин сервера (клик выбирает один, опционально кнопка питания);
+      • Multi   — мультивыбор (галочки, несколько серверов);
+      • Ordered — упорядоченный белый список: приоритет = порядок строк,
+                  drag-and-drop за шторку (wwwroot/server-picker-sort.js),
+                  «сироты» с крестиком «забыть», а когда серверов нет вовсе —
+                  состояние «список серверов пуст» (к пустоте политика не
+                  применима, поэтому «авто» не показываем).
+
+    Опция «авто» (AllowAuto): когда ничего не выбрано, она активна и гасит
+    остальной список (dimmed), но тот остаётся кликабельным — клик выходит из
+    авто-режима. Имена — через ServerDisplay (единый источник отображения).
+*@
+@inject SlotManager Slots
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+@if (Mode == ServerPickerMode.Ordered)
+{
+    <div class="server-picker" data-picker-id="@_pickerId">
+        @if (AllowAuto && HasServers)
+        {
+            <button type="button" class="server-picker-item server-picker-auto @(IsAutoActive ? "sel" : "")"
+                    @onclick="SelectAutoAsync">
+                <span class="server-picker-name">— (авто)</span>
+                @if (IsAutoActive)
+                {
+                    <span class="server-picker-mark">✓</span>
+                }
+            </button>
+        }
+        @if (!HasServers && !Orphans.Any())
+        {
+            <p class="muted server-picker-empty">
+                Список серверов пуст — добавьте серверы на вкладке «Серверы».
+            </p>
+        }
+        else
+        {
+            <div class="server-picker-list">
+                @foreach (var id in SelectedNonOrphans)
+                {
+                    var endpoint = Endpoints.First(e => e.Id == id);
+                    <div class="server-picker-row" data-server-id="@id" @key="@id"
+                         @onclick="() => RemoveAsync(id)" title="Убрать из списка">
+                        <span class="server-picker-grip" @onclick:stopPropagation aria-hidden="true"
+                              title="Перетащить — изменить приоритет">⠿</span>
+                        @if (ShowStatus)
+                        {
+                            <span class="ws-slot-dot @(DotClass(endpoint))"></span>
+                        }
+                        <span class="server-picker-name">@ServerDisplay.Label(endpoint, Slots.ModelProfiles.Find(endpoint))</span>
+                        @* «Забыть» (✕) — только для выключенных серверов: у рабочего сервера
+                           удаление из списка = клик по строке, глобально «забывать» его не нужно. *@
+                        @if (!endpoint.Enabled)
+                        {
+                            <button type="button" class="server-picker-forget" @onclick:stopPropagation
+                                    title="Забыть сервер: убрать из всех списков и пинов"
+                                    @onclick="() => OnForget.InvokeAsync(id)">✕</button>
+                        }
+                    </div>
+                }
+            </div>
+            @foreach (var orphan in Orphans)
+            {
+                <div class="server-picker-row server-picker-orphan-row">
+                    <span class="ws-slot-dot off"></span>
+                    <span class="server-picker-name muted"
+                          title="Сервера больше нет в конфигурации — можно забыть">
+                        @orphan
+                    </span>
+                    <button type="button" class="server-picker-forget"
+                            title="Забыть сервер: убрать из всех списков и пинов"
+                            @onclick="() => OnForget.InvokeAsync(orphan)">✕</button>
+                </div>
+            }
+            <div class="server-picker-available">
+                @foreach (var endpoint in Endpoints.Where(e => !Selected.Contains(e.Id)))
+                {
+                    <div class="server-picker-row server-picker-available-row"
+                         @onclick="() => AddAsync(endpoint.Id)" title="Добавить в список">
+                        @if (ShowStatus)
+                        {
+                            <span class="ws-slot-dot @(DotClass(endpoint))"></span>
+                        }
+                        <span class="server-picker-name">@ServerDisplay.Label(endpoint, Slots.ModelProfiles.Find(endpoint))</span>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+}
+else
+{
+    <div class="server-picker">
+        @if (AllowAuto)
+        {
+            <button type="button" class="server-picker-item server-picker-auto @(IsAutoActive ? "sel" : "")"
+                    @onclick="SelectAutoAsync">
+                <span class="server-picker-name">— (авто)</span>
+                @if (IsAutoActive)
+                {
+                    <span class="server-picker-mark">✓</span>
+                }
+            </button>
+        }
+        <div class="server-picker-list @(IsAutoActive && AllowAuto ? "dimmed" : "")">
+            @foreach (var endpoint in Endpoints)
+            {
+                var isSelected = Selected.Contains(endpoint.Id);
+                var rowClass = "server-picker-item"
+                    + (isSelected ? " sel" : "")
+                    + (endpoint.Enabled ? "" : " off");
+                if (Mode == ServerPickerMode.Single)
+                {
+                    <div class="@rowClass">
+                        <button type="button" class="server-picker-pick"
+                                disabled="@(!AllowDisabled && !endpoint.Enabled)"
+                                @onclick="() => SelectSingleAsync(endpoint.Id)"
+                                title="@(endpoint.Enabled
+                                    ? $"Выбрать сервер {endpoint.Id}"
+                                    : $"Сервер {endpoint.Id} выключен — включите его, чтобы выбрать")">
+                            @if (ShowStatus)
+                            {
+                                <span class="ws-slot-dot @(DotClass(endpoint))"></span>
+                            }
+                            <span class="server-picker-name">@ServerDisplay.Label(endpoint, Slots.ModelProfiles.Find(endpoint))</span>
+                            @if (isSelected)
+                            {
+                                <span class="server-picker-mark">✓</span>
+                            }
+                        </button>
+                        @if (ShowPowerToggle)
+                        {
+                            <button type="button" class="server-picker-power"
+                                    title="@(endpoint.Enabled
+                                        ? $"Выключить сервер {endpoint.Id}: перестанет выбираться автоматически и для пиннинга"
+                                        : $"Включить сервер {endpoint.Id}: вернётся в маршрутизацию")"
+                                    @onclick="() => OnToggleEnabled.InvokeAsync(endpoint.Id)">
+                                <svg class="power-icon" aria-hidden="true"><use href="#i-power" /></svg>
+                            </button>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <label class="@rowClass">
+                        <input type="checkbox" checked="@isSelected"
+                               disabled="@(!AllowDisabled && !endpoint.Enabled)"
+                               @onchange="() => ToggleAsync(endpoint.Id)" />
+                        @if (ShowStatus)
+                        {
+                            <span class="ws-slot-dot @(DotClass(endpoint))"></span>
+                        }
+                        <span class="server-picker-name">@ServerDisplay.Label(endpoint, Slots.ModelProfiles.Find(endpoint))</span>
+                    </label>
+                }
+            }
+            @foreach (var orphan in Orphans)
+            {
+                <div class="server-picker-item orphan">
+                    <span class="ws-slot-dot off"></span>
+                    <span class="server-picker-name muted"
+                          title="Сервера больше нет в конфигурации — можно забыть">
+                        @orphan
+                    </span>
+                    <button type="button" class="server-picker-forget"
+                            title="Забыть сервер: убрать из всех списков и пинов"
+                            @onclick="() => OnForget.InvokeAsync(orphan)">✕</button>
+                </div>
+            }
+            @if (Endpoints.Count == 0 && !Orphans.Any())
+            {
+                <p class="muted server-picker-empty">Серверов нет — добавьте на вкладке «Серверы».</p>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>Текущие серверы, доступные для выбора.</summary>
+    [Parameter] public IReadOnlyList<ServerEndpoint> Endpoints { get; set; } = [];
+
+    /// <summary>Выбранные Id (Single: 0..1; Multi/Ordered: 0..n; включая «сирот»).</summary>
+    [Parameter] public IReadOnlyList<string> Selected { get; set; } = [];
+
+    /// <summary>Режим селектора (см. <see cref="ServerPickerMode"/>).</summary>
+    [Parameter] public ServerPickerMode Mode { get; set; } = ServerPickerMode.Multi;
+
+    /// <summary>Показывать опцию «авто» (ничего не выбрано).</summary>
+    [Parameter] public bool AllowAuto { get; set; } = true;
+
+    /// <summary>Показывать статус-индикатор (Up/Down/выключен).</summary>
+    [Parameter] public bool ShowStatus { get; set; } = true;
+
+    /// <summary>Показывать кнопку питания (вкл/выкл маршрутизации) рядом с сервером.</summary>
+    [Parameter] public bool ShowPowerToggle { get; set; }
+
+    /// <summary>Разрешать отмечать/выбирать выключенные серверы.</summary>
+    [Parameter] public bool AllowDisabled { get; set; } = true;
+
+    /// <summary>Выбор изменился — приходит новый список Id.</summary>
+    [Parameter] public EventCallback<IReadOnlyList<string>> OnSelectionChanged { get; set; }
+
+    /// <summary>Нажали «забыть» на сироте — приходит её Id.</summary>
+    [Parameter] public EventCallback<string> OnForget { get; set; }
+
+    /// <summary>Нажали кнопку питания на сервере — приходит его Id.</summary>
+    [Parameter] public EventCallback<string> OnToggleEnabled { get; set; }
+
+    // ── Ordered: drag-and-drop реордер (server-picker-sort.js) ──────────
+
+    /// <summary>Id экземпляра списка для JS-реестра (на странице может быть несколько списков).</summary>
+    private readonly string _pickerId = Guid.NewGuid().ToString("N");
+
+    private DotNetObjectReference<ServerPicker>? _dotNetRef;
+
+    /// <summary>Есть ли серверы вообще (к пустоте политика не применима).</summary>
+    private bool HasServers => Endpoints.Count > 0;
+
+    /// <summary>Выбранные существующие серверы (в порядке Selected) — их реорядят.</summary>
+    private IEnumerable<string> SelectedNonOrphans =>
+        Selected.Where(id => Endpoints.Any(e => e.Id == id));
+
+    /// <summary>«Авто» активна, когда ничего не выбрано.</summary>
+    private bool IsAutoActive => Selected.Count == 0;
+
+    /// <summary>
+    /// Id, которых нет среди серверов вообще (были выбраны, сервер исчез) — «сироты».
+    /// Считаем по полному списку онлайн-серверов (Slots.Endpoints), а не по
+    /// отображаемому: сервер из отключённой категории (тумблер «Напрямую»/«Гейтвей»)
+    /// существует, просто не показывается, — сиротой он быть не должен.
+    /// </summary>
+    private IEnumerable<string> Orphans =>
+        Selected.Where(id => Slots.Endpoints.All(e => !string.Equals(e.Id, id, StringComparison.Ordinal)));
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && Mode == ServerPickerMode.Ordered)
+        {
+            _dotNetRef ??= DotNetObjectReference.Create(this);
+            try
+            {
+                await JS.InvokeAsync<object>("serverPickerSort.register", _pickerId, _dotNetRef);
+            }
+            catch
+            {
+                // JS не загрузился — реордер недоступен; косметика, хост не роняем.
+            }
+        }
+    }
+
+    /// <summary>Новый порядок строк от server-picker-sort.js (реордер за grip).</summary>
+    [JSInvokable]
+    public Task OnReorder(string[] order)
+    {
+        if (order is null || order.Length == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        // order — новый порядок существующих выбранных серверов; сироты (их в
+        // order нет) дописываем в конец, сохраняя их относительный порядок.
+        var orphans = Selected
+            .Where(id => !order.Contains(id, StringComparer.Ordinal)
+                         && !Endpoints.Any(e => e.Id == id))
+            .ToList();
+        var next = order.Concat(orphans).Distinct(StringComparer.Ordinal).ToList();
+        return OnSelectionChanged.InvokeAsync(next);
+    }
+
+    private string DotClass(ServerEndpoint e) =>
+        !e.Enabled ? "off" : Slots.GetState(e.Id) == EndpointState.Up ? "ok" : "err";
+
+    /// <summary>«Авто»: сбросить выбор (Single — снять пин, Multi/Ordered — очистить список).</summary>
+    private Task SelectAutoAsync() => OnSelectionChanged.InvokeAsync(Array.Empty<string>());
+
+    /// <summary>Single: выбрать сервер (повторный клик не снимает пин — для этого есть «авто»).</summary>
+    private Task SelectSingleAsync(string id) =>
+        Selected.Contains(id) ? Task.CompletedTask : OnSelectionChanged.InvokeAsync(new[] { id });
+
+    /// <summary>Multi: переключить сервер в выборе.</summary>
+    private Task ToggleAsync(string id)
+    {
+        var next = Selected.ToList();
+        if (!next.Remove(id))
+        {
+            next.Add(id);
+        }
+
+        return OnSelectionChanged.InvokeAsync(next);
+    }
+
+    /// <summary>Ordered: убрать сервер из списка.</summary>
+    private Task RemoveAsync(string id) =>
+        OnSelectionChanged.InvokeAsync(Selected.Where(x => !string.Equals(x, id, StringComparison.Ordinal)).ToList());
+
+    /// <summary>Ordered: добавить сервер в конец списка.</summary>
+    private Task AddAsync(string id) =>
+        Selected.Contains(id)
+            ? Task.CompletedTask
+            : OnSelectionChanged.InvokeAsync(Selected.Concat(new[] { id }).ToList());
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_dotNetRef is not null)
+        {
+            try
+            {
+                await JS.InvokeAsync<object>("serverPickerSort.unregister", _pickerId);
+            }
+            catch
+            {
+                // JS уже не доступен — игнор.
+            }
+
+            _dotNetRef.Dispose();
+        }
+
+        GC.SuppressFinalize(this);
+    }
+}

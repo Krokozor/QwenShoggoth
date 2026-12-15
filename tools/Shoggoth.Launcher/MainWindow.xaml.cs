@@ -28,6 +28,20 @@ public partial class MainWindow : Window
     private const string WatchdogProcessName = "Shoggoth.Watchdog";
     private const string HostProcessName = "Shoggoth.Host";
 
+    // Тайминги UI-опроса и служебных операций (единый источник — этот блок):
+    // HealthRequestTimeout — запрос /health; StatusPollInterval — период опроса
+    // статуса; ElapsedTickInterval — тик «прошло мм:сс»; AutoUpdateInterval —
+    // период автоскачивания с гита; BuildProgressHideDelay — сколько финальное
+    // состояние панели прогресса висит перед скрытием; GitProbeTimeout — дедлайн
+    // детекта «git --version»; InstallDrainGraceMs — drain-грейс инсталлера.
+    private static readonly TimeSpan HealthRequestTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan StatusPollInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan ElapsedTickInterval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan AutoUpdateInterval = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan BuildProgressHideDelay = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan GitProbeTimeout = TimeSpan.FromSeconds(5);
+    private const int InstallDrainGraceMs = 5000;
+
     private static readonly Brush ProgressBrush =
         new SolidColorBrush(Color.FromRgb(0x4f, 0x8c, 0xff));
 
@@ -46,7 +60,7 @@ public partial class MainWindow : Window
 
     private readonly string _repoRoot;
     private readonly string _runDir;
-    private readonly HttpClient _health = new() { Timeout = TimeSpan.FromSeconds(3) };
+    private readonly HttpClient _health = new() { Timeout = HealthRequestTimeout };
     private readonly DispatcherTimer _pollTimer;
     private readonly DispatcherTimer _tickTimer;
 
@@ -90,19 +104,19 @@ public partial class MainWindow : Window
         RunTestsCheckBox.IsChecked = LoadRunTestsPref();
         _settingsLoaded = true;
 
-        _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _pollTimer = new DispatcherTimer { Interval = StatusPollInterval };
         _pollTimer.Tick += async (_, _) => await PollStatusAsync();
         _pollTimer.Start();
 
-        _tickTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _tickTimer = new DispatcherTimer { Interval = ElapsedTickInterval };
         _tickTimer.Tick += (_, _) => UpdateElapsed();
 
         // Автоскачивание с гита: стартует чекбоксом, не сам по себе.
-        _autoUpdateTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
+        _autoUpdateTimer = new DispatcherTimer { Interval = AutoUpdateInterval };
         _autoUpdateTimer.Tick += async (_, _) => await AutoUpdatePassAsync();
 
-        // Финальное состояние панели прогресса показываем 8 с, затем прячем.
-        _hideBuildProgressTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+        // Финальное состояние панели прогресса показываем BuildProgressHideDelay, затем прячем.
+        _hideBuildProgressTimer = new DispatcherTimer { Interval = BuildProgressHideDelay };
         _hideBuildProgressTimer.Tick += (_, _) =>
         {
             _hideBuildProgressTimer.Stop();
@@ -983,7 +997,7 @@ public partial class MainWindow : Window
                 return null;
             }
 
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var timeout = new CancellationTokenSource(GitProbeTimeout);
             var output = await process.StandardOutput.ReadToEndAsync(timeout.Token);
             await process.WaitForExitAsync(timeout.Token);
             return process.ExitCode == 0 ? output.Trim() : null;
@@ -1097,7 +1111,7 @@ public partial class MainWindow : Window
             // Ограниченный перегруз ждёт drain асинхронных читателей —
             // последние строки лога инсталлера попадают в LogBox (перегруз
             // без параметров flush не гарантирует).
-            process.WaitForExit(5000);
+            process.WaitForExit(InstallDrainGraceMs);
 
             Log(process.ExitCode == 0
                 ? $"=== {target} установлен ==="

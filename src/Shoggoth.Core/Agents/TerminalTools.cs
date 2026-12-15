@@ -1,3 +1,4 @@
+using Shoggoth.Core.Board;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Tools;
 
@@ -36,30 +37,32 @@ public static class TerminalTools
         {
             Name = ToolNames.AskHuman,
             Description = "Director only. Ask the human one or more questions (a survey). " +
-                "Each question has a short header, the question text, and 2-6 options with a label " +
+                $"Each question has a short header, the question text, and {AskHumanPayload.MinOptions}-{AskHumanPayload.MaxOptions} options with a label " +
                 "and an optional description; set multiple=true to allow picking several options. " +
                 "Put your recommendation and the consequences into the question text or option " +
                 "descriptions. The turn ends. The answers - or an explicit refusal - arrive in your " +
                 "inbox; use them to plan (create/update cards as needed). Do not treat the decision " +
                 "as made until the answer arrives.",
-            ParametersJsonSchema = """
+            // Лимиты — из AskHumanPayload (единый источник со валидатором),
+            // иначе схема и валидатор разъедутся.
+            ParametersJsonSchema = $$"""
                 {
                   "type":"object",
                   "properties":{
                     "questions":{
-                      "type":"array","minItems":1,"maxItems":5,
+                      "type":"array","minItems":{{AskHumanPayload.MinQuestions}},"maxItems":{{AskHumanPayload.MaxQuestions}},
                       "items":{
                         "type":"object",
                         "properties":{
-                          "header":{"type":"string","maxLength":60},
-                          "question":{"type":"string","maxLength":1000},
+                          "header":{"type":"string","maxLength":{{AskHumanPayload.HeaderMaxChars}}},
+                          "question":{"type":"string","maxLength":{{AskHumanPayload.QuestionMaxChars}}},
                           "options":{
-                            "type":"array","minItems":2,"maxItems":6,
+                            "type":"array","minItems":{{AskHumanPayload.MinOptions}},"maxItems":{{AskHumanPayload.MaxOptions}},
                             "items":{
                               "type":"object",
                               "properties":{
-                                "label":{"type":"string","maxLength":80},
-                                "description":{"type":"string","maxLength":300}
+                                "label":{"type":"string","maxLength":{{AskHumanPayload.LabelMaxChars}}},
+                                "description":{"type":"string","maxLength":{{AskHumanPayload.OptionDescriptionMaxChars}}}
                               },
                               "required":["label"]
                             }

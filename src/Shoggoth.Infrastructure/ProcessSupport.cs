@@ -18,6 +18,12 @@ internal static class ProcessSupport
     public static readonly TimeSpan DefaultPipeReadGrace = TimeSpan.FromSeconds(5);
 
     /// <summary>
+    /// Дедлайн best-effort чтения в SafeAsync: процесс уже мёртв/убит, пайпы
+    /// могут висеть — ждём полсекунды и отдаём что есть (или пусто).
+    /// </summary>
+    private static readonly TimeSpan BestEffortReadDeadline = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>
     /// Потолок вывода процесса (W5-4, аудит волны 5): ReadToEndAsync без капа —
     /// одна команда с гигабайтным выводом роняет хост по OOM (кап AgentLoop
     /// применяется ПОСЛЕ полной материализации строки). При превышении хвост
@@ -78,7 +84,7 @@ internal static class ProcessSupport
     public static async Task<(string Text, bool Truncated)> SafeAsync(
         Task<(string Text, bool Truncated)> task)
     {
-        var completed = await Task.WhenAny(task, Task.Delay(500));
+        var completed = await Task.WhenAny(task, Task.Delay(BestEffortReadDeadline));
         return completed == task && task.IsCompletedSuccessfully ? task.Result : ("", false);
     }
 

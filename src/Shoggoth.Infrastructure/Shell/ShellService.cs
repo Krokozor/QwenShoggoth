@@ -26,6 +26,14 @@ public sealed class ShellService : IShellService
     private readonly ShellLimits? _limits;
     private readonly SemaphoreSlim _buildGate = new(1, 1);
 
+    /// <summary>
+    /// Таймауты best-effort CIM-запроса потомков (FindLiveChildrenAsync):
+    /// чтение вывода и грейс на WaitForExit перед kill. Запрос диагностический —
+    /// вечно ждать нельзя, а powershell.exe на медленной машине отвечает не сразу.
+    /// </summary>
+    private static readonly TimeSpan ChildQueryReadTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan ChildQueryExitGrace = TimeSpan.FromMilliseconds(2000);
+
     public ShellService()
         : this(ProcessSupport.DefaultMaxOutputChars, log: null)
     {
@@ -311,8 +319,8 @@ public sealed class ShellService : IShellService
 
             var json = await ps.StandardOutput
                 .ReadToEndAsync()
-                .WaitAsync(TimeSpan.FromSeconds(15), cancellationToken);
-            if (!ps.WaitForExit(2000))
+                .WaitAsync(ChildQueryReadTimeout, cancellationToken);
+            if (!ps.WaitForExit(ChildQueryExitGrace))
             {
                 try
                 {

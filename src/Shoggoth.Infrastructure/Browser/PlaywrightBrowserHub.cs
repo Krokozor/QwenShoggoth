@@ -36,10 +36,18 @@ public sealed class PlaywrightBrowserHub : IBrowserHub, IAsyncDisposable
 {
     private const int MaxExtractChars = 2_000_000;
     private const int SettleWindowMs = 1200;
+    private const int SettlePollMs = 100;
+    private const int DomReadyTimeoutMs = 5000;
+    private const int ClickSettleDelayMs = 200;
     private const int AbsentPollMs = 200;
     private const int ConsoleBufferCap = 100;
     private const int NetworkBufferCap = 200;
     private const int FindCap = 50;
+
+    // Best-effort CIM-зачистка сирот Chromium (KillOrphanProcessesAsync):
+    // чтение вывода powershell и грейс на WaitForExit перед kill.
+    private const int OrphanKillReadTimeoutMs = 15_000;
+    private const int OrphanKillExitGraceMs = 2_000;
 
     private readonly BrowserConfig _config;
     private readonly string _userDataDir;
@@ -159,7 +167,7 @@ public sealed class PlaywrightBrowserHub : IBrowserHub, IAsyncDisposable
             else
             {
                 await page.Mouse.ClickAsync((float)x!.Value, (float)y!.Value);
-                await Task.Delay(200, cancellationToken);
+                await Task.Delay(ClickSettleDelayMs, cancellationToken);
             }
 
             return await ReadInfoAsync(page);
@@ -1561,14 +1569,14 @@ public sealed class PlaywrightBrowserHub : IBrowserHub, IAsyncDisposable
                 break;
             }
 
-            await Task.Delay(100, ct);
+            await Task.Delay(SettlePollMs, ct);
         }
 
         if (page.Url != urlBefore)
         {
             try
             {
-                await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded, new() { Timeout = 5000 });
+                await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded, new() { Timeout = DomReadyTimeoutMs });
             }
             catch (Exception ex) when (IsTimeout(ex) || ex is PlaywrightException)
             {
@@ -1657,8 +1665,9 @@ public sealed class PlaywrightBrowserHub : IBrowserHub, IAsyncDisposable
                 return;
             }
 
-            await process.StandardOutput.ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(15));
-            if (!process.WaitForExit(2000))
+            await process.StandardOutput.ReadToEndAsync()
+                .WaitAsync(TimeSpan.FromMilliseconds(OrphanKillReadTimeoutMs));
+            if (!process.WaitForExit(OrphanKillExitGraceMs))
             {
                 try
                 {

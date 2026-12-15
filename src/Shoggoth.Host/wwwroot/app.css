@@ -1206,7 +1206,7 @@ h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); }
 .mark-ok { color: var(--ok); font-weight: 700; }
 .mark-no { color: var(--err); font-weight: 700; }
 
-/* ROLE_TOOL_ACCESS: кликабельная матрица доступов (/tools). */
+/* ROLE_TOOL_ACCESS: кликабельная матрица доступов (каталог тулз). */
 .access-cell {
     text-align: center;
     cursor: pointer;
@@ -1215,7 +1215,7 @@ h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); }
 
 .access-cell:hover { background: rgba(110, 168, 254, 0.12); }
 
-/* ROLE_TOOL_ACCESS: редактор порядка тулз (Order-колонка /tools). */
+/* ROLE_TOOL_ACCESS: редактор порядка тулз (Order-колонка каталога). */
 .order-cell { text-align: center; }
 
 .order-input {
@@ -1597,6 +1597,187 @@ h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); }
     display: block;
     flex-shrink: 0;
 }
+
+/* Стандартизированный селектор серверов (ServerPicker): текущие серверы с
+   toggle-выбором + «сироты» ( Id, которых больше нет ) с кнопкой «забыть».
+   Сам список — «голый» (оформление даёт контейнер: попап-меню или панель),
+   поэтому одинаково смотрится и в дропдауне пина, и в настройках. */
+.server-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.server-picker-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 13px;
+    /* «авто» — это <button>: гасим дефолтный фон/рамку браузера, чтобы он
+       выглядел как обычный ряд (прозрачный), а не белая плашка. */
+    background: transparent;
+    border: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    width: 100%;
+}
+
+.server-picker-item:hover { background: var(--panel-2); }
+.server-picker-item.sel { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.server-picker-item.off { color: var(--muted); }
+.server-picker-item input[type="checkbox"] { accent-color: var(--accent); flex-shrink: 0; }
+
+.server-picker-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.server-picker-item.orphan { cursor: default; }
+.server-picker-item.orphan:hover { background: transparent; }
+
+/* Опция «авто»: активна, когда ничего не выбрано. */
+.server-picker-auto { font-style: italic; }
+.server-picker-auto .server-picker-name { flex: none; }
+
+/* Галочка текущего выбора (авто / выбранный сервер). */
+.server-picker-mark { flex-shrink: 0; color: var(--accent); font-style: normal; }
+
+/* Одиночный выбор (пин): кнопка-строка + кнопка питания рядом. */
+.server-picker-pick {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    text-align: left;
+    background: none;
+    border: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    padding: 0;
+}
+.server-picker-power {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px 6px;
+    background: none;
+    border: none;
+    color: var(--muted);
+    cursor: pointer;
+    border-radius: 4px;
+}
+.server-picker-power:hover { color: var(--text); background: var(--panel); }
+
+/* «Забыть» сироту — маленькая кнопка справа, в духе route-power: по наведению
+   краснеет (действие деструктивное — чистит сервер из всех списков и пинов). */
+.server-picker-forget {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 12px;
+    line-height: 1;
+}
+
+.server-picker-forget:hover {
+    color: var(--err);
+    border-color: var(--err);
+    background: color-mix(in srgb, var(--err) 12%, transparent);
+}
+
+.server-picker-empty { margin: 4px 2px; font-size: 13px; }
+
+/* «Авто» активна — список приглушён, но остаётся кликабельным: клик по
+   серверу выходит из авто-режима (см. doc-comment ServerPicker). */
+.server-picker-list.dimmed { opacity: 0.55; }
+
+/* ── Ordered-режим (SERVER_PREFERENCE): упорядоченный белый список. ──
+   Строка = шторка (grip) + статус + имя + кнопка. Drag начинается только с
+   шторки (server-picker-sort.js), поэтому не конфликтует с кнопками. */
+.server-picker-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: 4px;
+    font-size: 13px;
+}
+
+/* Кликабельные строки — курсор-палец. Сирота целиком не кликабельна
+   (только её кнопка ✕), поэтому исключаем её. */
+.server-picker-row:not(.server-picker-orphan-row) { cursor: pointer; }
+
+/* Выбранный сервер — акцентная подсветка (тот же приём, что у активного
+   «авто»), чтобы выбор был очевиден сразу, а не только по шторке. Контейнер
+   (.field) приглушает весь пикер, поэтому цвет текста задаём явно. */
+.server-picker-list .server-picker-row {
+    color: var(--text);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.server-picker-list .server-picker-row:hover {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.server-picker-grip {
+    cursor: grab;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1;
+    padding: 2px;
+    flex-shrink: 0;
+    user-select: none;
+}
+
+.server-picker-grip:active { cursor: grabbing; }
+
+/* Призрак при перетаскивании — клон строки, следует за курсором (как rail-ghost). */
+.server-picker-ghost {
+    position: fixed;
+    z-index: 1000;
+    pointer-events: none;
+    opacity: 0.92;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    border-radius: 8px;
+    background: var(--panel-2);
+}
+
+/* Плейсхолдер — место, куда ляжет строка (занята в потоке, сдвигает соседей). */
+.server-picker-placeholder {
+    border: 1px dashed var(--border);
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--border) 25%, transparent);
+    flex-shrink: 0;
+    margin: 2px 0;
+}
+
+/* Во время перетаскивания — блокируем выделение текста и ставим курсор. */
+body.server-picker-reordering { cursor: grabbing; user-select: none; }
+
+/* «Доступные» (не выбранные) строки — серые; hover подсвечивает панелью.
+   Сирота — серая, не перетаскивается и не кликабельна целиком. */
+.server-picker-available-row { color: var(--muted); }
+.server-picker-available-row:hover { background: var(--panel-2); }
+.server-picker-orphan-row { color: var(--muted); }
+.server-picker-available { margin-top: 4px; }
 
 /* Статус-точка на кнопке-группе: состояние без открытия панелей (паттерн QP:
    точка «идёт сжатие», «pigeon подключён»). Приоритет: ошибка > ход > inbox. */

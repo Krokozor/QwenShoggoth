@@ -43,6 +43,25 @@ public sealed class McpClient : IAsyncDisposable
 {
     private const string ProtocolVersion = "2024-11-05";
 
+    /// <summary>
+    /// Таймаут HTTP-клиента (transport=http): один запрос JSON-RPC целиком.
+    /// Не совпадает с CallTimeoutSeconds (бюджет tools/call в McpOptions) —
+    /// это сетевой страховочный потолок клиента, а не протокольный таймаут.
+    /// </summary>
+    private static readonly TimeSpan HttpTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Shutdown stdio: сколько живём после закрытия stdin (сервер видит EOF и
+    /// должен выйти сам), прежде чем добивать tree-kill (урок QP №5).
+    /// </summary>
+    private static readonly TimeSpan StdinCloseGrace = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// Dispose: кап ожидания stderr-пампа. Неограниченный await вешал dispose
+    /// (урок QP №4) — после капа идём дальше, поток добьётся сам.
+    /// </summary>
+    private static readonly TimeSpan StderrPumpDrainCap = TimeSpan.FromSeconds(2);
+
     private readonly McpServerConfig _config;
     private readonly McpOptions _options;
     private readonly Action<string>? _log;
@@ -131,7 +150,7 @@ public sealed class McpClient : IAsyncDisposable
             // Повторный InitializeAsync после провала: старый клиент диспоузим
             // (иначе утечка при каждом ретрае).
             _http?.Dispose();
-            _http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            _http = new HttpClient { Timeout = HttpTimeout };
         }
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -795,18 +814,18 @@ public sealed class McpClient : IAsyncDisposable
             {
                 // У MCP НЕТ shutdown-запроса; notifications/cancelled с пустыми
                 // параметрами — нарушение протокола. Правильно (урок QP №5):
-                // закрыть stdin (сервер видит EOF) → ждать 3 с → tree-kill.
+                // закрыть stdin (сервер видит EOF) → ждать StdinCloseGrace → tree-kill.
                 _stdin?.Dispose();
                 _stdin = null;
 
-                using var waitCts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                using var waitCts = new CancellationTokenSource(StdinCloseGrace);
                 try
                 {
                     await process.WaitForExitAsync(waitCts.Token);
                 }
                 catch (OperationCanceledException)
                 {
-                    // не вышел за 3 с — убиваем ниже
+                    // не вышел за StdinCloseGrace — убиваем ниже
                 }
 
                 if (!process.HasExited)
@@ -819,11 +838,11 @@ public sealed class McpClient : IAsyncDisposable
                 _log?.Invoke($"[{Name}] ошибка shutdown: {ex.Message}");
             }
 
-            // Await pump с капом 2 с: неограниченный await вешал dispose → тесты
-            // → rebuild-гейт (урок QP №4).
+            // Await pump с капом StderrPumpDrainCap: неограниченный await вешал
+            // dispose → тесты → rebuild-гейт (урок QP №4).
             if (_stderrPump is not null)
             {
-                await Task.WhenAny(_stderrPump, Task.Delay(TimeSpan.FromSeconds(2)));
+                await Task.WhenAny(_stderrPump, Task.Delay(StderrPumpDrainCap));
             }
         }
 

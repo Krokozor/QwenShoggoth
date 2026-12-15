@@ -11,6 +11,7 @@
 @inject McpServerManager Mcp
 @inject RoutingConfig Routing
 @inject GatewayDiscovery Gateway
+@inject ServerReferenceService ServerRefs
 
 @code {
     // PROJECTS (волна 2, PROJECTS.md): супервайзер/git-воркспейс/типы джоб —
@@ -113,7 +114,7 @@
                          .ThenBy(e => e.Id, StringComparer.Ordinal))
             {
                 <tr>
-                    <td><code>@endpoint.Id</code></td>
+                    <td><code title="@endpoint.Id">@ServerDisplay.Name(endpoint, Slots.ModelProfiles.Find(endpoint))</code></td>
                     <td>@endpoint.BaseUrl</td>
                     <td>@(string.IsNullOrEmpty(endpoint.Model) ? "—" : endpoint.Model)</td>
                     <td>@endpoint.Priority</td>
@@ -440,6 +441,13 @@ else if (Tab == TabProfiles)
                             title="Сбросить tool-доступ роли к baseline">
                         сбросить к дефолтам
                     </button>
+                    @if (ProfileLoader.HasDefault(OriginalProfileId))
+                    {
+                        <button class="btn btn-danger" @onclick="RestoreProfileDefault"
+                                title="Перезаписать профиль кодовым дефолтом (промпт, тулзы, лимиты). Ваши правки будут потеряны.">
+                            @(_confirmRestoreDefault ? "точно? правки будут потеряны" : "восстановить дефолт")
+                        </button>
+                    }
                 }
                 <button class="btn" @onclick="CancelProfileEdit">Отмена</button>
             </div>
@@ -508,218 +516,238 @@ else if (Tab == TabRepos)
 }
 else if (Tab == TabTools)
 {
-    <p class="muted">
-        Лимиты тулз (config/tools.json): глобальный потолок вызовов за ход, капы
-        строк/совпадений, порог автокаппинга в attachment, капы load_image/
-        pty_read/browser и лимиты мультимодальных вложений. Крупная кодовая база —
-        увеличивайте значения. Сохранение действует немедленно (тулзы читают
-        значения при каждом вызове). <b>-1 = без лимита</b> допустим для капов
-        контекста (read_file, grep, бюджет и таймаут webfetch, load_image,
-        pty_read, browser_extract/browser_wait), таймаутов shell и потолка
-        вызовов; memory-страховки (потолки размера файла, потолок записей
-        detach), ReDoS-таймаут grep и потолок редиректов — только положительные.
-    </p>
-
-    <div class="panel">
-        <h2>Лимит вызовов тулз</h2>
-        <div class="form-grid">
-            <label title="Глобальный потолок tool-вызовов за ход агента — защита от «бешеного» цикла вызовов. -1 = лимит отключён полностью. Единственный источник потолка: пер-профильных капов нет (решение владельца 2026-12-14 — пер-ролевые лимиты тулзов вредят автономии).">
-                Макс. вызовов за ход (-1 = без лимита)
-                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormMaxToolCallsPerTurn))" @bind="FormMaxToolCallsPerTurn" />
-            </label>
-        </div>
+    <div class="toolbar tools-subbar">
+        <button type="button" class="btn @(ToolsSub == 0 ? "btn-primary" : "")"
+                aria-pressed="@(ToolsSub == 0 ? "true" : "false")"
+                @onclick="() => ToolsSub = 0">
+            Лимиты
+        </button>
+        <button type="button" class="btn @(ToolsSub == 1 ? "btn-primary" : "")"
+                aria-pressed="@(ToolsSub == 1 ? "true" : "false")"
+                @onclick="() => ToolsSub = 1">
+            Каталог
+        </button>
     </div>
 
-    <div class="panel">
-        <h2>read_file</h2>
-        <div class="form-grid">
-            <label title="Максимум символов одной строки в выводе. Минифицированные/сгенерированные файлы с длинными строками режутся — иначе одна строка съедает контекст. -1 = строки не резать.">
-                Макс. символов в строке
-                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormReadMaxLineChars))" @bind="FormReadMaxLineChars" />
-            </label>
-            <label title="Максимум символов всего ответа read_file. Вывод крупнее — обрезается с пометкой. -1 = вывод не ограничивать.">
-                Макс. символов на вывод
-                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormReadMaxOutputChars))" @bind="FormReadMaxOutputChars" />
-            </label>
-            <label title="Сколько строк читать, когда модель указала offset, но не указала limit. -1 = читать все строки до конца файла.">
-                Строк по умолчанию (limit)
-                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormReadDefaultLimit))" @bind="FormReadDefaultLimit" />
-            </label>
-            <label title="Файл крупнее порога НЕ читается целиком без явного offset/limit: ответ даёт размер и число строк. Защита контекста от гигантских файлов. -1 = всегда читать целиком.">
-                Читать целиком до, КБ
-                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormReadWholeKb))" @bind="FormReadWholeKb" />
-            </label>
-            <label title="Жёсткий потолок: файл крупнее — «срежь через shell» (ReadAllLines держит весь файл в памяти хоста). -1 не поддерживается — это memory-страховка.">
-                Жёсткий потолок файла, МБ
-                <input type="number" class="@InvalidClass(IsPositiveLimit(FormReadMaxFileMb))" @bind="FormReadMaxFileMb" />
-            </label>
-        </div>
-    </div>
-
-    <div class="panel">
-        <h2>grep</h2>
-        <div class="form-grid">
-            <label title="Максимум совпадений в превью ответа. Защита от «потопления» контекста при широких паттернах. -1 = все совпадения.">
-                Макс. совпадений
-                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormGrepMaxMatches))" @bind="FormGrepMaxMatches" />
-            </label>
-            <label title="Максимум символов всего ответа grep. -1 = вывод не ограничивать.">
-                Макс. символов на вывод
-                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormGrepMaxOutputChars))" @bind="FormGrepMaxOutputChars" />
-            </label>
-            <label title="Максимум символов одной совпавшей строки в превью. -1 = строки не резать.">
-                Макс. символов в строке
-                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormGrepMaxLineChars))" @bind="FormGrepMaxLineChars" />
-            </label>
-            <label title="Файлы крупнее порога пропускаются (бинарные дампы, сгенерированный мусор). -1 не поддерживается — это memory-страховка.">
-                Пропускать файлы крупнее, МБ
-                <input type="number" class="@InvalidClass(IsPositiveLimit(FormGrepMaxFileMb))" @bind="FormGrepMaxFileMb" />
-            </label>
-            <label title="Таймаут сопоставления regex'а на строку. Защита от ReDoS: патологический паттерн от модели не повесит агента. -1 (без таймаута) здесь не поддерживается — это страховка, а не рабочий лимит.">
-                Таймаут совпадения, с
-                <input type="number" class="@InvalidClass(IsPositiveLimit(FormGrepMatchTimeout))" @bind="FormGrepMatchTimeout" />
-            </label>
-        </div>
-    </div>
-
-    <div class="panel">
-        <h2>shell</h2>
-        <label title="Общий лимит для всех проектов хоста. Обычные команды shell и фоновые процессы запускаются как раньше.">
-            <input type="checkbox" @bind="FormSerializeBuilds" />
-            По одной сборке за раз для проверок слияния, регрессий и команд shell с is_build=true
-        </label>
-        <div class="form-grid">
-            <label title="Таймаут команды, когда модель не передала timeout_seconds. -1 = без таймаута (ждать сколько нужно; отмена хода процесс всё равно убивает). К потолку справа не привязан.">
-                Таймаут по умолчанию, с (-1 = без таймаута)
-                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormShellDefaultTimeout))" @bind="FormShellDefaultTimeout" />
-            </label>
-            <label title="Потолок timeout_seconds, который модель может запросить сама (клампится к [1..потолок]). -1 = потолка нет: модель может запросить любой таймаут, включая -1.">
-                Потолок таймаута, с (-1 = без потолка)
-                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormShellMaxTimeout))" @bind="FormShellMaxTimeout" />
-            </label>
-            <label title="Потолок записей detach-процессов на агента (история для action=list и панели «Процессы»): вытесняем старые. Гигиеническая страховка — только положительное.">
-                Потолок записей detach
-                <input type="number" class="@InvalidClass(IsPositiveLimit(FormShellMaxDetachedRecords))" @bind="FormShellMaxDetachedRecords" />
-            </label>
-        </div>
-    </div>
-
-    <div class="panel">
-        <h2>webfetch</h2>
-        <div class="form-grid">
-            <label title="Бюджет ответа по умолчанию (МБ). Модель может запросить больше параметром max_bytes (0 = без лимита) — осознанный download budget. -1 = бюджета нет по умолчанию.">
-                Бюджет ответа, МБ
-                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormWebFetchDefaultMb))" @bind="FormWebFetchDefaultMb" />
-            </label>
-            <label title="Таймаут HTTP-запроса (секунды). -1 = без таймаута (отмена хода всё равно убивает запрос).">
-                Таймаут запроса, с
-                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormWebFetchTimeout))" @bind="FormWebFetchTimeout" />
-            </label>
-            <label title="Потолок same-origin редиректов (cross-origin не отслеживается автоматически). -1 не поддерживается — страховка от циклов.">
-                Макс. редиректов
-                <input type="number" class="@InvalidClass(IsPositiveLimit(FormWebFetchMaxRedirects))" @bind="FormWebFetchMaxRedirects" />
-            </label>
-            <label title="Максимальная длина URL (символы).">
-                Макс. длина URL
-                <input type="number" class="@InvalidClass(IsPositiveLimit(FormWebFetchMaxUrlLength))" @bind="FormWebFetchMaxUrlLength" />
-            </label>
-        </div>
-    </div>
-
-    <div class="panel">
-        <h2>load_image</h2>
-        <div class="form-grid">
-            <label title="Картинок за один вызов: кап контекста — один вызов не топит модель в картинках. -1 = без лимита.">
-                Макс. картинок за вызов (-1 = без лимита)
-                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormLoadMaxImages))" @bind="FormLoadMaxImages" />
-            </label>
-        </div>
-    </div>
-
-    <div class="panel">
-        <h2>pty_read</h2>
-        <div class="form-grid">
-            <label title="Сколько байт нового вывода возвращать, когда модель не передала max_bytes (КиБ). -1 = без лимита: весь новый вывод с прошлого чтения.">
-                Дефолтный вывод, КиБ (-1 = без лимита)
-                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormPtyReadDefaultKb))" @bind="FormPtyReadDefaultKb" />
-            </label>
-        </div>
-    </div>
-
-    <div class="panel">
-        <h2>browser</h2>
-        <div class="form-grid">
-            <label title="browser_extract: строк возвращать, когда limit не передан. -1 = все строки до конца страницы.">
-                Строк по умолчанию (-1 = все)
-                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormBrowserExtractDefault))" @bind="FormBrowserExtractDefault" />
-            </label>
-            <label title="browser_extract: потолок limit, который модель может запросить сама. -1 = потолка нет.">
-                Потолок строк (-1 = без потолка)
-                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormBrowserExtractMax))" @bind="FormBrowserExtractMax" />
-            </label>
-            <label title="browser_wait: таймаут ожидания условия, мс, когда модель не передала timeout_ms.">
-                Дефолтное ожидание, мс
-                <input type="number" class="@InvalidClass(IsPositiveLimit(FormBrowserWaitDefaultMs))" @bind="FormBrowserWaitDefaultMs" />
-            </label>
-            <label title="browser_wait: нижняя граница таймаута, который может запросить модель (мс).">
-                Нижняя граница ожидания, мс
-                <input type="number" class="@InvalidClass(IsPositiveLimit(FormBrowserWaitMinMs))" @bind="FormBrowserWaitMinMs" />
-            </label>
-            <label title="browser_wait: потолок таймаута, который может запросить модель (мс). -1 = потолка нет.">
-                Потолок ожидания, мс (-1 = без потолка)
-                <input type="number" class="@InvalidClass(IsUnlimitedCap(FormBrowserWaitMaxMs))" @bind="FormBrowserWaitMaxMs" />
-            </label>
-        </div>
-    </div>
-
-    <div class="panel">
-        <h2>Вложения (мультимодальность)</h2>
+    @if (ToolsSub == 0)
+    {
         <p class="muted">
-            Лимиты картинок для 📎-вложений чата, load_image и оценки компакции.
-            Whitelist — MIME-типы через запятую или пробел. Сохранение действует
-            немедленно (те же правила, что у капов тулз).
+            Лимиты тулз (config/tools.json): глобальный потолок вызовов за ход, капы
+            строк/совпадений, порог автокаппинга в attachment, капы load_image/
+            pty_read/browser и лимиты мультимодальных вложений. Крупная кодовая база —
+            увеличивайте значения. Сохранение действует немедленно (тулзы читают
+            значения при каждом вызове). <b>-1 = без лимита</b> допустим для капов
+            контекста (read_file, grep, бюджет и таймаут webfetch, load_image,
+            pty_read, browser_extract/browser_wait), таймаутов shell и потолка
+            вызовов; memory-страховки (потолки размера файла, потолок записей
+            detach), ReDoS-таймаут grep и потолок редиректов — только положительные.
         </p>
-        <div class="form-grid">
-            <label title="Максимальный размер одной загрузки/картинки load_image (Мибо). Memory-страховка (байты читаются в память) — только положительное.">
-                Лимит загрузки, Мибо
-                <input type="number" class="@InvalidClass(IsPositiveLimit(FormMultimodalUploadMb))" @bind="FormMultimodalUploadMb" />
-            </label>
-            <label title="Оценка токенов на одно вложение-картинку для компакции (ContextCompactor не знает реальный размер картинки в токенах).">
-                Токенов на картинку (компакция)
-                <input type="number" class="@InvalidClass(IsPositiveLimit(FormMultimodalImageTokens))" @bind="FormMultimodalImageTokens" />
-            </label>
-            <label title="Whitelist MIME-типов вложений и load_image. Скоуп — только картинки; прочее отклоняется. Пусто — дефолтный whitelist.">
-                Whitelist MIME (через запятую)
-                <input @bind="FormMultimodalMimes" />
-            </label>
-        </div>
-    </div>
 
-    <div class="panel">
-        <h2>Автокаппинг вывода</h2>
-        <p class="muted">
-            Вывод тулзы крупнее порога сохраняется в файл (data/agents/&lt;id&gt;/attachments/),
-            в разговор идёт превью + путь. read_file не каппится (его вывод — сам файл).
-        </p>
-        <div class="form-grid">
-            <label title="Крупный вывод тулз уносится в attachment-файл, в контекст остаётся превью. read_file не затрагивается.">
-                <input type="checkbox" @bind="FormAutoCapEnabled" /> Включить автокаппинг
-            </label>
-            <label title="Размер вывода (в символах, ≈ КБ), с которого тулз-вывод автоматически каппится в attachment.">
-                Порог, КБ
-                <input type="number" class="@InvalidClass(IsPositiveLimit(FormAutoCapThresholdKb))" @bind="FormAutoCapThresholdKb" />
-            </label>
-            <label title="Размер превью (в символах, ≈ КБ), которое остаётся в разговоре при каппинге. Режется по границе строк.">
-                Превью, КБ
-                <input type="number" class="@InvalidClass(IsPositiveLimit(FormAutoCapPreviewKb))" @bind="FormAutoCapPreviewKb" />
-            </label>
+        <div class="panel">
+            <h2>Лимит вызовов тулз</h2>
+            <div class="form-grid">
+                <label title="Глобальный потолок tool-вызовов за ход агента — защита от «бешеного» цикла вызовов. -1 = лимит отключён полностью. Единственный источник потолка: пер-профильных капов нет (решение владельца 2026-12-14 — пер-ролевые лимиты тулзов вредят автономии).">
+                    Макс. вызовов за ход (-1 = без лимита)
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(FormMaxToolCallsPerTurn))" @bind="FormMaxToolCallsPerTurn" />
+                </label>
+            </div>
         </div>
-    </div>
 
-    <div class="toolbar">
-        <button class="btn btn-primary" @onclick="SaveToolLimits">Сохранить</button>
-        <button class="btn" @onclick="LoadToolLimits">Сбросить к сохранённым</button>
-    </div>
+        <div class="panel">
+            <h2>read_file</h2>
+            <div class="form-grid">
+                <label title="Максимум символов одной строки в выводе. Минифицированные/сгенерированные файлы с длинными строками режутся — иначе одна строка съедает контекст. -1 = строки не резать.">
+                    Макс. символов в строке
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(FormReadMaxLineChars))" @bind="FormReadMaxLineChars" />
+                </label>
+                <label title="Максимум символов всего ответа read_file. Вывод крупнее — обрезается с пометкой. -1 = вывод не ограничивать.">
+                    Макс. символов на вывод
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(FormReadMaxOutputChars))" @bind="FormReadMaxOutputChars" />
+                </label>
+                <label title="Сколько строк читать, когда модель указала offset, но не указала limit. -1 = читать все строки до конца файла.">
+                    Строк по умолчанию (limit)
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(FormReadDefaultLimit))" @bind="FormReadDefaultLimit" />
+                </label>
+                <label title="Файл крупнее порога НЕ читается целиком без явного offset/limit: ответ даёт размер и число строк. Защита контекста от гигантских файлов. -1 = всегда читать целиком.">
+                    Читать целиком до, КБ
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(FormReadWholeKb))" @bind="FormReadWholeKb" />
+                </label>
+                <label title="Жёсткий потолок: файл крупнее — «срежь через shell» (ReadAllLines держит весь файл в памяти хоста). -1 не поддерживается — это memory-страховка.">
+                    Жёсткий потолок файла, МБ
+                    <input type="number" class="@InvalidClass(IsPositiveLimit(FormReadMaxFileMb))" @bind="FormReadMaxFileMb" />
+                </label>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>grep</h2>
+            <div class="form-grid">
+                <label title="Максимум совпадений в превью ответа. Защита от «потопления» контекста при широких паттернах. -1 = все совпадения.">
+                    Макс. совпадений
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(FormGrepMaxMatches))" @bind="FormGrepMaxMatches" />
+                </label>
+                <label title="Максимум символов всего ответа grep. -1 = вывод не ограничивать.">
+                    Макс. символов на вывод
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(FormGrepMaxOutputChars))" @bind="FormGrepMaxOutputChars" />
+                </label>
+                <label title="Максимум символов одной совпавшей строки в превью. -1 = строки не резать.">
+                    Макс. символов в строке
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(FormGrepMaxLineChars))" @bind="FormGrepMaxLineChars" />
+                </label>
+                <label title="Файлы крупнее порога пропускаются (бинарные дампы, сгенерированный мусор). -1 не поддерживается — это memory-страховка.">
+                    Пропускать файлы крупнее, МБ
+                    <input type="number" class="@InvalidClass(IsPositiveLimit(FormGrepMaxFileMb))" @bind="FormGrepMaxFileMb" />
+                </label>
+                <label title="Таймаут сопоставления regex'а на строку. Защита от ReDoS: патологический паттерн от модели не повесит агента. -1 (без таймаута) здесь не поддерживается — это страховка, а не рабочий лимит.">
+                    Таймаут совпадения, с
+                    <input type="number" class="@InvalidClass(IsPositiveLimit(FormGrepMatchTimeout))" @bind="FormGrepMatchTimeout" />
+                </label>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>shell</h2>
+            <label title="Общий лимит для всех проектов хоста. Обычные команды shell и фоновые процессы запускаются как раньше.">
+                <input type="checkbox" @bind="FormSerializeBuilds" />
+                По одной сборке за раз для проверок слияния, регрессий и команд shell с is_build=true
+            </label>
+            <div class="form-grid">
+                <label title="Таймаут команды, когда модель не передала timeout_seconds. -1 = без таймаута (ждать сколько нужно; отмена хода процесс всё равно убивает). К потолку справа не привязан.">
+                    Таймаут по умолчанию, с (-1 = без таймаута)
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(FormShellDefaultTimeout))" @bind="FormShellDefaultTimeout" />
+                </label>
+                <label title="Потолок timeout_seconds, который модель может запросить сама (клампится к [1..потолок]). -1 = потолка нет: модель может запросить любой таймаут, включая -1.">
+                    Потолок таймаута, с (-1 = без потолка)
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(FormShellMaxTimeout))" @bind="FormShellMaxTimeout" />
+                </label>
+                <label title="Потолок записей detach-процессов на агента (история для action=list и панели «Процессы»): вытесняем старые. Гигиеническая страховка — только положительное.">
+                    Потолок записей detach
+                    <input type="number" class="@InvalidClass(IsPositiveLimit(FormShellMaxDetachedRecords))" @bind="FormShellMaxDetachedRecords" />
+                </label>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>webfetch</h2>
+            <div class="form-grid">
+                <label title="Бюджет ответа по умолчанию (МБ). Модель может запросить больше параметром max_bytes (0 = без лимита) — осознанный download budget. -1 = бюджета нет по умолчанию.">
+                    Бюджет ответа, МБ
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(FormWebFetchDefaultMb))" @bind="FormWebFetchDefaultMb" />
+                </label>
+                <label title="Таймаут HTTP-запроса (секунды). -1 = без таймаута (отмена хода всё равно убивает запрос).">
+                    Таймаут запроса, с
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(FormWebFetchTimeout))" @bind="FormWebFetchTimeout" />
+                </label>
+                <label title="Потолок same-origin редиректов (cross-origin не отслеживается автоматически). -1 не поддерживается — страховка от циклов.">
+                    Макс. редиректов
+                    <input type="number" class="@InvalidClass(IsPositiveLimit(FormWebFetchMaxRedirects))" @bind="FormWebFetchMaxRedirects" />
+                </label>
+                <label title="Максимальная длина URL (символы).">
+                    Макс. длина URL
+                    <input type="number" class="@InvalidClass(IsPositiveLimit(FormWebFetchMaxUrlLength))" @bind="FormWebFetchMaxUrlLength" />
+                </label>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>load_image</h2>
+            <div class="form-grid">
+                <label title="Картинок за один вызов: кап контекста — один вызов не топит модель в картинках. -1 = без лимита.">
+                    Макс. картинок за вызов (-1 = без лимита)
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(FormLoadMaxImages))" @bind="FormLoadMaxImages" />
+                </label>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>pty_read</h2>
+            <div class="form-grid">
+                <label title="Сколько байт нового вывода возвращать, когда модель не передала max_bytes (КиБ). -1 = без лимита: весь новый вывод с прошлого чтения.">
+                    Дефолтный вывод, КиБ (-1 = без лимита)
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(FormPtyReadDefaultKb))" @bind="FormPtyReadDefaultKb" />
+                </label>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>browser</h2>
+            <div class="form-grid">
+                <label title="browser_extract: строк возвращать, когда limit не передан. -1 = все строки до конца страницы.">
+                    Строк по умолчанию (-1 = все)
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(FormBrowserExtractDefault))" @bind="FormBrowserExtractDefault" />
+                </label>
+                <label title="browser_extract: потолок limit, который модель может запросить сама. -1 = потолка нет.">
+                    Потолок строк (-1 = без потолка)
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(FormBrowserExtractMax))" @bind="FormBrowserExtractMax" />
+                </label>
+                <label title="browser_wait: таймаут ожидания условия, мс, когда модель не передала timeout_ms.">
+                    Дефолтное ожидание, мс
+                    <input type="number" class="@InvalidClass(IsPositiveLimit(FormBrowserWaitDefaultMs))" @bind="FormBrowserWaitDefaultMs" />
+                </label>
+                <label title="browser_wait: нижняя граница таймаута, который может запросить модель (мс).">
+                    Нижняя граница ожидания, мс
+                    <input type="number" class="@InvalidClass(IsPositiveLimit(FormBrowserWaitMinMs))" @bind="FormBrowserWaitMinMs" />
+                </label>
+                <label title="browser_wait: потолок таймаута, который может запросить модель (мс). -1 = потолка нет.">
+                    Потолок ожидания, мс (-1 = без потолка)
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(FormBrowserWaitMaxMs))" @bind="FormBrowserWaitMaxMs" />
+                </label>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>Вложения (мультимодальность)</h2>
+            <p class="muted">
+                Лимиты картинок для 📎-вложений чата, load_image и оценки компакции.
+                Whitelist — MIME-типы через запятую или пробел. Сохранение действует
+                немедленно (те же правила, что у капов тулз).
+            </p>
+            <div class="form-grid">
+                <label title="Максимальный размер одной загрузки/картинки load_image (Мибо). Memory-страховка (байты читаются в память) — только положительное.">
+                    Лимит загрузки, Мибо
+                    <input type="number" class="@InvalidClass(IsPositiveLimit(FormMultimodalUploadMb))" @bind="FormMultimodalUploadMb" />
+                </label>
+                <label title="Оценка токенов на одно вложение-картинку для компакции (ContextCompactor не знает реальный размер картинки в токенах).">
+                    Токенов на картинку (компакция)
+                    <input type="number" class="@InvalidClass(IsPositiveLimit(FormMultimodalImageTokens))" @bind="FormMultimodalImageTokens" />
+                </label>
+                <label title="Whitelist MIME-типов вложений и load_image. Скоуп — только картинки; прочее отклоняется. Пусто — дефолтный whitelist.">
+                    Whitelist MIME (через запятую)
+                    <input @bind="FormMultimodalMimes" />
+                </label>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>Автокаппинг вывода</h2>
+            <p class="muted">
+                Вывод тулзы крупнее порога сохраняется в файл (data/agents/&lt;id&gt;/attachments/),
+                в разговор идёт превью + путь. read_file не каппится (его вывод — сам файл).
+            </p>
+            <div class="form-grid">
+                <label title="Крупный вывод тулз уносится в attachment-файл, в контекст остаётся превью. read_file не затрагивается.">
+                    <input type="checkbox" @bind="FormAutoCapEnabled" /> Включить автокаппинг
+                </label>
+                <label title="Размер вывода (в символах, ≈ КБ), с которого тулз-вывод автоматически каппится в attachment.">
+                    Порог, КБ
+                    <input type="number" class="@InvalidClass(IsPositiveLimit(FormAutoCapThresholdKb))" @bind="FormAutoCapThresholdKb" />
+                </label>
+                <label title="Размер превью (в символах, ≈ КБ), которое остаётся в разговоре при каппинге. Режется по границе строк.">
+                    Превью, КБ
+                    <input type="number" class="@InvalidClass(IsPositiveLimit(FormAutoCapPreviewKb))" @bind="FormAutoCapPreviewKb" />
+                </label>
+            </div>
+        </div>
+
+        <div class="toolbar">
+            <button class="btn btn-primary" @onclick="SaveToolLimits">Сохранить</button>
+            <button class="btn" @onclick="LoadToolLimits">Сбросить к сохранённым</button>
+        </div>
+    }
+    else
+    {
+        <ToolCatalog />
+    }
 }
 else if (Tab == TabMcp)
 {
@@ -916,11 +944,14 @@ else if (Tab == TabBackground)
             <label title="Выключенный тип: джобы этого типа не берутся из очереди (копятся до включения).">
                 <input type="checkbox" @bind="typeOptions.Enabled" /> Включено
             </label>
-            <label class="field" title="Id endpoint'ов (вкладка «Серверы»), которым разрешено брать джобы этого типа. Пусто — любой доступный.">
-                Разрешённые endpoint'ы (через запятую; пусто = любой доступный)
-                <input @bind="AllowedEndpointsText[type.Id]"
-                       placeholder="@string.Join(", ", Slots.Endpoints.Select(e => e.Id))" />
-            </label>
+            <div class="field" title="Endpoint'ы (вкладка «Серверы»), которым разрешено брать джобы этого типа. Пусто — любой доступный. Сервера, которых больше нет, показаны как «сироты»: крестик справа навсегда забывает такой сервер из всех списков и пинов.">
+                Разрешённые endpoint'ы (пусто = любой доступный)
+                <ServerPicker Mode="ServerPickerMode.Ordered"
+                              Endpoints="Slots.RoutedEndpoints"
+                              Selected="GetAllowedEndpoints(type.Id)"
+                              OnSelectionChanged="ids => SetAllowedEndpoints(type.Id, ids)"
+                              OnForget="ForgetServer" />
+            </div>
             <label class="field" title="Системная инструкция: что за операция выполняется. Подставляется в system-сообщение каждого шага джобы. Пусто — без system-сообщения.">
                 Системная инструкция (что за операция)
                 <textarea rows="4" @bind="typeOptions.SystemPrompt"
@@ -1270,6 +1301,10 @@ else if (Tab == TabUi)
     public string? ModelServer { get; set; }
 
     private int Tab = TabServers;
+
+    /// <summary>Суб-категория вкладки «Инструменты»: 0 — Лимиты, 1 — Каталог.</summary>
+    private int ToolsSub;
+
     private string? status;
 
     // Deep-link: /settings?tab=profiles&new=1 — открыть вкладку «Профили агентов»
@@ -1280,6 +1315,11 @@ else if (Tab == TabUi)
     [SupplyParameterFromQuery(Name = "new")]
     public string? NewQuery { get; set; }
 
+    // Deep-link: /settings?tab=tools&sub=catalog — суб-категория вкладки
+    // «Инструменты» (каталог тулз × профили).
+    [SupplyParameterFromQuery(Name = "sub")]
+    public string? SubQuery { get; set; }
+
     /// <summary>Применённый query (защита от повторного применения при ре-рендере).</summary>
     private string? appliedQuery;
 
@@ -1287,7 +1327,7 @@ else if (Tab == TabUi)
     {
         base.OnParametersSet();
 
-        var query = $"{TabQuery}|{NewQuery}|{ModelServer}";
+        var query = $"{TabQuery}|{NewQuery}|{SubQuery}|{ModelServer}";
         if (appliedQuery == query)
         {
             return;
@@ -1303,6 +1343,19 @@ else if (Tab == TabUi)
         if (string.Equals(TabQuery, "profiles", StringComparison.OrdinalIgnoreCase))
         {
             Tab = TabProfiles;
+        }
+
+        if (string.Equals(TabQuery, "tools", StringComparison.OrdinalIgnoreCase))
+        {
+            Tab = TabTools;
+        }
+
+        // Суб-категории вкладки «Инструменты»: limits (дефолт) / catalog.
+        // Применяется только когда вкладка уже Tools — иначе ?sub без ?tab
+        // открывал бы каталог поверх чужой вкладки.
+        if (Tab == TabTools)
+        {
+            ToolsSub = string.Equals(SubQuery, "catalog", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         }
 
         if (string.Equals(NewQuery, "1", StringComparison.OrdinalIgnoreCase)
@@ -1422,7 +1475,13 @@ else if (Tab == TabUi)
         Slots.RemoveEndpoint(id);
         ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
         pingResults.Remove(id);
-        status = $"Endpoint '{id}' удалён.";
+        // Ручной сервер удалён юзером — вычищаем его из всех списков и пинов
+        // (белые списки джоб, пины агентов/профилей/воркфлоу), чтобы не оставлять
+        // висячих ссылок. Гейтвеевые серверы так не чистятся: они живут снимком
+        // шлюза и могут исчезать/появляться сами — там список «живёт своей жизнью».
+        ServerRefs.Forget(id);
+        ForgetFromBuffer(id);
+        status = $"Endpoint '{id}' удалён и забыт из всех списков.";
     }
 
     /// <summary>
@@ -1434,14 +1493,14 @@ else if (Tab == TabUi)
     /// </summary>
     private void OnEndpointRenamed((string OldId, string NewId) rename)
     {
-        foreach (var key in AllowedEndpointsText.Keys.ToList())
+        foreach (var list in AllowedEndpointsById.Values)
         {
-            var parts = AllowedEndpointsText[key].Split(
-                ',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Contains(rename.OldId))
+            for (var i = 0; i < list.Count; i++)
             {
-                AllowedEndpointsText[key] = string.Join(
-                    ", ", parts.Select(p => p == rename.OldId ? rename.NewId : p));
+                if (string.Equals(list[i], rename.OldId, StringComparison.Ordinal))
+                {
+                    list[i] = rename.NewId;
+                }
             }
         }
 
@@ -1809,6 +1868,7 @@ else if (Tab == TabUi)
         ComparedPrompt = null;
         OriginalProfileId = null;
         copySource = null;
+        _confirmRestoreDefault = false;
         ProfileFormId = "";
         ProfileFormName = "";
         ProfileFormRole = "";
@@ -1841,6 +1901,7 @@ else if (Tab == TabUi)
         EditingProfile = true;
         OriginalProfileId = profile.Id;
         copySource = null;
+        _confirmRestoreDefault = false;
         ProfileFormId = profile.Id;
         ProfileFormName = profile.Name;
         FillProfileFormFields(profile);
@@ -1857,6 +1918,7 @@ else if (Tab == TabUi)
         EditingProfile = true;
         OriginalProfileId = null;
         copySource = source;
+        _confirmRestoreDefault = false;
         ProfileFormId = "";
         ProfileFormName = "";
         FillProfileFormFields(source);
@@ -1895,7 +1957,11 @@ else if (Tab == TabUi)
             : profile.Limits.PreserveThinking.Value ? "true" : "false";
     }
 
-    private void CancelProfileEdit() => EditingProfile = false;
+    private void CancelProfileEdit()
+    {
+        EditingProfile = false;
+        _confirmRestoreDefault = false;
+    }
 
     private void SaveProfile() => SaveProfileCore(setBaselineAsDefault: false);
 
@@ -1957,7 +2023,7 @@ else if (Tab == TabUi)
             McpSearchThreshold = Math.Max(0, ProfileFormMcpThreshold),
             DirectMcpTools = ParseToolList(ProfileFormDirectMcp),
             // ROLE_TOOL_ACCESS: форма не редактирует stance/baseline — при пересохранении
-            // существующего профиля не теряем их (иначе «запретить всё» из /tools перевернётся).
+            // существующего профиля не теряем их (иначе «запретить всё» из каталога перевернётся).
             Stance = existing?.Stance,
             ToolBaseline = existing?.ToolBaseline,
             ServerId = string.IsNullOrWhiteSpace(ProfileFormServerId) ? null : ProfileFormServerId.Trim(),
@@ -2032,6 +2098,45 @@ else if (Tab == TabUi)
         ProfileStore.Save(Paths.ProfilesDirectory, profile);
         StartEditProfile(profile);
         status = $"Профиль '{profile.Id}': tool-доступ сброшен к дефолтам.";
+    }
+
+    /// <summary>
+    /// «Восстановить дефолт» — перезаписать файл профиля кодовым дефолтом
+    /// (ProfileLoader.RestoreDefault). Двухшаговое подтверждение (паттерн проекта —
+    /// NodeSettingsModal/ToolCatalog): первый клик взводит, второй выполняет.
+    /// После восстановления живой реестр подменяется дефолтом, форма — перезаполняется.
+    /// </summary>
+    private bool _confirmRestoreDefault;
+
+    private void RestoreProfileDefault()
+    {
+        if (OriginalProfileId is not { } id)
+        {
+            return;
+        }
+
+        if (!_confirmRestoreDefault)
+        {
+            _confirmRestoreDefault = true;
+            return;
+        }
+
+        _confirmRestoreDefault = false;
+        if (!ProfileLoader.RestoreDefault(Paths.ProfilesDirectory, id))
+        {
+            return;
+        }
+
+        var restored = ProfileLoader.Load(Paths.ProfilesDirectory)
+            .FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.Ordinal));
+        if (restored is not null)
+        {
+            // Живой реестр — дефолтом: запущенные агенты подхватят новый промпт
+            // со следующего хода (та же семантика, что при сохранении).
+            Supervisor.RegisterProfile(restored);
+            StartEditProfile(restored);
+            status = $"Профиль '{id}' восстановлен к кодовому дефолту.";
+        }
     }
 
     /// <summary>
@@ -2840,8 +2945,12 @@ else if (Tab == TabUi)
 
     // ── Фоновые задачи (config/background.json) ───────────────────────────
 
-    /// <summary>Текст разрешённых endpoint'ов по id типа (парсится при сохранении).</summary>
-    private readonly Dictionary<string, string> AllowedEndpointsText = new(StringComparer.Ordinal);
+    /// <summary>
+    /// Разрешённые endpoint'ы по id типа (список Id, включая «сирот» — Id
+    /// удалённых серверов). Редактируется кликами в ServerPicker, применяется
+    /// при сохранении вкладки.
+    /// </summary>
+    private readonly Dictionary<string, List<string>> AllowedEndpointsById = new(StringComparer.Ordinal);
 
     private int BackgroundConcurrency;
     private int BackgroundMaxAttempts;
@@ -2852,11 +2961,11 @@ else if (Tab == TabUi)
         BackgroundConcurrency = BackgroundOptions.Concurrency;
         BackgroundMaxAttempts = BackgroundOptions.MaxAttempts;
         BackgroundRetryCooldown = BackgroundOptions.RetryCooldownSeconds;
-        AllowedEndpointsText.Clear();
+        AllowedEndpointsById.Clear();
         foreach (var type in JobTypes.All)
         {
-            AllowedEndpointsText[type.Id] = string.Join(
-                ", ", BackgroundOptions.GetOrAddType(type.Id).AllowedEndpoints);
+            AllowedEndpointsById[type.Id] =
+                [.. BackgroundOptions.GetOrAddType(type.Id).AllowedEndpoints];
         }
     }
 
@@ -2867,14 +2976,53 @@ else if (Tab == TabUi)
         BackgroundOptions.RetryCooldownSeconds = Math.Max(0, BackgroundRetryCooldown);
         foreach (var type in JobTypes.All)
         {
-            if (AllowedEndpointsText.TryGetValue(type.Id, out var text))
+            if (AllowedEndpointsById.TryGetValue(type.Id, out var ids))
             {
-                BackgroundOptions.GetOrAddType(type.Id).AllowedEndpoints = ParseToolList(text);
+                BackgroundOptions.GetOrAddType(type.Id).AllowedEndpoints = [.. ids];
             }
         }
 
         BackgroundConfigStore.Save(Paths.BackgroundFile, BackgroundOptions);
         status = "Настройки фоновых задач сохранены (config/background.json) — действуют немедленно.";
+    }
+
+    /// <summary>Список разрешённых endpoint'ов типа (ленивая инициализация ключа).</summary>
+    private List<string> GetAllowedEndpoints(string typeId)
+    {
+        if (!AllowedEndpointsById.TryGetValue(typeId, out var list))
+        {
+            AllowedEndpointsById[typeId] = list = [];
+        }
+
+        return list;
+    }
+
+    private void SetAllowedEndpoints(string typeId, IReadOnlyList<string> ids) =>
+        AllowedEndpointsById[typeId] = [.. ids];
+
+    /// <summary>
+    /// «Забыть» сервер: единая операция чистит его из всех списков и пинов
+    /// (агенты, профили, фоновые джобы, воркфлоу) + синхронизирует буфер вкладки.
+    /// </summary>
+    private void ForgetServer(string serverId)
+    {
+        ServerRefs.Forget(serverId);
+        ForgetFromBuffer(serverId);
+        status = $"Сервер '{serverId}' забыт: убран из всех списков и пинов.";
+    }
+
+    /// <summary>
+    /// Убрать сервер из буфера вкладки «Фоновые задачи». Буфер грузится один раз
+    /// при инициализации страницы — без этой синхронизации первый же SaveBackground
+    /// вернул бы забытый сервер обратно в background.json (перекрыл бы чистку
+    /// ServerReferenceService устаревшим снимком).
+    /// </summary>
+    private void ForgetFromBuffer(string serverId)
+    {
+        foreach (var list in AllowedEndpointsById.Values)
+        {
+            list.RemoveAll(id => string.Equals(id, serverId, StringComparison.Ordinal));
+        }
     }
 
     // ── Браузер (BROWSER.md волна 4) ────────────────────────────────────────

@@ -109,7 +109,7 @@ else
                 <option value="@endpoint.Id"
                         selected="@(session.Agent.ServerId == endpoint.Id)"
                         disabled="@(!endpoint.Enabled)">
-                    @(Slots.ModelProfiles.Find(endpoint)?.Name is { } alias ? alias + " · " : "")@endpoint.Id@(endpoint.Enabled ? "" : " (выключен)")@(Slots.GetState(endpoint.Id) == EndpointState.Up ? "" : " (лежит)")
+                    @ServerDisplay.Label(endpoint, Slots.ModelProfiles.Find(endpoint))@(endpoint.Enabled ? "" : " (выключен)")@(Slots.GetState(endpoint.Id) == EndpointState.Up ? "" : " (лежит)")
                 </option>
             }
         </select>
@@ -328,11 +328,11 @@ else
         </div>
     }
     <div class="chat-input">
-        <label class="btn btn-attach" title="Прикрепить картинку (png/jpeg/gif/webp)"
+        <label class="btn btn-attach" title="@($"Прикрепить картинку ({AllowedMimeHint})")"
                style="display:inline-flex;align-items:center;cursor:pointer;margin-right:4px;">
             📎
             <InputFile OnChange="OnAttachmentSelected"
-                       accept="image/png,image/jpeg,image/gif,image/webp" style="display:none;" />
+                       accept="@string.Join(',', Multimodal.AllowedMimeTypes)" style="display:none;" />
         </label>
         <select class="effort-select" value="@(session.ReasoningEffortOverride ?? "")"
                 @onchange="OnEffortChanged"
@@ -1216,13 +1216,14 @@ else
         StateHasChanged();
     }
 
-    private static string ExtensionForMime(string mime) => mime.ToLowerInvariant() switch
-    {
-        "image/jpeg" => "jpg",
-        "image/gif" => "gif",
-        "image/webp" => "webp",
-        _ => "png",
-    };
+    // Подсказка «png/jpeg/gif/webp» в title — из whitelist конфига
+    // (Multimodal.AllowedMimeTypes), чтобы UI не расходился с серверной
+    // валидацией загрузок.
+    private string AllowedMimeHint => string.Join(
+        '/', Multimodal.AllowedMimeTypes.Select(m => m.Contains('/') ? m[(m.IndexOf('/') + 1)..] : m));
+
+    private static string ExtensionForMime(string mime) =>
+        ImageMimes.ExtensionFor(mime).TrimStart('.');
 
     private async Task Send()
     {

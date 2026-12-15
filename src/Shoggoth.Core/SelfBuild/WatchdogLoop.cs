@@ -16,6 +16,14 @@ namespace Shoggoth.Core.SelfBuild;
 /// </summary>
 public sealed class WatchdogLoop
 {
+    /// <summary>
+    /// Дефолты политики надзирателя — единый источник правды: CLI
+    /// (Shoggoth.Watchdog) и тесты передают только явные оверрайды.
+    /// </summary>
+    public const int DefaultMaxConsecutiveCrashes = 5;
+    public static readonly TimeSpan DefaultHealthyRun = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan DefaultRestartDelay = TimeSpan.FromSeconds(2);
+
     private readonly Func<string, CancellationToken, Task<int>> _launch;
     private readonly string _runDir;
     private readonly string _exeName;
@@ -28,7 +36,7 @@ public sealed class WatchdogLoop
         Func<string, CancellationToken, Task<int>> launch,
         string runDir,
         string exeName = "Shoggoth.Host.exe",
-        int maxConsecutiveCrashes = 5,
+        int? maxConsecutiveCrashes = null,
         TimeSpan? healthyRun = null,
         TimeSpan? restartDelay = null,
         Action<string>? log = null)
@@ -36,9 +44,9 @@ public sealed class WatchdogLoop
         _launch = launch;
         _runDir = runDir;
         _exeName = exeName;
-        _maxConsecutiveCrashes = maxConsecutiveCrashes;
-        _healthyRun = healthyRun ?? TimeSpan.FromSeconds(60);
-        _restartDelay = restartDelay ?? TimeSpan.FromSeconds(2);
+        _maxConsecutiveCrashes = maxConsecutiveCrashes ?? DefaultMaxConsecutiveCrashes;
+        _healthyRun = healthyRun ?? DefaultHealthyRun;
+        _restartDelay = restartDelay ?? DefaultRestartDelay;
         _log = log;
     }
 

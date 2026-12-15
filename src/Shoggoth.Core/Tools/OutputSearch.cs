@@ -21,7 +21,7 @@ public sealed class OutputSearch(IAgentStore store) : ITool
     private string? DirectoryFor(string agent)
     {
         if (!Regex.IsMatch(agent, @"\A[a-zA-Z0-9_-]+\z")) return null;
-        var dir = new DirectoryInfo(store.ResolveAgentPath(agent, "attachments"));
+        var dir = new DirectoryInfo(store.ResolveAgentPath(agent, AgentFileNames.AttachmentsDir));
         if (!dir.Exists || dir.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
             dir.Parent!.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
             dir.Parent.Parent!.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;

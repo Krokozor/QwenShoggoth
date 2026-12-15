@@ -16,6 +16,7 @@ using Shoggoth.Core.Slots;
 using Shoggoth.Core.Storage;
 using Shoggoth.Core.Todo;
 using Shoggoth.Core.Tools;
+using Shoggoth.Core.Tools.Images;
 using Shoggoth.Core.Security;
 using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
@@ -399,11 +400,10 @@ public static class Api
                 return Results.NotFound(new { error = "вкладки нет" });
             }
 
-            // Кэш 5 с: превью ноды и оверлей опрашивают эндпоинт часто,
-            // переснимать каждый раз незачем.
+            // Кэш превью: см. ThumbCacheTtl/ThumbCacheStaleAfter.
             var now = DateTime.UtcNow;
             if (BrowserThumbCache.TryGetValue(id, out var cached)
-                && now - cached.At < TimeSpan.FromSeconds(5))
+                && now - cached.At < ThumbCacheTtl)
             {
                 return Results.File(cached.Png, "image/png");
             }
@@ -414,10 +414,10 @@ public static class Api
                 return Results.NotFound(new { error = shot.Error });
             }
 
-            // Чистка при записи: записи мёртвых агентов не переиспользуются,
-            // а PNG не крошечные — статик не должен расти бесконечно.
+            // Чистка при записи: записи мёртвых агентов не переиспользуются
+            // (см. ThumbCacheStaleAfter).
             foreach (var stale in BrowserThumbCache
-                         .Where(pair => now - pair.Value.At > TimeSpan.FromMinutes(1))
+                         .Where(pair => now - pair.Value.At > ThumbCacheStaleAfter)
                          .Select(pair => pair.Key)
                          .ToList())
             {
@@ -819,6 +819,21 @@ public static class Api
 
     // ── Браузер: WS-пампинг takeover'а (BROWSER.md §6) ──────────────────────
 
+    /// <summary>
+    /// Политика кэша превью-скриншотов: Ttl — окно актуальности записи
+    /// (превью ноды и оверлей опрашивают часто, переснимать каждый раз
+    /// незачем); StaleAfter — через сколько запись вычищается при записи
+    /// (PNG не крошечные, статик не должен расти бесконечно).
+    /// </summary>
+    private static readonly TimeSpan ThumbCacheTtl = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan ThumbCacheStaleAfter = TimeSpan.FromMinutes(1);
+
+    /// <summary>Качество JPEG кадров live-стрима (превью вьюпорта ~5 fps).</summary>
+    private const int StreamFrameQuality = 70;
+
+    /// <summary>Пауза между кадрами live-стрима: ~5 fps (см. StreamFrameQuality).</summary>
+    private static readonly TimeSpan FramePumpInterval = TimeSpan.FromMilliseconds(200);
+
     /// <summary>Кэш превью-скриншотов (эндпоинт thumb): ключ — id агента.</summary>
     private static readonly ConcurrentDictionary<string, (DateTime At, byte[] Png)>
         BrowserThumbCache = new(StringComparer.Ordinal);
@@ -843,14 +858,14 @@ public static class Api
                 return;
             }
 
-            var frame = await hub.ScreenshotFrameAsync(id, quality: 70, ct);
+            var frame = await hub.ScreenshotFrameAsync(id, quality: StreamFrameQuality, ct);
             if (!frame.Ok)
             {
                 return; // вкладка/браузер исчезли — стрим окончен
             }
 
             await ws.SendAsync(frame.Value!, WebSocketMessageType.Binary, true, ct);
-            await Task.Delay(200, ct);
+            await Task.Delay(FramePumpInterval, ct);
         }
     }
 
@@ -961,7 +976,8 @@ public static class Api
 
         var normalized = path.Replace('\\', '/');
         return normalized.StartsWith(
-            $"agents/{agentId}/uploads/", StringComparison.OrdinalIgnoreCase);
+            $"{AgentFileNames.AgentsDir}/{agentId}/{AgentFileNames.UploadsDir}/",
+            StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -984,16 +1000,14 @@ public static class Api
         return false;
     }
 
-    /// <summary>Content-type для отдачи картинки по расширению (data-эндпоинт).</summary>
+    /// <summary>
+    /// Content-type для отдачи картинки по расширению (data-эндпоинт).
+    /// ext→mime — из <see cref="ImageMimes"/> (единый источник с тулзами);
+    /// неизвестное расширение — octet-stream (отдача не ломается, но и не
+    /// притворяется картинкой).
+    /// </summary>
     private static string ContentTypeForImage(string path) =>
-        Path.GetExtension(path).ToLowerInvariant() switch
-        {
-            ".png" => "image/png",
-            ".jpg" or ".jpeg" => "image/jpeg",
-            ".gif" => "image/gif",
-            ".webp" => "image/webp",
-            _ => "application/octet-stream",
-        };
+        ImageMimes.TryGet(path, out var mime) ? mime : "application/octet-stream";
 }
 
 // ── DTO ──────────────────────────────────────────────────────────────────

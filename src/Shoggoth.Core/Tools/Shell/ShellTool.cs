@@ -181,10 +181,10 @@ public sealed class ShellTool : ITool
         var pid = process.Id;
         _detached.Track(context.AgentId, pid, command, logPath, process);
 
-        // Короткий поллинг (100 мс, до 2 с): поймать мгновенный краш (опечатка в
+        // Короткий поллинг (CrashProbe): поймать мгновенный краш (опечатка в
         // пути и т.п.) — раньше фиксированная пауза (урок QP). Диспоз поллингом
         // хоста (гонка) считаем «процесс мёртв».
-        var deadline = DateTime.UtcNow.AddSeconds(2);
+        var deadline = DateTime.UtcNow + CrashProbe.Window;
         var exited = false;
         while (DateTime.UtcNow < deadline)
         {
@@ -202,7 +202,7 @@ public sealed class ShellTool : ITool
                 break;
             }
 
-            await Task.Delay(100, cancellationToken);
+            await Task.Delay(CrashProbe.PollInterval, cancellationToken);
         }
 
         if (exited)

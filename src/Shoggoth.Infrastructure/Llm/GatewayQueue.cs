@@ -8,6 +8,13 @@ public sealed partial class OpenAiLlmClient
 {
     private const string QueueHeader = "X-Shoggoth-Queue-Id";
 
+    // Стратегия наблюдения за очередью шлюза (gateway queue): первый опрос —
+    // сразу после постановки в очередь, затем поллинг позиции; дедлайн чтения
+    // статуса — чтобы зависший GET не держал наблюдателя вечно.
+    private static readonly TimeSpan FirstProbeDelay = TimeSpan.FromMilliseconds(750);
+    private static readonly TimeSpan QueuePollInterval = TimeSpan.FromMilliseconds(1500);
+    private static readonly TimeSpan QueueStatusReadTimeout = TimeSpan.FromSeconds(2);
+
     // Один билет на попытку HTTP, в том числе при повторах RetryingLlmClient.
     // Обычные серверы и запросы без наблюдателя сохраняют исходный протокол.
     private async Task<HttpResponseMessage> SendForStreamAsync(
@@ -40,13 +47,13 @@ public sealed partial class OpenAiLlmClient
             // Быстрые ответы не требуют опроса. До первого waiting статус
             // unknown возможен, пока шлюз читает тело POST. Срок ограничен
             // самим POST. После waiting потеря билета снимает позицию.
-            await Task.Delay(750, token);
+            await Task.Delay(FirstProbeDelay, token);
             while (true)
             {
                 var status = await ReadQueueAsync(ticket, token);
                 if (status.State == "unknown" && previous is null)
                 {
-                    await Task.Delay(1500, token);
+                    await Task.Delay(QueuePollInterval, token);
                     continue;
                 }
                 if (status.State != "waiting" || status.Position is null) return;
@@ -55,7 +62,7 @@ public sealed partial class OpenAiLlmClient
                     previous = status.Position;
                     SafeEvents.Invoke(report, previous);
                 }
-                await Task.Delay(1500, token);
+                await Task.Delay(QueuePollInterval, token);
             }
         }
         // Диагностика необязательна. Ошибка GET не влияет на выдачу слота,
@@ -71,7 +78,7 @@ public sealed partial class OpenAiLlmClient
     private async Task<(string? State, int? Position)> ReadQueueAsync(string ticket, CancellationToken token)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(2));
+        deadline.CancelAfter(QueueStatusReadTimeout);
         using var request = new HttpRequestMessage(HttpMethod.Get, "queue");
         request.Headers.Add(QueueHeader, ticket);
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);

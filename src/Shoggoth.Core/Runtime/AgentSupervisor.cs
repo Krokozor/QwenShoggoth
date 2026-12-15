@@ -542,6 +542,15 @@ public sealed class AgentSupervisor
     // Пауза перепроверки inbox, когда агента занял прямой ход (M-1).
     private static readonly TimeSpan BusyRetryDelay = TimeSpan.FromMilliseconds(200);
 
+    // Шаг поллинга, пока ждём фактической остановки хода (WaitForTurnEndAsync /
+    // WaitForTurnsToEndAsync): дедлайн меряется секундами, 50 мс — достаточно
+    // частая проверка, чтобы уборка не опаздывала, и дешёвая.
+    private static readonly TimeSpan TurnWaitPollInterval = TimeSpan.FromMilliseconds(50);
+
+    // Grace-период ожидания конца хода при Kill: уборка best-effort, вечно
+    // ждать нельзя — ход мог застрять в git-тулзе (волна 2, P3-11).
+    private static readonly TimeSpan KillTurnEndGrace = TimeSpan.FromSeconds(5);
+
     // Снимки, а не живые виды: перечисление UI/тулз не должно падать на
     // конкурентной мутации (spawn/kill из wake-задач).
     public IReadOnlyCollection<AgentSession> Sessions => _sessions.Values.ToList();
@@ -794,7 +803,7 @@ public sealed class AgentSupervisor
         // CancelTurn — лишь запрос отмены: ход мог быть в середине git-тулзы.
         // Ждём фактической остановки (ограниченно), чтобы не удалять worktree
         // из-под живого хода (волна 2, P3-11).
-        await WaitForTurnEndAsync(session, TimeSpan.FromSeconds(5));
+        await WaitForTurnEndAsync(session, KillTurnEndGrace);
 
         // SLOT_LIFETIME: освободить удерживаемый слот. К этому моменту идущий ход
         // (если был) уже завершился и свой finally отработал — здесь освобождаем
@@ -1141,7 +1150,7 @@ public sealed class AgentSupervisor
         var deadline = DateTimeOffset.UtcNow + timeout;
         while (session.Running && DateTimeOffset.UtcNow < deadline)
         {
-            await Task.Delay(50);
+            await Task.Delay(TurnWaitPollInterval);
         }
     }
 
@@ -1173,7 +1182,7 @@ public sealed class AgentSupervisor
                 return;
             }
 
-            await Task.Delay(50, cancellationToken);
+            await Task.Delay(TurnWaitPollInterval, cancellationToken);
         }
     }
 
@@ -2948,6 +2957,55 @@ public sealed class AgentSupervisor
         }
 
         return moved;
+    }
+
+    /// <summary>
+    /// Забывание endpoint'а (сервер удалён из конфигурации): все пины агентов
+    /// на <paramref name="serverId"/> сбрасываются в авто (write-through в
+    /// state.json), чтобы не оставлять висячих ссылок на несуществующий сервер.
+    /// Валидация не нужна — сервер удаляется. Возвращает число разпиненных агентов.
+    /// </summary>
+    public int ForgetServerPin(string serverId)
+    {
+        var cleared = 0;
+        var touched = false;
+        foreach (var session in _sessions.Values)
+        {
+            var pinned = string.Equals(session.Agent.ServerId, serverId, StringComparison.Ordinal);
+            var lastUsed = string.Equals(session.LastServerId, serverId, StringComparison.Ordinal);
+            if (!pinned && !lastUsed)
+            {
+                continue;
+            }
+
+            // Пин и фолбэк чистятся независимо: забыть сервер-фолбэк — не значит
+            // разпинить с исходного пина (и наоборот).
+            if (pinned)
+            {
+                session.Agent.ServerId = null;
+                cleared++;
+            }
+
+            if (lastUsed)
+            {
+                session.LastServerId = null;
+            }
+
+            // state.json хранит только пин; LastServerId — runtime-only (в рекорде нет).
+            if (pinned)
+            {
+                _store?.SaveState(ToRecord(session));
+            }
+
+            touched = true;
+        }
+
+        if (touched)
+        {
+            SafeEvents.Invoke(SessionsChanged, OnEventError);
+        }
+
+        return cleared;
     }
 
     /// <summary>

@@ -19,6 +19,11 @@ public sealed record MergeCheckResult(MergeInputs Inputs, DateTimeOffset Finishe
 
 public sealed partial class ReviewService
 {
+    // Кап лога проверки в отчёте: если лог длиннее — голова + хвост (по половине),
+    // середина (обычно шум) отбрасывается, но начало и конец команды видны.
+    private const int MaxReportLogChars = 8000;
+    private const int ReportLogHeadTailChars = MaxReportLogChars / 2;
+
     private (TaskCard Card, RepoConfig Repo) CheckTarget(string taskId)
     {
         var card = _kanban.Find(taskId);
@@ -129,7 +134,10 @@ public sealed partial class ReviewService
             int? exitCode = null, int? executed = null)
         {
             var clean = SecretRedactor.Redact(log);
-            if (clean.Length > 8000) clean = clean[..4000] + "\n…\n" + clean[^4000..];
+            if (clean.Length > MaxReportLogChars)
+            {
+                clean = clean[..ReportLogHeadTailChars] + "\n…\n" + clean[^ReportLogHeadTailChars..];
+            }
             return new(inputs, DateTimeOffset.UtcNow, status, tree, SecretRedactor.Redact(command), exitCode, executed, clean);
         }
 

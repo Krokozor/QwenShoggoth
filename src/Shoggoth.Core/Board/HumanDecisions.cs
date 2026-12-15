@@ -67,6 +67,25 @@ public sealed record HumanDecision(Guid Id, string Agent, DecisionRequest Reques
 /// </summary>
 public static class AskHumanPayload
 {
+    // Лимиты опросника — единый источник правды: схему ask_human генерирует
+    // TerminalTools из этих же констант, валидация ниже проверяет их же.
+    // Разъезжаться схемы и валидатору не должны (иначе модель шлёт «валидное»
+    // по схеме, а валидатор отклоняет).
+
+    /// <summary>Границы числа вопросов в опроснике.</summary>
+    public const int MinQuestions = 1;
+    public const int MaxQuestions = 5;
+
+    /// <summary>Границы числа вариантов ответа в вопросе.</summary>
+    public const int MinOptions = 2;
+    public const int MaxOptions = 6;
+
+    /// <summary>Лимиты символов полей: заголовок, текст вопроса, метка и описание варианта.</summary>
+    public const int HeaderMaxChars = 60;
+    public const int QuestionMaxChars = 1000;
+    public const int LabelMaxChars = 80;
+    public const int OptionDescriptionMaxChars = 300;
+
     public static string? Validate(string? json)
     {
         DecisionRequest? request;
@@ -82,17 +101,17 @@ public static class AskHumanPayload
         var questions = request?.Questions;
         static bool Invalid(string? s, int max) => string.IsNullOrWhiteSpace(s) || s.Length > max;
 
-        if (questions is not { Length: >= 1 and <= 5 })
-            return "ask_human: укажите от 1 до 5 вопросов в поле questions.";
+        if (questions is not { Length: >= MinQuestions and <= MaxQuestions })
+            return $"ask_human: укажите от {MinQuestions} до {MaxQuestions} вопросов в поле questions.";
 
         foreach (var q in questions)
         {
-            if (q is null || Invalid(q.Header, 60) || Invalid(q.Question, 1000))
-                return "ask_human: в каждом вопросе обязательны header (до 60 символов) и question (до 1000).";
-            if (q.Options is not { Length: >= 2 and <= 6 })
-                return "ask_human: в каждом вопросе должно быть 2–6 вариантов (options).";
-            if (q.Options.Any(o => o is null || Invalid(o.Label, 80) || o.Description is { Length: > 300 }))
-                return "ask_human: у каждого варианта обязательна label (до 80 символов), description — до 300.";
+            if (q is null || Invalid(q.Header, HeaderMaxChars) || Invalid(q.Question, QuestionMaxChars))
+                return $"ask_human: в каждом вопросе обязательны header (до {HeaderMaxChars} символов) и question (до {QuestionMaxChars}).";
+            if (q.Options is not { Length: >= MinOptions and <= MaxOptions })
+                return $"ask_human: в каждом вопросе должно быть {MinOptions}–{MaxOptions} вариантов (options).";
+            if (q.Options.Any(o => o is null || Invalid(o.Label, LabelMaxChars) || o.Description is { Length: > OptionDescriptionMaxChars }))
+                return $"ask_human: у каждого варианта обязательна label (до {LabelMaxChars} символов), description — до {OptionDescriptionMaxChars}.";
             if (q.Options.Select(o => o.Label.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != q.Options.Length)
                 return "ask_human: label вариантов должны быть различными.";
         }

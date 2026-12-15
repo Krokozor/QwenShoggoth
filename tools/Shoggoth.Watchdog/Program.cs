@@ -9,8 +9,10 @@ using Shoggoth.Core.SelfBuild;
 //              [--max-crashes 5] [--healthy-seconds 60]
 string? runDir = null;
 var exeName = "Shoggoth.Host.exe";
-var maxCrashes = 5;
-var healthySeconds = 60;
+// Дефолты политики — в WatchdogLoop (единый источник правды): CLI передаёт
+// только то, что явно указано в аргументах.
+int? maxCrashes = null;
+int? healthySeconds = null;
 
 for (var i = 0; i < args.Length; i++)
 {
@@ -82,7 +84,7 @@ var loop = new WatchdogLoop(
     runDir: Path.GetFullPath(runDir),
     exeName: exeName,
     maxConsecutiveCrashes: maxCrashes,
-    healthyRun: TimeSpan.FromSeconds(healthySeconds),
+    healthyRun: healthySeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null,
     log: message => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}"));
 
 return await loop.RunAsync(cts.Token);

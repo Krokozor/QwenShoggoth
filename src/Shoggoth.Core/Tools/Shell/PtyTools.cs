@@ -115,11 +115,12 @@ public sealed class PtyStartTool : ITool
         // Трекинг как у detach: уведомление о выходе агенту.
         _detached.Track(context.AgentId, pid, command, logPath);
 
-        // Мгновенный краш (опечатка в команде) — короткий поллинг, как в shell detach.
-        var deadline = DateTime.UtcNow.AddSeconds(2);
+        // Мгновенный краш (опечатка в команде) — короткий поллинг, та же
+        // конвенция, что у shell detach (CrashProbe).
+        var deadline = DateTime.UtcNow + CrashProbe.Window;
         while (_pty.IsRunning(pid) && DateTime.UtcNow < deadline)
         {
-            await Task.Delay(100, cancellationToken);
+            await Task.Delay(CrashProbe.PollInterval, cancellationToken);
         }
 
         if (!_pty.IsRunning(pid))

@@ -26,24 +26,26 @@ public sealed class McpOptions
     /// <summary>Неположительные значения → дефолты (паттерн ToolLimitsOptions.Sanitize).</summary>
     public void Sanitize()
     {
+        // Дефолты — из инициализаторов класса (единый источник, не дубль чисел).
+        var defaults = new McpOptions();
         if (HandshakeTimeoutSeconds <= 0)
         {
-            HandshakeTimeoutSeconds = 15;
+            HandshakeTimeoutSeconds = defaults.HandshakeTimeoutSeconds;
         }
 
         if (CallTimeoutSeconds <= 0)
         {
-            CallTimeoutSeconds = 300;
+            CallTimeoutSeconds = defaults.CallTimeoutSeconds;
         }
 
         if (StderrLogMaxBytes <= 0)
         {
-            StderrLogMaxBytes = 1_000_000;
+            StderrLogMaxBytes = defaults.StderrLogMaxBytes;
         }
 
         if (StderrTailBytes <= 0)
         {
-            StderrTailBytes = 8192;
+            StderrTailBytes = defaults.StderrTailBytes;
         }
     }
 }

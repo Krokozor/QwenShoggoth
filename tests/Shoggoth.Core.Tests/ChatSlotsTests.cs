@@ -112,6 +112,39 @@ public class ChatSlotsTests : IDisposable
     }
 
     [Fact]
+    public void ForgetServerPin_ClearsPinAndPersists()
+    {
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "W-1", serverId: "test2");
+        Assert.Equal("test2", supervisor.GetSession(id).Agent.ServerId);
+
+        var cleared = supervisor.ForgetServerPin("test2");
+
+        Assert.Equal(1, cleared);
+        Assert.Null(supervisor.GetSession(id).Agent.ServerId);
+        Assert.Null(_agentStore.LoadState(id.Value)!.ServerId);
+        // Повторное забывание того же сервера — никого не задевает.
+        Assert.Equal(0, supervisor.ForgetServerPin("test2"));
+    }
+
+    [Fact]
+    public void ForgetServerPin_FallbackServer_KeepsUnrelatedPin()
+    {
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "W-1", serverId: "test");
+        // Фолбэк: последний ход отработал на "test2", пин — на "test".
+        supervisor.GetSession(id).LastServerId = "test2";
+
+        var cleared = supervisor.ForgetServerPin("test2");
+
+        // "test2" не был пином — разпинивать некого, пин на "test" выжил.
+        Assert.Equal(0, cleared);
+        Assert.Equal("test", supervisor.GetSession(id).Agent.ServerId);
+        // Висячая ссылка на забытый сервер-фолбэк убрана.
+        Assert.Null(supervisor.GetSession(id).LastServerId);
+    }
+
+    [Fact]
     public void SetServerPin_UnknownEndpoint_ThrowsWithoutMutation()
     {
         var supervisor = CreateSupervisor();

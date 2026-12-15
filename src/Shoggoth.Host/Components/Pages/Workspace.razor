@@ -189,7 +189,7 @@
                         @if (wait is null && SlotChip(node) is { } chip)
                         {
                             <span class="badge ws-slot-chip" title="@chip.Title">
-                                <span class="ws-slot-dot @chip.DotClass"></span>🖥 @chip.ServerId @chip.Slot
+                                <span class="ws-slot-dot @chip.DotClass"></span>🖥 @ServerLabel(chip.ServerId) @chip.Slot
                             </span>
                         }
                         <div class="ws-header-actions">
@@ -205,7 +205,7 @@
                                 <button class="btn btn-xs ws-server-pin-btn"
                                         title="Сервер для ходов этого чата: — = сервер выбирает сам (по приоритету и свободным слотам); пиннутый сервер лёг или выключен — ходы уходят на доступный с предупреждением. Кнопка питания в списке — включить/выключить сервер. Переключение во время хода действует со следующего шага генерации — останавливать ход не нужно"
                                         @onclick="() => ToggleServerMenu(node.Id)">
-                                    🖥 @(node.Session?.Agent.ServerId ?? "авто")
+                                    🖥 @(node.Session?.Agent.ServerId is { } pin ? ServerLabel(pin) : "авто")
                                     <span class="caret">▾</span>
                                 </button>
                                 @if (ui.ServerMenuOpen)
@@ -218,6 +218,7 @@
                                         {
                                             var isCurrent = node.Session?.Agent.ServerId == endpoint.Id;
                                             var isUp = Slots.GetState(endpoint.Id) == EndpointState.Up;
+                                            var profile = Slots.ModelProfiles.Find(endpoint);
                                             <div class="server-menu-row @(endpoint.Enabled ? "" : "off")">
                                                 <button class="server-menu-pick"
                                                         disabled="@(!endpoint.Enabled)"
@@ -226,8 +227,7 @@
                                                             ? $"Запинить этот чат на сервер {endpoint.Id}"
                                                             : $"Сервер {endpoint.Id} выключен — включите его, чтобы пиннить")">
                                                     <span class="ws-slot-dot @(endpoint.Enabled ? (isUp ? "ok" : "err") : "off")"></span>
-                                                    @if (Slots.ModelProfiles.Find(endpoint)?.Name is { } alias) { <span>@alias · </span> }
-                                                    @endpoint.Id@(endpoint.Enabled ? "" : " (выключен)")@(isUp ? "" : " (лежит)")@(isCurrent ? " ✓" : "")
+                                                    @ServerDisplay.Label(endpoint, profile)@(endpoint.Enabled ? "" : " (выключен)")@(isUp ? "" : " (лежит)")@(isCurrent ? " ✓" : "")
                                                 </button>
                                                 <button class="server-menu-toggle"
                                                         title="@(endpoint.Enabled
@@ -1833,6 +1833,13 @@
 
     /// <summary>Чип серверного слота ноды: id сервера, индекс слота, класс точки, тултип.</summary>
     private sealed record SlotChipView(string ServerId, string Slot, string DotClass, string Title);
+
+    /// <summary>Отображаемое имя сервера по его Id (локальный оверрайд или Id + модель).</summary>
+    private string ServerLabel(string serverId)
+    {
+        var endpoint = Slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
+        return endpoint is null ? serverId : ServerDisplay.Label(endpoint, Slots.ModelProfiles.Find(endpoint));
+    }
 
     /// <summary>
     /// Чип серверного слота в заголовке ноды (CHAT_SLOTS): «где этот агент

@@ -37,7 +37,7 @@
    AspNetCore/WPF/WinForms и ProjectReference; PackageReference не трогает.
    У QP AngleSharp 1.7.3 — прямо в Core.csproj.
 5. **Профили не чинить**: у worker `allowedTools: []` (все тулзы минус denied) —
-   новые тулзы появляются автоматически; каталог `/tools` читает реестр.
+   новые тулзы появляются автоматически; каталог (Настройки → Инструменты) читает реестр.
 6. **QP красит транскрипт**: `SessionStore.cs:192` — chat.json редактируется
    при сохранении (позиция: секреты не персистятся). Берём для history/attachments.
 

@@ -134,8 +134,9 @@
         {
             var gate = Slots.GetGate(endpoint.Id);
             var holders = Slots.Usage.List().Where(l => l.ServerId == endpoint.Id).ToList();
+            var profile = Slots.ModelProfiles.Find(endpoint);
             <tr>
-                <td><code>@endpoint.Id</code></td>
+                <td><code title="@endpoint.Id">@ServerDisplay.Name(endpoint, profile)</code></td>
                 <td class="muted">@(string.IsNullOrEmpty(endpoint.Model) ? "—" : endpoint.Model)</td>
                 <td>
                     <strong>@(gate?.Active ?? 0)</strong> / @(gate?.Capacity ?? endpoint.MaxParallel)

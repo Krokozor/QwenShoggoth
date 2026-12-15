@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Llm;
+using Shoggoth.Core.Runtime;
 
 namespace Shoggoth.Infrastructure.Llm;
 
@@ -15,8 +16,13 @@ namespace Shoggoth.Infrastructure.Llm;
 /// </summary>
 public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
 {
-    /// <summary>Дефолтный idle-таймаут стрима: нет данных 120с — обрыв (волна 2, P2-6).</summary>
-    public static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromSeconds(120);
+    /// <summary>
+    /// Дефолтный idle-таймаут стрима: нет данных 120с — обрыв (волна 2, P2-6).
+    /// Значение — из <see cref="HostRuntimeOptions.DefaultLlmStreamIdleTimeoutSeconds"/>
+    /// (единый источник с настройкой config/settings.json).
+    /// </summary>
+    public static readonly TimeSpan DefaultIdleTimeout =
+        TimeSpan.FromSeconds(HostRuntimeOptions.DefaultLlmStreamIdleTimeoutSeconds);
 
     private readonly HttpClient _http;
     private readonly bool _gateway;

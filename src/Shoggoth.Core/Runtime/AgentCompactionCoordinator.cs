@@ -48,6 +48,12 @@ public sealed class AgentCompactionCoordinator
     private readonly Action<AgentSession>? _onCompacted;
     private readonly ContextCompactor _compactor = new();
 
+    /// <summary>
+    /// Троттлинг живого превью компакции в UI: чаще ~10 раз в секунду
+    /// поднимать событие незачем — circuit и так грузится стримом.
+    /// </summary>
+    private static readonly TimeSpan CompactionPreviewThrottle = TimeSpan.FromMilliseconds(100);
+
     public AgentCompactionCoordinator(
         IAgentStore? store,
         CompactionOptions? compaction,
@@ -137,7 +143,7 @@ public sealed class AgentCompactionCoordinator
         ILlmClient? client,
         CancellationToken cancellationToken)
     {
-        var imageTokens = _multimodal?.ImageTokenEstimate ?? 1024;
+        var imageTokens = _multimodal?.ImageTokenEstimate ?? MultimodalOptions.DefaultImageTokenEstimate;
         var profile = endpoint is null ? null : _modelProfiles?.Find(endpoint);
         var context = endpoint is null ? 0 : profile?.ContextFor(endpoint) ?? endpoint.ContextLimit;
         if (endpoint is null || context <= 0)
@@ -274,13 +280,13 @@ public sealed class AgentCompactionCoordinator
         _onCompactionChanged(session.Agent.Id);
 
         // Превью стрима (паттерн QP CompactionPreview): сводка сегмента печатается
-        // в UI по мере генерации; троттлинг ~100 мс, чтобы не топить circuit.
+        // в UI по мере генерации; троттлинг, чтобы не топить circuit.
         var lastRaise = DateTime.MinValue;
         void OnSummaryDelta(string? delta)
         {
             session.CompactionPreview = (session.CompactionPreview ?? "") + delta;
             var now = DateTime.UtcNow;
-            if (now - lastRaise < TimeSpan.FromMilliseconds(100))
+            if (now - lastRaise < CompactionPreviewThrottle)
             {
                 return;
             }

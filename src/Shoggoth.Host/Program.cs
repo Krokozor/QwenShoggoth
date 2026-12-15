@@ -75,6 +75,9 @@ var dataDirectory = builder.Configuration["Shoggoth:DataDirectory"]
     ?? Path.Combine(repoRoot, "data");
 var configDirectory = builder.Configuration["Shoggoth:ConfigDirectory"]
     ?? Path.Combine(repoRoot, "config");
+// Дефолтный endpoint — dev-соглашение (llama.cpp на 8000); нормальный источник
+// — appsettings/env (Shoggoth:ServerUrl) или config/servers.json. Фолбэк в коде
+// живёт только если конфиг вообще отсутствует.
 var serverUrl = builder.Configuration["Shoggoth:ServerUrl"]
     ?? "http://127.0.0.1:8000/v1";
 
@@ -139,8 +142,8 @@ var toolLimits = ToolLimitsStore.Load(toolsFile, message => Notice("tools", mess
 
 // Runtime-порядок тулз (config/tools-order.json, ROLE_TOOL_ACCESS §4): sparse-карта
 // «имя → order», ГЛОБАЛЬНА (одна карта на все проекты). Хост сетит один экземпляр в
-// каждый реестр проекта; UI (/tools) правит его и сохраняет. Битый/отсутствующий файл
-// → пустая карта (все тулзы на дефолтах).
+// каждый реестр проекта; UI (Настройки → Инструменты → Каталог) правит его и сохраняет.
+// Битый/отсутствующий файл → пустая карта (все тулзы на дефолтах).
 var toolOrderOverrides = new System.Collections.Concurrent.ConcurrentDictionary<string, int>(
     ToolOrderStore.Load(toolsOrderFile, message => Notice("tools-order", message)),
     StringComparer.OrdinalIgnoreCase);
@@ -324,6 +327,10 @@ RoslynService.InitializeHome(Path.Combine(repoRoot, "Shoggoth.slnx"));
 // per-project (фабрика ниже, BACKGROUND_JOBS.md).
 builder.Services.AddSingleton(backgroundOptions);
 
+// Единая точка «забыть сервер»: чистит Id endpoint'а из всех списков/пинов
+// (агенты, профили, фоновые джобы, воркфлоу) — см. ServerReferenceService.
+builder.Services.AddSingleton<ServerReferenceService>();
+
 // MCP (волна 2): соединения глобальны на хост (config/mcp.json); тулзы
 // регистрируются per-project (фабрика + ServersChanged → RegisterMcpTools
 // в бутстрапе). ConfigProvider читает файл заново: reload подхватывает
@@ -410,7 +417,7 @@ ProjectContainer Factory(
     var toolRegistry = new InMemoryToolRegistry
     {
         // Глобальный runtime-порядок (ROLE_TOOL_ACCESS §4): один экземпляр карты на все
-        // проекты — правка из /tools действует везде сразу.
+        // проекты — правка из каталога тулз действует везде сразу.
         OrderOverrides = toolOrderOverrides,
     };
 

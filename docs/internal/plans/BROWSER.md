@@ -458,7 +458,7 @@ SendMouseAsync/SendKeyAsync/TryBeginTakeover/EndTakeover), стили app.css.
   enabled/headless/channel/executablePath, viewport, maxPages, таймаут операции,
   idle-таймаут вкладок, watch-интервал/кулдаун. Save не затирает UserDataDir
   (load-modify-save). Применение: рестарт хоста (watch-интервал — на каждом тике).
-- **ROLE_TOOL_ACCESS**: покрывается автоматически — матрица /tools строится из
+- **ROLE_TOOL_ACCESS**: покрывается автоматически — матрица каталога строится из
   `Registry.Definitions`, browser-тулзы видны с колонкой «Полка» = Browser.
 - **Метрики**: карточка на дашборде — живые вкладки + скачиваний перехвачено
   (`IBrowserHub.GetLiveAgents`/`DownloadsCaptured`). «Время в браузере» — не

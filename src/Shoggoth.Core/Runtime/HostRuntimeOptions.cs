@@ -25,7 +25,9 @@ public sealed class HostRuntimeOptions
     /// хода всё равно убивает запрос). 0 и значения &lt; -1 — мусор (ручная
     /// правка файла) → дефолт при загрузке (Sanitize).
     /// </summary>
-    public int LlmStreamIdleTimeoutSeconds { get; set; } = 120;
+    public const int DefaultLlmStreamIdleTimeoutSeconds = 120;
+
+    public int LlmStreamIdleTimeoutSeconds { get; set; } = DefaultLlmStreamIdleTimeoutSeconds;
 
     /// <summary>
     /// Глобальный потолок итераций агентного цикла за ход
@@ -112,35 +114,39 @@ public sealed class HostRuntimeOptions
         }
     }
 
-    /// <summary>Клампинг мусорных значений из конфига (паттерн ToolLimitsOptions.Sanitize).</summary>
+    /// <summary>Нелегитимные значения (правки руками) → дефолты (паттерн ToolLimitsOptions.Sanitize).</summary>
     public void Sanitize()
     {
+        // Дефолты — из инициализаторов класса (единый источник; границы клампов
+        // остаются инлайн: это страховки, а не настраиваемые значения).
+        var defaults = new HostRuntimeOptions();
+
         if (LlmStreamIdleTimeoutSeconds is 0 or < -1)
         {
-            LlmStreamIdleTimeoutSeconds = 120;
+            LlmStreamIdleTimeoutSeconds = defaults.LlmStreamIdleTimeoutSeconds;
         }
 
         // Потолок ходов: -1 («без лимита») или положительное; 0 и мусор глубже -1
         // (ручная правка settings.json) → дефолт (иначе -5 стал бы безлимитом).
         if (MaxTurns is 0 or < -1)
         {
-            MaxTurns = 300;
+            MaxTurns = defaults.MaxTurns;
         }
 
         RetryMode = RetryModes.Normalize(RetryMode);
         if (RetryMaxAttempts is < 0 or > 1000)
         {
-            RetryMaxAttempts = 3;
+            RetryMaxAttempts = defaults.RetryMaxAttempts;
         }
 
         if (RetryBackoffBaseMs is < 1 or > 60_000)
         {
-            RetryBackoffBaseMs = 200;
+            RetryBackoffBaseMs = defaults.RetryBackoffBaseMs;
         }
 
         if (RetryBackoffMaxMs is < 1 or > 600_000)
         {
-            RetryBackoffMaxMs = 2000;
+            RetryBackoffMaxMs = defaults.RetryBackoffMaxMs;
         }
 
         if (RetryBackoffMaxMs < RetryBackoffBaseMs)
@@ -150,12 +156,12 @@ public sealed class HostRuntimeOptions
 
         if (PersistentRetryMaxMinutes is < 1 or > 1440)
         {
-            PersistentRetryMaxMinutes = 30;
+            PersistentRetryMaxMinutes = defaults.PersistentRetryMaxMinutes;
         }
 
         if (SlotWaitTimeoutSeconds is < 1 or > 86_400)
         {
-            SlotWaitTimeoutSeconds = 300;
+            SlotWaitTimeoutSeconds = defaults.SlotWaitTimeoutSeconds;
         }
     }
 }
