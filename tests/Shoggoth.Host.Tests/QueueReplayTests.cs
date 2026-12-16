@@ -5,6 +5,44 @@ namespace Shoggoth.Host.Tests;
 
 public class QueueReplayTests
 {
+    [Fact]
+    [Trait("Priority", "P0")]
+    public async Task CapacityJumpGrantsInPriorityOrderAndCancelFillsOnlyOneVacancy()
+    {
+        var result = await QueueReplay.RunAsync(Case("""
+            ["acquire",1,0],["acquire",3,4],["acquire",2,4],["acquire",4,9],["acquire",5,0],
+            ["capacity",3],["cancel",2]
+            """, "4,3,2,1", active: 3));
+
+        Assert.Equal([4, 3, 2, 1], result.Grants);
+        Assert.Equal(3, result.Active);
+        Assert.True(result.Matches);
+        var replay = await QueueReplay.RunAsync(result.Json);
+        Assert.True(replay.Matches);
+        Assert.Equal(result.Grants, replay.Grants);
+    }
+
+    [Fact]
+    [Trait("Priority", "P1")]
+    public async Task ActiveCountAloneCanFailAnOtherwiseMatchingReplay()
+    {
+        var result = await QueueReplay.RunAsync(Case("""["capacity",1],["acquire",7,1]""", "7", active: 0));
+        Assert.Null(result.Mismatch);
+        Assert.Equal(1, result.Active);
+        Assert.Equal(0, result.ExpectedActive);
+        Assert.False(result.Matches);
+    }
+
+    [Fact]
+    [Trait("Priority", "P1")]
+    public async Task AcceptsExactly256StepsAnd64KiBButRejectsOneExtraByte()
+    {
+        var steps = string.Join(",", Enumerable.Repeat("""["capacity",0]""", 256));
+        var json = Case(steps).PadRight(65_536);
+        Assert.True((await QueueReplay.RunAsync(json)).Matches);
+        await Assert.ThrowsAsync<JsonException>(() => QueueReplay.RunAsync(json + " "));
+    }
+
     static string Case(string steps, string grants = "", int active = 0) =>
         $$"""{"version":1,"steps":[{{steps}}],"expected":[{{grants}}],"active":{{active}}}""";
 
