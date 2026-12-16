@@ -6,6 +6,25 @@ namespace Shoggoth.Host.Tests;
 public class TeamInsightsTests
 {
     [Fact]
+    [Trait("Priority", "P1")]
+    public void ComplementaryPartialAnswersDoNotCreateAFullyMeasuredAnswer()
+    {
+        var row = TeamInsights.Measure("one", null, [
+            new() { Role = ChatRole.Assistant, Usage = new(12, 0) { HasPrompt = true, HasCompletion = false } },
+            new() { Role = ChatRole.Assistant, Usage = new(0, 0) { HasPrompt = false, HasCompletion = true } },
+            new() { Role = ChatRole.Tool, Usage = new(100, 100), DurationMs = -1 },
+            new() { Role = ChatRole.User, DurationMs = 7 }
+        ], [], null);
+
+        Assert.Equal((2, 0), (row.Answers, row.Measured));
+        Assert.Equal((1, 1), (row.InputCount, row.OutputCount));
+        Assert.Equal(12L, row.Input);
+        Assert.Equal(0L, row.Output);
+        Assert.Equal((1, 0), (row.Tools, row.Timed));
+        Assert.Null(row.WorkMs);
+    }
+
+    [Fact]
     public void SeparatesCurrentAssignmentFromVisibleHistory()
     {
         ChatMessage[] history = [
