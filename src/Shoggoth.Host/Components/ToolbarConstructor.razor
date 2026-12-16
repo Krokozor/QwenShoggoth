@@ -1,0 +1,343 @@
+@*
+    Конструктор тулбара (TOOLBAR_WIDGETS): палитра примитивов сверху, полоса-
+    хедер как дроп-зона (левая/правая стороны), внизу — ЖИВОЕ ПРЕВЬЮ: мок
+    хедера ноды (как на канве), который перестраивается по мере перетаскивания.
+    Элемент можно вернуть в палитру, перетащив на неё (или крестиком) — виджет
+    скрывается в реальном хедере. Сид — Resolve(): конструктор показывает
+    состояние РЕАЛЬНОГО хедера, а не только записей конфига. Сериализация в
+    config/toolbar.json — тот же файл, что читает резолв хедера.
+*@
+@inject ToolbarConfig Config
+@inject ConfigPaths Paths
+
+<div class="toolbar-constructor">
+    <div class="tc-palette"
+         @ondragover:preventDefault="true"
+         @ondrop="OnDropToPalette">
+        <h4>Палитра</h4>
+        <p class="muted">
+            Тяни примитив в полосу ниже — или клик, чтобы добавить вправо.
+            Перетащи элемент отсюда обратно в палитру, чтобы убрать его из хедера.
+        </p>
+        <div class="tc-palette-row">
+            @foreach (var d in Available)
+            {
+                <div class="tc-palette-item" draggable="true"
+                     @ondragstart="() => OnDragStart(d.Id)"
+                     @onclick="() => Add(d.Id, ToolbarSide.Right)"
+                     title="@d.Title">
+                    <span class="tc-grip">⠿</span>
+                    <span class="tc-icon">@GlyphOf(d.Id)</span>
+                    <span>@d.Title</span>
+                </div>
+            }
+            @if (!Available.Any())
+            {
+                <p class="muted">Все примитивы в хедере.</p>
+            }
+        </div>
+    </div>
+
+    <div class="tc-bar">
+        <div class="tc-bar-zone"
+             @ondragover:preventDefault="true"
+             @ondrop="() => OnDropSide(ToolbarSide.Left)">
+            <span class="tc-zone-tag">лево</span>
+            @foreach (var id in Placed(ToolbarSide.Left))
+            {
+                @Chip(id)
+            }
+            @if (!Placed(ToolbarSide.Left).Any())
+            {
+                <span class="tc-bar-empty muted">пусто — тяни примитивы сюда</span>
+            }
+        </div>
+        <div class="tc-bar-zone"
+             @ondragover:preventDefault="true"
+             @ondrop="() => OnDropSide(ToolbarSide.Right)">
+            <span class="tc-zone-tag">право</span>
+            @foreach (var id in Placed(ToolbarSide.Right))
+            {
+                @Chip(id)
+            }
+            @if (!Placed(ToolbarSide.Right).Any())
+            {
+                <span class="tc-bar-empty muted">пусто — тяни примитивы сюда</span>
+            }
+        </div>
+    </div>
+
+    <div class="tc-preview">
+        <h4>Превью — так хедер ноды будет выглядеть на канве</h4>
+        <div class="tc-mock-node">
+            <div class="tc-mock-header">
+                <span class="tc-mock-title">👤 Директор <small>a73b6f3f</small></span>
+                @foreach (var id in Placed(ToolbarSide.Left))
+                {
+                    @MockWidget(id)
+                }
+                <span class="tc-mock-spacer"></span>
+                @foreach (var id in Placed(ToolbarSide.Right))
+                {
+                    @MockWidget(id)
+                }
+            </div>
+        </div>
+    </div>
+
+    <div class="toolbar">
+        <button class="btn" @onclick="Reset">Сбросить к дефолтам</button>
+        <span class="spacer"></span>
+        <button class="btn btn-primary" @onclick="Save">Сохранить</button>
+    </div>
+</div>
+
+@code {
+    /// <summary>Поверхность реестра дескрипторов (ToolbarWidgetRegistry).</summary>
+    [Parameter] public string Surface { get; set; } = "";
+
+    private List<PlacedItem> _items = [];
+
+    private sealed class PlacedItem
+    {
+        public string Id = "";
+        public ToolbarSide Side;
+        public bool Visible = true;
+        public int Order;
+    }
+
+    private string? _loadedSurface;
+
+    protected override void OnParametersSet()
+    {
+        base.OnParametersSet();
+        // Перезагружаем при первом показе И при смене поверхности (иначе
+        // переиспользованный экземпляр показал бы чужие примитивы).
+        if (_loadedSurface != Surface)
+        {
+            _loadedSurface = Surface;
+            Load();
+        }
+    }
+
+    /// <summary>
+    /// Сид из Resolve: дефолты реестра + переопределения конфига. Конструктор
+    /// показывает реальное состояние хедера (что юзер видит), а не только
+    /// записи toolbar.json.
+    /// </summary>
+    private void Load()
+    {
+        _items = ToolbarWidgetRegistry.Resolve(Surface, Config)
+            .Select(w => new PlacedItem
+            {
+                Id = w.Descriptor.Id,
+                Side = w.Side,
+                Visible = w.Visible,
+                Order = w.Order,
+            })
+            .OrderBy(i => i.Side).ThenBy(i => i.Order)
+            .ToList();
+    }
+
+    private IReadOnlyList<ToolbarWidgetDescriptor> All => ToolbarWidgetRegistry.For(Surface);
+
+    /// <summary>Палитра = примитивы, не размещённые в хедере (убранные/скрытые).</summary>
+    private IEnumerable<ToolbarWidgetDescriptor> Available =>
+        All.Where(d => _items.FirstOrDefault(i => i.Id == d.Id) is not { Visible: true });
+
+    private IEnumerable<string> Placed(ToolbarSide side) =>
+        _items.Where(i => i.Visible && i.Side == side).OrderBy(i => i.Order).Select(i => i.Id);
+
+    private string TitleOf(string id) =>
+        All.FirstOrDefault(d => d.Id == id)?.Title ?? id;
+
+    /// <summary>
+    /// Иконка примитива — чтобы конструктор узнавался с одного взгляда, а не
+    /// только по названию (раньше был набор слов, теперь значок + имя).
+    /// </summary>
+    private static string GlyphOf(string id) => id switch
+    {
+        "attention" => "🔔",
+        "state" => "🏷️",
+        "slot" => "🖥️",
+        "stop" => "⏹️",
+        "browser" => "🌐",
+        "menu" => "⋮",
+        "collapse" => "▾",
+        "openchat" => "⤢",
+        _ => "•",
+    };
+
+    /// <summary>
+    /// Мок виджета для превью — тот же облик, что и в реальном хедере ноды
+    /// (бейдж состояния, чип слота, кнопки), чтобы превью было честным.
+    /// </summary>
+    private RenderFragment MockWidget(string id) => id switch
+    {
+        "attention" => @<button class="btn btn-icon" aria-label="Колокольчик оповещений" title="Колокольчик оповещений">🔕</button>,
+        "state" => @<span class="badge">Idle</span>,
+        "slot" => @<span class="badge ws-slot-chip" title="Серверный слот"><span class="ws-slot-dot ok"></span>🖥 авто</span>,
+        "stop" => @<button class="btn btn-danger btn-xs">стоп</button>,
+        "browser" => @<button class="btn btn-icon" aria-label="Браузер агента" title="Браузер агента">🌐</button>,
+        "menu" => @<button class="btn btn-icon" aria-label="Меню" title="Меню">⋮</button>,
+        "collapse" => @<button class="btn btn-icon" aria-label="Свернуть или развернуть" title="Свернуть/развернуть">▾</button>,
+        "openchat" => @<button class="btn btn-icon" aria-label="Полный чат" title="Полный чат">⤢</button>,
+        _ => @<span></span>,
+    };
+
+    private string? DragId;
+
+    private void OnDragStart(string id) => DragId = id;
+
+    /// <summary>
+    /// Чип виджета в полосе-конструкторе: grip + имя + крестик. Перетаскивается
+    /// (реордер/смена стороны) или убирается крестиком/возвратом в палитру.
+    /// </summary>
+    private RenderFragment Chip(string id) =>
+        @<div class="tc-item" draggable="true"
+              @ondragstart="() => OnDragStart(id)"
+              @ondragover:preventDefault="true"
+              @ondrop="() => OnDropOn(id)">
+            <span class="tc-grip">⠿</span>
+            <span class="tc-icon">@GlyphOf(id)</span>
+            <span class="tc-item-title">@TitleOf(id)</span>
+            <button class="tc-remove" title="Убрать (скрыть в хедере)"
+                    @onclick="() => Remove(id)">✕</button>
+        </div>;
+
+    private int NextOrder(ToolbarSide side, string? excludeId = null) =>
+        _items.Where(i => i.Visible && i.Side == side && i.Id != excludeId)
+            .Select(i => i.Order).DefaultIfEmpty(-1).Max() + 1;
+
+    private void Add(string id, ToolbarSide side)
+    {
+        var item = _items.FirstOrDefault(i => i.Id == id);
+        if (item is null)
+        {
+            return;
+        }
+        item.Visible = true;
+        item.Side = side;
+        item.Order = NextOrder(side, id);
+    }
+
+    /// <summary>Удаление = скрытие (запись Visible=false), а не выпиливание из конфига.</summary>
+    private void Remove(string id)
+    {
+        var item = _items.FirstOrDefault(i => i.Id == id);
+        if (item is not null)
+        {
+            item.Visible = false;
+        }
+    }
+
+    /// <summary>Возврат элемента в палитру (drag из полосы на палитру) = скрыть.</summary>
+    private void OnDropToPalette()
+    {
+        if (DragId is null)
+        {
+            return;
+        }
+        var id = DragId;
+        DragId = null;
+        Remove(id);
+    }
+
+    private void OnDropSide(ToolbarSide side)
+    {
+        if (DragId is null)
+        {
+            return;
+        }
+        var id = DragId;
+        DragId = null;
+        // Элемент может прийти из палитры (Visible=false) — ставим на сторону
+        // и делаем видимым; иначе перенос из палитры в полосу не работал.
+        var item = _items.FirstOrDefault(i => i.Id == id);
+        if (item is null)
+        {
+            return;
+        }
+        item.Visible = true;
+        item.Side = side;
+        item.Order = NextOrder(side, id);
+    }
+
+    /// <summary>Реордер внутри стороны: перетаскиваемый вставляется перед целевым.</summary>
+    private void OnDropOn(string targetId)
+    {
+        if (DragId is null || DragId == targetId)
+        {
+            return;
+        }
+        var id = DragId;
+        DragId = null;
+        var moving = _items.FirstOrDefault(i => i.Id == id && i.Visible);
+        var target = _items.FirstOrDefault(i => i.Id == targetId && i.Visible);
+        if (moving is null || target is null)
+        {
+            // Элемент из палитры (ещё не в полосе) — кладём на сторону цели,
+            // как при дропе на зону (иначе дроп «в чип» молча терялся бы).
+            var item = _items.FirstOrDefault(i => i.Id == id);
+            if (item is not null && target is not null)
+            {
+                item.Visible = true;
+                item.Side = target.Side;
+                item.Order = NextOrder(target.Side, id);
+            }
+            return;
+        }
+        moving.Side = target.Side;
+        var sideItems = _items.Where(i => i.Visible && i.Side == target.Side)
+            .OrderBy(i => i.Order).ToList();
+        sideItems.Remove(moving);
+        var index = sideItems.FindIndex(i => i.Id == targetId);
+        sideItems.Insert(index < 0 ? sideItems.Count : index, moving);
+        for (var n = 0; n < sideItems.Count; n++)
+        {
+            sideItems[n].Order = n;
+        }
+    }
+
+    private void Reset()
+    {
+        // Сброс — только локальный: Config не трогаем. Иначе хедер переключился
+        // бы на дефолты до «Сохранить» (Config — синглтон, его читает живой
+        // Workspace.razor), а без сохранения после рестарта вернулись бы старые
+        // переопределения из toolbar.json — рассинхрон UI и диска. Save() пишет
+        // все дескрипторы поверхности, так что на диске эффект тот же.
+        _items = ToolbarWidgetRegistry.For(Surface)
+            .Select(d => new PlacedItem
+            {
+                Id = d.Id,
+                Side = d.DefaultSide,
+                Visible = d.DefaultVisible,
+                Order = d.DefaultOrder,
+            })
+            .OrderBy(i => i.Side).ThenBy(i => i.Order)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Пишем ВСЕ дескрипторы поверхности: размещённые — Visible=true с порядком,
+    /// убранные — Visible=false (иначе «удаление» фолбэчит на дефолт и виджет
+    /// остаётся в хедере).
+    /// </summary>
+    private void Save()
+    {
+        Config.Widgets.RemoveAll(w =>
+            string.Equals(w.Surface, Surface, StringComparison.Ordinal));
+        foreach (var item in _items.OrderBy(i => i.Side).ThenBy(i => i.Order))
+        {
+            Config.Widgets.Add(new ToolbarWidgetEntry
+            {
+                Surface = Surface,
+                Id = item.Id,
+                Side = item.Side,
+                Visible = item.Visible,
+                Order = item.Order,
+            });
+        }
+        ToolbarStore.Save(Paths.ToolbarFile, Config);
+    }
+}

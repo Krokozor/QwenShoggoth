@@ -12,6 +12,7 @@
 @inject RoutingConfig Routing
 @inject GatewayDiscovery Gateway
 @inject ServerReferenceService ServerRefs
+@inject ServerPreferenceOptions ServerPref
 
 @code {
     // PROJECTS (волна 2, PROJECTS.md): супервайзер/git-воркспейс/типы джоб —
@@ -89,6 +90,12 @@
                 <svg class="power-icon" aria-hidden="true"><use href="#i-power" /></svg>
             </button>
         </span>
+        <span class="route-group">
+            <button type="button" class="btn route-pick @(ServerSub == 2 ? "btn-primary" : "")"
+                    aria-pressed="@(ServerSub == 2 ? "true" : "false")" @onclick="() => ServerSub = 2">
+                Прочее
+            </button>
+        </span>
     </div>
     <p class="muted route-hint">@RouteHint</p>
 
@@ -96,13 +103,13 @@
     {
         <h3>Прямые подключения</h3>
         <div class="toolbar">
-            <button class="btn btn-primary" @onclick="StartAddServer">+ Добавить endpoint</button>
+            <button class="btn btn-primary" @onclick="StartAddServer">+ Добавить сервер</button>
         </div>
         <table class="data-table">
             <thead>
             <tr>
                 <th>Id</th><th>Base URL</th><th>Модель</th>
-                <th title="Чем больше число — тем выше приоритет: при нехватке слотов endpoint'ы с большим приоритетом обслуживаются раньше. Таблица отсортирована: сверху — выбирается первым.">Приоритет ▾</th>
+                <th title="Чем больше число — тем выше приоритет: при нехватке слотов серверы с большим приоритетом обслуживаются раньше. Таблица отсортирована: сверху — выбирается первым.">Приоритет ▾</th>
                 <th>Слотов</th>
                 <th title="Занятые слоты / ёмкость и очередь ожидания — живой снимок маршрутизации.">Занято</th>
                 <th>Лимиты (ctx/out)</th><th>Зрение</th><th>Статус</th><th></th>
@@ -168,15 +175,27 @@
                         }
                     </td>
                     <td>
-                        <button class="btn" @onclick="() => PingAsync(endpoint)">ping</button>
-                        <button class="btn" @onclick="() => ToggleServerEnabled(endpoint.Id)"
-                                title="@(endpoint.Enabled
-                                    ? "Выключить сервер: перестанет выбираться автоматически и для пиннинга (конфиг сохраняется — включите обратно одной кнопкой)"
-                                    : "Включить сервер: вернётся в маршрутизацию, пины на него снова заработают")">
-                            @(endpoint.Enabled ? "выключить" : "включить")
-                        </button>
-                        <button class="btn" @onclick="() => StartEditServer(endpoint)">править</button>
-                        <button class="btn btn-danger" @onclick="() => DeleteServer(endpoint.Id)">удалить</button>
+                        @* UI-ревью 2026-12-16: четыре текстовые кнопки в ряд заменены
+                           меню «⋮» — понятно, что это действия над строкой; удаление —
+                           красным (destructive) внутри меню. *@
+                        <div class="popup-group">
+                            <button class="btn btn-icon" aria-label="Действия с сервером"
+                                    title="Действия: ping, вкл/выкл, правка, удаление"
+                                    @onclick="() => ToggleServerMenu(endpoint.Id)">⋮</button>
+                            @if (serverMenuOpen == endpoint.Id)
+                            {
+                                <div class="popup-overlay" @onclick="() => serverMenuOpen = null"></div>
+                                <div class="popup-menu">
+                                    <button @onclick="() => PingFromMenu(endpoint)">ping</button>
+                                    <button @onclick="() => ToggleServerFromMenu(endpoint.Id)">
+                                        @(endpoint.Enabled ? "выключить сервер" : "включить сервер")
+                                    </button>
+                                    <button @onclick="() => EditFromMenu(endpoint)">править</button>
+                                    <hr />
+                                    <button class="danger" @onclick="() => DeleteFromMenu(endpoint.Id)">🗑 удалить</button>
+                                </div>
+                            }
+                        </div>
                     </td>
                 </tr>
             }
@@ -196,7 +215,7 @@
             <summary>Импорт конфигов (Shoggoth)</summary>
             <p class="muted">
                 Вставь JSON из экспорта бота (<code>/provider shoggoth_config</code>) — массив
-                endpoint'ов. Endpoint'ы с уже существующими Id пропускаются, новые добавляются
+                серверов. Серверы с уже существующими Id пропускаются, новые добавляются
                 в конфиг и сохраняются на диск.
             </p>
             <textarea rows="6" @bind="ImportJson"
@@ -210,7 +229,7 @@
             </div>
         </details>
     }
-    else
+    else if (ServerSub == 1)
     {
         <GatewayPanel />
         @* Deep-link ?server=<гейтвеевый endpoint>: редактор открывается и здесь —
@@ -220,6 +239,89 @@
             <EndpointEditor @key="EditorEndpoint.Id" Endpoint="EditorEndpoint"
                             OnClosed="CloseEditor" />
         }
+    }
+    else if (ServerSub == 2)
+    {
+        <div class="panel">
+            <h2>Глобальные приоритеты серверов</h2>
+            <p class="muted">
+                Хвост цепочки «нода → профиль → глобал → авто» (SERVER_PREFERENCE).
+                Пусто — авто: выбор по приоритету и свободным слотам. Непусто —
+                первый доступный в порядке списка; если ни один не доступен,
+                агенты ждут (без подмены модели). Действует на все серверы —
+                и прямые, и гейтвеевые.
+            </p>
+            <ServerPicker Mode="ServerPickerMode.Ordered"
+                          Endpoints="Slots.RoutedEndpoints"
+                          Selected="_globalServerPreference"
+                          OnSelectionChanged="ids => _globalServerPreference = ids"
+                          OnForget="ForgetGlobalOrphan"
+                          AllowDisabled="false" />
+            <div class="toolbar">
+                <button class="btn btn-primary" @onclick="SaveGlobalServerPreference">Сохранить</button>
+            </div>
+        </div>
+        <div class="panel">
+            <h2>Рантайм (серверно, config/settings.json)</h2>
+            <label class="checkbox-row" title="Записывать в history.jsonl полный промпт-снапшот на каждую итерацию.">
+                <input type="checkbox" @bind="SavePrompts" @bind:after="PersistSavePrompts" />
+                Сохранять снапшоты промптов (кнопка «промпт» в чате)
+            </label>
+            <p class="muted">
+                Полный промпт — копия растущего чата на каждую итерацию: запись в
+                историю раздувает history.jsonl. Дефолт — выкл. Действует на новые
+                сообщения (старые снапшоты не ретроактивны).
+            </p>
+            <label title="Сколько итераций модели (ходов) разрешено на задачу. Защита от бесконечных циклов: исчерпал — агент останавливается. Глобальный потолок — единственный: пер-профильных лимитов нет (решение владельца 2026-12-14 — пер-ролевые лимиты ходов вредят автономии). -1 — без лимита (зацикливание ловим другими способами).">
+                Макс. ходов на задачу (-1 = без лимита)
+                <input type="number" class="@InvalidClass(IsUnlimitedCap(MaxTurns))"
+                       @bind="MaxTurns" @bind:after="PersistMaxTurns" />
+            </label>
+            <label title="Сколько секунд LLM-стрим может молчать, прежде чем соединение оборвётся (зависший SSE-стрим не должен вечно держать слот). -1 = без таймаута (ждать сколько нужно; отмена хода всё равно убивает запрос). Действует на новые генерации: закэшированные клиенты подменяются.">
+                Idle-таймаут LLM-стрима, с (-1 = без таймаута)
+                <input type="number" class="@InvalidClass(IsUnlimitedCap(LlmIdleTimeout))"
+                       @bind="LlmIdleTimeout" @bind:after="PersistLlmIdleTimeout" />
+            </label>
+            <label title="Что делать с ходом при серверной ошибке (5xx) или нехватке серверных слотов (issue #48): fail-fast — падение на первой ошибке; bounded — бюджет повторов с бэкоффом; persistent — повторять, пока слот не освободится (с капом по времени).">
+                Политика ретраев хода
+                <select @bind="RetryMode" @bind:after="PersistRetryPolicy">
+                    <option value="failfast">fail-fast: падать на первой ошибке</option>
+                    <option value="bounded">bounded: бюджет повторов с бэкоффом</option>
+                    <option value="persistent">persistent: долбиться, пока слот не освободится</option>
+                </select>
+            </label>
+            @if (RetryMode == "bounded")
+            {
+                <label title="Сколько раз повторить ход при серверной ошибке / нехватке слотов, прежде чем объявить ошибку (0 = без повторов).">
+                    Бюджет повторов, шт
+                    <input type="number" class="@InvalidClass(RetryMaxAttempts is >= 0 and <= 1000)"
+                           @bind="RetryMaxAttempts" @bind:after="PersistRetryPolicy" />
+                </label>
+            }
+            @if (RetryMode == "persistent")
+            {
+                <label title="Сколько минут ход долбится до освобождения слота, прежде чем объявить ошибку (кап от бесконечных циклов).">
+                    Кап persistent-ретраев, мин
+                    <input type="number" class="@InvalidClass(PersistentRetryMaxMinutes is >= 1 and <= 1440)"
+                           @bind="PersistentRetryMaxMinutes" @bind:after="PersistRetryPolicy" />
+                </label>
+            }
+            <label title="База экспоненциального бэкоффа между ретраями хода, мс (200 → 400 → 800…).">
+                Бэкофф-база, мс
+                <input type="number" class="@InvalidClass(RetryBackoffBaseMs is >= 1 and <= 60000)"
+                       @bind="RetryBackoffBaseMs" @bind:after="PersistRetryPolicy" />
+            </label>
+            <label title="Кэп экспоненциального бэкоффа между ретраями хода, мс.">
+                Бэкофф-кэп, мс
+                <input type="number" class="@InvalidClass(RetryBackoffMaxMs is >= 1 and <= 600000)"
+                       @bind="RetryBackoffMaxMs" @bind:after="PersistRetryPolicy" />
+            </label>
+            <label title="Сколько секунд одна аренда ждёт свободного серверного слота, прежде чем ход получит SlotWaitTimeoutException (дальше решает политика ретраев).">
+                Таймаут ожидания слота, с
+                <input type="number" class="@InvalidClass(SlotWaitTimeoutSeconds is >= 1 and <= 86400)"
+                       @bind="SlotWaitTimeoutSeconds" @bind:after="PersistRetryPolicy" />
+            </label>
+        </div>
     }
 }
 else if (Tab == TabProfiles)
@@ -255,10 +357,10 @@ else if (Tab == TabProfiles)
                         : "")
                 </td>
                 <td>
-                    <button class="btn" @onclick="() => StartEditProfile(profile)">править</button>
-                    <button class="btn" @onclick="() => StartCopyProfile(profile)"
+                    <button class="btn btn-ghost" @onclick="() => StartEditProfile(profile)">править</button>
+                    <button class="btn btn-ghost" @onclick="() => StartCopyProfile(profile)"
                             title="Создать новую роль как копию этой (шаблон)">копировать</button>
-                    <button class="btn btn-danger" @onclick="() => DeleteProfile(profile.Id)">удалить</button>
+                    <button class="btn btn-danger" @onclick="() => DeleteProfile(profile.Id)">🗑 удалить</button>
                 </td>
             </tr>
         }
@@ -287,10 +389,15 @@ else if (Tab == TabProfiles)
                         <option value="Director">Директор</option>
                     </select>
                 </label>
-                <label title="Id endpoint'а (вкладка «Серверы»), за которым профиль закреплён. Пусто — любой доступный по приоритету.">
-                    Пиннутый сервер (id или пусто)
-                    <input @bind="ProfileFormServerId" />
-                </label>
+                <div class="field" title="Приоритеты серверов профиля (SERVER_PREFERENCE): упорядоченный список, порядок = приоритет. Пусто — авто (глобальные настройки). Нода может оверрайдить список у себя.">
+                    Приоритеты серверов профиля
+                    <ServerPicker Mode="ServerPickerMode.Ordered"
+                                  Endpoints="Slots.RoutedEndpoints"
+                                  Selected="ProfileFormServerPreference"
+                                  OnSelectionChanged="ids => ProfileFormServerPreference = ids"
+                                  OnForget="ForgetProfileOrphan"
+                                  AllowDisabled="false" />
+                </div>
                 <label title="Цвет профиля (#rrggbb): рамки сообщений и шапки нод этого типа. Пусто — цвет роли по умолчанию.">
                     Цвет профиля (пикер или hex; пусто = цвет роли по умолчанию)
                     <span class="color-picker-row">
@@ -468,8 +575,8 @@ else if (Tab == TabRepos)
                 <td>@repo.Path</td>
                 <td>@repo.BaseBranch</td>
                 <td>
-                    <button class="btn" @onclick="() => StartEditRepo(repo)">править</button>
-                    <button class="btn btn-danger" @onclick="() => DeleteRepo(repo.Name)">удалить</button>
+                    <button class="btn btn-ghost" @onclick="() => StartEditRepo(repo)">править</button>
+                    <button class="btn btn-danger" @onclick="() => DeleteRepo(repo.Name)">🗑 удалить</button>
                 </td>
             </tr>
         }
@@ -487,7 +594,7 @@ else if (Tab == TabRepos)
                 Путь к репозиторию
                 <span class="path-input-row">
                     <input @bind="RepoFormPath" placeholder="V:\my-repo" />
-                    <button type="button" class="btn" title="Выбрать папку…"
+                    <button type="button" class="btn" aria-label="Выбрать папку репозитория" title="Выбрать папку…"
                             disabled="@pickingRepoFolder" @onclick="BrowseRepoPath">📁</button>
                 </span>
             </label>
@@ -816,12 +923,12 @@ else if (Tab == TabMcp)
                     <td>@(connected ? client!.Tools.Count.ToString() : "—")</td>
                     <td class="muted" title="@server.Description">@server.Description</td>
                     <td>
-                        <button class="btn" @onclick="() => TestMcpServerAsync(server.Name)"
+                        <button class="btn btn-ghost" @onclick="() => TestMcpServerAsync(server.Name)"
                                 title="Переподключить этот сервер и показать результат: число тулз или причину ошибки.">тест</button>
-                        <button class="btn" @onclick="() => StartEditMcp(server.Name)"
+                        <button class="btn btn-ghost" @onclick="() => StartEditMcp(server.Name)"
                                 title="Загрузить запись в форму ниже для правки.">править</button>
                         <button class="btn btn-danger" @onclick="() => DeleteMcpServerAsync(server.Name)"
-                                title="Удалить сервер из конфига и переподключить остальные.">удалить</button>
+                                title="Удалить сервер из конфига и переподключить остальные.">🗑 удалить</button>
                     </td>
                 </tr>
             }
@@ -944,8 +1051,8 @@ else if (Tab == TabBackground)
             <label title="Выключенный тип: джобы этого типа не берутся из очереди (копятся до включения).">
                 <input type="checkbox" @bind="typeOptions.Enabled" /> Включено
             </label>
-            <div class="field" title="Endpoint'ы (вкладка «Серверы»), которым разрешено брать джобы этого типа. Пусто — любой доступный. Сервера, которых больше нет, показаны как «сироты»: крестик справа навсегда забывает такой сервер из всех списков и пинов.">
-                Разрешённые endpoint'ы (пусто = любой доступный)
+            <div class="field" title="Серверы (вкладка «Серверы»), которым разрешено брать джобы этого типа. Пусто — любой доступный. Сервера, которых больше нет, показаны как «сироты»: крестик справа навсегда забывает такой сервер из всех списков и пинов.">
+                Разрешённые серверы (пусто = любой доступный)
                 <ServerPicker Mode="ServerPickerMode.Ordered"
                               Endpoints="Slots.RoutedEndpoints"
                               Selected="GetAllowedEndpoints(type.Id)"
@@ -1057,6 +1164,22 @@ else if (Tab == TabUi)
     </p>
 
     <div class="panel">
+        <h2>Оформление</h2>
+        <label title="Светлая тема — для светлого окружения. «Системная» следует prefers-color-scheme ОС и переключается на лету, без перезагрузки.">
+            Тема
+            <select value="@_themePref" @onchange="OnThemeChanged">
+                <option value="system">системная (как в ОС)</option>
+                <option value="dark">тёмная</option>
+                <option value="light">светлая</option>
+            </select>
+        </label>
+        <p class="muted">
+            Личная настройка этого браузера (localStorage). По умолчанию — системная:
+            тёмная/светлая подхватываются из ОС (<code>prefers-color-scheme</code>).
+        </p>
+    </div>
+
+    <div class="panel">
         <h2>Чат</h2>
         <label class="checkbox-row" title="Показывать шапки сообщений: user / от {имя} / тип · модель@слот.">
             <input type="checkbox" @bind="ShowSignatures" @bind:after="PersistUiPrefs" />
@@ -1080,6 +1203,35 @@ else if (Tab == TabUi)
             Действует только на /agents/{id}/chat: /workspace всегда показывает
             полный ход агента (tool-вызовы — часть истории ноды).
         </p>
+    </div>
+
+    <div class="panel">
+        <h2>Пространство</h2>
+        <p class="muted">
+            Отображение графа «Пространства» и виджетов хедера ноды. Стиль рёбер
+            живёт в localStorage этого браузера; виджеты хедера — в
+            config/toolbar.json (глобально, один на всё приложение).
+        </p>
+        <div class="edge-style-block"
+             title="Стиль линий связи в графе: прямая / щупальце (кривая Безье) / пульс (ползущее штрихование) / свечение / живое щупальце. Применяется на канве сразу и переживает перезагрузку.">
+            <div class="edge-style-title">Стиль рёбер</div>
+            <div class="edge-style-picker">
+                @foreach (var (value, label, d, cls) in EdgeStyleOptions)
+                {
+                    var v = value;
+                    <button type="button" class="edge-style-card @(_edgeStyle == v ? "selected" : "")"
+                            @onclick="() => SelectEdgeStyle(v)" title="@label">
+                        <svg viewBox="0 0 150 44" class="edge-style-preview" aria-hidden="true">
+                            <circle cx="12" cy="22" r="4" class="esp-node" />
+                            <circle cx="138" cy="22" r="4" class="esp-node" />
+                            <path d="@d" class="@cls" />
+                        </svg>
+                        <span>@label</span>
+                    </button>
+                }
+            </div>
+        </div>
+        <ToolbarConstructor Surface="@ToolbarWidgetRegistry.WorkspaceNode" />
     </div>
 
     <div class="panel">
@@ -1122,9 +1274,9 @@ else if (Tab == TabUi)
             <div class="attention-preset-row">
                 <span class="attention-preset-name">@name</span>
                 <span class="muted">@DescribePreset(def)</span>
-                <button class="btn btn-xs" @onclick="() => EditPreset(name)"
+                <button class="btn btn-xs" aria-label="Редактировать пресет «@name»" @onclick="() => EditPreset(name)"
                         title="Редактировать пресет">✎</button>
-                <button class="btn btn-xs" @onclick="() => DeletePreset(name)"
+                <button class="btn btn-xs" aria-label="Удалить пресет «@name»" @onclick="() => DeletePreset(name)"
                         title="Удалить пресет">🗑</button>
             </div>
         }
@@ -1222,68 +1374,6 @@ else if (Tab == TabUi)
                 </select>
             </label>
         }
-    </div>
-
-    <div class="panel">
-        <h2>Рантайм (серверно, config/settings.json)</h2>
-        <label class="checkbox-row" title="Записывать в history.jsonl полный промпт-снапшот на каждую итерацию.">
-            <input type="checkbox" @bind="SavePrompts" @bind:after="PersistSavePrompts" />
-            Сохранять снапшоты промптов (кнопка «промпт» в чате)
-        </label>
-        <p class="muted">
-            Полный промпт — копия растущего чата на каждую итерацию: запись в
-            историю раздувает history.jsonl. Дефолт — выкл. Действует на новые
-            сообщения (старые снапшоты не ретроактивны).
-        </p>
-        <label title="Сколько итераций модели (ходов) разрешено на задачу. Защита от бесконечных циклов: исчерпал — агент останавливается. Глобальный потолок — единственный: пер-профильных лимитов нет (решение владельца 2026-12-14 — пер-ролевые лимиты ходов вредят автономии). -1 — без лимита (зацикливание ловим другими способами).">
-            Макс. ходов на задачу (-1 = без лимита)
-            <input type="number" class="@InvalidClass(IsUnlimitedCap(MaxTurns))"
-                   @bind="MaxTurns" @bind:after="PersistMaxTurns" />
-        </label>
-        <label title="Сколько секунд LLM-стрим может молчать, прежде чем соединение оборвётся (зависший SSE-стрим не должен вечно держать слот). -1 = без таймаута (ждать сколько нужно; отмена хода всё равно убивает запрос). Действует на новые генерации: закэшированные клиенты подменяются.">
-            Idle-таймаут LLM-стрима, с (-1 = без таймаута)
-            <input type="number" class="@InvalidClass(IsUnlimitedCap(LlmIdleTimeout))"
-                   @bind="LlmIdleTimeout" @bind:after="PersistLlmIdleTimeout" />
-        </label>
-        <label title="Что делать с ходом при серверной ошибке (5xx) или нехватке серверных слотов (issue #48): fail-fast — падение на первой ошибке; bounded — бюджет повторов с бэкоффом; persistent — повторять, пока слот не освободится (с капом по времени).">
-            Политика ретраев хода
-            <select @bind="RetryMode" @bind:after="PersistRetryPolicy">
-                <option value="failfast">fail-fast: падать на первой ошибке</option>
-                <option value="bounded">bounded: бюджет повторов с бэкоффом</option>
-                <option value="persistent">persistent: долбиться, пока слот не освободится</option>
-            </select>
-        </label>
-        @if (RetryMode == "bounded")
-        {
-            <label title="Сколько раз повторить ход при серверной ошибке / нехватке слотов, прежде чем объявить ошибку (0 = без повторов).">
-                Бюджет повторов, шт
-                <input type="number" class="@InvalidClass(RetryMaxAttempts is >= 0 and <= 1000)"
-                       @bind="RetryMaxAttempts" @bind:after="PersistRetryPolicy" />
-            </label>
-        }
-        @if (RetryMode == "persistent")
-        {
-            <label title="Сколько минут ход долбится до освобождения слота, прежде чем объявить ошибку (кап от бесконечных циклов).">
-                Кап persistent-ретраев, мин
-                <input type="number" class="@InvalidClass(PersistentRetryMaxMinutes is >= 1 and <= 1440)"
-                       @bind="PersistentRetryMaxMinutes" @bind:after="PersistRetryPolicy" />
-            </label>
-        }
-        <label title="База экспоненциального бэкоффа между ретраями хода, мс (200 → 400 → 800…).">
-            Бэкофф-база, мс
-            <input type="number" class="@InvalidClass(RetryBackoffBaseMs is >= 1 and <= 60000)"
-                   @bind="RetryBackoffBaseMs" @bind:after="PersistRetryPolicy" />
-        </label>
-        <label title="Кэп экспоненциального бэкоффа между ретраями хода, мс.">
-            Бэкофф-кэп, мс
-            <input type="number" class="@InvalidClass(RetryBackoffMaxMs is >= 1 and <= 600000)"
-                   @bind="RetryBackoffMaxMs" @bind:after="PersistRetryPolicy" />
-        </label>
-        <label title="Сколько секунд одна аренда ждёт свободного серверного слота, прежде чем ход получит SlotWaitTimeoutException (дальше решает политика ретраев).">
-            Таймаут ожидания слота, с
-            <input type="number" class="@InvalidClass(SlotWaitTimeoutSeconds is >= 1 and <= 86400)"
-                   @bind="SlotWaitTimeoutSeconds" @bind:after="PersistRetryPolicy" />
-        </label>
     </div>
 }
 
@@ -1390,6 +1480,38 @@ else if (Tab == TabUi)
         EditorOpen = true;
     }
 
+    // ── Меню «⋮» строки сервера (UI-ревью 2026-12-16) ─────────────────────
+
+    /// <summary>Id сервера с открытым меню «⋮» (одно меню за раз).</summary>
+    private string? serverMenuOpen;
+
+    private void ToggleServerMenu(string id) =>
+        serverMenuOpen = serverMenuOpen == id ? null : id;
+
+    private async Task PingFromMenu(ServerEndpoint endpoint)
+    {
+        serverMenuOpen = null;
+        await PingAsync(endpoint);
+    }
+
+    private void ToggleServerFromMenu(string id)
+    {
+        serverMenuOpen = null;
+        ToggleServerEnabled(id);
+    }
+
+    private void EditFromMenu(ServerEndpoint endpoint)
+    {
+        serverMenuOpen = null;
+        StartEditServer(endpoint);
+    }
+
+    private void DeleteFromMenu(string id)
+    {
+        serverMenuOpen = null;
+        DeleteServer(id);
+    }
+
     private void StartAddServer()
     {
         EditorEndpoint = null;
@@ -1481,7 +1603,7 @@ else if (Tab == TabUi)
         // шлюза и могут исчезать/появляться сами — там список «живёт своей жизнью».
         ServerRefs.Forget(id);
         ForgetFromBuffer(id);
-        status = $"Endpoint '{id}' удалён и забыт из всех списков.";
+        status = $"Сервер '{id}' удалён и забыт из всех списков.";
     }
 
     /// <summary>
@@ -1529,8 +1651,8 @@ else if (Tab == TabUi)
         Slots.SetEnabled(id, turningOn);
         ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
         status = turningOn
-            ? $"Endpoint '{id}' включён — снова участвует в маршрутизации."
-            : $"Endpoint '{id}' выключен — перестанет выбираться авто-режимом и пином; агенты с пином на него уйдут на доступные серверы.";
+            ? $"Сервер '{id}' включён — снова участвует в маршрутизации."
+            : $"Сервер '{id}' выключен — перестанет выбираться авто-режимом и пином; агенты с пином на него уйдут на доступные серверы.";
     }
 
     // ── MCP (волна 3: config/mcp.json + менеджер серверов) ─────────────────
@@ -1845,7 +1967,7 @@ else if (Tab == TabUi)
     private string ProfileFormDenied = "";
     private int ProfileFormMcpThreshold;
     private string ProfileFormDirectMcp = "";
-    private string ProfileFormServerId = "";
+    private IReadOnlyList<string> ProfileFormServerPreference = [];
     private string ProfileFormColor = "";
     private int ProfileFormMaxEmptyRerolls = 2;
     private bool ProfileFormStopOnFailure;
@@ -1878,7 +2000,7 @@ else if (Tab == TabUi)
         ProfileFormDenied = "";
         ProfileFormMcpThreshold = 0;
         ProfileFormDirectMcp = "";
-        ProfileFormServerId = "";
+        ProfileFormServerPreference = [];
         ProfileFormColor = "";
         ProfileFormMaxEmptyRerolls = 2;
         ProfileFormStopOnFailure = false;
@@ -1935,7 +2057,7 @@ else if (Tab == TabUi)
         ProfileFormDenied = string.Join(", ", profile.DeniedTools);
         ProfileFormMcpThreshold = profile.McpSearchThreshold;
         ProfileFormDirectMcp = string.Join(", ", profile.DirectMcpTools);
-        ProfileFormServerId = profile.ServerId ?? "";
+        ProfileFormServerPreference = [.. profile.ServerPreference];
         ProfileFormColor = profile.Color ?? "";
         ProfileFormMaxEmptyRerolls = profile.Limits.MaxEmptyRerolls;
         ProfileFormStopOnFailure = profile.Limits.StopOnToolFailure;
@@ -2026,7 +2148,7 @@ else if (Tab == TabUi)
             // существующего профиля не теряем их (иначе «запретить всё» из каталога перевернётся).
             Stance = existing?.Stance,
             ToolBaseline = existing?.ToolBaseline,
-            ServerId = string.IsNullOrWhiteSpace(ProfileFormServerId) ? null : ProfileFormServerId.Trim(),
+            ServerPreference = [.. ProfileFormServerPreference],
             Color = ChatStyle.SanitizeColor(ProfileFormColor),
             Limits = new AgentLimits
             {
@@ -2348,13 +2470,75 @@ else if (Tab == TabUi)
         RetryBackoffMaxMs = HostOptions.RetryBackoffMaxMs;
         PersistentRetryMaxMinutes = HostOptions.PersistentRetryMaxMinutes;
         SlotWaitTimeoutSeconds = HostOptions.SlotWaitTimeoutSeconds;
+        _globalServerPreference = [.. ServerPref.AllowedEndpoints];
+        _ = LoadEdgeStyleAsync();
         // Живой индикатор «!» на вкладке «Серверы»: слоты и гейтвей меняются в фоне.
         Gateway.Changed += OnRoutingChanged;
         Routing.Changed += OnRoutingChanged;
         Slots.QueueChanged += OnRoutingChanged;
     }
 
+    // ── Пространство: стиль рёбер + виджеты хедера (TOOLBAR_WIDGETS) ─────────
+
+    private string _edgeStyle = "line";
+
+    /// <summary>Пресеты стиля рёбер для пикера (реестр в workspace.js: EDGE_STYLES).</summary>
+    private static readonly (string Value, string Label, string D, string Cls)[] EdgeStyleOptions =
+    [
+        ("line", "прямые", "M 12 22 L 138 22", "ws-edge"),
+        ("tentacle", "щупальца", "M 12 14 L 138 20 L 138 24 L 12 30 Z", "ws-edge ws-edge--tentacle"),
+        ("pulse", "пульс", "M 12 22 Q 75 12 138 22", "ws-edge ws-edge--pulse"),
+        ("glow", "свечение", "M 12 22 Q 75 12 138 22", "ws-edge ws-edge--glow"),
+        ("squirm", "живое щупальце", "M 12 15 Q 50 8 75 22 Q 100 36 138 21 L 138 23 Q 100 38 75 26 Q 50 12 12 31 Z", "ws-edge ws-edge--squirm"),
+    ];
+
+    private async Task LoadEdgeStyleAsync()
+    {
+        try
+        {
+            // workspace.getEdgeStyleSaved читает localStorage напрямую: eval
+            // заблокирован CSP, а state.edgeStyle наполняется лишь после
+            // workspace.init (на канве).
+            var saved = await JS.InvokeAsync<string?>("workspace.getEdgeStyleSaved");
+            if (!string.IsNullOrEmpty(saved))
+            {
+                _edgeStyle = saved;
+            }
+        }
+        catch
+        {
+            // workspace.js не загружен или localStorage недоступен — дефолт.
+        }
+    }
+
+    private async Task SelectEdgeStyle(string value)
+    {
+        _edgeStyle = value;
+        try
+        {
+            // workspace.setEdgeStyle: пишет localStorage + обновляет state +
+            // перерисовывает рёбра (drawEdges — no-op без канвы, безопасно
+            // и на странице настроек).
+            await JS.InvokeVoidAsync("workspace.setEdgeStyle", value);
+        }
+        catch
+        {
+            // workspace.js не загружен — стиль применится при следующем
+            // открытии канвы.
+        }
+    }
+
     private void OnRoutingChanged() => _ = InvokeAsync(StateHasChanged);
+
+    // Глобальные приоритеты серверов (SERVER_PREFERENCE): правка из UI действует
+    // немедленно — супервайзеры читают мутабельный синглтон на каждом ходе.
+    private IReadOnlyList<string> _globalServerPreference = [];
+
+    private void SaveGlobalServerPreference()
+    {
+        ServerPref.AllowedEndpoints = [.. _globalServerPreference];
+        ServerPreferenceStore.Save(Paths.ServerPreferenceFile, ServerPref);
+    }
 
     public void Dispose()
     {
@@ -2637,11 +2821,38 @@ else if (Tab == TabUi)
         return parts.Count == 0 ? "пустой" : string.Join(", ", parts);
     }
 
+    // ── Тема (тёмная/светлая/системная) — localStorage этого браузера ────
+    // Применяет theme.js (атрибут data-theme на <html>); здесь — выбор юзера.
+
+    private string _themePref = "system";
+
+    private async Task OnThemeChanged(ChangeEventArgs e)
+    {
+        _themePref = e.Value?.ToString() ?? "system";
+        try
+        {
+            await JS.InvokeVoidAsync("shoggothTheme.set", _themePref);
+        }
+        catch
+        {
+            // theme.js не загружен — тема не применится, настройка не критична.
+        }
+    }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender)
         {
             return;
+        }
+
+        try
+        {
+            _themePref = await JS.InvokeAsync<string>("shoggothTheme.get");
+        }
+        catch
+        {
+            // best-effort: дефолт «системная».
         }
 
         // Личные настройки — из localStorage этого браузера (UiPrefs).
@@ -3009,6 +3220,28 @@ else if (Tab == TabUi)
         ServerRefs.Forget(serverId);
         ForgetFromBuffer(serverId);
         status = $"Сервер '{serverId}' забыт: убран из всех списков и пинов.";
+    }
+
+    /// <summary>
+    /// «Забыть» сироту в глобальных приоритетах: чистит все списки и убирает Id
+    /// из локальной копии пикера (иначе сирота осталась бы в ней до перезагрузки).
+    /// </summary>
+    private void ForgetGlobalOrphan(string serverId)
+    {
+        ForgetServer(serverId);
+        _globalServerPreference = [.. _globalServerPreference
+            .Where(id => !string.Equals(id, serverId, StringComparison.Ordinal))];
+    }
+
+    /// <summary>
+    /// «Забыть» сироту в черновике профиля: чистит живые списки (профиль/агенты/
+    /// глобал/джобы) и убирает Id из формы (не затирая прочие правки черновика).
+    /// </summary>
+    private void ForgetProfileOrphan(string serverId)
+    {
+        ForgetServer(serverId);
+        ProfileFormServerPreference = [.. ProfileFormServerPreference
+            .Where(id => !string.Equals(id, serverId, StringComparison.Ordinal))];
     }
 
     /// <summary>

@@ -154,9 +154,9 @@ public sealed class AgentSession
     /// <summary>
     /// Endpoint, реально использованный последним ходом (id). Ставится в
     /// ResolveLlm; НЕ персистится (сбрасывается при рестарте, как токены).
-    /// UI показывает фолбэк: если отличается от эффективного пиннинга
-    /// (Agent.ServerId ?? Profile.ServerId) — пиннутый сервер лёг/недоступен,
-    /// ходы уходят на доступный (CHAT_SLOTS, волна 1).
+    /// UI показывает видимость: если отличается от головы эффективного списка
+    /// приоритетов (EffectiveServerPreference) — голова списка лёг/выключена,
+    /// ходы уходят на следующий доступный (SERVER_PREFERENCE).
     /// </summary>
     public string? LastServerId { get; set; }
 
@@ -346,6 +346,14 @@ public sealed class AgentSupervisor
     private readonly RefCountedGates _turnGates = new();
     private readonly ConcurrentDictionary<AgentId, CancellationTokenSource> _turnCts = new();
     private volatile bool _paused;
+
+    /// <summary>
+    /// Глобальные приоритеты серверов (SERVER_PREFERENCE): хвост цепочки
+    /// «нода → профиль → глобал → авто». Ставится из Program.cs
+    /// (config/server-preference.json); мутабельно — правка из UI действует
+    /// немедленно (резолв читает на каждом ходе).
+    /// </summary>
+    public ServerPreferenceOptions ServerPreference { get; set; } = new();
 
     // Сессии и профили читаются из UI-потоков, wake-задач и тулз одновременно —
     // только конкурентные коллекции (иначе гонки и «collection was modified»).
@@ -557,7 +565,34 @@ public sealed class AgentSupervisor
 
     public IReadOnlyCollection<string> ProfileIds => _profiles.Keys.ToList();
 
-    public void RegisterProfile(AgentProfile profile) => _profiles[profile.Id] = profile;
+    public void RegisterProfile(AgentProfile profile)
+    {
+        NormalizeServerPreference(profile);
+        _profiles[profile.Id] = profile;
+    }
+
+    /// <summary>
+    /// Нормализация + миграция легаси-пина (SERVER_PREFERENCE): список null
+    /// («serverPreference»: null в ручном JSON / шаблоне воркфлоу) — это
+    /// «авто»; одиночный serverId старого профиля/шаблона становится списком
+    /// из одного элемента, иначе пин молча игнорировался бы (резолв читает
+    /// только ServerPreference). Единая точка для ProfileLoader,
+    /// WorkflowService.ApplyAsync и SyncProfiles (иначе профиль с null-списком
+    /// пережил бы «перезагрузить с диска» и уронил Forget/переименование).
+    /// </summary>
+    private static void NormalizeServerPreference(AgentProfile profile)
+    {
+        if (profile.ServerPreference is null)
+        {
+            profile.ServerPreference = [];
+        }
+
+        if (profile.ServerId is { } legacy && profile.ServerPreference.Count == 0)
+        {
+            profile.ServerPreference = [legacy];
+            profile.ServerId = null;
+        }
+    }
 
     /// <summary>Все зарегистрированные профили (UI: каталог тулз, форма спавна).</summary>
     public IReadOnlyDictionary<string, AgentProfile> Profiles => _profiles;
@@ -569,6 +604,7 @@ public sealed class AgentSupervisor
         var next = new ConcurrentDictionary<string, AgentProfile>(StringComparer.Ordinal);
         foreach (var profile in profiles)
         {
+            NormalizeServerPreference(profile);
             next[profile.Id] = profile;
         }
 
@@ -591,9 +627,19 @@ public sealed class AgentSupervisor
         _ => false,
     };
 
-    internal void ValidateServerPin(string? serverId)
+    /// <summary>
+    /// Валидация списка приоритетов серверов (SERVER_PREFERENCE): каждый Id
+    /// должен существовать в конфигурации и быть включён (выключенный сервер
+    /// в списке — тихий пропуск на каждом ходе). Пустой/null — ок (авто).
+    /// </summary>
+    internal void ValidateServerPreference(IReadOnlyList<string>? preference)
     {
-        if (!string.IsNullOrWhiteSpace(serverId))
+        if (preference is null)
+        {
+            return;
+        }
+
+        foreach (var serverId in preference)
         {
             var endpoint = _slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
             if (endpoint is null)
@@ -614,23 +660,26 @@ public sealed class AgentSupervisor
     public async Task<AgentId> SpawnAndAssignAsync(
         string profileId, string name, bool persistent, string? taskId, string actor,
         int slotPriority = 0, AgentId? spawnedBy = null, bool notify = false,
-        string? taskNote = null, CancellationToken cancellationToken = default, string? gatewayModel = null)
+        string? taskNote = null, CancellationToken cancellationToken = default, string? gatewayModel = null,
+        IReadOnlyList<string>? serverPreference = null)
     {
         if (!string.IsNullOrWhiteSpace(taskId) && _kanban.Find(taskId) is null)
             throw new InvalidOperationException($"Задача {taskId} не найдена на доске");
 
-        string? serverId = null;
+        if (gatewayModel is not null && serverPreference is { Count: > 0 })
+            throw new InvalidOperationException("gateway_model и servers взаимоисключающи — выберите одно.");
         if (gatewayModel != null)
         {
             if (spawnedBy is not { } parent || !_sessions.TryGetValue(parent, out var director)
                 || director.Profile.EffectiveRole != AgentRole.Director)
                 throw new InvalidOperationException("Выбирать модель шлюза при спавне может только директор.");
-            serverId = GatewayAssignments.Resolve(_slots, gatewayModel);
+            var gatewayServer = GatewayAssignments.Resolve(_slots, gatewayModel);
             if (_profiles.TryGetValue(profileId, out var profile)
-                && !string.IsNullOrWhiteSpace(profile.ServerId) && profile.ServerId != serverId)
-                throw new InvalidOperationException("В профиле уже закреплён другой сервер.");
+                && profile.ServerPreference.Count > 0 && !profile.ServerPreference.Contains(gatewayServer))
+                throw new InvalidOperationException("В профиле закреплён другой сервер (список приоритетов).");
+            serverPreference = [gatewayServer];
         }
-        var id = Spawn(profileId, name, persistent, slotPriority: slotPriority, spawnedBy: spawnedBy, serverId: serverId);
+        var id = Spawn(profileId, name, persistent, slotPriority: slotPriority, spawnedBy: spawnedBy, serverPreference: serverPreference);
         if (string.IsNullOrWhiteSpace(taskId)) return id;
 
         try
@@ -652,7 +701,7 @@ public sealed class AgentSupervisor
         string? taskId = null,
         int slotPriority = 0,
         AgentId? spawnedBy = null,
-        string? serverId = null,
+        IReadOnlyList<string>? serverPreference = null,
         string? systemPromptOverride = null,
         bool locked = false,
         bool humanInitiated = false)
@@ -699,7 +748,7 @@ public sealed class AgentSupervisor
             throw new InvalidOperationException($"Задача {taskId} не найдена на доске");
         }
 
-        ValidateServerPin(serverId);
+        ValidateServerPreference(serverPreference);
 
         // AgentId — 32 бита: коллизия маловероятна, но молча перезаписать
         // сессию дороже, чем перепроверить. Зарезервированные id (записи, не
@@ -723,7 +772,7 @@ public sealed class AgentSupervisor
                 CurrentTaskId = taskId,
                 SlotPriority = slotPriority,
                 SpawnedBy = spawnedBy,
-                ServerId = string.IsNullOrWhiteSpace(serverId) ? null : serverId,
+                ServerPreference = serverPreference is { Count: > 0 } ? [.. serverPreference] : null,
                 SystemPromptOverride = string.IsNullOrWhiteSpace(systemPromptOverride)
                     ? null
                     : systemPromptOverride,
@@ -760,7 +809,7 @@ public sealed class AgentSupervisor
         {
             Type = DomainEventTypes.AgentSpawned,
             PayloadJson = JsonSerializer.Serialize(
-                new { id = id.Value, name, profileId, persistent, taskId, slotPriority, spawnedBy = spawnedBy?.Value, serverId, locked },
+                new { id = id.Value, name, profileId, persistent, taskId, slotPriority, spawnedBy = spawnedBy?.Value, serverPreference, locked },
                 DomainJson.Options),
             Actor = Actors.System,
         });
@@ -1553,16 +1602,18 @@ public sealed class AgentSupervisor
             // SLOT_LIFETIME: аренда слота на весь ход (не на стрим). Переиспользуем
             // удерживаемую с прошлого хода (ответ человеку — слот тёплый), иначе берём
             // новую. Ход владеет арендой до finally; HeldSlotLease очищен под неё.
-            turnLease = AcquireOrReuseTurnLease(session);
+            // «Список исчерпан» (SERVER_PREFERENCE) — ретраится политикой: агент
+            // ЖДЁТ восстановления сервера, а не падает на авто-выбор.
+            turnLease = await AcquireTurnLeaseWithRetryAsync(session, linkedCts.Token);
 
             // Горячая смена сервера (CHAT_SLOTS волна 4): перед каждым шагом
             // генерации клиент хода перечитывает пиннинг чата — переключение
-            // в UI (SetServerPin) действует со следующего шага, без ручной
+            // в UI (SetServerPreference) действует со следующего шага, без ручной
             // остановки/продолжения хода.
             migrator = new MigratingTurnClient(
                 _slots,
                 turnLease,
-                () => session.Agent.ServerId ?? session.Profile.ServerId,
+                () => EffectiveServerPreference(session),
                 session.Agent.SlotPriority,
                 session.Agent.Id.Value) { SessionReasoningEffort = session.ReasoningEffortOverride };
 
@@ -2611,7 +2662,7 @@ public sealed class AgentSupervisor
                     ProfileId = record.ProfileId,
                     Persistent = record.Persistent,
                     CurrentTaskId = record.CurrentTaskId,
-                    ServerId = record.ServerId,
+                    ServerPreference = record.EffectiveServerPreference,
                     SlotPriority = record.SlotPriority,
                     SpawnedBy = record.SpawnedBy is null
                         ? null
@@ -2726,13 +2777,35 @@ public sealed class AgentSupervisor
         return restored;
     }
 
+    /// <summary>
+    /// Эффективный список приоритетов серверов (SERVER_PREFERENCE): нода →
+    /// профиль → глобал. Null — авто (глобальный Priority + свободные слоты).
+    /// Пустой список на уровне — «авто на этом уровне», идём дальше по цепочке.
+    /// Публичный — UI-бейджи (голова списка оффлайн) читают то же разрешение.
+    /// Снимок ([..]): списки мутабельны (ForgetServerPin правит на месте), а
+    /// ход читает их с фонового потока — отдаём копию, чтобы итерация не
+    /// ловила «collection was modified».
+    /// </summary>
+    public IReadOnlyList<string>? EffectiveServerPreference(AgentSession session)
+    {
+        var list = session.Agent.ServerPreference ?? session.Profile.ServerPreference;
+        if (list is { Count: 0 })
+        {
+            list = ServerPreference.AllowedEndpoints;
+        }
+
+        // { Count: > 0 } — null-безопасно: AllowedEndpoints может быть null
+        // («allowedEndpoints»: null в ручном JSON) — тогда авто, без NRE.
+        return list is { Count: > 0 } ? [.. list] : null;
+    }
+
     private (ServerEndpoint Endpoint, ILlmClient Client) ResolveLlm(AgentSession session)
     {
-        var pinned = session.Agent.ServerId ?? session.Profile.ServerId;
+        var preference = EffectiveServerPreference(session);
         var (endpoint, client) =
-            _slots.ResolveWithEndpoint(pinned, session.Agent.SlotPriority, session.Agent.Id.Value);
+            _slots.ResolveWithEndpointFromPreference(preference, session.Agent.SlotPriority, session.Agent.Id.Value);
 
-        RecordServerFallback(session, pinned, endpoint.Id);
+        RecordServerFallback(session, preference, endpoint.Id);
 
         // D-10 (волна 4): пустая модель (одномодельный сервер) — не отправляем.
         // CHAT_STYLE_EDGES (волна 2): endpoint.Id — цепляется к assistant-
@@ -2751,7 +2824,7 @@ public sealed class AgentSupervisor
     /// интенту финального ответа).
     ///
     /// Тёплая аренда переиспользуется ТОЛЬКО если пиннинг не уехал с её endpoint'а
-    /// (горячая смена через SetServerPin / правка профиля): иначе переключение
+    /// (горячая смена через SetServerPreference / правка профиля): иначе переключение
     /// сервера в чате не действовало бы и на следующий ход, пока старая аренда
     /// тёплая. AUTO (null) переиспользует только действующий доступный
     /// сервер. Пиннутый сервер лёг — сверяем с РЕЗУЛЬТАТОМ разрешения: тёплая
@@ -2763,8 +2836,8 @@ public sealed class AgentSupervisor
         var held = session.TakeHeldSlot();
         if (held is { IsHeld: true })
         {
-            var effectivePin = session.Agent.ServerId ?? session.Profile.ServerId;
-            if (held.CanReuse() && (effectivePin is null || IsOnPinnedOrFallback(held, effectivePin)))
+            var preference = EffectiveServerPreference(session);
+            if (held.CanReuse() && (preference is null || IsOnPreference(held, preference)))
             {
                 return held;
             }
@@ -2776,27 +2849,59 @@ public sealed class AgentSupervisor
     }
 
     /// <summary>
-    /// Тёплая аренда стоит на endpoint'е текущего пиннинга — либо на fallback'е
-    /// лёгшего пиннутого сервера (тогда разрешение пиннинга дало бы тот же
-    /// endpoint). Ничего доступного нет — best effort: держим тёплую аренду.
+    /// Тёплая аренда стоит на endpoint'е, который разрешение текущего списка
+    /// приоритетов дало бы сейчас (голова списка либо следующий доступный,
+    /// если голова лёгла). Ничего доступного нет — best effort: держим тёплую
+    /// аренду.
     /// </summary>
-    private bool IsOnPinnedOrFallback(SlotManager.TurnSlotLease held, string pinned)
+    private bool IsOnPreference(SlotManager.TurnSlotLease held, IReadOnlyList<string> preference)
     {
-        if (string.Equals(held.Endpoint.Id, pinned, StringComparison.Ordinal))
+        if (string.Equals(held.Endpoint.Id, preference[0], StringComparison.Ordinal))
         {
             return true;
         }
 
-        try
+        var desired = _slots.TryResolveFromPreference(preference);
+        return desired is null
+            || string.Equals(desired.Id, held.Endpoint.Id, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Аренда хода с ретраем на «список исчерпан» (SERVER_PREFERENCE): если в
+    /// явном списке приоритетов нет доступных серверов, агент ЖДЁТ с бэкоффом
+    /// (политика ретраев, issue #48), а не падает на авто-выбор — юзер знает,
+    /// какая модель нужна задаче.
+    /// </summary>
+    private async Task<SlotManager.TurnSlotLease> AcquireTurnLeaseWithRetryAsync(
+        AgentSession session, CancellationToken cancellationToken)
+    {
+        var retryPolicy = _hostOptions?.SnapshotRetryPolicy() ?? RetryPolicySnapshot.Default;
+        var serverRetries = 0;
+        DateTimeOffset? retryStartedAt = null;
+        while (true)
         {
-            return string.Equals(
-                _slots.ResolveEndpoint(pinned).Id,
-                held.Endpoint.Id,
-                StringComparison.Ordinal);
-        }
-        catch (InvalidOperationException)
-        {
-            return true;
+            try
+            {
+                return AcquireOrReuseTurnLease(session);
+            }
+            catch (ServerListUnavailableException) when (
+                CanRetryTurn(serverRetries, retryStartedAt, retryPolicy)
+                && !cancellationToken.IsCancellationRequested)
+            {
+                serverRetries++;
+                retryStartedAt ??= DateTimeOffset.UtcNow;
+                session.SetWaitingForSlot(true);
+                SafeEvents.Invoke(SessionsChanged, OnEventError);
+                try
+                {
+                    await Task.Delay(TurnRetryBackoff(serverRetries, retryPolicy), cancellationToken);
+                }
+                finally
+                {
+                    session.SetWaitingForSlot(false);
+                    SafeEvents.Invoke(SessionsChanged, OnEventError);
+                }
+            }
         }
     }
 
@@ -2809,21 +2914,23 @@ public sealed class AgentSupervisor
     /// </summary>
     private SlotManager.TurnSlotLease AcquireTurnLeaseForSession(AgentSession session)
     {
-        var pinned = session.Agent.ServerId ?? session.Profile.ServerId;
-        var lease = _slots.AcquireTurnLease(
-            pinned, session.Agent.SlotPriority, session.Agent.Id.Value);
+        var preference = EffectiveServerPreference(session);
+        var lease = _slots.AcquireTurnLeaseFromPreference(
+            preference, session.Agent.SlotPriority, session.Agent.Id.Value);
 
-        RecordServerFallback(session, pinned, lease.ServerId);
+        RecordServerFallback(session, preference, lease.ServerId);
         return lease;
     }
 
     /// <summary>
     /// Фиксирует endpoint хода в <see cref="AgentSession.LastServerId"/> и пишет событие
-    /// slot.fallback, только если пиннинг был, фактический endpoint != пиннутого и цель
-    /// фолбэка сменилась с прошлого хода (анти-спам при лежащем сервере).
+    /// slot.fallback, только если список приоритетов задан, фактический endpoint !=
+    /// головы списка и цель сменилась с прошлого хода (анти-спам при лежащей голове).
     /// </summary>
-    private void RecordServerFallback(AgentSession session, string? pinned, string actualServerId)
+    private void RecordServerFallback(
+        AgentSession session, IReadOnlyList<string>? preference, string actualServerId)
     {
+        var pinned = preference is { Count: > 0 } ? preference[0] : null;
         var previous = session.LastServerId;
         session.LastServerId = actualServerId;
 
@@ -2870,7 +2977,7 @@ public sealed class AgentSupervisor
 
         RecordServerFallback(
             session,
-            session.Agent.ServerId ?? session.Profile.ServerId,
+            EffectiveServerPreference(session),
             endpoint.Id);
         SafeEvents.Invoke(SessionsChanged, OnEventError);
     }
@@ -2893,31 +3000,30 @@ public sealed class AgentSupervisor
     }
 
     /// <summary>
-    /// Пиннинг чата на endpoint сервера (горячо, CHAT_SLOTS волна 1):
-    /// null — авто (профильный ServerId либо любой доступный по приоритету).
-    /// Валидация: endpoint должен быть в конфигурации (SlotManager.Endpoints) —
-    /// иначе пиннинг вёл бы к постоянному тихому фолбэку; выключенный вручную
-    /// (SERVER_TOGGLE) тоже отвергается. Write-through в
-    /// state.json (поле ServerId в рекорде уже есть) + домен-событие.
-    /// Возвращает false, если агент не найден.
+    /// Приоритеты серверов ноды (горячо, SERVER_PREFERENCE): null — наследовать
+    /// профиль; список — оверрайд (порядок = приоритет; пусто — «авто» на уровне
+    /// ноды). Валидация: каждый Id должен быть в конфигурации и включён.
+    /// Write-through в state.json + домен-событие. Возвращает false, если агент
+    /// не найден.
     /// </summary>
-    public bool SetServerPin(AgentId id, string? serverId)
+    public bool SetServerPreference(AgentId id, IReadOnlyList<string>? preference)
     {
         if (!_sessions.TryGetValue(id, out var session))
         {
             return false;
         }
 
-        ValidateServerPin(serverId);
+        ValidateServerPreference(preference);
 
-        session.Agent.ServerId = string.IsNullOrWhiteSpace(serverId) ? null : serverId;
+        session.Agent.ServerPreference =
+            preference is null ? null : [.. preference];
         _store?.SaveState(ToRecord(session));
         SafeEvents.Invoke(SessionsChanged, OnEventError);
         _events.Append(new DomainEvent
         {
             Type = DomainEventTypes.AgentServerPinned,
             PayloadJson = JsonSerializer.Serialize(
-                new { agent = id.Value, serverId = session.Agent.ServerId },
+                new { agent = id.Value, serverPreference = session.Agent.ServerPreference },
                 DomainJson.Options),
             Actor = Actors.System,
         });
@@ -2936,12 +3042,28 @@ public sealed class AgentSupervisor
         var moved = 0;
         foreach (var session in _sessions.Values)
         {
-            if (!string.Equals(session.Agent.ServerId, oldServerId, StringComparison.Ordinal))
+            var list = session.Agent.ServerPreference;
+            if (list is null || !list.Contains(oldServerId, StringComparer.Ordinal))
             {
                 continue;
             }
 
-            session.Agent.ServerId = newServerId;
+            var index = list.FindIndex(id => string.Equals(id, oldServerId, StringComparison.Ordinal));
+            list[index] = newServerId;
+
+            // Дедупликация: переименование могло слить Id с уже присутствующим в
+            // списке (сирота от удалённого сервера) — дубль сломал бы @key строк
+            // ServerPicker (паритет с EndpointEditor.RenameServerReferences).
+            var distinct = new List<string>(list.Count);
+            foreach (var id in list)
+            {
+                if (!distinct.Contains(id, StringComparer.Ordinal))
+                {
+                    distinct.Add(id);
+                }
+            }
+
+            session.Agent.ServerPreference = distinct;
             if (string.Equals(session.LastServerId, oldServerId, StringComparison.Ordinal))
             {
                 session.LastServerId = newServerId;
@@ -2971,18 +3093,25 @@ public sealed class AgentSupervisor
         var touched = false;
         foreach (var session in _sessions.Values)
         {
-            var pinned = string.Equals(session.Agent.ServerId, serverId, StringComparison.Ordinal);
+            var list = session.Agent.ServerPreference;
+            var inList = list is not null && list.Remove(serverId);
+            // Список опустел — оверрайда больше нет: возвращаем наследование
+            // профиля (иначе остался бы «пустой оверрайд» без смысла).
+            if (inList && list!.Count == 0)
+            {
+                session.Agent.ServerPreference = null;
+            }
+
             var lastUsed = string.Equals(session.LastServerId, serverId, StringComparison.Ordinal);
-            if (!pinned && !lastUsed)
+            if (!inList && !lastUsed)
             {
                 continue;
             }
 
-            // Пин и фолбэк чистятся независимо: забыть сервер-фолбэк — не значит
-            // разпинить с исходного пина (и наоборот).
-            if (pinned)
+            // Список и LastServerId чистятся независимо: забыть сервер из списка —
+            // не значит сбросить LastServerId (и наоборот).
+            if (inList)
             {
-                session.Agent.ServerId = null;
                 cleared++;
             }
 
@@ -2991,8 +3120,8 @@ public sealed class AgentSupervisor
                 session.LastServerId = null;
             }
 
-            // state.json хранит только пин; LastServerId — runtime-only (в рекорде нет).
-            if (pinned)
+            // state.json хранит только список; LastServerId — runtime-only.
+            if (inList)
             {
                 _store?.SaveState(ToRecord(session));
             }

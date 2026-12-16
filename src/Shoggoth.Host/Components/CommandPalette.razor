@@ -1,0 +1,206 @@
+@implements IAsyncDisposable
+@inject ProjectRegistry Projects
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+@* Палитра команд (Cmd/Ctrl+K): переход по разделам + поиск агентов и задач.
+   Хоткей ловит command-palette.js (Blazor не видит клавиши документа сам);
+   компонент — сам overlay, список и навигация. *@
+@if (open)
+{
+    <div class="palette-overlay" @onclick="Close">
+        <div class="palette" @onclick:stopPropagation role="dialog" aria-label="Палитра команд" aria-modal="true">
+            <input class="palette-input" @bind="query" @bind:event="oninput"
+                   @onkeydown="OnKeyDown" placeholder="Разделы, агенты, задачи…"
+                   autofocus autocomplete="off" spellcheck="false"
+                   aria-label="Поиск в палитре команд" />
+            <div class="palette-list">
+                @{ var items = Filtered; }
+                @if (items.Count == 0)
+                {
+                    <div class="palette-empty">Ничего не найдено</div>
+                }
+                else
+                {
+                    string? lastGroup = null;
+                    var index = 0;
+                    @foreach (var item in items)
+                    {
+                        if (item.Group != lastGroup)
+                        {
+                            lastGroup = item.Group;
+                            <div class="palette-group">@lastGroup</div>
+                        }
+
+                        var currentIndex = index;
+                        <button type="button"
+                                class="palette-item @(currentIndex == selected ? "selected" : "")"
+                                @onclick="@(() => Go(item))"
+                                @onmouseenter="@(() => selected = currentIndex)">
+                            <span class="palette-item-label">@item.Label</span>
+                            @if (!string.IsNullOrEmpty(item.Hint))
+                            {
+                                <span class="palette-item-hint">@item.Hint</span>
+                            }
+                        </button>
+                        index++;
+                    }
+                }
+            </div>
+            <div class="palette-foot">
+                <span>↑↓ — выбор</span>
+                <span>Enter — открыть</span>
+                <span>Esc — закрыть</span>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private sealed record PaletteItem(string Group, string Label, string Hint, string Url);
+
+    private bool open;
+    private string query = "";
+    private int selected;
+    private DotNetObjectReference<CommandPalette>? selfRef;
+
+    private static readonly (string Label, string Url)[] NavItems =
+    [
+        ("Канбан", "/kanban"),
+        ("Агенты", "/agents"),
+        ("Пространство", "/workspace"),
+        ("Поиск", "/search"),
+        ("Дашборд", "/dashboard"),
+        ("События", "/events"),
+        ("Процессы", "/processes"),
+        ("Диагностика", "/diagnostics"),
+        ("Репозитории", "/repos"),
+        ("Сборки", "/builds"),
+        ("Настройки", "/settings"),
+    ];
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            selfRef = DotNetObjectReference.Create(this);
+            try
+            {
+                await JS.InvokeVoidAsync("shoggothPalette.attach", selfRef);
+            }
+            catch
+            {
+                // command-palette.js не загружен — палитра только по хоткею браузера не откроется.
+            }
+        }
+    }
+
+    [JSInvokable]
+    public void Toggle() => InvokeAsync(() =>
+    {
+        open = !open;
+        if (open)
+        {
+            query = "";
+            selected = 0;
+        }
+
+        StateHasChanged();
+    });
+
+    private List<PaletteItem> Filtered
+    {
+        get
+        {
+            var q = query.Trim();
+            var items = new List<PaletteItem>();
+
+            foreach (var (label, url) in NavItems)
+            {
+                if (q.Length == 0 || Contains(label, q))
+                {
+                    items.Add(new PaletteItem("Разделы", label, "", url));
+                }
+            }
+
+            if (Projects.Active is { } project)
+            {
+                foreach (var session in project.Supervisor.Sessions)
+                {
+                    var name = session.Agent.Name;
+                    var id = session.Agent.Id.Value;
+                    if (q.Length == 0 || Contains(name, q) || Contains(id, q)
+                        || Contains(session.Agent.ProfileId, q))
+                    {
+                        items.Add(new PaletteItem(
+                            "Агенты", name, id, $"/agents/{Uri.EscapeDataString(id)}/chat"));
+                    }
+                }
+
+                foreach (var card in project.Kanban.List())
+                {
+                    if (q.Length == 0 || Contains(card.Title, q) || Contains(card.Id, q))
+                    {
+                        items.Add(new PaletteItem(
+                            "Задачи", card.Title, card.Id, $"/tasks/{Uri.EscapeDataString(card.Id)}"));
+                    }
+                }
+            }
+
+            // Кап: список не должен расти бесконечно при пустом запросе.
+            return items.Count > 40 ? items.Take(40).ToList() : items;
+        }
+    }
+
+    private static bool Contains(string? haystack, string needle) =>
+        haystack?.Contains(needle, StringComparison.OrdinalIgnoreCase) == true;
+
+    private void OnKeyDown(KeyboardEventArgs e)
+    {
+        var items = Filtered;
+        switch (e.Key)
+        {
+            case "ArrowDown":
+                if (items.Count > 0) selected = (selected + 1) % items.Count;
+                break;
+            case "ArrowUp":
+                if (items.Count > 0) selected = (selected - 1 + items.Count) % items.Count;
+                break;
+            case "Enter":
+                if (selected >= 0 && selected < items.Count) Go(items[selected]);
+                break;
+            case "Escape":
+                Close();
+                break;
+        }
+    }
+
+    private void Go(PaletteItem item)
+    {
+        open = false;
+        Nav.NavigateTo(item.Url);
+    }
+
+    private void Close()
+    {
+        open = false;
+        StateHasChanged();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (selfRef is not null)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("shoggothPalette.detach");
+            }
+            catch
+            {
+                // circuit уже мёртв — слушатель умрёт вместе с ним.
+            }
+
+            selfRef.Dispose();
+        }
+    }
+}

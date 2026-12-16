@@ -1,10 +1,14 @@
 @implements IDisposable
+@inject IServiceProvider Services
 
 @* 🌐 Нода браузера агента (BROWSER.md §7.1): появляется рядом с агентом,
    когда вкладка заспавнена (ленивый спавн, первое browser-действие). Внутри —
    превью-скриншот (эндпоинт thumb с кэшем 5 с) и редкий ре-рендер (таймер
    20 с — «видно, что поменялось», решение владельца). Клик → BrowserOverlay.
-   Оболочка ноды (атрибуты, заголовок, ручка ресайза) — общий WorkspaceNode. *@
+   Оболочка ноды (атрибуты, заголовок, ручка ресайза) — общий WorkspaceNode.
+
+   UI-ревью 2026-12-16 (#15): под превью — текущий URL вкладки (title — полный),
+   чтобы состояние браузера было видно без открытия оверлея. *@
 <WorkspaceNode NodeId="@NodeId"
                ParentId="@ParentId"
                FlowIn="@FlowIn"
@@ -15,7 +19,7 @@
         <span class="ws-node-title">🌐 Браузер</span>
         @* Issue #46: закрытие вкладки из интерфейса — без него нода жила
            вечно (единственный способ убить вкладку был через агента). *@
-        <button class="ws-node-close" title="Закрыть вкладку браузера"
+        <button class="ws-node-close" aria-label="Закрыть вкладку браузера" title="Закрыть вкладку браузера"
                 @onclick="CloseClicked">✕</button>
     </Header>
     <Body>
@@ -24,6 +28,10 @@
                  src="/api/agents/@AgentId/browser/thumb?t=@_epoch"
                  alt="превью браузера"
                  @onclick="OpenClicked" />
+            @if (_pageUrl is { Length: > 0 } url)
+            {
+                <div class="ws-browser-status" title="@url">🌐 @Truncate(url)</div>
+            }
             <button class="btn btn-xs ws-browser-open" @onclick="OpenClicked">Открыть</button>
         </div>
     </Body>
@@ -31,7 +39,7 @@
 
 @code {
     [Parameter] public required string NodeId { get; init; }
-    [Parameter] public string? ParentId { get; init; }
+    [Parameter] public string? ParentId { get; set; }
 
     /// <summary>
     /// Рёбра-потоки «кто писал в эту ноду» ("fromId:epochMs,..."): щупальце
@@ -49,10 +57,16 @@
     private Timer? _timer;
     private bool _disposed;
 
+    /// <summary>Текущий URL вкладки (null — вкладки нет/неизвестно).</summary>
+    private string? _pageUrl;
+
+    private Shoggoth.Core.Browser.IBrowserHub? Hub
+        => Services.GetService<Shoggoth.Core.Browser.IBrowserHub>();
+
     protected override void OnInitialized()
     {
         // Редкий ре-рендер (BROWSER.md §7.1): превью обновляется раз в 20 с —
-        // дёшево и «видно, что там происходит».
+        // дёшево и «видно, что там происходит». Заодно обновляем URL вкладки.
         _timer = new Timer(_ =>
         {
             if (_disposed)
@@ -62,7 +76,7 @@
 
             try
             {
-                _ = InvokeAsync(() =>
+                _ = InvokeAsync(async () =>
                 {
                     if (_disposed)
                     {
@@ -70,6 +84,7 @@
                     }
 
                     _epoch++;
+                    await RefreshPageUrlAsync();
                     StateHasChanged();
                 });
             }
@@ -79,6 +94,37 @@
             }
         }, null, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(20));
     }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await RefreshPageUrlAsync();
+        }
+    }
+
+    /// <summary>URL/заголовок вкладки для подписи под превью; ошибки гасим — подпись не критична.</summary>
+    private async Task RefreshPageUrlAsync()
+    {
+        var hub = Hub;
+        if (hub is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var info = await hub.GetPageInfoAsync(new Shoggoth.Core.Agents.AgentId(AgentId));
+            _pageUrl = info?.Url;
+        }
+        catch
+        {
+            // Браузер ещё стартует/упал — оставляем предыдущее значение.
+        }
+    }
+
+    private static string Truncate(string text) =>
+        text.Length <= 60 ? text : text[..60] + "…";
 
     public void Dispose()
     {

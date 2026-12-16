@@ -25,7 +25,7 @@ namespace Shoggoth.Core.Slots;
 public sealed class MigratingTurnClient : ILlmClient
 {
     private readonly SlotManager _slots;
-    private readonly Func<string?> _pinProvider;
+    private readonly Func<IReadOnlyList<string>?> _preferenceProvider;
     private readonly int _slotPriority;
     private readonly string? _agentId;
     private SlotManager.TurnSlotLease _lease;
@@ -33,13 +33,13 @@ public sealed class MigratingTurnClient : ILlmClient
     public MigratingTurnClient(
         SlotManager slots,
         SlotManager.TurnSlotLease initialLease,
-        Func<string?> pinProvider,
+        Func<IReadOnlyList<string>?> preferenceProvider,
         int slotPriority,
         string? agentId)
     {
         _slots = slots;
         _lease = initialLease;
-        _pinProvider = pinProvider;
+        _preferenceProvider = preferenceProvider;
         _slotPriority = slotPriority;
         _agentId = agentId;
     }
@@ -83,38 +83,29 @@ public sealed class MigratingTurnClient : ILlmClient
     }
 
     /// <summary>
-    /// Если пиннинг уехал с endpoint'а текущей аренды ИЛИ пиннутый сервер
-    /// выключен вручную (SERVER_TOGGLE) — мигрировать: взять новую аренду слота
-    /// на целевом endpoint'е, освободить старую. Гонка «пиннинг сменился между
-    /// проверкой и арендой» не критична: аренда берётся по тому же пиннингу,
-    /// что и проверка.
+    /// Если цель приоритетов сменилась (юзер поправил список в UI) ИЛИ текущий
+    /// endpoint выпал из списка/выключен вручную (SERVER_TOGGLE) — мигрировать:
+    /// взять новую аренду слота на целевом endpoint'е, освободить старую.
+    /// Гонка «список сменился между проверкой и арендой» не критична: аренда
+    /// берётся по тому же списку, что и проверка.
     /// </summary>
     private SlotManager.TurnSlotLease MigrateIfNeeded()
     {
-        var pin = _pinProvider();
+        var preference = _preferenceProvider();
 
-        // AUTO — не мигрируем (см. класс); пиннинг не изменился и сервер не
-        // выключен — не мигрируем.
-        if (pin is null
-            || (string.Equals(pin, _lease.Endpoint.Id, StringComparison.Ordinal)
-                && !_slots.IsEndpointDisabled(pin)))
+        // AUTO (пусто) — не мигрируем (см. класс): текущий endpoint действителен
+        // для хода, занятость переоценивается при разрешении следующего хода.
+        if (preference is null || preference.Count == 0)
         {
             return _lease;
         }
 
-        ServerEndpoint desired;
-        try
-        {
-            desired = _slots.ResolveEndpoint(pin);
-        }
-        catch (InvalidOperationException)
-        {
-            // Ничего доступного нет — остаёмся на текущем: стрим сам
-            // сообщит отказ, супервайзер отработает ретрай/фолбэк хода.
-            return _lease;
-        }
+        var desired = _slots.TryResolveFromPreference(preference);
 
-        if (string.Equals(desired.Id, _lease.Endpoint.Id, StringComparison.Ordinal))
+        // Ничего доступного нет — остаёмся на текущем: стрим сам сообщит отказ,
+        // супервайзер отработает ретрай хода (ServerListUnavailableException).
+        if (desired is null
+            || string.Equals(desired.Id, _lease.Endpoint.Id, StringComparison.Ordinal))
         {
             return _lease;
         }
@@ -122,11 +113,17 @@ public sealed class MigratingTurnClient : ILlmClient
         var old = _lease;
         try
         {
-            _lease = _slots.AcquireTurnLease(pin, _slotPriority, _agentId);
+            _lease = _slots.AcquireTurnLeaseFromPreference(preference, _slotPriority, _agentId);
         }
         catch (InvalidOperationException)
         {
             // Endpoint удалён между выбором и арендой — остаёмся на старом.
+            return _lease;
+        }
+        catch (ServerListUnavailableException)
+        {
+            // Все серверы списка легли между выбором и арендой — остаёмся на
+            // старом: стрим сам сообщит отказ, ход не роняем ради гонки.
             return _lease;
         }
 

@@ -68,13 +68,13 @@ public sealed class ModelProfileTests : IDisposable
         slots.ModelProfiles.Save(a, new ModelProfile { Name = "Alias", Temperature = 0, MaxTokens = 8192, TopK = 30 });
         slots.ModelProfiles.Save(b, new ModelProfile { MaxTokens = 1200, MinP = 0.1 });
         b.OutputLimit = 800;
-        var pin = a.Id;
-        var turn = new MigratingTurnClient(slots, slots.AcquireTurnLease(pin, 0), () => pin, 0, null);
+        IReadOnlyList<string>? pin = [a.Id];
+        var turn = new MigratingTurnClient(slots, slots.AcquireTurnLeaseFromPreference(pin, 0), () => pin, 0, null);
         var request = new LlmRequest { Messages = [], Temperature = 0.7, MaxTokens = 512, TopP = 0.9 };
         try
         {
             await foreach (var _ in turn.StreamAsync(request)) { }
-            pin = b.Id;
+            pin = [b.Id];
             await foreach (var _ in turn.StreamAsync(request)) { }
             slots.ModelProfiles.Save(b, null);
             await foreach (var _ in turn.StreamAsync(request)) { }

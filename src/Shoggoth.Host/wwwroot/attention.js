@@ -337,6 +337,10 @@
     });
 
     // ── Секция «внимание» в сайдбаре (в потоке, не поповер) ────────────────
+    // UI-ревью 2026-12-16 (#14): заголовок «Внимание · N» — кнопка сворачивания
+    // списка (клик по карточке ниже по-прежнему ведёт в чат агента).
+    let sectionCollapsed = false;
+
     function refreshSection(latest, seen) {
         const section = document.getElementById('attention-section');
         if (!section) return;
@@ -352,9 +356,18 @@
 
         const head = document.createElement('div');
         head.className = 'attention-section-head';
-        const title = document.createElement('span');
+        const title = document.createElement('button');
+        title.type = 'button';
         title.className = 'attention-section-title';
-        title.textContent = 'Внимание · ' + ids.length;
+        title.textContent = 'Внимание · ' + ids.length + (sectionCollapsed ? ' ▸' : ' ▾');
+        title.title = sectionCollapsed
+            ? 'Показать, на что внимание'
+            : 'Свернуть список (карточки ниже — кликабельны: открывают чат)';
+        title.setAttribute('aria-expanded', sectionCollapsed ? 'false' : 'true');
+        title.addEventListener('click', () => {
+            sectionCollapsed = !sectionCollapsed;
+            refresh();
+        });
         const mute = document.createElement('button');
         mute.className = 'btn btn-xs';
         mute.id = 'attention-mute';
@@ -363,6 +376,7 @@
         mute.textContent = readJson(MUTE_KEY, false) ? '🔇' : '🔊';
         head.append(title, mute);
         section.appendChild(head);
+        section.classList.toggle('collapsed', sectionCollapsed);
 
         for (const id of ids) {
             const it = latest[id];

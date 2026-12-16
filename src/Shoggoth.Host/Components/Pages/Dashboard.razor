@@ -57,13 +57,19 @@
         <div class="stat-value">
             @Slots.RoutedEndpoints.Count(e => Slots.GetState(e.Id) == EndpointState.Up)/@Slots.RoutedEndpoints.Count
         </div>
-        <div class="stat-label">эндпоинтов Up</div>
+        <div class="stat-label">серверов Up</div>
     </div>
     @if (BrowserHub is not null)
     {
-        <div class="stat-card" title="Живые вкладки браузеров агентов (ноды 🌐 в workspace); скачиваний перехвачено с запуска хоста">
+        @* UI-ревью 2026-12-16: две метрики в одной карточке ломали подпись —
+           разнесены на две. *@
+        <div class="stat-card" title="Живые вкладки браузеров агентов (ноды 🌐 в workspace)">
             <div class="stat-value">@BrowserHub.GetLiveAgents().Count</div>
-            <div class="stat-label">браузеров · @BrowserHub.DownloadsCaptured скачиваний</div>
+            <div class="stat-label">браузеров живьём</div>
+        </div>
+        <div class="stat-card" title="Скачиваний, перехваченных браузерами агентов с запуска хоста">
+            <div class="stat-value">@BrowserHub.DownloadsCaptured</div>
+            <div class="stat-label">скачиваний перехвачено</div>
         </div>
     }
 </div>
@@ -116,12 +122,12 @@
 }
 
 <h2>Серверные слоты</h2>
-<p class="muted">Ресурсы для агентов: слоты endpoint'ов (ёмкость = -np), занятые и в очереди.
+<p class="muted">Ресурсы для агентов: слоты серверов (ёмкость = -np), занятые и в очереди.
 Занято: какие чаты сейчас держат аренду слота и с какого момента (§16.2).</p>
 <table class="data-table">
     <thead>
         <tr>
-            <th>Endpoint</th>
+            <th>Сервер</th>
             <th>Модель</th>
             <th>Занято / ёмкость</th>
             <th>Держатели</th>
@@ -221,7 +227,7 @@ else
         {
             <li>
                 <code>@domainEvent.Type</code>
-                <span class="muted">@domainEvent.Actor</span>
+                <span class="muted"><ActorBadge Actor="@domainEvent.Actor" /></span>
                 <span class="muted">@domainEvent.Timestamp.LocalDateTime.ToString("HH:mm:ss")</span>
             </li>
         }

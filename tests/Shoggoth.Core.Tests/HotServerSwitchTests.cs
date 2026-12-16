@@ -116,10 +116,10 @@ public class HotServerSwitchTests : IDisposable
     {
         var (supervisor, slots) = CreateHarness();
         var directorId = supervisor.Spawn("director", "Dir");
-        var workerId = supervisor.Spawn("worker", "W-1", spawnedBy: directorId, serverId: "a");
-        _tools.Register(new SwitchPinTool(supervisor, "b"));
+        var workerId = supervisor.Spawn("worker", "W-1", spawnedBy: directorId, serverPreference: ["a"]);
+        _tools.Register(new SwitchPinTool(supervisor, ["b"]));
 
-        _llmA.EnqueueToolCall("switch_pin", "{}"); // шаг 1 на «a»: пиннинг уезжает на «b»
+        _llmA.EnqueueToolCall("switch_pin", "{}"); // шаг 1 на «a»: приоритет уезжает на «b»
         _llmB.EnqueueText("Ответ с B");             // шаг 2 уже должен быть на «b»
 
         await supervisor.RunTurnAsync(workerId);
@@ -151,8 +151,8 @@ public class HotServerSwitchTests : IDisposable
         var (supervisor, slots) = CreateHarness(
             endpoint => endpoint.Id == "b" ? stubB : _llmA);
         var directorId = supervisor.Spawn("director", "Dir");
-        var workerId = supervisor.Spawn("worker", "W-1", spawnedBy: directorId, serverId: "a");
-        _tools.Register(new SwitchPinTool(supervisor, "b"));
+        var workerId = supervisor.Spawn("worker", "W-1", spawnedBy: directorId, serverPreference: ["a"]);
+        _tools.Register(new SwitchPinTool(supervisor, ["b"]));
         _llmA.EnqueueToolCall("switch_pin", "{}");
 
         var turn = supervisor.RunTurnAsync(workerId);
@@ -173,14 +173,39 @@ public class HotServerSwitchTests : IDisposable
     }
 
     [Fact]
-    public async Task MidTurn_PinChange_TargetDown_MigratesToFallbackWithEvent()
+    public async Task MidTurn_TargetDown_StaysOnCurrent_NoAutoFallback()
     {
         var (supervisor, slots) = CreateHarness();
         var directorId = supervisor.Spawn("director", "Dir");
-        var workerId = supervisor.Spawn("worker", "W-1", spawnedBy: directorId, serverId: "c");
-        _tools.Register(new SwitchPinTool(supervisor, "b"));
+        var workerId = supervisor.Spawn("worker", "W-1", spawnedBy: directorId, serverPreference: ["c"]);
+        _tools.Register(new SwitchPinTool(supervisor, ["b"]));
 
-        // «b» лёг — цель миграции фолбэчится на лучший доступный («a», приоритет 10).
+        // «b» лёг — цель миграции недоступна. Явный список — ограничение:
+        // ход НЕ падает на авто-выбор («a»), а остаётся на текущем сервере.
+        for (var i = 0; i < 3; i++)
+        {
+            slots.ReportFailure("b");
+        }
+
+        _llmC.EnqueueToolCall("switch_pin", "{}");
+        _llmC.EnqueueText("Ответ с C");
+        await supervisor.RunTurnAsync(workerId);
+
+        Assert.Equal("c", supervisor.GetSession(workerId).LastServerId);
+        Assert.Empty(_llmA.Requests);
+        Assert.Empty(_llmB.Requests);
+        Assert.Empty(EventsOfType("slot.fallback"));
+    }
+
+    [Fact]
+    public async Task MidTurn_ListHeadDown_MigratesToNextInList()
+    {
+        var (supervisor, slots) = CreateHarness();
+        var directorId = supervisor.Spawn("director", "Dir");
+        var workerId = supervisor.Spawn("worker", "W-1", spawnedBy: directorId, serverPreference: ["c"]);
+        _tools.Register(new SwitchPinTool(supervisor, ["b", "a"]));
+
+        // Голова списка «b» легла — миграция на следующий доступный («a»).
         for (var i = 0; i < 3; i++)
         {
             slots.ReportFailure("b");
@@ -194,7 +219,7 @@ public class HotServerSwitchTests : IDisposable
         Assert.Single(_llmA.Requests);
         Assert.Empty(_llmB.Requests);
 
-        // Фолбэк зафиксирован: пиннинг был «b», факт — «a» (анти-спам — как на старте хода).
+        // Видимость зафиксирована: голова была «b», факт — «a».
         var fallbacks = EventsOfType("slot.fallback");
         Assert.Single(fallbacks);
         using var doc = JsonDocument.Parse(fallbacks[0].PayloadJson);
@@ -209,7 +234,7 @@ public class HotServerSwitchTests : IDisposable
     {
         var (supervisor, slots) = CreateHarness();
         var directorId = supervisor.Spawn("director", "Dir");
-        var workerId = supervisor.Spawn("worker", "W-1", spawnedBy: directorId, serverId: "a");
+        var workerId = supervisor.Spawn("worker", "W-1", spawnedBy: directorId, serverPreference: ["a"]);
         supervisor.SetFinalAnswerToUser(workerId, true);
 
         // Ход 1: ответ человеку → тёплая аренда на «a».
@@ -219,8 +244,8 @@ public class HotServerSwitchTests : IDisposable
         Assert.NotNull(supervisor.GetSession(workerId).HeldSlotLease);
         Assert.Equal(1, slots.GetGate("a")!.Active);
 
-        // Горячая смена: пиннинг → «b».
-        supervisor.SetServerPin(workerId, "b");
+        // Горячая смена: приоритеты → «b».
+        supervisor.SetServerPreference(workerId, ["b"]);
 
         // Ход 2: тёплая аренда на «a» НЕ переиспользуется — ход уходит на «b».
         supervisor.Send(workerId, "Вопрос 2");
@@ -238,7 +263,7 @@ public class HotServerSwitchTests : IDisposable
     {
         var (supervisor, slots) = CreateHarness();
         var directorId = supervisor.Spawn("director", "Dir");
-        var workerId = supervisor.Spawn("worker", "W-1", spawnedBy: directorId, serverId: "a");
+        var workerId = supervisor.Spawn("worker", "W-1", spawnedBy: directorId, serverPreference: ["a"]);
         supervisor.SetFinalAnswerToUser(workerId, true);
 
         supervisor.Send(workerId, "Вопрос 1");
@@ -293,13 +318,13 @@ public class HotServerSwitchTests : IDisposable
 
     // — Вспомогательные —
 
-    /// <summary>Тестовая тулза: переключает пиннинг сервера исполняющего агента посредине хода.</summary>
+    /// <summary>Тестовая тулза: переключает приоритеты серверов исполняющего агента посредине хода.</summary>
     private sealed class SwitchPinTool : ITool
     {
         private readonly AgentSupervisor _supervisor;
-        private readonly string _target;
+        private readonly IReadOnlyList<string> _target;
 
-        public SwitchPinTool(AgentSupervisor supervisor, string target)
+        public SwitchPinTool(AgentSupervisor supervisor, IReadOnlyList<string> target)
         {
             _supervisor = supervisor;
             _target = target;
@@ -308,7 +333,7 @@ public class HotServerSwitchTests : IDisposable
         public ToolDefinition Definition { get; } = new()
         {
             Name = "switch_pin",
-            Description = "Тест: переключить пиннинг сервера чата.",
+            Description = "Тест: переключить приоритеты серверов чата.",
         };
 
         public Task<string> ExecuteAsync(
@@ -316,8 +341,8 @@ public class HotServerSwitchTests : IDisposable
             ToolContext context,
             CancellationToken cancellationToken = default)
         {
-            _supervisor.SetServerPin(context.AgentId, _target);
-            return Task.FromResult("пиннинг переключён");
+            _supervisor.SetServerPreference(context.AgentId, _target);
+            return Task.FromResult("приоритеты переключены");
         }
     }
 

@@ -341,6 +341,104 @@ public sealed partial class SlotManager
     private bool HasFreeSlot(ServerEndpoint endpoint) =>
         _gates.TryGetValue(endpoint.Id, out var gate) && gate.Active < gate.Capacity;
 
+    /// <summary>
+    /// Endpoint'а для агента с приоритетами серверов (SERVER_PREFERENCE):
+    /// preference null/пусто — авто (свободные слоты + глобальный Priority,
+    /// как <see cref="ResolveEndpoint"/> с null); непусто — первый доступный
+    /// в порядке списка (порядок = приоритет); если нет ни одного доступного —
+    /// null: агент ЖДЁТ, без фолбэка на авто (решение владельца: юзер знает,
+    /// какая модель нужна задаче; тихая подмена модели ломает ожидание).
+    /// </summary>
+    public ServerEndpoint? TryResolveFromPreference(IReadOnlyList<string>? preference)
+    {
+        lock (_gate)
+        {
+            if (preference is null || preference.Count == 0)
+            {
+                var available = _endpoints.Where(IsAvailable).ToList();
+                var withFreeSlot = available.Where(HasFreeSlot).ToList();
+                return (withFreeSlot.Count > 0 ? withFreeSlot : available)
+                    .OrderByDescending(endpoint => endpoint.Priority)
+                    .ThenBy(endpoint => endpoint.Id, StringComparer.Ordinal)
+                    .FirstOrDefault();
+            }
+
+            // Позиции в словарь (первое вхождение побеждает) — как в
+            // TryResolveFromAllowed: порядок списка и есть приоритет.
+            var position = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (var i = 0; i < preference.Count; i++)
+            {
+                position.TryAdd(preference[i], i);
+            }
+
+            return _endpoints
+                .Where(e => IsAvailable(e) && position.ContainsKey(e.Id))
+                .OrderBy(e => position[e.Id])
+                .ThenBy(e => e.Id, StringComparer.Ordinal)
+                .FirstOrDefault();
+        }
+    }
+
+    /// <summary>
+    /// То же, что <see cref="TryResolveFromPreference"/>, но бросает, когда
+    /// endpoint'а нет: пустой preference и ничего доступного —
+    /// InvalidOperationException (жёсткая ошибка, как раньше); непустой список
+    /// и ничего доступного — ServerListUnavailableException (агент ждёт:
+    /// ретраи хода трактуют его как «сервер недоступен»).
+    /// </summary>
+    public ServerEndpoint ResolveEndpointFromPreference(IReadOnlyList<string>? preference)
+    {
+        var endpoint = TryResolveFromPreference(preference);
+        if (endpoint is not null)
+        {
+            return endpoint;
+        }
+
+        return preference is { Count: > 0 }
+            ? throw new ServerListUnavailableException(
+                "Ни один сервер из списка приоритетов недоступен — агент ждёт восстановления")
+            : throw new InvalidOperationException(
+                "Нет доступных LLM endpoint'ов (все Down/выключены или список пуст)");
+    }
+
+    /// <summary>Клиент для агента с приоритетами серверов (см. <see cref="TryResolveFromPreference"/>).</summary>
+    public ILlmClient ResolveFromPreference(IReadOnlyList<string>? preference, int slotPriority = 0, string? agentId = null) =>
+        Wrap(ResolveEndpointFromPreference(preference), slotPriority, agentId);
+
+    /// <summary>Endpoint + клиент для агента с приоритетами серверов.</summary>
+    public (ServerEndpoint Endpoint, ILlmClient Client) ResolveWithEndpointFromPreference(
+        IReadOnlyList<string>? preference, int slotPriority, string? agentId = null)
+    {
+        var endpoint = ResolveEndpointFromPreference(preference);
+        return (endpoint, Wrap(endpoint, slotPriority, agentId));
+    }
+
+    /// <summary>Аренда слота на весь ход с приоритетами серверов (SLOT_LIFETIME).</summary>
+    public TurnSlotLease AcquireTurnLeaseFromPreference(
+        IReadOnlyList<string>? preference, int slotPriority, string? agentId = null)
+    {
+        var endpoint = ResolveEndpointFromPreference(preference);
+        lock (_gate)
+        {
+            if (!_gates.TryGetValue(endpoint.Id, out var gate))
+            {
+                throw new InvalidOperationException(
+                    $"Endpoint '{endpoint.Id}' удалён между выбором и арендой слота");
+            }
+
+            var client = new SlotLeaseLlmClient(
+                _clientFactory(endpoint),
+                endpoint.Id,
+                endpoint.GatewayManaged,
+                gate,
+                slotPriority,
+                agentId,
+                this,
+                holdSlot: true);
+            return new TurnSlotLease(this, endpoint, client);
+        }
+    }
+
     /// <summary>Клиент для агента: выбранный endpoint + аренда слота + репортинг здоровья.</summary>
     public ILlmClient Resolve(string? pinnedServerId) => Resolve(pinnedServerId, slotPriority: 0);
 

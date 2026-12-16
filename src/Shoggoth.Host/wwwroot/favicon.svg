@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- Фавикон = логотип сайдбара (MainLayout): скруглённый квадрат + граф нод. -->
+  <rect x="1" y="1" width="30" height="30" rx="9" fill="#6ea8fe"/>
+  <g stroke="#101c30" stroke-width="2.2" fill="none">
+    <path d="M10 19v-3h12v3m-6-4v-3"/>
+    <circle cx="16" cy="9" r="3"/><circle cx="10" cy="22" r="3"/><circle cx="22" cy="22" r="3"/>
+  </g>
+</svg>

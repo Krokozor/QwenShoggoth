@@ -3,6 +3,7 @@
 @inject LiveHub Hub
 @inject DetachedProcessManager Detached
 @inject SlotManager Slots
+@inject ServerReferenceService ServerRefs
 @inject IJSRuntime JS
 @inject MultimodalOptions Multimodal
 @implements IDisposable
@@ -46,11 +47,11 @@ else
         {
             <span class="badge state-Waiting" role="status" title="Сервер @wait.ServerId · занятые слоты в число ожидающих не входят">@wait.Label</span>
         }
-        @if (IsFallback(session))
+        @if (HeadOffline(session))
         {
             <span class="badge badge-down"
-                  title="Пиннутый сервер @(EffectivePin(session)) недоступен — ходы уходят на @(session.LastServerId). Пока сервер не восстановится, чат работает на нём.">
-                фолбэк: @session.LastServerId
+                  title="Голова списка серверов лёг/выключена — ходы уходят на @(session.LastServerId). Пока сервер не восстановится, чат работает на следующем доступном из списка.">
+                голова списка оффлайн: @session.LastServerId
             </span>
         }
         @if (session.Agent.CurrentTaskId is { } task)
@@ -99,20 +100,29 @@ else
             </button>
         }
 
-        @* CHAT_SLOTS: пиннинг сервера на чат (то же состояние, что в /agents и /workspace). *@
-        <select class="server-pin-select"
-                title="Сервер для ходов этого чата: — = сервер выбирает сам (по приоритету и свободным слотам); пиннутый сервер лёг — ходы уходят на доступный с предупреждением. Переключение во время хода действует со следующего шага генерации — останавливать ход не нужно"
-                @onchange="OnServerPinChange">
-            <option value="" selected="@(session.Agent.ServerId is null)">— (авто)</option>
-            @foreach (var endpoint in Slots.RoutedEndpoints)
+        @* CHAT_SLOTS + SERVER_PREFERENCE: приоритеты серверов этого чата —
+           быстрый контроль (выбор одного = оверрайд, авто = наследовать
+           профиль). Полный список — в «Настройках ноды». *@
+        <div class="popup-group">
+            <button type="button" class="btn btn-xs ws-server-pin-btn"
+                    title="Серверы для ходов этого чата: — = сервер выбирает сам (профиль/глобал); голова списка легла — ходы уходят на следующий доступный. Переключение во время хода действует со следующего шага генерации — останавливать ход не нужно"
+                    @onclick="() => serverMenuOpen = !serverMenuOpen">
+                🖥 @(session.Agent.ServerPreference is { Count: > 0 } pref ? ServerLabel(pref[0]) : "авто")
+                <span class="caret">▾</span>
+            </button>
+            @if (serverMenuOpen)
             {
-                <option value="@endpoint.Id"
-                        selected="@(session.Agent.ServerId == endpoint.Id)"
-                        disabled="@(!endpoint.Enabled)">
-                    @ServerDisplay.Label(endpoint, Slots.ModelProfiles.Find(endpoint))@(endpoint.Enabled ? "" : " (выключен)")@(Slots.GetState(endpoint.Id) == EndpointState.Up ? "" : " (лежит)")
-                </option>
+                <div class="popup-overlay" @onclick="() => serverMenuOpen = false"></div>
+                <div class="popup-menu server-menu">
+                    <ServerPicker Mode="ServerPickerMode.Single"
+                                  Endpoints="Slots.RoutedEndpoints"
+                                  Selected="session.Agent.ServerPreference ?? []"
+                                  OnSelectionChanged="OnServerPreferenceChanged"
+                                  AllowDisabled="false"
+                                  OnForget="ForgetServer" />
+                </div>
             }
-        </select>
+        </div>
 
         @* Счётчик символов/с во время генерации (рядом с селектором сервера):
            честная метрика — символы за скользящее окно 3 с (токены сервер
@@ -430,6 +440,7 @@ else
     private bool chatMenuOpen;
     private bool filesOpen;
     private bool eventsOpen;
+    private bool serverMenuOpen;
 
     // Замок скролла чата (scroll.js): 🔒 — чат перемещается вниз на каждом
     // НОВОМ сообщении; 🔓 — свободный скролл, авто-перемещений нет.
@@ -1283,41 +1294,47 @@ else
         }
     }
 
-    // — Пиннинг сервера на чат (CHAT_SLOTS, волна 2) —
+    // — Приоритеты серверов чата (CHAT_SLOTS + SERVER_PREFERENCE) —
 
     /// <summary>
-    /// Эффективный пиннинг: пер-чат ServerId либо профильный. Null — авто
-    /// (любой доступный endpoint по приоритету).
+    /// Голова эффективного списка серверов оффлайн — ходы ушли на следующий
+    /// доступный (LastServerId). Авто (пустой список) — бейджа нет.
     /// </summary>
-    private static string? EffectivePin(AgentSession session) =>
-        session.Agent.ServerId ?? session.Profile.ServerId;
-
-    /// <summary>Пиннутый сервер недоступен, ходы ушли на другой (LastServerId).</summary>
-    private static bool IsFallback(AgentSession session) =>
-        EffectivePin(session) is { } pin
+    private bool HeadOffline(AgentSession session) =>
+        Supervisor.EffectiveServerPreference(session) is { Count: > 0 } pref
         && session.LastServerId is { } last
-        && last != pin;
+        && last != pref[0];
 
-    private void OnServerPinChange(ChangeEventArgs e)
+    /// <summary>Быстрый контроль: выбор одного = оверрайд, пусто = наследовать профиль.</summary>
+    private void OnServerPreferenceChanged(IReadOnlyList<string> ids)
     {
         if (session is null)
         {
             return;
         }
 
-        var value = e.Value?.ToString();
-        var serverId = string.IsNullOrWhiteSpace(value) ? null : value;
-
-        // Endpoint мог быть удалён или выключен (SERVER_TOGGLE) из конфига
-        // между рендером и сменой — SetServerPin бросил бы; перерисовка
-        // уберёт протухший option.
-        if (serverId is not null && !Slots.RoutedEndpoints.Any(x => x.Id == serverId && x.Enabled))
+        serverMenuOpen = false;
+        try
         {
-            return;
+            Supervisor.SetServerPreference(session.Agent.Id, ids.Count == 0 ? null : ids);
         }
-
-        Supervisor.SetServerPin(session.Agent.Id, serverId);
+        catch (InvalidOperationException)
+        {
+            // Endpoint удалён/выключен (SERVER_TOGGLE) между рендером и выбором —
+            // игнор: перерисовка покажет актуальный список (тот же guard, что был
+            // у старого <select> пиннинга).
+        }
     }
+
+    /// <summary>Отображаемое имя сервера по его Id (локальный оверрайд или Id + модель).</summary>
+    private string ServerLabel(string serverId)
+    {
+        var endpoint = Slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
+        return endpoint is null ? serverId : ServerDisplay.Label(endpoint, Slots.ModelProfiles.Find(endpoint));
+    }
+
+    /// <summary>«Забыть» сироту в селекторе: сервер вычищается из всех списков и пинов.</summary>
+    private void ForgetServer(string serverId) => ServerRefs.Forget(serverId);
 
     /// <summary>
     /// «Продолжить» (▶) доступна, когда разговор непуст, последнее сообщение —

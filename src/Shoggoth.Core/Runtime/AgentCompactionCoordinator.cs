@@ -110,9 +110,10 @@ public sealed class AgentCompactionCoordinator
         {
             (endpoint, client) = _resolveLlm(session);
         }
-        catch (InvalidOperationException)
+        catch (Exception ex) when (ex is InvalidOperationException or ServerListUnavailableException)
         {
-            // нет доступных endpoint'ов
+            // нет доступных endpoint'ов (в т.ч. список приоритетов исчерпан —
+            // SERVER_PREFERENCE): деградируем к фиксированному порогу
         }
 
         if (!await NeedsCompactionAsync(session, snapshot, endpoint, client, cancellationToken))

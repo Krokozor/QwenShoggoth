@@ -86,6 +86,21 @@
         .GroupBy(card => card.Status)
         .ToDictionary(g => g.Key, g => g.ToList());
 }
+@if (allCards.Count == 0)
+{
+    @* UI-ревью 2026-12-16: пустая доска — одно состояние с формой, а не
+       «— пусто —» в каждой из пяти колонок (шум) и скроллбар пустых колонок. *@
+    <div class="board-empty">
+        <p class="muted">Задач нет. Создайте первую — она появится в «Бэклоге».</p>
+        <div class="inline-form">
+            <input @bind="newTitle" placeholder="Название" />
+            <input @bind="newDescription" placeholder="Описание (опционально)" />
+            <button class="btn btn-primary" @onclick="CreateTask">Создать</button>
+        </div>
+    </div>
+}
+else
+{
 <div class="board">
     @foreach (var status in Columns)
     {
@@ -108,6 +123,7 @@
                     <div class="card-title">
                         <a href=@($"/tasks/{card.Id}")>@card.Title</a>
                         <button class="card-toggle"
+                                aria-label="@(isExpanded ? "Свернуть карточку" : "Развернуть карточку: описание и версии")"
                                 title="@(isExpanded ? "Свернуть карточку" : "Развернуть: описание и версии")"
                                 @onclick="@(() => ToggleExpand(card))">@(isExpanded ? "▾" : "▸")</button>
                     </div>
@@ -138,6 +154,7 @@
                             var journalOpen = journals.TryGetValue(card.Id, out var jst0) && jst0.Open;
                         }
                         <button class="badge badge-btn @(journalOpen ? "badge-btn-active" : "")"
+                                aria-label="Журнал карточки: перемещения и их причины"
                                 title="Журнал карточки: перемещения и их причины"
                                 @onclick="@(() => ToggleJournal(card.Id))">📜 @(journalCount > 0 ? journalCount.ToString() : "")</button>
                     </div>
@@ -182,18 +199,22 @@
                                     @if (st.Visible.Count > 0)
                                     {
                                         <button class="btn btn-xs" disabled="@(st.ViewIndex <= 0)"
+                                                aria-label="Предыдущая версия"
                                                 @onclick="@(() => PrevVersion(card.Id))"
                                                 title="предыдущая версия">←</button>
                                         <span class="muted">@(st.ViewIndex + 1)/@st.Visible.Count</span>
                                         <button class="btn btn-xs"
                                                 disabled="@(st.ViewIndex >= st.Visible.Count - 1)"
+                                                aria-label="Следующая версия"
                                                 @onclick="@(() => NextVersion(card.Id))"
                                                 title="следующая версия">→</button>
                                         <button class="btn btn-xs" @onclick="@(() => EditCard(card.Id, () => Beautify(card.Id, true)))"
+                                                aria-label="Перегенерировать этот вариант"
                                                 title="Реролл: перегенерировать этот вариант">↻</button>
                                         @if (CanHide(st))
                                         {
                                             <button class="btn btn-xs btn-danger"
+                                                    aria-label="Скрыть версию (оригинал не удаляется)"
                                                     @onclick="@(() => EditCard(card.Id, () => HideVersion(card.Id)))"
                                                     title="скрыть версию (оригинал не удаляется)">✕</button>
                                         }
@@ -206,6 +227,7 @@
                                         }
                                     }
                                     <button class="btn btn-xs" @onclick="@(() => StartEdit(card.Id))"
+                                            aria-label="Редактировать описание"
                                             title="Редактировать описание">✏️</button>
                                 </div>
                             }
@@ -247,6 +269,7 @@
         </div>
     }
 </div>
+}
 
 @code {
     private static readonly TaskStatus[] Columns =

@@ -141,9 +141,6 @@ public sealed class WorkflowAgentSpec
     /// <summary>Persistent: живёт между задачами, имеет историю.</summary>
     public bool Persistent { get; set; }
 
-    /// <summary>Пиннинг сервера (null — авто).</summary>
-    public string? ServerId { get; set; }
-
     /// <summary>Приоритет на серверные слоты.</summary>
     public int SlotPriority { get; set; }
 

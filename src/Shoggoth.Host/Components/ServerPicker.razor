@@ -59,6 +59,7 @@
                         @if (!endpoint.Enabled)
                         {
                             <button type="button" class="server-picker-forget" @onclick:stopPropagation
+                                    aria-label="Забыть сервер"
                                     title="Забыть сервер: убрать из всех списков и пинов"
                                     @onclick="() => OnForget.InvokeAsync(id)">✕</button>
                         }
@@ -74,6 +75,7 @@
                         @orphan
                     </span>
                     <button type="button" class="server-picker-forget"
+                            aria-label="Забыть сервер"
                             title="Забыть сервер: убрать из всех списков и пинов"
                             @onclick="() => OnForget.InvokeAsync(orphan)">✕</button>
                 </div>
@@ -137,6 +139,7 @@ else
                         @if (ShowPowerToggle)
                         {
                             <button type="button" class="server-picker-power"
+                                    aria-label="@(endpoint.Enabled ? "Выключить сервер" : "Включить сервер")"
                                     title="@(endpoint.Enabled
                                         ? $"Выключить сервер {endpoint.Id}: перестанет выбираться автоматически и для пиннинга"
                                         : $"Включить сервер {endpoint.Id}: вернётся в маршрутизацию")"
@@ -169,6 +172,7 @@ else
                         @orphan
                     </span>
                     <button type="button" class="server-picker-forget"
+                            aria-label="Забыть сервер"
                             title="Забыть сервер: убрать из всех списков и пинов"
                             @onclick="() => OnForget.InvokeAsync(orphan)">✕</button>
                 </div>

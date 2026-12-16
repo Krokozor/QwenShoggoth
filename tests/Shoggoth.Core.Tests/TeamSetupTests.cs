@@ -608,4 +608,25 @@ public class TeamSetupTests : IDisposable
         Assert.Null(orphanSpec.ParentKey); // спавнера нет в графе → корень
         Assert.Single(template.Agents);    // только сирота (директор мёртв)
     }
+
+    // — SERVER_PREFERENCE в воркфлоу: валидация до мутаций —
+
+    [Fact]
+    public async Task Apply_LegacyProfileServerId_ValidatedBeforeMigration()
+    {
+        // Легаси-пин профиля мигрирует в список при RegisterProfile — валидация
+        // должна поймать битый Id ДО миграции (иначе он попал бы в приоритеты).
+        var template = new WorkflowTemplate
+        {
+            Id = "legacy-pin",
+            Name = "Легаси-пин",
+            Profiles = [new AgentProfile { Id = "worker", ServerId = "nope" }],
+            Agents = [new WorkflowAgentSpec { Key = "w", ProfileId = "worker" }],
+        };
+
+        var service = new WorkflowService(_supervisor);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.ApplyAsync(template));
+        Assert.Contains("nope", error.Message);
+    }
 }

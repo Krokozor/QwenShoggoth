@@ -1,4 +1,5 @@
 @page "/events"
+@implements IDisposable
 @inject ProjectRegistry Projects
 
 @code {
@@ -15,6 +16,10 @@
     <input @bind="filter" @bind:event="oninput" @bind:after="ResetPage"
            placeholder="Фильтр: тип, актёр, payload…" style="min-width: 320px;" />
     <button class="btn" @onclick="Reload">Обновить</button>
+    <label class="checkbox-row" title="Лента перечитывается сама раз в 5 секунд — новые события появляются без клика.">
+        <input type="checkbox" @bind="autoRefresh" />
+        Автообновление (5 с)
+    </label>
     <span class="muted">Всего: @all.Count, найдено: @filtered.Count</span>
 </div>
 
@@ -41,8 +46,18 @@ else
                     <td>@domainEvent.Seq</td>
                     <td>@domainEvent.Timestamp.LocalDateTime.ToString("MM-dd HH:mm:ss")</td>
                     <td><code>@domainEvent.Type</code></td>
-                    <td class="muted">@domainEvent.Actor</td>
-                    <td class="truncate" title="@domainEvent.PayloadJson">@Truncate(domainEvent.PayloadJson)</td>
+                    <td class="muted"><ActorBadge Actor="@domainEvent.Actor" /></td>
+                    <td class="truncate">
+                        @* UI-ревью 2026-12-16: обрезка без раскрытия — клик
+                           показывает полный JSON (title — быстрый тултип). *@
+                        <span class="payload-cell @(expandedPayloads.Contains(domainEvent.Seq) ? "payload-open" : "")"
+                              title="@domainEvent.PayloadJson"
+                              @onclick="() => TogglePayload(domainEvent.Seq)">@Truncate(domainEvent.PayloadJson)</span>
+                        @if (expandedPayloads.Contains(domainEvent.Seq))
+                        {
+                            <pre class="payload-full">@domainEvent.PayloadJson</pre>
+                        }
+                    </td>
                 </tr>
             }
         </tbody>
@@ -52,12 +67,43 @@ else
 @code {
     private const int PageSize = 50;
 
+    /// <summary>Тик автообновления: лента событий — то, что должно обновляться сам.</summary>
+    private static readonly TimeSpan AutoRefreshInterval = TimeSpan.FromSeconds(5);
+
     private IReadOnlyList<DomainEvent> all = [];
     private IReadOnlyList<DomainEvent> filtered = [];
     private string filter = "";
     private int page;
+    private bool autoRefresh = true;
+    private readonly HashSet<long> expandedPayloads = [];
+    private Timer? refreshTimer;
 
-    protected override void OnInitialized() => Reload();
+    protected override void OnInitialized()
+    {
+        Reload();
+        refreshTimer = new Timer(_ =>
+        {
+            if (!autoRefresh)
+            {
+                return;
+            }
+
+            try
+            {
+                _ = InvokeAsync(() =>
+                {
+                    Reload();
+                    StateHasChanged();
+                });
+            }
+            catch (ObjectDisposedException)
+            {
+                // Рендерер мёртв — Dispose гасит таймер.
+            }
+        }, null, AutoRefreshInterval, AutoRefreshInterval);
+    }
+
+    public void Dispose() => refreshTimer?.Dispose();
 
     private void Reload()
     {
@@ -103,6 +149,14 @@ else
         if (page < TotalPages - 1)
         {
             page++;
+        }
+    }
+
+    private void TogglePayload(long seq)
+    {
+        if (!expandedPayloads.Remove(seq))
+        {
+            expandedPayloads.Add(seq);
         }
     }
 

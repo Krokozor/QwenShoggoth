@@ -12,9 +12,11 @@ using Xunit;
 namespace Shoggoth.Core.Tests;
 
 /// <summary>
-/// CHAT_SLOTS (волна 1): пер-чат пиннинг сервера (SetServerPin / Spawn serverId),
-/// персист и восстановление, честный фолбэк (событие slot.fallback + LastServerId,
-/// анти-спам при повторных ходах на того же цель фолбэка).
+/// CHAT_SLOTS + SERVER_PREFERENCE: пер-чат приоритеты серверов
+/// (SetServerPreference / Spawn serverPreference), персист и восстановление,
+/// порядок списка (голова легла — следующий), честная видимость
+/// (событие slot.fallback + LastServerId, анти-спам), «список исчерпан» —
+/// ожидание, а не фолбэк на авто.
 /// </summary>
 public class ChatSlotsTests : IDisposable
 {
@@ -70,8 +72,6 @@ public class ChatSlotsTests : IDisposable
     private List<DomainEvent> EventsOfType(string type) =>
         _events.Read().Where(e => e.Type == type).ToList();
 
-    // — SetServerPin —
-
     [Fact]
     public async Task DirectorReceivesOnlyActiveModelNotesOutsideHistory()
     {
@@ -93,108 +93,111 @@ public class ChatSlotsTests : IDisposable
         Assert.DoesNotContain(_llm.Requests[1].Messages, m => m.Content.Contains("Проверка кода"));
     }
 
+    // — SetServerPreference —
+
     [Fact]
-    public void SetServerPin_SetsAndPersists()
+    public void SetServerPreference_SetsAndPersists()
     {
         var supervisor = CreateSupervisor();
         var id = supervisor.Spawn("worker", "W-1");
 
-        Assert.True(supervisor.SetServerPin(id, "test2"));
+        Assert.True(supervisor.SetServerPreference(id, ["test2"]));
 
-        Assert.Equal("test2", supervisor.GetSession(id).Agent.ServerId);
-        Assert.Equal("test2", _agentStore.LoadState(id.Value)!.ServerId);
+        Assert.Equal("test2", supervisor.GetSession(id).Agent.ServerPreference!.Single());
+        Assert.Equal("test2", _agentStore.LoadState(id.Value)!.ServerPreference!.Single());
 
         var pinned = EventsOfType("agent.server_pinned");
         Assert.Single(pinned);
         using var doc = JsonDocument.Parse(pinned[0].PayloadJson);
         Assert.Equal(id.Value, doc.RootElement.GetProperty("agent").GetString());
-        Assert.Equal("test2", doc.RootElement.GetProperty("serverId").GetString());
+        Assert.Equal("test2", doc.RootElement.GetProperty("serverPreference")[0].GetString());
     }
 
     [Fact]
-    public void ForgetServerPin_ClearsPinAndPersists()
+    public void ForgetServerPin_ClearsPreferenceAndPersists()
     {
         var supervisor = CreateSupervisor();
-        var id = supervisor.Spawn("worker", "W-1", serverId: "test2");
-        Assert.Equal("test2", supervisor.GetSession(id).Agent.ServerId);
+        var id = supervisor.Spawn("worker", "W-1", serverPreference: ["test2"]);
+        Assert.Equal("test2", supervisor.GetSession(id).Agent.ServerPreference!.Single());
 
         var cleared = supervisor.ForgetServerPin("test2");
 
         Assert.Equal(1, cleared);
-        Assert.Null(supervisor.GetSession(id).Agent.ServerId);
-        Assert.Null(_agentStore.LoadState(id.Value)!.ServerId);
+        // Список опустел — оверрайда больше нет, наследуем профиль.
+        Assert.Null(supervisor.GetSession(id).Agent.ServerPreference);
+        Assert.Null(_agentStore.LoadState(id.Value)!.ServerPreference);
         // Повторное забывание того же сервера — никого не задевает.
         Assert.Equal(0, supervisor.ForgetServerPin("test2"));
     }
 
     [Fact]
-    public void ForgetServerPin_FallbackServer_KeepsUnrelatedPin()
+    public void ForgetServerPin_LastServer_KeepsUnrelatedPreference()
     {
         var supervisor = CreateSupervisor();
-        var id = supervisor.Spawn("worker", "W-1", serverId: "test");
-        // Фолбэк: последний ход отработал на "test2", пин — на "test".
+        var id = supervisor.Spawn("worker", "W-1", serverPreference: ["test"]);
+        // LastServerId: последний ход отработал на "test2" (фолбэк по списку).
         supervisor.GetSession(id).LastServerId = "test2";
 
         var cleared = supervisor.ForgetServerPin("test2");
 
-        // "test2" не был пином — разпинивать некого, пин на "test" выжил.
+        // "test2" не был в списке — чистить нечего, приоритет на "test" выжил.
         Assert.Equal(0, cleared);
-        Assert.Equal("test", supervisor.GetSession(id).Agent.ServerId);
-        // Висячая ссылка на забытый сервер-фолбэк убрана.
+        Assert.Equal("test", supervisor.GetSession(id).Agent.ServerPreference!.Single());
+        // Висячая ссылка на забытый сервер убрана.
         Assert.Null(supervisor.GetSession(id).LastServerId);
     }
 
     [Fact]
-    public void SetServerPin_UnknownEndpoint_ThrowsWithoutMutation()
+    public void SetServerPreference_UnknownEndpoint_ThrowsWithoutMutation()
     {
         var supervisor = CreateSupervisor();
         var id = supervisor.Spawn("worker", "W-1");
 
-        Assert.Throws<InvalidOperationException>(() => supervisor.SetServerPin(id, "nope"));
-        Assert.Null(supervisor.GetSession(id).Agent.ServerId);
+        Assert.Throws<InvalidOperationException>(() => supervisor.SetServerPreference(id, ["nope"]));
+        Assert.Null(supervisor.GetSession(id).Agent.ServerPreference);
         Assert.Empty(EventsOfType("agent.server_pinned"));
     }
 
     [Fact]
-    public void SetServerPin_Null_ClearsPin()
+    public void SetServerPreference_Null_ClearsOverride()
     {
         var supervisor = CreateSupervisor();
-        var id = supervisor.Spawn("worker", "W-1", serverId: "test2");
+        var id = supervisor.Spawn("worker", "W-1", serverPreference: ["test2"]);
 
-        supervisor.SetServerPin(id, null);
+        supervisor.SetServerPreference(id, null);
 
-        Assert.Null(supervisor.GetSession(id).Agent.ServerId);
-        Assert.Null(_agentStore.LoadState(id.Value)!.ServerId);
+        Assert.Null(supervisor.GetSession(id).Agent.ServerPreference);
+        Assert.Null(_agentStore.LoadState(id.Value)!.ServerPreference);
     }
 
     [Fact]
-    public void SetServerPin_UnknownAgent_ReturnsFalse()
+    public void SetServerPreference_UnknownAgent_ReturnsFalse()
     {
         var supervisor = CreateSupervisor();
-        Assert.False(supervisor.SetServerPin(new AgentId("deadbeef"), "test2"));
+        Assert.False(supervisor.SetServerPreference(new AgentId("deadbeef"), ["test2"]));
     }
 
     [Fact]
-    public void SetServerPin_RestoresAfterRestart()
+    public void SetServerPreference_RestoresAfterRestart()
     {
         var supervisor = CreateSupervisor();
         var id = supervisor.Spawn("worker", "W-1");
-        supervisor.SetServerPin(id, "test2");
+        supervisor.SetServerPreference(id, ["test2"]);
 
         // «рестарт»: новый супервайзер на том же сторе.
         var restarted = CreateSupervisor();
         restarted.RestoreSessions();
 
-        Assert.Equal("test2", restarted.GetSession(id).Agent.ServerId);
+        Assert.Equal("test2", restarted.GetSession(id).Agent.ServerPreference!.Single());
     }
 
-    // — Spawn c serverId —
+    // — Spawn с приоритетами серверов —
 
     [Fact]
-    public async Task Spawn_WithServerId_UsesPinnedEndpoint()
+    public async Task Spawn_WithServerPreference_UsesListedEndpoint()
     {
         var supervisor = CreateSupervisor();
-        var id = supervisor.Spawn("worker", "W-1", serverId: "test2");
+        var id = supervisor.Spawn("worker", "W-1", serverPreference: ["test2"]);
         _llm.EnqueueText("Готово");
 
         await supervisor.RunTurnAsync(id);
@@ -207,22 +210,22 @@ public class ChatSlotsTests : IDisposable
     {
         var supervisor = CreateSupervisor();
         Assert.Throws<InvalidOperationException>(
-            () => supervisor.Spawn("worker", "W-1", serverId: "nope"));
+            () => supervisor.Spawn("worker", "W-1", serverPreference: ["nope"]));
     }
 
-    // — Честный фолбэк —
+    // — Порядок списка и честная видимость (SERVER_PREFERENCE) —
 
     [Fact]
-    public async Task Fallback_PinnedDown_EventsOncePerState()
+    public async Task Preference_HeadDown_UsesNextInList_EventsOncePerState()
     {
         ForceDown("bad");
         var supervisor = CreateSupervisor();
-        var id = supervisor.Spawn("worker", "W-1", serverId: "bad");
+        var id = supervisor.Spawn("worker", "W-1", serverPreference: ["bad", "test"]);
 
         _llm.EnqueueText("Ход 1");
         await supervisor.RunTurnAsync(id);
 
-        // Пиннутый "bad" лёг — ход ушёл на лучший доступный ("test", приоритет 5).
+        // Голова "bad" легла — ход ушёл на следующий в списке ("test").
         Assert.Equal("test", supervisor.GetSession(id).LastServerId);
         var fallbacks = EventsOfType("slot.fallback");
         Assert.Single(fallbacks);
@@ -232,7 +235,7 @@ public class ChatSlotsTests : IDisposable
             Assert.Equal("test", doc.RootElement.GetProperty("actual").GetString());
         }
 
-        // Второй ход: фолбэк на ТОГО ЖЕ endpoint — событие не повторяется (анти-спам).
+        // Второй ход: та же цель — событие не повторяется (анти-спам).
         _llm.EnqueueText("Ход 2");
         await supervisor.RunTurnAsync(id);
 
@@ -241,17 +244,17 @@ public class ChatSlotsTests : IDisposable
     }
 
     [Fact]
-    public async Task Fallback_TargetChange_EventsAgain()
+    public async Task Preference_TargetChange_EventsAgain()
     {
         ForceDown("bad");
         var supervisor = CreateSupervisor();
-        var id = supervisor.Spawn("worker", "W-1", serverId: "bad");
+        var id = supervisor.Spawn("worker", "W-1", serverPreference: ["bad", "test", "test2"]);
 
         _llm.EnqueueText("Ход 1");
         await supervisor.RunTurnAsync(id);
         Assert.Equal("test", supervisor.GetSession(id).LastServerId);
 
-        // Цель фолбэка тоже легла — ход уехал на "test2": смена состояния → событие.
+        // Цель тоже легла — ход уехал на "test2": смена состояния → событие.
         ForceDown("test");
         _llm.EnqueueText("Ход 2");
         await supervisor.RunTurnAsync(id);
@@ -261,6 +264,24 @@ public class ChatSlotsTests : IDisposable
         Assert.Equal(2, fallbacks.Count);
         using var doc = JsonDocument.Parse(fallbacks[1].PayloadJson);
         Assert.Equal("test2", doc.RootElement.GetProperty("actual").GetString());
+    }
+
+    [Fact]
+    public async Task Preference_ListExhausted_TurnErrors_NoAutoFallback()
+    {
+        // Все серверы списка легли — агент НЕ падает на авто-выбор: ход
+        // завершается ошибкой (политика ретраев вычерпана), LastServerId пуст.
+        ForceDown("bad");
+        ForceDown("test");
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "W-1", serverPreference: ["bad"]);
+
+        _llm.EnqueueText("Готово");
+        var outcome = await supervisor.RunTurnAsync(id);
+
+        Assert.NotNull(outcome.Error);
+        Assert.Null(supervisor.GetSession(id).LastServerId);
+        Assert.Empty(EventsOfType("slot.fallback"));
     }
 
     [Fact]

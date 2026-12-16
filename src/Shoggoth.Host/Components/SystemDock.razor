@@ -40,8 +40,8 @@
                     <span class="sysdock-dot @(view.Endpoint.Enabled ? (view.State == EndpointState.Up ? "ok" : "down") : "off")"
                           title="@(view.Endpoint.Enabled
                               ? (view.State == EndpointState.Up
-                                  ? "Endpoint доступен"
-                                  : "Endpoint лежит (пассивное здоровье, DESIGN.md §5.2)")
+                                  ? "Сервер доступен"
+                                  : "Сервер лежит (пассивное здоровье, DESIGN.md §5.2)")
                               : "Сервер выключен вручную (SERVER_TOGGLE): не выбирается ни в авто-режиме, ни для пиннинга")"></span>
                     @if (model is null)
                     {
@@ -60,7 +60,7 @@
                         @ServerDisplay.Label(view.Endpoint, Slots.ModelProfiles.Find(view.Endpoint))
                     </a>
                     <span class="slot-row-count @(view.IsFull ? "full" : "")"
-                          title="Занятые слоты / ёмкость endpoint'а">
+                          title="Занятые слоты / ёмкость сервера">
                         @view.Active/@view.Capacity
                     </span>
                     <button class="slot-row-toggle"
@@ -77,7 +77,7 @@
                         @owners
                     </div>
                 }
-                <div class="slot-bar" title="Занятость endpoint'а">
+                <div class="slot-bar" title="Занятость сервера">
                     <div class="slot-bar-fill @(view.IsFull ? "full" : "")"
                          style="width:@(view.FillPercent)%"></div>
                 </div>

@@ -27,19 +27,26 @@ public sealed class WorkflowService
         cancellationToken.ThrowIfCancellationRequested();
         var errors = template.Validate().ToList();
 
-        // Привязка агента перекрывает профиль. Все несовместимости показываем
-        // за один проход до регистрации профилей и удаления прежней команды.
-        foreach (var spec in template.Agents)
+        // Приоритеты серверов профиля (SERVER_PREFERENCE): валидация ДО мутаций —
+        // выключенный/несуществующий сервер в списке профиля не должен ронять
+        // команду на середине применения. Легаси-пин (ServerId) мигрирует в
+        // список при RegisterProfile — валидируем и его, иначе невалидный
+        // сервер проскочит до миграции.
+        foreach (var profile in template.Profiles)
         {
-            var profile = template.Profiles.LastOrDefault(p => p.Id == spec.ProfileId);
-            var serverId = string.IsNullOrWhiteSpace(spec.ServerId) ? profile?.ServerId : spec.ServerId;
             try
             {
-                _supervisor.ValidateServerPin(serverId);
+                // «is { Count: > 0 }» — null-безопасно: «serverPreference»: null
+                // в ручном JSON шаблона не должен ронять применение (политика
+                // ProfileLoader/RegisterProfile — null нормализуется там же).
+                var preference = profile.ServerPreference is { Count: > 0 }
+                    ? profile.ServerPreference
+                    : profile.ServerId is { } legacy ? [legacy] : null;
+                _supervisor.ValidateServerPreference(preference);
             }
             catch (InvalidOperationException ex)
             {
-                errors.Add($"Агент '{spec.Key}' — {ex.Message}");
+                errors.Add($"Профиль '{profile.Id}' — {ex.Message}");
             }
         }
 
@@ -102,7 +109,6 @@ public sealed class WorkflowService
                 spec.Persistent,
                 slotPriority: spec.SlotPriority,
                 spawnedBy: parentId,
-                serverId: spec.ServerId,
                 systemPromptOverride: spec.SystemPrompt,
                 locked: spec.Locked,
                 humanInitiated: true);

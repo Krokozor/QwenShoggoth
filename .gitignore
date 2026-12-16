@@ -39,6 +39,10 @@ src/Shoggoth.Host/config/repos.json
 /config/tools-order.json
 # Лимиты тулз (правятся в «Настройки → Инструменты», DESIGN §18.4) — user-конфиг.
 /config/tools.json
+# Глобальные приоритеты серверов (SERVER_PREFERENCE, «Настройки → Серверы → Прочее») — user-конфиг.
+/config/server-preference.json
+# Персонализация хедеров (TOOLBAR_WIDGETS, конструктор тулбара) — user-конфиг.
+/config/toolbar.json
 
 # Logs and debug artifacts
 *.log

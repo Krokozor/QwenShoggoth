@@ -22,6 +22,22 @@
     <button class="btn btn-primary" @onclick="RunSearch">Искать</button>
 </div>
 
+@* UI-ревью 2026-12-16: чипсы «что искать» + подсказка, какие поля проходят
+   по поиску — страница больше не выглядит пустой и необъяснимой. *@
+<div class="toolbar chip-row">
+    <span class="muted">Искать в:</span>
+    <button type="button" class="chip @(_tasks ? "on" : "")" aria-pressed="@(_tasks ? "true" : "false")"
+            @onclick="ToggleTasksScope">Задачи</button>
+    <button type="button" class="chip @(_agents ? "on" : "")" aria-pressed="@(_agents ? "true" : "false")"
+            @onclick="ToggleAgentsScope">Агенты</button>
+    <button type="button" class="chip @(_events ? "on" : "")" aria-pressed="@(_events ? "true" : "false")"
+            @onclick="ToggleEventsScope">События</button>
+</div>
+<p class="muted search-hint">
+    Задачи — название, описание, критерии приёмки. Агенты — имя, профиль, id.
+    События — тип, актёр, payload. Примеры: «канбан», «директор», «task.created».
+</p>
+
 @if (searched)
 {
     @if (string.IsNullOrWhiteSpace(query))
@@ -30,51 +46,60 @@
     }
     else
     {
-        <h2>Задачи (@TaskResults.Count)</h2>
-        @if (TaskResults.Count == 0)
+        @if (_tasks)
         {
-            <p class="muted">Ничего не найдено.</p>
-        }
-        @foreach (var card in TaskResults)
-        {
-            <div class="search-hit">
-                <a href=@($"/tasks/{card.Id}")>@card.Title</a>
-                <span class="badge">@card.Status</span>
-                <span class="muted">@card.Id</span>
-            </div>
-        }
-
-        <h2>Агенты (@AgentResults.Count)</h2>
-        @if (AgentResults.Count == 0)
-        {
-            <p class="muted">Ничего не найдено.</p>
-        }
-        @foreach (var session in AgentResults)
-        {
-            <div class="search-hit">
-                <a href=@($"/agents/{session.Agent.Id.Value}/chat")>@session.Agent.Name</a>
-                <span class="badge">@session.Agent.State</span>
-                <span class="muted">@session.Agent.ProfileId · @session.Agent.Id.Value</span>
-            </div>
+            <h2>Задачи (@TaskResults.Count)</h2>
+            @if (TaskResults.Count == 0)
+            {
+                <p class="muted">Ничего не найдено.</p>
+            }
+            @foreach (var card in TaskResults)
+            {
+                <div class="search-hit">
+                    <a href=@($"/tasks/{card.Id}")>@card.Title</a>
+                    <span class="badge">@card.Status</span>
+                    <span class="muted">@card.Id</span>
+                </div>
+            }
         }
 
-        <h2>События (@EventResults.Count)</h2>
-        @if (EventResults.Count == 0)
+        @if (_agents)
         {
-            <p class="muted">Ничего не найдено.</p>
+            <h2>Агенты (@AgentResults.Count)</h2>
+            @if (AgentResults.Count == 0)
+            {
+                <p class="muted">Ничего не найдено.</p>
+            }
+            @foreach (var session in AgentResults)
+            {
+                <div class="search-hit">
+                    <a href=@($"/agents/{session.Agent.Id.Value}/chat")>@session.Agent.Name</a>
+                    <span class="badge">@session.Agent.State</span>
+                    <span class="muted">@session.Agent.ProfileId · @session.Agent.Id.Value</span>
+                </div>
+            }
         }
-        else
+
+        @if (_events)
         {
-            <ul class="event-list">
-                @foreach (var domainEvent in EventResults)
-                {
-                    <li>
-                        <code>@domainEvent.Type</code>
-                        <span class="muted">@domainEvent.Actor</span>
-                        <span class="muted">@domainEvent.Timestamp.LocalDateTime.ToString("HH:mm:ss")</span>
-                    </li>
-                }
-            </ul>
+            <h2>События (@EventResults.Count)</h2>
+            @if (EventResults.Count == 0)
+            {
+                <p class="muted">Ничего не найдено.</p>
+            }
+            else
+            {
+                <ul class="event-list">
+                    @foreach (var domainEvent in EventResults)
+                    {
+                        <li>
+                            <code>@domainEvent.Type</code>
+                            <span class="muted"><ActorBadge Actor="@domainEvent.Actor" /></span>
+                            <span class="muted">@domainEvent.Timestamp.LocalDateTime.ToString("HH:mm:ss")</span>
+                        </li>
+                    }
+                </ul>
+            }
         }
     }
 }
@@ -86,12 +111,35 @@
     private List<AgentSession> AgentResults = [];
     private List<DomainEvent> EventResults = [];
 
+    // Чипсы «искать в» (UI-ревью 2026-12-16): все включены по умолчанию.
+    private bool _tasks = true;
+    private bool _agents = true;
+    private bool _events = true;
+
     private void OnKeyDown(KeyboardEventArgs e)
     {
         if (e.Key == "Enter")
         {
             RunSearch();
         }
+    }
+
+    private void ToggleTasksScope()
+    {
+        _tasks = !_tasks;
+        if (searched) RunSearch();
+    }
+
+    private void ToggleAgentsScope()
+    {
+        _agents = !_agents;
+        if (searched) RunSearch();
+    }
+
+    private void ToggleEventsScope()
+    {
+        _events = !_events;
+        if (searched) RunSearch();
     }
 
     private void RunSearch()
@@ -106,17 +154,17 @@
             return;
         }
 
-        TaskResults = Board.List().Where(card =>
+        TaskResults = !_tasks ? [] : Board.List().Where(card =>
                 Contains(card.Title, q) || Contains(card.Description, q)
                 || Contains(card.AcceptanceCriteria, q))
             .ToList();
 
-        AgentResults = Supervisor.Sessions.Where(session =>
+        AgentResults = !_agents ? [] : Supervisor.Sessions.Where(session =>
                 Contains(session.Agent.Name, q) || Contains(session.Agent.ProfileId, q)
                 || Contains(session.Agent.Id.Value, q))
             .ToList();
 
-        EventResults = Events.Read()
+        EventResults = !_events ? [] : Events.Read()
             .Where(ev => Contains(ev.Type, q) || Contains(ev.PayloadJson, q)
                          || Contains(ev.Actor, q))
             .OrderByDescending(ev => ev.Seq)

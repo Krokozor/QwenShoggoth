@@ -32,8 +32,14 @@ public sealed class Agent
     /// <summary>Текущая задача (null — свободен).</summary>
     public string? CurrentTaskId { get; set; }
 
-    /// <summary>Пиннинг сервера (null — из профиля или любой доступный).</summary>
-    public string? ServerId { get; set; }
+    /// <summary>
+    /// Приоритеты серверов (SERVER_PREFERENCE): упорядоченный список Id
+    /// endpoint'ов, порядок = приоритет. Null — наследовать профиль; пустой
+    /// список — «авто» на уровне ноды (глобальные настройки); непустой —
+    /// whitelist: первый доступный в порядке списка, если нет ни одного —
+    /// ожидание (без фолбэка на авто: юзер знает, какая модель ему нужна).
+    /// </summary>
+    public List<string>? ServerPreference { get; set; }
 
     /// <summary>
     /// Кто заспавнил этого агента (иерархия директор→воркеры, UI_PLAN §B2).
