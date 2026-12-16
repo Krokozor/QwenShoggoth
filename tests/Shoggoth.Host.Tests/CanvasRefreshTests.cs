@@ -3,6 +3,33 @@ namespace Shoggoth.Host.Tests;
 public class CanvasRefreshTests
 {
     [Theory]
+    [Trait("Priority", "P1")]
+    [InlineData(100)]
+    [InlineData(250)]
+    public void EarlyTimerRearmsForTheOriginalDeadlineAndAllowsAnotherBurst(int interval)
+    {
+        var clock = new Clock();
+        var paints = new List<long>();
+        using var refresh = new CanvasRefresh(TimeSpan.FromMilliseconds(interval), () => paints.Add(clock.Now), clock);
+        refresh.Request();
+        clock.Now = 1;
+        refresh.Request();
+
+        clock.Tick(earlyBy: 1);
+        Assert.Equal([0L], paints);
+        Assert.Equal(interval, clock.Due);
+        clock.Tick();
+        Assert.Equal([0L, interval], paints);
+
+        refresh.Request();
+        refresh.Request();
+        Assert.Equal(2 * interval, clock.Due);
+        clock.Tick();
+        Assert.Equal([0L, interval, 2 * interval], paints);
+        Assert.Null(clock.Due);
+    }
+
+    [Theory]
     [InlineData(100)]
     [InlineData(250)]
     public void LastChangeIsVisibleWithoutMovingDeadline(int interval)
@@ -53,9 +80,9 @@ public class CanvasRefreshTests
             return new TimerStub();
         }
 
-        public void Tick()
+        public void Tick(long earlyBy = 0)
         {
-            Now = Due!.Value;
+            Now = Due!.Value - earlyBy;
             Due = null;
             _tick!();
         }
