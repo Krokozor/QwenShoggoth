@@ -52,10 +52,24 @@ public sealed record TurnRequirements(int Prompt, int Output, bool Tools, bool I
 
     internal bool Fits(GatewayDevice device, ServerEndpoint route, bool substitute)
     {
-        if (!device.Models.TryGetValue(route.Model, out var support)) return false;
+        if (!FitsCapabilities(device, route, substitute)) return false;
+        var support = device.Models[route.Model];
         var required = (long)Prompt + Output + Reserve;
-        if (required > support.Context || ContextLimit > 0 && required > ContextLimit
-            || route.ContextLimit > 0 && required > route.ContextLimit) return false;
+        return !(required > support.Context
+            || ContextLimit > 0 && required > ContextLimit
+            || route.ContextLimit > 0 && required > route.ContextLimit);
+    }
+
+    /// <summary>
+    /// Есть ли у устройства модель и требуемые возможности (зрение/инструменты/
+    /// режим рассуждения/effort/макс. вывод) БЕЗ учёта окна контекста. Нужно для
+    /// решения <c>Skip</c> в проверке кандидата: если возможности нет ни у одного
+    /// устройства, сервер не обслужит ход даже со сжатием (в отличие от нехватки
+    /// контекста, которую компакция исправить может).
+    /// </summary>
+    internal bool FitsCapabilities(GatewayDevice device, ServerEndpoint route, bool substitute)
+    {
+        if (!device.Models.TryGetValue(route.Model, out var support)) return false;
         if (route.OutputLimit > 0 && Output > route.OutputLimit) return false;
         if (Images && (!device.ImageTransport || support.Vision != true)) return false;
         if (Tools && (support.Tools == false || substitute && support.Tools is null)) return false;

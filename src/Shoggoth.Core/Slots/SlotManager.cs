@@ -378,15 +378,89 @@ public sealed partial class SlotManager
     private bool HasFreeSlot(ServerEndpoint endpoint) =>
         _gates.TryGetValue(endpoint.Id, out var gate) && gate.Active < gate.Capacity;
 
+    /// <summary>Вердикт одного кандидата на ход — срез проверки #73, вынесенный
+    /// для явного списка без полного пересорта <see cref="Baseline"/>.</summary>
+    private enum CandidateVerdict
+    {
+        /// <summary>Может обслужить ход сейчас — берём.</summary>
+        Ready,
+        /// <summary>Не может обслужить ход (несовместим/выключен) — к следующему в списке.</summary>
+        Skip,
+        /// <summary>Совместим, но занят — ждём на нём (порядок свят, не перескакиваем).</summary>
+        Wait,
+    }
+
+    /// <summary>
+    /// Проверяет ОДИН endpoint-кандидат на требования хода. Не занимает слот, не
+    /// тратит пробу, не шлёт в сеть. Собирается из хелперов #73 (<see cref="FindDevice"/>/
+    /// <see cref="HasAdmission"/>/<see cref="TurnRequirements.Fits"/>), ядро Baseline/
+    /// SelectExact не рефакторит. <paramref name="reason"/> — человекочитаемая причина
+    /// (для диагностики/UI).
+    /// </summary>
+    private CandidateVerdict EvaluateCandidate(ServerEndpoint endpoint, TurnRequirements? requirements, out string reason)
+    {
+        if (!IsAvailable(endpoint))
+        {
+            reason = "выключен или недоступен";
+            return CandidateVerdict.Skip;
+        }
+
+        if (!endpoint.ExactRouting)
+        {
+            // Прямой сервер: пула устройств нет — свободный слот есть Ready, занят — Wait (не пропускаем).
+            if (HasFreeSlot(endpoint))
+            {
+                reason = "есть свободный слот";
+                return CandidateVerdict.Ready;
+            }
+            reason = "все слоты заняты";
+            return CandidateVerdict.Wait;
+        }
+
+        // Шлюз (ExactRouting): пул устройств из снимка.
+        if (!Ready)
+        {
+            reason = "снимок ёмкости шлюза устарел — ждём свежего опроса";
+            return CandidateVerdict.Wait;
+        }
+
+        var profile = ModelProfiles.Find(endpoint) ?? new();
+        var adjusted = (requirements ?? new TurnRequirements(0, 0, false, false)).ForProfile(endpoint, profile);
+
+        // Жёсткие возможности: есть ли устройство с моделью + требуемыми возможностями?
+        // Если нет — Skip (не обслужит ход даже со сжатием). Нехватка контекста — НЕ
+        // причина Skip (это работа компакции, шаг 3), а Wait.
+        if (!_capacity!.Devices.Any(d => adjusted.FitsCapabilities(d, endpoint, substitute: false)))
+        {
+            reason = "нет устройства с требуемой моделью/возможностями";
+            return CandidateVerdict.Skip;
+        }
+
+        // Возможности есть — есть ли свободный, полностью подходящий (включая контекст)
+        // + локальный допуск?
+        if (HasAdmission(endpoint) && FindDevice(endpoint, adjusted, substitute: false, preview: true) is not null)
+        {
+            reason = "есть свободное совместимое устройство и локальный допуск";
+            return CandidateVerdict.Ready;
+        }
+
+        // Возможности есть, но занято или контекста не хватает (сожмётся в потоке хода) — Wait.
+        reason = "есть устройство с возможностями, но оно занято или контекста не хватает";
+        return CandidateVerdict.Wait;
+    }
+
     /// <summary>
     /// Endpoint'а для агента с приоритетами серверов (SERVER_PREFERENCE):
     /// preference null/пусто — авто (свободные слоты + глобальный Priority,
-    /// как <see cref="ResolveEndpoint"/> с null); непусто — первый доступный
-    /// в порядке списка (порядок = приоритет); если нет ни одного доступного —
-    /// null: агент ЖДЁТ, без фолбэка на авто (решение владельца: юзер знает,
-    /// какая модель нужна задаче; тихая подмена модели ломает ожидание).
+    /// как <see cref="ResolveEndpoint"/> с null); непусто — идём по списку в
+    /// порядке, первый кандидат, способный обслужить ход (Ready или Wait — на
+    /// нём ждём, порядок свят); Skip (несовместим/выключен) — следующий. Если
+    /// ничего не подошло — null: агент ЖДЁТ, без фолбэка на авто (решение
+    /// владельца: юзер знает, какая модель нужна задаче; тихая подмена ломает
+    /// ожидание). <paramref name="requirements"/> — требования хода для проверки
+    /// кандидата (null — мягкая проверка: только наличие модели).
     /// </summary>
-    public ServerEndpoint? TryResolveFromPreference(IReadOnlyList<string>? preference)
+    public ServerEndpoint? TryResolveFromPreference(IReadOnlyList<string>? preference, TurnRequirements? requirements = null)
     {
         lock (_gate)
         {
@@ -408,11 +482,20 @@ public sealed partial class SlotManager
                 position.TryAdd(preference[i], i);
             }
 
-            return _endpoints
-                .Where(e => IsAvailable(e) && position.ContainsKey(e.Id))
-                .OrderBy(e => position[e.Id])
-                .ThenBy(e => e.Id, StringComparer.Ordinal)
-                .FirstOrDefault();
+            // Идём по списку в порядке: первый Ready или Wait — цель (Wait — ждём
+            // на нём, порядок свят), Skip — следующий. Подмены за пределы списка нет
+            // (список юзера — вся политика).
+            foreach (var candidate in _endpoints
+                         .Where(e => position.ContainsKey(e.Id))
+                         .OrderBy(e => position[e.Id])
+                         .ThenBy(e => e.Id, StringComparer.Ordinal))
+            {
+                if (EvaluateCandidate(candidate, requirements, out _) is not CandidateVerdict.Skip)
+                {
+                    return candidate;
+                }
+            }
+            return null;
         }
     }
 
@@ -423,9 +506,9 @@ public sealed partial class SlotManager
     /// и ничего доступного — ServerListUnavailableException (агент ждёт:
     /// ретраи хода трактуют его как «сервер недоступен»).
     /// </summary>
-    public ServerEndpoint ResolveEndpointFromPreference(IReadOnlyList<string>? preference)
+    public ServerEndpoint ResolveEndpointFromPreference(IReadOnlyList<string>? preference, TurnRequirements? requirements = null)
     {
-        var endpoint = TryResolveFromPreference(preference);
+        var endpoint = TryResolveFromPreference(preference, requirements);
         if (endpoint is not null)
         {
             return endpoint;
@@ -439,14 +522,14 @@ public sealed partial class SlotManager
     }
 
     /// <summary>Клиент для агента с приоритетами серверов (см. <see cref="TryResolveFromPreference"/>).</summary>
-    public ILlmClient ResolveFromPreference(IReadOnlyList<string>? preference, int slotPriority = 0, string? agentId = null) =>
-        Wrap(ResolveEndpointFromPreference(preference), slotPriority, agentId);
+    public ILlmClient ResolveFromPreference(IReadOnlyList<string>? preference, int slotPriority = 0, string? agentId = null, TurnRequirements? requirements = null) =>
+        Wrap(ResolveEndpointFromPreference(preference, requirements), slotPriority, agentId);
 
     /// <summary>Endpoint + клиент для агента с приоритетами серверов.</summary>
     public (ServerEndpoint Endpoint, ILlmClient Client) ResolveWithEndpointFromPreference(
-        IReadOnlyList<string>? preference, int slotPriority, string? agentId = null)
+        IReadOnlyList<string>? preference, int slotPriority, string? agentId = null, TurnRequirements? requirements = null)
     {
-        var endpoint = ResolveEndpointFromPreference(preference);
+        var endpoint = ResolveEndpointFromPreference(preference, requirements);
         return (endpoint, Wrap(endpoint, slotPriority, agentId));
     }
 
@@ -468,7 +551,7 @@ public sealed partial class SlotManager
         if (preference is null || preference.Count == 0)
             return AcquireTurnLease(null, slotPriority, agentId, requirements);
 
-        var endpoint = ResolveEndpointFromPreference(preference);
+        var endpoint = ResolveEndpointFromPreference(preference, requirements);
         lock (_gate)
         {
             if (!_gates.TryGetValue(endpoint.Id, out var gate))

@@ -619,6 +619,35 @@ public sealed class AutoRoutingTests
         finally { lease.Release(); }
     }
 
+    [Fact]
+    public void PreferenceSkipsIncompatibleButKeepsOrder()
+    {
+        var receiver = new Receiver { Reply = _ => Response(HttpStatusCode.OK, Done) };
+        var slots = new SlotManager([], e => new OpenAiLlmClient(e.BaseUrl, receiver, gateway: true));
+        GatewayDevice Dev(int id, string model, bool vision) => Device(id, model) with
+        {
+            ImageTransport = vision,
+            Models = new Dictionary<string, DeviceModel>
+            {
+                [model] = new DeviceModel(16384, Tools: true, Vision: vision, MaxOutput: 8192),
+            },
+        };
+        var imageReqs = TurnRequirements.From(
+            [new() { Role = ChatRole.User, Attachments = [new() { Path = "img", Mime = "image/png" }] }],
+            [], 512, null, false, imageEstimate: 4096);
+
+        // A (модель "a") — только устройства БЕЗ зрения; у B устройство со зрением.
+        // Запрос с картинкой: A несовместим (Skip) → берём B.
+        slots.SyncGateway([(Endpoint("a"), 1), (Endpoint("b"), 1)],
+            Snapshot(Dev(1, "a", vision: false), Dev(2, "b", vision: true)));
+        Assert.Equal("b", slots.TryResolveFromPreference(["a", "b"], imageReqs)?.Id);
+
+        // У A тоже есть зрение → порядок свят: берём A (не перескакиваем на B).
+        slots.SyncGateway([(Endpoint("a"), 1), (Endpoint("b"), 1)],
+            Snapshot(Dev(1, "a", vision: true), Dev(2, "b", vision: true)));
+        Assert.Equal("a", slots.TryResolveFromPreference(["a", "b"], imageReqs)?.Id);
+    }
+
     private static HttpResponseMessage ReplyText(string text) => Response(HttpStatusCode.OK,
         "data: " + JsonSerializer.Serialize(new
         {
