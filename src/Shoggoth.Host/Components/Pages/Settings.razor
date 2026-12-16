@@ -1185,8 +1185,9 @@ else if (Tab == TabUi)
             </select>
         </label>
         <p class="muted">
-            Личная настройка этого браузера (localStorage). По умолчанию — системная:
-            тёмная/светлая подхватываются из ОС (<code>prefers-color-scheme</code>).
+            Личная настройка этого браузера (localStorage). По умолчанию — тёмная.
+            «Системная» подхватывает <code>prefers-color-scheme</code> ОС и
+            переключается на лету.
         </p>
     </div>
 
@@ -2842,11 +2843,11 @@ else if (Tab == TabUi)
     // ── Тема (тёмная/светлая/системная) — localStorage этого браузера ────
     // Применяет theme.js (атрибут data-theme на <html>); здесь — выбор юзера.
 
-    private string _themePref = "system";
+    private string _themePref = "dark";
 
     private async Task OnThemeChanged(ChangeEventArgs e)
     {
-        _themePref = e.Value?.ToString() ?? "system";
+        _themePref = e.Value?.ToString() ?? "dark";
         try
         {
             await JS.InvokeVoidAsync("shoggothTheme.set", _themePref);
@@ -2870,7 +2871,7 @@ else if (Tab == TabUi)
         }
         catch
         {
-            // best-effort: дефолт «системная».
+            // best-effort: дефолт «тёмная».
         }
 
         // Личные настройки — из localStorage этого браузера (UiPrefs).

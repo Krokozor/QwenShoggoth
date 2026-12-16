@@ -29,7 +29,7 @@ button.patch-number { cursor: pointer; text-decoration: underline dotted; }
 
 /* Светлая тема (UI-ревью 2026-12-16 #19): переопределяем только палитру —
    всю раскладку держат те же переменные. Атрибут вешает theme.js (по умолчанию
-   — системная prefers-color-scheme; выбор юзера — Настройки → Интерфейс). */
+   — тёмная; выбор юзера — Настройки → Интерфейс). */
 [data-theme="light"] {
     --bg: #f4f5f7;
     --panel: #ffffff;

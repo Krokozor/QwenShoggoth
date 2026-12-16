@@ -1,7 +1,8 @@
 // Тема оформления (тёмная/светлая/системная). Предпочтение — localStorage
-// этого браузера (как UiPrefs: наблюдатели разные). Без записи — системная
-// (prefers-color-scheme). Атрибут data-theme на <html> переключает палитру
-// в app.css ([data-theme="light"] переопределяет CSS-переменные).
+// этого браузера (как UiPrefs: наблюдатели разные). Без записи — тёмная
+// (дефолт); «системная» — явный выбор, следует prefers-color-scheme.
+// Атрибут data-theme на <html> переключает палитру в app.css
+// ([data-theme="light"] переопределяет CSS-переменные).
 //
 // Скрипт подключается в <head> до отрисовки body — темы не мигают.
 (function () {
@@ -11,7 +12,7 @@
     const media = window.matchMedia('(prefers-color-scheme: light)');
 
     function readPref() {
-        try { return localStorage.getItem(KEY) || 'system'; } catch { return 'system'; }
+        try { return localStorage.getItem(KEY) || 'dark'; } catch { return 'dark'; }
     }
 
     function apply() {
