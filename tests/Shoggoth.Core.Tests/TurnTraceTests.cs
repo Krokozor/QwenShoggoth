@@ -53,6 +53,36 @@ public sealed class TurnTraceTests : IDisposable
         Assert.Null(saved.GatewayWaitMs);
     }
 
+    [Fact]
+    [Trait("Priority", "P1")]
+    public void LongTurn_KeepsTotalsWhenOldestGenerationLeavesTheSnapshot()
+    {
+        var recorder = new TurnRecorder("worker", null);
+        using (var first = recorder.BeginGeneration())
+        {
+            first.Addressed("a", "model-a", TimeSpan.FromMilliseconds(11), TimeSpan.Zero);
+            first.Addressed("a", "model-a", TimeSpan.FromMilliseconds(7), TimeSpan.FromMilliseconds(5));
+            first.Observe(new LlmChunk { Kind = LlmChunkKind.ContentDelta, Text = "abc" });
+        }
+        for (var i = 1; i <= 128; i++)
+        {
+            using var next = recorder.BeginGeneration();
+            next.Dispatch("b", "model-b", false);
+            next.Observe(new LlmChunk { Kind = LlmChunkKind.Final, Usage = new LlmUsage(1, i) });
+        }
+
+        var turn = recorder.Finish(TurnStatus.Succeeded, TimeSpan.FromSeconds(1), canceled: false);
+        Assert.Equal(Enumerable.Range(1, 128).Select(i => (int?)i), turn.Generations.Select(g => g.CompletionTokens));
+        Assert.Equal(129, turn.GenerationCount);
+        Assert.Equal(130, turn.Attempts);
+        Assert.Equal(1, turn.AddressedRetries);
+        Assert.Equal(0, turn.NetworkRetries);
+        Assert.Equal(3, turn.OutputChars);
+        Assert.Equal(18, turn.LocalWaitMs);
+        Assert.Equal(5, turn.RetryWaitMs);
+        Assert.Null(turn.GatewayWaitMs);
+    }
+
     public TurnTraceTests()
     {
         var files = new JsonFileStore(_root.FullName);
@@ -107,6 +137,45 @@ public sealed class TurnTraceTests : IDisposable
         Assert.Equal(1, root.GetProperty("Version").GetInt32());
         Assert.Equal(legacyId, root.GetProperty("Turns")[1].GetProperty("Id").GetGuid());
         Assert.DoesNotContain("secret-", root.GetRawText());
+    }
+
+    [Fact]
+    [Trait("Priority", "P1")]
+    public async Task Restart_FiltersForeignAndInvalidTurnsBeforeDeduplicating()
+    {
+        var id = Create().Spawn("worker", "Test", persistent: true);
+        var own = new TurnTrace(Guid.NewGuid(), id.Value, null, DateTimeOffset.UtcNow)
+            { Outcome = TurnStatus.Succeeded };
+        _store.SaveTurns(id.Value, [
+            own with { AgentId = "other", Outcome = TurnStatus.Failed },
+            own with { Id = Guid.Empty },
+            own,
+            own with { Outcome = TurnStatus.Incomplete }
+        ]);
+
+        var restored = Create();
+        Assert.Equal(1, restored.RestoreSessions());
+        var previous = Assert.Single(restored.GetSession(id).RecentTurns);
+        Assert.Equal(own.Id, previous.Id);
+        Assert.Equal(TurnStatus.Succeeded, previous.Outcome);
+
+        _llm.EnqueueText("next");
+        Assert.Equal("next", (await restored.RunTurnAsync(id)).FinalText);
+        Assert.Collection(_store.LoadTurns(id.Value),
+            latest =>
+            {
+                Assert.NotEqual(Guid.Empty, latest.Id);
+                Assert.NotEqual(own.Id, latest.Id);
+                Assert.Equal(restored.GetSession(id).RecentTurns[0].Id, latest.Id);
+                Assert.Equal(id.Value, latest.AgentId);
+                Assert.Equal(TurnStatus.Succeeded, latest.Outcome);
+            },
+            original =>
+            {
+                Assert.Equal(id.Value, original.AgentId);
+                Assert.Equal(own.Id, original.Id);
+                Assert.Equal(TurnStatus.Succeeded, original.Outcome);
+            });
     }
 
     [Fact]
