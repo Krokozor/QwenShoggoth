@@ -90,6 +90,32 @@ public sealed class ProjectDecisionTests : IDisposable
         Assert.DoesNotContain(Rule, Assert.Single(next.GetSession(replacement).Inbox).Text);
     }
 
+    [Fact, Trait("Priority", "P0")]
+    public async Task ReissuingSameTextDoesNotReactivateOldLinksAfterRestart()
+    {
+        var board = Open().Board;
+        var oldTask = board.Create("Прежняя задача");
+        var newTask = board.Create("Новая задача");
+        Edit(board, oldTask, new DecisionEdit.Save(Rule));
+        var revoked = Assert.Single(board.DecisionsFor(oldTask.Id).Linked);
+        Edit(board, oldTask, new DecisionEdit.Revoke(revoked));
+        Edit(board, newTask, new DecisionEdit.Save(Rule));
+
+        var (reopened, supervisor, _) = Open();
+        var history = reopened.DecisionsFor(oldTask.Id);
+        Assert.Equal(revoked, Assert.Single(history.Linked));
+        Assert.NotNull(Assert.Single(history.Decisions, d => d.Id == revoked).RevokedAt);
+        var active = Assert.Single(history.Decisions, d => d.RevokedAt is null);
+        Assert.Equal(active.Id, Assert.Single(reopened.DecisionsFor(newTask.Id).Linked));
+
+        var first = supervisor.Spawn("worker", "Первый");
+        var second = supervisor.Spawn("worker", "Второй");
+        await supervisor.AssignTask(first, oldTask.Id);
+        await supervisor.AssignTask(second, newTask.Id);
+        Assert.DoesNotContain(Rule, Assert.Single(supervisor.GetSession(first).Inbox).Text);
+        Assert.Equal(2, Assert.Single(supervisor.GetSession(second).Inbox).Text.Split(Rule).Length);
+    }
+
     [Fact]
     public async Task FirstMessageReplacesCardButRetainsOneDecisionBlock()
     {
@@ -240,6 +266,59 @@ public sealed class ProjectDecisionTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => board.ChangeDecision(form, save));
         Assert.Empty(Open().Board.DecisionsFor(task.Id).Decisions);
         Assert.Empty(Open("two").Board.DecisionsFor(task.Id).Decisions);
+    }
+
+    [Fact, Trait("Priority", "P0")]
+    public void LocalFormRejectsForeignDecisionIdEvenWithMatchingTaskAndText()
+    {
+        var source = Open().Board;
+        var (target, _, events) = Open("two");
+        var first = source.Create("Экспорт");
+        var second = target.Create("Экспорт");
+        Edit(source, first, new DecisionEdit.Save(Rule));
+        Edit(target, second, new DecisionEdit.Save(Rule));
+        var foreign = Assert.Single(source.DecisionsFor(first.Id).Linked);
+        var local = target.DecisionsFor(second.Id);
+        var own = Assert.Single(local.Linked);
+        Assert.Equal(first.Id, second.Id);
+        Assert.NotEqual(foreign, own);
+
+        Assert.Throws<InvalidOperationException>(() => target.ChangeDecision(local, new DecisionEdit.Link(foreign)));
+        Assert.Throws<InvalidOperationException>(() => target.ChangeDecision(local, new DecisionEdit.Revoke(foreign)));
+
+        var saved = Open("two").Board.DecisionsFor(second.Id);
+        Assert.Equal(local.Revision, saved.Revision);
+        Assert.Equal(own, Assert.Single(saved.Linked));
+        Assert.Null(Assert.Single(saved.Decisions).RevokedAt);
+        Assert.Single(events.Read(), e => e.Type == DomainEventTypes.TaskDecisionLinked);
+        Assert.DoesNotContain(events.Read(), e => e.Type == DomainEventTypes.TaskDecisionRevoked);
+    }
+
+    [Fact, Trait("Priority", "P0")]
+    public void RevokeRequiresConfirmationOfLinksAddedAfterOpeningTheForm()
+    {
+        var (board, _, events) = Open();
+        var first = board.Create("Первая");
+        var second = board.Create("Вторая");
+        Edit(board, first, new DecisionEdit.Save(Rule));
+        var form = board.DecisionsFor(first.Id);
+        var id = Assert.Single(form.Linked);
+        Edit(board, second, new DecisionEdit.Link(id));
+        var secondRevision = board.Find(second.Id)!.Revision;
+        var revoke = new DecisionEdit.Revoke(id);
+
+        Assert.Throws<InvalidOperationException>(() => board.ChangeDecision(form, revoke));
+        var saved = Open().Board;
+        Assert.Null(Assert.Single(saved.DecisionsFor(first.Id).Decisions).RevokedAt);
+        Assert.Equal(form.Revision, saved.Find(first.Id)!.Revision);
+        Assert.Equal(secondRevision, saved.Find(second.Id)!.Revision);
+        Assert.DoesNotContain(events.Read(), e => e.Type == DomainEventTypes.TaskDecisionRevoked);
+
+        Edit(board, first, revoke);
+        var reopened = Open().Board;
+        Assert.NotNull(Assert.Single(reopened.DecisionsFor(first.Id).Decisions).RevokedAt);
+        Assert.Equal(form.Revision + 1, reopened.Find(first.Id)!.Revision);
+        Assert.Equal(secondRevision + 1, reopened.Find(second.Id)!.Revision);
     }
 
     [Fact]
@@ -424,6 +503,30 @@ public sealed class ProjectDecisionTests : IDisposable
         CheckBlocked(() => board.Move(task.Id, TaskStatus.InProgress, Actors.Human));
         CheckBlocked(() => board.Delete(task.Id, Actors.Human));
         Assert.Equal(Rule, Assert.Single(Open().Board.DecisionsFor(task.Id).Decisions).Text);
+    }
+
+    [Fact, Trait("Priority", "P0")]
+    public void ClosedProjectRejectsRevocationWithoutPublishingPartialChanges()
+    {
+        var store = new JsonFileStore(Path.Combine(_root, "one"));
+        using var events = new FileEventLog(store);
+        var board = new KanbanService(new JsonTaskBoard(store), events);
+        var task = board.Create("Экспорт");
+        Edit(board, task, new DecisionEdit.Save(Rule));
+        var form = board.DecisionsFor(task.Id);
+        var id = Assert.Single(form.Linked);
+
+        store.Close();
+        Assert.Throws<InvalidOperationException>(() => board.ChangeDecision(form, new DecisionEdit.Revoke(id)));
+
+        foreach (var reader in new[] { board, Open().Board })
+        {
+            var current = reader.DecisionsFor(task.Id);
+            Assert.Equal(form.Revision, current.Revision);
+            Assert.Equal(id, Assert.Single(current.Linked));
+            Assert.Null(Assert.Single(current.Decisions).RevokedAt);
+        }
+        Assert.DoesNotContain(events.Read(), e => e.Type == DomainEventTypes.TaskDecisionRevoked);
     }
 
     [Fact]
