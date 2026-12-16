@@ -103,25 +103,30 @@ public sealed partial class SlotManager
             else if (!wait.Endpoint.Enabled || !_gatewayEnabled || !wait.Endpoint.GatewayOnline
                 || !_endpoints.Contains(wait.Endpoint))
                 wait.Ready.TrySetException(new InvalidOperationException("Маршрут шлюза изменён."));
-            else if (!Ready) continue;
-            else if (!_capacity!.Devices.Any(d => wait.Needs.Fits(d, wait.Endpoint, wait.Substitute)))
-            {
-                var withoutHistory = wait.Needs with { Prompt = 0 };
-                wait.Ready.TrySetException(_capacity.Devices.Any(d =>
-                    withoutHistory.Fits(d, wait.Endpoint, wait.Substitute))
-                    ? new GatewayContextException(wait.Endpoint.Model)
-                    : new InvalidOperationException(
-                        $"Нет исполнителя {wait.Endpoint.Model}, поддерживающего параметры запроса."));
-            }
-            else if (FindDevice(wait.Endpoint, wait.Needs, wait.Substitute, preview: false) is { } grant)
-            {
-                if (wait.Admission?.TryAcquire() == false) continue;
-                _running.Add(grant.Key);
-                wait.Ready.SetResult(grant);
-            }
-            else continue;
+            else if (!Ready || !TryCompleteWaiter(wait)) continue;
             _pending.Remove(wait);
         }
+    }
+
+    private bool TryCompleteWaiter(Waiter wait)
+    {
+        // Пока запрос ждал, могли измениться профиль или окно модели в снимке шлюза.
+        var needs = WithActiveWindow(wait);
+        if (!_capacity!.Devices.Any(d => needs.Fits(d, wait.Endpoint, wait.Substitute)))
+        {
+            var withoutHistory = needs with { Prompt = 0 };
+            wait.Ready.TrySetException(_capacity.Devices.Any(d =>
+                withoutHistory.Fits(d, wait.Endpoint, wait.Substitute))
+                ? new GatewayContextException(wait.Endpoint.Model)
+                : new InvalidOperationException(
+                    $"Нет исполнителя {wait.Endpoint.Model}, поддерживающего параметры запроса."));
+            return true;
+        }
+        var grant = FindDevice(wait.Endpoint, needs, wait.Substitute, preview: false);
+        if (grant is null || wait.Admission?.TryAcquire() == false) return false;
+        _running.Add(grant.Key);
+        wait.Ready.SetResult(grant);
+        return true;
     }
 
     private async Task<Grant> WaitForDevice(Waiter wait, SlotLeaseLlmClient client)
@@ -152,15 +157,18 @@ public sealed partial class SlotManager
         finally { NotifyQueueChanged(); }
     }
 
-    private TurnRequirements WithActiveWindow(TurnRequirements needs, ServerEndpoint endpoint) =>
-        needs with { ContextLimit = ModelProfiles.Find(endpoint)?.ContextFor(endpoint) ?? endpoint.ContextLimit };
+    private TurnRequirements WithActiveWindow(Waiter wait)
+    {
+        var endpoint = wait.Endpoint;
+        return wait.Needs with { ContextLimit = ModelProfiles.Find(endpoint)?.ContextFor(endpoint) ?? endpoint.ContextLimit };
+    }
 
     private void ValidateGrant(Waiter wait, Grant grant)
     {
         lock (_gate)
         {
             wait.Token.ThrowIfCancellationRequested();
-            var actual = WithActiveWindow(wait.Needs, wait.Endpoint);
+            var actual = WithActiveWindow(wait);
             if (!Current(wait.Endpoint) || !Ready || _capacity!.Source != grant.Key.Source
                 || !_capacity.Devices.Any(d => d.Id == grant.Key.Id && d.Available
                     && d.Generation == grant.Device.Generation && actual.Fits(d, wait.Endpoint, wait.Substitute)))
@@ -198,7 +206,7 @@ public sealed partial class SlotManager
             var admitted = IsSlotHeld;
             try
             {
-                var needs = _manager.WithActiveWindow(TurnRequirements.Actual(request, Requirements), Endpoint);
+                var needs = TurnRequirements.Actual(request, Requirements);
                 var retryDelay = TimeSpan.Zero;
                 SlotRejectedException? lastRejection = null;
                 while (true)
@@ -210,8 +218,7 @@ public sealed partial class SlotManager
                     try { grant = await _manager.WaitForDevice(wait, this); }
                     catch (OperationCanceledException) when (!token.IsCancellationRequested)
                     {
-                        if (lastRejection is not null) throw lastRejection;
-                        throw Timeout();
+                        throw Timeout(lastRejection);
                     }
 
                     SlotRejectedException? rejection = null;
@@ -243,9 +250,9 @@ public sealed partial class SlotManager
                                 break;
                             }
                             catch (OperationCanceledException) when (!assignment.Started && !token.IsCancellationRequested
-                                && budget.IsCancellationRequested && lastRejection is not null)
+                                && budget.IsCancellationRequested)
                             {
-                                throw lastRejection;
+                                throw Timeout(lastRejection);
                             }
                             catch (Exception ex) when (assignment.Started)
                             {
@@ -306,7 +313,8 @@ public sealed partial class SlotManager
             }
         }
 
-        private SlotWaitTimeoutException Timeout() =>
-            new($"Истекло время ожидания свободного исполнителя {_serverId}.");
+        private Exception Timeout(SlotRejectedException? lastRejection) =>
+            lastRejection is not null ? lastRejection :
+                new SlotWaitTimeoutException($"Истекло время ожидания свободного исполнителя {_serverId}.");
     }
 }
