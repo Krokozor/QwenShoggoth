@@ -26,6 +26,15 @@ public sealed record TurnRequirements(int Prompt, int Output, bool Tools, bool I
     internal int ImageEstimate { get; init; } = MultimodalOptions.DefaultImageTokenEstimate;
     internal int ContextLimit { get; init; }
 
+    /// <summary>
+    /// Оценка размера промпта после компакции — дословный хвост (нижняя оценка:
+    /// сводка и инструменты не учитываются, см.
+    /// <see cref="ContextCompactor.EstimateCompactedPrompt"/>);
+    /// 0 — сжимать нечего. Для проверки «влезет ли после сжатия» в вердикте
+    /// кандидата (шаг 3), а не для записи истории.
+    /// </summary>
+    internal int CompactedPrompt { get; init; }
+
     internal static TurnRequirements From(IReadOnlyList<ChatMessage> messages,
         IReadOnlyList<ToolDefinition> tools, int output, string? effort, bool thinking,
         int reserve = 0, string? note = null, int imageEstimate = MultimodalOptions.DefaultImageTokenEstimate)

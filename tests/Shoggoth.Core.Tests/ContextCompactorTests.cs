@@ -138,6 +138,31 @@ public class ContextCompactorTests
     }
 
     [Fact]
+    public void EstimateCompactedPrompt_TooFewMessages_Zero()
+    {
+        // Сжимать нечего (граница в конце) → 0: компакция не поможет, вердикт
+        // кандидата не должен обещать сжатие (шаг 3 SERVER_PREFERENCE).
+        var conversation = SystemConversation(3); // system + 2 < MinMessagesToCompact
+        var options = new CompactionOptions { MinMessagesToCompact = 6 };
+
+        Assert.Equal(0, ContextCompactor.EstimateCompactedPrompt(
+            conversation, options, MultimodalOptions.DefaultImageTokenEstimate));
+    }
+
+    [Fact]
+    public void EstimateCompactedPrompt_CountsVerbatimTailOnly()
+    {
+        // system + 10; keep = round(10 * 0.3) = 3 → boundary = 8, хвост =
+        // «Сообщение 9/10/11». system и голова НЕ считаются (нижняя оценка).
+        var conversation = SystemConversation(11);
+        var options = new CompactionOptions { MinMessagesToCompact = 6, KeepRatio = 0.3 };
+
+        // 11 + 12 + 12 = 35 chars → 35/4 = 8.
+        Assert.Equal(8, ContextCompactor.EstimateCompactedPrompt(
+            conversation, options, MultimodalOptions.DefaultImageTokenEstimate));
+    }
+
+    [Fact]
     public async Task CompactAsync_RotatesLayers_KeepsTail()
     {
         var conversation = SystemConversation(8); // system + 7

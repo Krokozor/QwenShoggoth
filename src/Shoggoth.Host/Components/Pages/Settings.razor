@@ -321,6 +321,17 @@
                 <input type="number" class="@InvalidClass(SlotWaitTimeoutSeconds is >= 1 and <= 86400)"
                        @bind="SlotWaitTimeoutSeconds" @bind:after="PersistRetryPolicy" />
             </label>
+            <label title="Как выбирать сервер при явном списке приоритетов, если ход не влезает в контекст: «сжимать на первом» — строгий порядок (сжимаем/ждём на первом сервере, способном обслужить ход); «сначала без сжатия» — берём сервер, где полный ход влезает целиком, и лишь если такого нет — сжимаем на первом.">
+                Стратегия сжатия
+                <select @bind="CompactionStrategy" @bind:after="PersistServerSelection">
+                    <option value="compress_on_first_match">сжимать на первом (строгий порядок)</option>
+                    <option value="first_without_compaction">сначала без сжатия</option>
+                </select>
+            </label>
+            <label class="checkbox-row" title="Пропускать совместимый, но занятый сервер (нет свободного устройства) и переходить к следующему в списке приоритетов, вместо ожидания на нём. Выкл — ждём на первом (порядок свят).">
+                <input type="checkbox" @bind="SkipBusyServers" @bind:after="PersistServerSelection" />
+                Пропускать занятые серверы
+            </label>
         </div>
     }
 }
@@ -2470,6 +2481,8 @@ else if (Tab == TabUi)
         RetryBackoffMaxMs = HostOptions.RetryBackoffMaxMs;
         PersistentRetryMaxMinutes = HostOptions.PersistentRetryMaxMinutes;
         SlotWaitTimeoutSeconds = HostOptions.SlotWaitTimeoutSeconds;
+        CompactionStrategy = CompactionStrategies.Normalize(HostOptions.CompactionStrategy);
+        SkipBusyServers = HostOptions.SkipBusyServers;
         _globalServerPreference = [.. ServerPref.AllowedEndpoints];
         _ = LoadEdgeStyleAsync();
         // Живой индикатор «!» на вкладке «Серверы»: слоты и гейтвей меняются в фоне.
@@ -2564,6 +2577,11 @@ else if (Tab == TabUi)
     private int RetryBackoffMaxMs;
     private int PersistentRetryMaxMinutes;
     private int SlotWaitTimeoutSeconds;
+
+    // Стратегия выбора серверов (SERVER_PREFERENCE): стратегия сжатия + «пропускать
+    // занятые». Рантайм-настройки (config/settings.json), write-through в HostOptions.
+    private string CompactionStrategy = "compress_on_first_match";
+    private bool SkipBusyServers;
 
     // Размер стикера внимания над нодой (/workspace), px. Хранится в UiPrefs
     // (тот же ключ, что у подписей/анимаций); применяет attention.js.
@@ -3001,6 +3019,16 @@ else if (Tab == TabUi)
         HostSettingsStore.Save(Paths.SettingsFile, HostOptions);
         RetryMode = mode; // нормализованное имя в select
         status = $"Политика ретраев хода: {mode} (действует со следующего хода).";
+    }
+
+    private void PersistServerSelection()
+    {
+        var strategy = CompactionStrategies.Normalize(CompactionStrategy);
+        HostOptions.CompactionStrategy = strategy;
+        HostOptions.SkipBusyServers = SkipBusyServers;
+        HostSettingsStore.Save(Paths.SettingsFile, HostOptions);
+        CompactionStrategy = strategy; // нормализованное имя в select
+        status = $"Выбор серверов: {strategy}, пропуск занятых: {(SkipBusyServers ? "да" : "нет")} (действует со следующего хода).";
     }
 
     // ── Подсветка некорректного ввода (красная рамка) ────────────────────

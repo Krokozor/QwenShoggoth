@@ -1630,11 +1630,16 @@ public sealed class AgentSupervisor
                 gatewayCatalog = gatewayCatalog is null ? note : gatewayCatalog + "\n" + note;
             var limits = session.Profile.Limits;
             var advertised = McpToolSearch.ForTurn(session.Profile, _tools, tools)?.Tools ?? tools;
-            var requirements = TurnRequirements.From(session.ConversationSnapshot(), advertised, limits.MaxTokens,
+            var imageEstimate = _multimodal?.ImageTokenEstimate ?? MultimodalOptions.DefaultImageTokenEstimate;
+            var conversation = session.ConversationSnapshot();
+            // Предрасчёт компакции (шаг 3): влезет ли после сжатия? 0 — сжимать нечего.
+            var compactedPrompt = _compaction is null
+                ? 0
+                : ContextCompactor.EstimateCompactedPrompt(conversation, _compaction, imageEstimate);
+            var requirements = TurnRequirements.From(conversation, advertised, limits.MaxTokens,
                 limits.ReasoningEffort, limits.EnableThinking == true || limits.PreserveThinking == true,
-                _compaction?.ReserveTokens ?? 0, gatewayCatalog,
-                _multimodal?.ImageTokenEstimate ?? MultimodalOptions.DefaultImageTokenEstimate)
-                with { SessionEffort = session.ReasoningEffortOverride };
+                _compaction?.ReserveTokens ?? 0, gatewayCatalog, imageEstimate)
+                with { SessionEffort = session.ReasoningEffortOverride, CompactedPrompt = compactedPrompt };
             // «Список исчерпан» (SERVER_PREFERENCE) — ретраится политикой: агент ЖДЁТ
             // восстановления сервера, а не падает на авто-выбор. requirements уходят
             // в аренду — без них device-routing (#73) для хода мёртв.
@@ -2969,8 +2974,14 @@ public sealed class AgentSupervisor
     private SlotManager.TurnSlotLease AcquireTurnLeaseForSession(AgentSession session, TurnRequirements requirements)
     {
         var preference = EffectiveServerPreference(session);
+        // Настройки из HostOptions: стратегия сжатия + «пропускать занятые» (settings.json → UI).
+        var strategy = CompactionStrategies.Normalize(_hostOptions?.CompactionStrategy)
+            == CompactionStrategies.FirstWithoutCompaction
+                ? SlotManager.CompactionStrategy.FirstWithoutCompaction
+                : SlotManager.CompactionStrategy.CompressOnFirstMatch;
+        var skipBusy = _hostOptions?.SkipBusyServers ?? false;
         var lease = _slots.AcquireTurnLeaseFromPreference(
-            preference, session.Agent.SlotPriority, session.Agent.Id.Value, requirements);
+            preference, session.Agent.SlotPriority, session.Agent.Id.Value, requirements, strategy, skipBusy);
         try
         {
             RecordServerFallback(session, preference, lease.ServerId);

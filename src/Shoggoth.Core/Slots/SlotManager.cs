@@ -451,21 +451,30 @@ public sealed partial class SlotManager
         }
 
         // Контекст: влезает ли полный ход БЕЗ сжатия?
-        if (!_capacity.Devices.Any(d => adjusted.Fits(d, endpoint, substitute: false)))
+        if (_capacity.Devices.Any(d => adjusted.Fits(d, endpoint, substitute: false)))
         {
-            reason = "контекст не влезает — нужно сжатие";
-            return CandidateVerdict.Compaction;
+            // Влезает — есть ли свободное устройство + локальный допуск?
+            if (HasAdmission(endpoint) && FindDevice(endpoint, adjusted, substitute: false, preview: true) is not null)
+            {
+                reason = "есть свободное совместимое устройство и локальный допуск";
+                return CandidateVerdict.Ready;
+            }
+            reason = "контекст влезает, но совместимое устройство занято";
+            return CandidateVerdict.Busy;
         }
 
-        // Контекст влезает — есть ли свободное устройство + локальный допуск?
-        if (HasAdmission(endpoint) && FindDevice(endpoint, adjusted, substitute: false, preview: true) is not null)
+        // Полный ход не влезает — поможет ли сжатие? (предрасчёт: дословный хвост)
+        if (adjusted.CompactedPrompt > 0)
         {
-            reason = "есть свободное совместимое устройство и локальный допуск";
-            return CandidateVerdict.Ready;
+            var compacted = adjusted with { Prompt = adjusted.CompactedPrompt };
+            if (_capacity.Devices.Any(d => compacted.Fits(d, endpoint, substitute: false)))
+            {
+                reason = "полный ход не влезает, но сожмётся";
+                return CandidateVerdict.Compaction;
+            }
         }
-
-        reason = "контекст влезает, но совместимое устройство занято";
-        return CandidateVerdict.Busy;
+        reason = "контекст не влезает и со сжатием не влезет";
+        return CandidateVerdict.Skip;
     }
 
     /// <summary>
@@ -549,9 +558,10 @@ public sealed partial class SlotManager
     /// и ничего доступного — ServerListUnavailableException (агент ждёт:
     /// ретраи хода трактуют его как «сервер недоступен»).
     /// </summary>
-    public ServerEndpoint ResolveEndpointFromPreference(IReadOnlyList<string>? preference, TurnRequirements? requirements = null)
+    public ServerEndpoint ResolveEndpointFromPreference(IReadOnlyList<string>? preference, TurnRequirements? requirements = null,
+        CompactionStrategy strategy = CompactionStrategy.CompressOnFirstMatch, bool skipBusy = false)
     {
-        var endpoint = TryResolveFromPreference(preference, requirements);
+        var endpoint = TryResolveFromPreference(preference, requirements, strategy, skipBusy);
         if (endpoint is not null)
         {
             return endpoint;
@@ -587,14 +597,15 @@ public sealed partial class SlotManager
     /// </summary>
     public TurnSlotLease AcquireTurnLeaseFromPreference(
         IReadOnlyList<string>? preference, int slotPriority, string? agentId = null,
-        TurnRequirements? requirements = null)
+        TurnRequirements? requirements = null,
+        CompactionStrategy strategy = CompactionStrategy.CompressOnFirstMatch, bool skipBusy = false)
     {
         // Авто (явного списка нет) — полный device-routing #73: Baseline/SelectExact
         // с подменой внутри групп совместимости. Preference-режим — ниже.
         if (preference is null || preference.Count == 0)
             return AcquireTurnLease(null, slotPriority, agentId, requirements);
 
-        var endpoint = ResolveEndpointFromPreference(preference, requirements);
+        var endpoint = ResolveEndpointFromPreference(preference, requirements, strategy, skipBusy);
         lock (_gate)
         {
             if (!_gates.TryGetValue(endpoint.Id, out var gate))

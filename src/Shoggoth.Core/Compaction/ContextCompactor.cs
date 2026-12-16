@@ -120,6 +120,26 @@ public sealed class ContextCompactor
     }
 
     /// <summary>
+    /// Предрасчёт размера промпта после компакции: дословный хвост (от
+    /// <see cref="FindBoundary"/>). Это НИЖНЯЯ оценка — сводка и инструменты не
+    /// учитываются (они только увеличивают размер), поэтому оценка оптимистична:
+    /// «не влезает» = заведомо не влезет (один хвост не влезает), «влезает» =
+    /// скорее всего влезет. 0 — сжимать нечего (граница в конце), компакция не
+    /// поможет. Грубая оценка (chars/4), не серверный счётчик — для решения
+    /// кандидата, а не для записи истории.
+    /// </summary>
+    public static int EstimateCompactedPrompt(
+        IReadOnlyList<ChatMessage> conversation, CompactionOptions options, int imageEstimate)
+    {
+        var boundary = FindBoundary(conversation.ToList(), options);
+        if (boundary >= conversation.Count)
+        {
+            return 0;
+        }
+        return EstimateTokens(conversation.Skip(boundary).ToList(), imageEstimate);
+    }
+
+    /// <summary>
     /// Граница компакции: индекс первого сообщения, остающегося дословно.
     /// D-13 (волна 4): НЕ предполагаем, что conversation[0] — system: профиль
     /// без SystemPrompt легально начинает разговор с пользовательского хода,

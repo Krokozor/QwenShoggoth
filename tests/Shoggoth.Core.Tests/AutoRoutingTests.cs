@@ -660,7 +660,8 @@ public sealed class AutoRoutingTests
         // «a» — маленькое окно (ход влезет только со сжатием); «b» — большое (влезет целиком).
         slots.SyncGateway([(Endpoint("a"), 1), (Endpoint("b"), 1)],
             Snapshot(Dev(1, "a", 2048), Dev(2, "b", 16384)));
-        var reqs = new TurnRequirements(4000, 512, false, false);
+        // CompactedPrompt=1000 — после сжатия хвост+сводка влезают в окно «a» (2048).
+        var reqs = new TurnRequirements(4000, 512, false, false) with { CompactedPrompt = 1000 };
 
         // Строгий порядок (дефолт): «a» первый, обслужит со сжатием → берём «a».
         Assert.Equal("a", slots.TryResolveFromPreference(["a", "b"], reqs)?.Id);
