@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Events;
+using Shoggoth.Core.Notifications;
 using Shoggoth.Core.Serialization;
 using Shoggoth.Core.Storage;
 using Xunit;
@@ -142,6 +143,77 @@ public class AttentionServiceTests
         Assert.DoesNotContain("\n", snippet);
         Assert.True(snippet.Length <= 141); // 140 + многоточие
         Assert.EndsWith("…", snippet);
+    }
+
+    // — NOTIFICATIONS: зеркалирование живых сигналов в глобальную панель —
+
+    [Fact]
+    public void Record_MirrorsToNotifications_WithSeverityMapping()
+    {
+        var service = new AttentionService { Notifications = new NotificationService() };
+
+        service.Record("a1", AttentionSignalKind.FinalReport, "готово");
+        service.Record("a2", AttentionSignalKind.Question, "вопрос?");
+        service.Record("a3", AttentionSignalKind.Failure, "упало");
+
+        var items = service.Notifications!.Items;
+        Assert.Equal(3, items.Count);
+        // FinalReport → Info, Question → Warning, Failure → Error.
+        Assert.Equal(NotificationSeverity.Info, items[0].Severity);
+        Assert.Equal(NotificationSeverity.Warning, items[1].Severity);
+        Assert.Equal(NotificationSeverity.Error, items[2].Severity);
+        // Source — id агента (резолвер не задан), link — на чат.
+        Assert.Equal("a1", items[0].Source);
+        Assert.Equal("/agents/a1/chat", items[0].Link);
+    }
+
+    [Fact]
+    public void Record_Mirrors_UsesDisplayResolver_ForSourceAndColor()
+    {
+        var service = new AttentionService
+        {
+            Notifications = new NotificationService(),
+            DisplayResolver = id => id == "a1" ? ("Директор", "#ff0000") : null,
+        };
+
+        service.Record("a1", AttentionSignalKind.FinalReport, "готово");
+        service.Record("zz", AttentionSignalKind.FinalReport, "готово");
+
+        var items = service.Notifications!.Items;
+        // Резолвер вернул имя + цвет → source = «Директор», цвет прокинут.
+        Assert.Equal("Директор", items[0].Source);
+        Assert.Equal("#ff0000", items[0].Color);
+        // Агент не найден → фолбэк: id агента, цвет null.
+        Assert.Equal("zz", items[1].Source);
+        Assert.Null(items[1].Color);
+    }
+
+    [Fact]
+    public void Restore_DoesNotMirror_ToNotifications()
+    {
+        var log = new FakeEventLog();
+        log.Append(new DomainEvent
+        {
+            Type = DomainEventTypes.AgentFinalReport,
+            Timestamp = DateTimeOffset.UtcNow,
+            PayloadJson = System.Text.Json.JsonSerializer.Serialize(
+                new { agent = "a1", report = "финал" }, DomainJson.Options),
+        });
+
+        var service = new AttentionService { Notifications = new NotificationService() };
+        service.Restore(log);
+
+        // Восстановление истории не должно засорять панель нотификаций.
+        Assert.Single(service.Items);
+        Assert.Empty(service.Notifications!.Items);
+    }
+
+    [Fact]
+    public void Record_WithoutNotifications_DoesNotThrow()
+    {
+        var service = new AttentionService(); // Notifications = null
+        service.Record("a1", AttentionSignalKind.FinalReport, "готово");
+        Assert.Single(service.Items);
     }
 
     private sealed class FakeEventLog : IEventLog

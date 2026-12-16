@@ -11,6 +11,7 @@ using Shoggoth.Core.Git;
 using Shoggoth.Core.IO;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Mcp;
+using Shoggoth.Core.Notifications;
 using Shoggoth.Core.Projects;
 using Shoggoth.Core.Review;
 using Shoggoth.Core.Roslyn;
@@ -187,6 +188,18 @@ AtomicFile.Warning = message => Notice("atomic", message);
 var projectStore = new JsonProjectStore(fileStore);
 
 builder.Services.AddSingleton(startupNotices);
+
+// NOTIFICATIONS (волна 1): глобальный сервис нотификаций — host-синглтон.
+// Снапшот в data/notifications.json: буфер переживает рестарт хоста (юзер
+// возвращается туда же, где остановился). Restore до регистрации — панель
+// при первом рендере уже видит восстановленные нотификации.
+var notifications = new NotificationService
+{
+    SnapshotPath = Path.Combine(dataDirectory, "notifications.json"),
+    OnError = message => Console.Error.WriteLine($"[notifications] {message}"),
+};
+notifications.Restore();
+builder.Services.AddSingleton(notifications);
 
 // MULTIMODAL (волна 1) + PROJECTS (волна 2): resolver байтов вложений. Путь
 // agents/<id>/… резолвится в каталог ПРОЕКТА агента (реестр: FindByAgent);
@@ -418,6 +431,9 @@ ProjectContainer Factory(
     // из журнала — переживает рестарт хоста.
     var attention = new AttentionService();
     attention.Restore(events);
+    // NOTIFICATIONS (волна 1): живые сигналы внимания зеркалятся в глобальную
+    // панель уведомлений (sink — host-синглтон, захвачен замыканием фабрики).
+    attention.Notifications = notifications;
     var board = new JsonTaskBoard(store);
     var kanban = new KanbanService(board, events);
     kanban.Attention = attention;
@@ -461,6 +477,16 @@ ProjectContainer Factory(
         browserHub: browserHub);
     supervisor.ServerPreference = serverPreferenceOptions;
     supervisor.Attention = attention;
+    // NOTIFICATIONS: ошибка закрытия browser-вкладки — в глобальную панель.
+    supervisor.Notifications = notifications;
+    // NOTIFICATIONS: для зеркалирования сигналов внимания нужны имя агента и
+    // цвет профиля (source + цвет подсветки). Резолвер захватывает супервайзер
+    // этого проекта; агент не найден → null (фолбэк: id агента, цвет важности).
+    attention.DisplayResolver = agentId =>
+    {
+        var session = supervisor.Sessions.FirstOrDefault(s => s.Agent.Id.Value == agentId);
+        return session is null ? null : (session.Agent.Name, session.Profile.Color);
+    };
 
     // BROWSER.md §4.4: архивация скачиваний при удалении агента — директор мог
     // забыть, что агент что-то скачал; файлы переезжают в archive/agents/<id>/
@@ -539,6 +565,8 @@ ProjectContainer Factory(
     backgroundTypes.Register(new ProjectNameJobType(() => projectsHolder, agents));
     var backgroundRunner = new BackgroundJobRunner(
         backgroundQueue, backgroundTypes, backgroundOptions, slots, events);
+    // NOTIFICATIONS: job.done / job.failed — в глобальную панель уведомлений.
+    backgroundRunner.Notifications = notifications;
 
     var container = new ProjectContainer
     {
@@ -895,6 +923,25 @@ detachedManager.OnExit = exits =>
 {
     foreach (var group in exits.GroupBy(exit => exit.AgentId))
     {
+        // NOTIFICATIONS: пользовательский сигнал о завершении фоновых процессов —
+        // вне зависимости от того, жив ли агент (юзеру важно событие, не агент).
+        try
+        {
+            var groupExits = group.ToList();
+            notifications.Post(
+                "Система",
+                NotificationSeverity.Info,
+                groupExits.Count == 1
+                    ? FormatDetachedExit(groupExits[0])
+                    : $"Фоновые процессы завершились: {groupExits.Count}",
+                null,
+                "/processes");
+        }
+        catch
+        {
+            // Нотификации не роняют поллинг.
+        }
+
         try
         {
             var container = projects.FindByAgent(group.Key);

@@ -12,6 +12,7 @@ using Shoggoth.Core.Events;
 using Shoggoth.Core.Git;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Mcp;
+using Shoggoth.Core.Notifications;
 using Shoggoth.Core.Roslyn;
 using Shoggoth.Core.Serialization;
 using Shoggoth.Core.Slots;
@@ -503,6 +504,13 @@ public sealed class AgentSupervisor
     /// </summary>
     public AttentionService? Attention { get; set; }
 
+    /// <summary>
+    /// Глобальный сервис нотификаций (NOTIFICATIONS.md): ошибка закрытия
+    /// browser-вкладки постится в панель уведомлений. Nullable: тесты/харнесс
+    /// могут не заводить. Ставится композиционным корнем (фабрика контейнеров).
+    /// </summary>
+    public NotificationService? Notifications { get; set; }
+
     /// <summary>Компакция настроена (стор + опции) — кнопка «Сжать» в UI.</summary>
     public bool CompactionEnabled => _store is not null && _compaction is not null;
 
@@ -979,6 +987,10 @@ public sealed class AgentSupervisor
                         new { id = id.Value, error = ex.Message }, DomainJson.Options),
                     Actor = Actors.System,
                 });
+                // NOTIFICATIONS: сбой закрытия вкладки — в панель уведомлений
+                // (Warning, «Система»). Best-effort: Post не бросает.
+                Notifications?.Post("Система", NotificationSeverity.Warning,
+                    $"Не удалось закрыть вкладку браузера агента {session.Agent.Name}: {ex.Message}");
             }
         }
 

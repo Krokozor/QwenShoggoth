@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Shoggoth.Core.Board;
+using Shoggoth.Core.Notifications;
 using Shoggoth.Core.Serialization;
 using Shoggoth.Core.Storage;
 
@@ -49,6 +50,17 @@ public sealed class AttentionService
     {
         get { lock (_gate) return _items.ToArray(); }
     }
+
+    /// <summary>Глобальный сервис нотификаций (NOTIFICATIONS.md): живые сигналы
+    /// внимания зеркалятся сюда (панель уведомлений). Опционально — если не
+    /// задан, зеркалирования нет (поведение как раньше).</summary>
+    public NotificationService? Notifications { get; set; }
+
+    /// <summary>Резолвит отображаемые данные агента (имя, цвет профиля) для
+    /// зеркалирования в нотификации. Опционально: если не задан или агент не
+    /// найден — source = id агента, цвет = null (UI возьмёт цвет важности).
+    /// Ставится композиционным корнем (захватывает супервайзер проекта).</summary>
+    public Func<string, (string Source, string? Color)?>? DisplayResolver { get; set; }
 
     /// <summary>Записать сигнал (живой путь: хуки супервайзера/канбана).</summary>
     /// <param name="timestamp">Время записанного события журнала; по умолчанию «сейчас».
@@ -121,9 +133,10 @@ public sealed class AttentionService
 
     private void Add(string agentId, AttentionSignalKind kind, DateTimeOffset ts, string text, bool notify)
     {
+        var snippet = Snippet(text);
         lock (_gate)
         {
-            _items.Add(new AttentionItem(agentId, kind, ts, Snippet(text)));
+            _items.Add(new AttentionItem(agentId, kind, ts, snippet));
             if (_items.Count > Cap)
             {
                 _items.RemoveAt(0);
@@ -133,6 +146,38 @@ public sealed class AttentionService
         if (notify)
         {
             Changed?.Invoke();
+            MirrorToNotifications(agentId, kind, snippet);
+        }
+    }
+
+    /// <summary>NOTIFICATIONS.md: живой сигнал внимания — в глобальную панель
+    /// уведомлений. Маппинг важности: FinalReport → Info, Question → Warning,
+    /// Failure → Error. Source/цвет — через <see cref="DisplayResolver"/> (имя
+    /// агента, цвет профиля); фолбэк — id агента и цвет важности. Только живой
+    /// путь (<see cref="Restore"/> зовёт Add с notify: false — история не засоряет
+    /// панель при рестарте).</summary>
+    private void MirrorToNotifications(string agentId, AttentionSignalKind kind, string snippet)
+    {
+        if (Notifications is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var (source, color) = DisplayResolver?.Invoke(agentId) ?? (agentId, null);
+            var severity = kind switch
+            {
+                AttentionSignalKind.Question => NotificationSeverity.Warning,
+                AttentionSignalKind.Failure => NotificationSeverity.Error,
+                _ => NotificationSeverity.Info,
+            };
+            Notifications.Post(source, severity, snippet, color, $"/agents/{agentId}/chat");
+        }
+        catch
+        {
+            // Нотификация не роняет продюсера (ход агента в супервайзере):
+            // сигнал внимания уже записан, теряем только зеркало.
         }
     }
 

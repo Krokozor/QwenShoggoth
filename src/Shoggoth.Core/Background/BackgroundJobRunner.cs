@@ -3,6 +3,7 @@ using System.Text.Json;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Llm;
+using Shoggoth.Core.Notifications;
 using Shoggoth.Core.Serialization;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Storage;
@@ -54,6 +55,11 @@ public sealed class BackgroundJobRunner
 
     /// <summary>Очередь (для UI/API: список джоб, статусы).</summary>
     public BackgroundJobQueue Queue => _queue;
+
+    /// <summary>Глобальный сервис нотификаций (NOTIFICATIONS.md): job.done /
+    /// job.failed постятся в панель уведомлений. Опционально — ставится
+    /// композиционным корнем (фабрика контейнеров).</summary>
+    public NotificationService? Notifications { get; set; }
 
     /// <summary>Поставить джобу в очередь (событие job.queued).</summary>
     public BackgroundJob Enqueue(
@@ -261,5 +267,35 @@ public sealed class BackgroundJobRunner
                 DomainJson.Options),
             Actor = Actors.Background,
         });
+        NotifyJob(type, job, detail);
+    }
+
+    /// <summary>NOTIFICATIONS.md: терминальные статусы джобы — в панель
+    /// уведомлений (успех/провал). Промежуточные (queued/started/step) не
+    /// шумим. Нотификация не роняет раннер (Post безопасен, но страхуемся).</summary>
+    private void NotifyJob(string type, BackgroundJob job, string? detail)
+    {
+        if (Notifications is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (type == DomainEventTypes.JobDone)
+            {
+                Notifications.Post($"Job:{job.Type}", NotificationSeverity.Success,
+                    $"Джоба «{job.Type}» завершена");
+            }
+            else if (type == DomainEventTypes.JobFailed)
+            {
+                Notifications.Post($"Job:{job.Type}", NotificationSeverity.Error,
+                    $"Джоба «{job.Type}» провалилась{(string.IsNullOrEmpty(detail) ? "" : $": {detail}")}");
+            }
+        }
+        catch
+        {
+            // Нотификации не должны ронять исполнение джобы.
+        }
     }
 }

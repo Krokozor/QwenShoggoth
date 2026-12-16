@@ -336,88 +336,16 @@
         if (e.key === 'Escape') closePickMenu();
     });
 
-    // ── Секция «внимание» в сайдбаре (в потоке, не поповер) ────────────────
-    // UI-ревью 2026-12-16 (#14): заголовок «Внимание · N» — кнопка сворачивания
-    // списка (клик по карточке ниже по-прежнему ведёт в чат агента).
-    let sectionCollapsed = false;
-
-    function refreshSection(latest, seen) {
-        const section = document.getElementById('attention-section');
-        if (!section) return;
-
-        const ids = Object.keys(latest)
-            .filter(id => latest[id].ts > (seen[id] || 0))
-            .sort((a, b) => latest[b].ts - latest[a].ts);
-        document.title = ids.length > 0 ? `(${ids.length}) Shoggoth` : 'Shoggoth';
-
-        section.hidden = ids.length === 0;
-        section.textContent = '';
-        if (ids.length === 0) return;
-
-        const head = document.createElement('div');
-        head.className = 'attention-section-head';
-        const title = document.createElement('button');
-        title.type = 'button';
-        title.className = 'attention-section-title';
-        title.textContent = 'Внимание · ' + ids.length + (sectionCollapsed ? ' ▸' : ' ▾');
-        title.title = sectionCollapsed
-            ? 'Показать, на что внимание'
-            : 'Свернуть список (карточки ниже — кликабельны: открывают чат)';
-        title.setAttribute('aria-expanded', sectionCollapsed ? 'false' : 'true');
-        title.addEventListener('click', () => {
-            sectionCollapsed = !sectionCollapsed;
-            refresh();
-        });
-        const mute = document.createElement('button');
-        mute.className = 'btn btn-xs';
-        mute.id = 'attention-mute';
-        mute.title = readJson(MUTE_KEY, false) ? 'Включить звук' : 'Выключить звук';
-        // Иконка — состояние: 🔇 когда звук выключен, 🔊 когда звучит.
-        mute.textContent = readJson(MUTE_KEY, false) ? '🔇' : '🔊';
-        head.append(title, mute);
-        section.appendChild(head);
-        section.classList.toggle('collapsed', sectionCollapsed);
-
-        for (const id of ids) {
-            const it = latest[id];
-            // Карточка = div с двумя кнопками: .attention-open («открыть чат»)
-            // и .attention-dismiss («✕ — скрыть без перехода»). Вложенные
-            // <button> недопустимы, поэтому внешний элемент — div.
-            const row = document.createElement('div');
-            row.className = 'attention-item';
-            row.dataset.agent = id;
-
-            const open = document.createElement('button');
-            open.className = 'attention-open';
-            open.type = 'button';
-            open.title = 'Открыть чат на последнем сообщении';
-            const name = document.createElement('strong');
-            name.textContent = it.name || id;
-            const meta = document.createElement('span');
-            meta.className = 'muted';
-            const kind = it.kind === 'question' ? 'спрашивает'
-                : it.kind === 'failure' ? 'упал' : 'закончил';
-            meta.textContent = kind + ' · ' + fmtTime(it.ts);
-            const snippet = document.createElement('span');
-            snippet.className = 'attention-snippet';
-            snippet.textContent = it.snippet || '';
-            open.append(name, meta, snippet);
-
-            const dismiss = document.createElement('button');
-            dismiss.className = 'attention-dismiss';
-            dismiss.type = 'button';
-            dismiss.textContent = '✕';
-            dismiss.title = 'Скрыть (не открывать чат)';
-            dismiss.setAttribute('aria-label', 'Скрыть оповещение');
-
-            row.append(open, dismiss);
-            section.appendChild(row);
+    // ── Заголовок вкладки «(N) Shoggoth» ────────────────────────────────────
+    // N — число непрочитанных сигналов внимания. Секция «Внимание» в сайдбаре
+    // заменена панелью уведомлений (NOTIFICATIONS.md): из секции остаётся
+    // только счётчик в title (маркеры/пресеты/звук — ниже, без изменений).
+    function refreshTitle(latest, seen) {
+        let unread = 0;
+        for (const id of Object.keys(latest)) {
+            if (latest[id].ts > (seen[id] || 0)) unread++;
         }
-    }
-
-    function fmtTime(ts) {
-        const d = new Date(ts);
-        return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+        document.title = unread > 0 ? `(${unread}) Shoggoth` : 'Shoggoth';
     }
 
     function refresh() {
@@ -438,7 +366,7 @@
         }
 
         refreshMarkers(latest, seen);
-        refreshSection(latest, seen);
+        refreshTitle(latest, seen);
         refreshPickButtons();
         playNewItems(seen);
         seeded = true;
@@ -455,9 +383,9 @@
     }
 
     // ── Клики ────────────────────────────────────────────────────────────
-    // Маркер и элемент колокольчика — одноразовые кнопки «прочитано + открыть
-    // чат на последнем сообщении» (решение владельца 2026-12-13). У карточки
-    // секции «Внимание» есть и ✕ — «прочитано» БЕЗ перехода в чат.
+    // Маркер ноды и колокольчик — одноразовые кнопки «прочитано + открыть
+    // чат на последнем сообщении» (решение владельца 2026-12-13). Секция
+    // «Внимание» в сайдбаре заменена панелью уведомлений (NOTIFICATIONS.md).
     document.addEventListener('click', (e) => {
         // Колокольчик ноды: открыть/закрыть меню выбора пресета.
         const pick = e.target.closest('.ws-attention-pick');
@@ -481,31 +409,6 @@
                 location.href = '/agents/' + encodeURIComponent(id) + '/chat';
             }
             return;
-        }
-
-        // ✕ на карточке секции «Внимание»: отметить прочитанным и убрать,
-        // НЕ переходя в чат. Проверка раньше .attention-item — ✕ лежит внутри.
-        const dismiss = e.target.closest('.attention-dismiss');
-        if (dismiss) {
-            const card = dismiss.closest('.attention-item');
-            if (card && card.dataset.agent) {
-                markSeen(card.dataset.agent);
-                refresh();
-            }
-            return;
-        }
-
-        const item = e.target.closest('.attention-item');
-        if (item && item.dataset.agent) {
-            markSeen(item.dataset.agent);
-            refresh();
-            location.href = '/agents/' + encodeURIComponent(item.dataset.agent) + '/chat';
-            return;
-        }
-
-        if (e.target.closest('#attention-mute')) {
-            writeJson(MUTE_KEY, !readJson(MUTE_KEY, false));
-            refresh();
         }
     });
 

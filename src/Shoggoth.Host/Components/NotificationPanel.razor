@@ -1,0 +1,141 @@
+@implements IDisposable
+@using Shoggoth.Core.Notifications
+@inject NotificationService Notifications
+@inject IJSRuntime JS
+
+@* NOTIFICATIONS (волна 1): кнопка-переключатель + панель уведомлений в сайдбаре.
+   Позиция (top/bottom) — UiPrefs.NotificationsPosition; максимум отображаемых —
+   UiPrefs.NotificationsMax. Подписка на Changed: продюсеры постят из фоновых
+   потоков, InvokeAsync маршалит в circuit (паттерн LiveHub). *@
+<div class="notif-wrap @(Position == "bottom" ? "notif-bottom" : "notif-top")">
+    <button type="button" class="notif-toggle" @onclick="Toggle"
+            aria-expanded="@(_open ? "true" : "false")" aria-label="Уведомления" title="Уведомления">
+        <svg class="notif-icon" aria-hidden="true"><use href="#i-bell" /></svg>
+        @if (_items.Count > 0)
+        {
+            <span class="notif-badge">@_items.Count</span>
+        }
+    </button>
+    @if (_open)
+    {
+        <div class="notif-panel">
+            <div class="notif-head">
+                <span class="notif-title">Уведомления · @_items.Count</span>
+                @if (_items.Count > 0)
+                {
+                    <button type="button" class="btn btn-xs" @onclick="ClearAll"
+                            title="Очистить все уведомления">Очистить</button>
+                }
+            </div>
+            <div class="notif-list">
+                @if (Visible.Count == 0)
+                {
+                    <div class="notif-empty">Пока пусто</div>
+                }
+                @foreach (var item in Visible)
+                {
+                    <div class="notif-item">
+                        <span class="notif-dot notif-sev-@SeverityClass(item.Severity)"
+                              style="@CustomStyle(item.Color)"></span>
+                        <div class="notif-body">
+                            <div class="notif-meta">
+                                <strong>@item.Source</strong>
+                                <span class="notif-time">@item.Ts.ToLocalTime().ToString("HH:mm")</span>
+                            </div>
+                            @if (!string.IsNullOrEmpty(item.Link))
+                            {
+                                <a class="notif-text" href="@item.Link">@item.Text</a>
+                            }
+                            else
+                            {
+                                <div class="notif-text">@item.Text</div>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private IReadOnlyList<NotificationItem> _items = [];
+    private bool _open;
+    private int _max = 10;
+    private string _position = "top";
+
+    private string Position => _position == "bottom" ? "bottom" : "top";
+
+    /// <summary>Новые первыми, не больше <see cref="_max"/> штук.</summary>
+    private IReadOnlyList<NotificationItem> Visible =>
+        _items.Count == 0
+            ? []
+            : _items.TakeLast(Math.Min(_max, _items.Count)).Reverse().ToList();
+
+    protected override void OnInitialized()
+    {
+        // Сначала подписка, потом снимок: Post между чтением и подпиской не
+        // потеряется (Changed дёргается ПОСЛЕ записи в буфер).
+        Notifications.Changed += OnChanged;
+        _items = Notifications.Items;
+    }
+
+    private void OnChanged() => InvokeAsync(() =>
+    {
+        _items = Notifications.Items;
+        StateHasChanged();
+    });
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await LoadPrefsAsync();
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>Читает UiPrefs из localStorage (максимум/позиция). При первом
+    /// рендере и при каждом открытии/закрытии панели — настройка, изменённая
+    /// в «Настройках → Интерфейс», применяется без перезагрузки страницы.</summary>
+    private async Task LoadPrefsAsync()
+    {
+        try
+        {
+            var json = await JS.InvokeAsync<string?>("getItem", UiPrefs.StorageKey);
+            var prefs = UiPrefs.Parse(json);
+            _max = Math.Clamp(prefs.NotificationsMax, 3, 50);
+            _position = prefs.NotificationsPosition == "bottom" ? "bottom" : "top";
+        }
+        catch
+        {
+            // localStorage недоступен — дефолты (максимум 10, позиция вверху).
+        }
+    }
+
+    private async Task Toggle()
+    {
+        _open = !_open;
+        await LoadPrefsAsync();
+    }
+
+    private void ClearAll() => Notifications.Clear();
+
+    private static string SeverityClass(NotificationSeverity severity) => severity switch
+    {
+        NotificationSeverity.Success => "success",
+        NotificationSeverity.Warning => "warning",
+        NotificationSeverity.Error => "error",
+        _ => "info",
+    };
+
+    /// <summary>Ярный цвет — инлайн (перекрывает класс важности). Проходит через
+    /// ChatStyle.SanitizeColor: строгий #rrggbb, защита от CSS-инъекции.</summary>
+    private static string CustomStyle(string? color)
+    {
+        var sanitized = ChatStyle.SanitizeColor(color);
+        return sanitized is null ? "" : $"background:{sanitized};";
+    }
+
+    public void Dispose() => Notifications.Changed -= OnChanged;
+}

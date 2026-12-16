@@ -89,4 +89,46 @@ public class UiPrefsTests
         Assert.Contains("\"ShowSignatures\":true", json);
         Assert.Contains("\"AttentionStickerSize\":48", json);
     }
+
+    // — NOTIFICATIONS (волна 1): NotificationsMax / NotificationsPosition —
+
+    [Fact]
+    public void Parse_NotificationDefaults()
+    {
+        var prefs = UiPrefs.Parse(null);
+        Assert.Equal(10, prefs.NotificationsMax);
+        Assert.Equal("top", prefs.NotificationsPosition);
+    }
+
+    [Fact]
+    public void Parse_BrokenJson_NotificationDefaults()
+    {
+        var prefs = UiPrefs.Parse("{not json");
+        Assert.Equal(10, prefs.NotificationsMax);
+        Assert.Equal("top", prefs.NotificationsPosition);
+    }
+
+    [Fact]
+    public void RoundTrip_NotificationFields()
+    {
+        var original = new UiPrefs.Prefs
+        {
+            NotificationsMax = 25,
+            NotificationsPosition = "bottom",
+        };
+
+        var parsed = UiPrefs.Parse(UiPrefs.Serialize(original));
+
+        Assert.Equal(25, parsed.NotificationsMax);
+        Assert.Equal("bottom", parsed.NotificationsPosition);
+    }
+
+    [Fact]
+    public void Serialize_NotificationFieldNames()
+    {
+        // NotificationPanel.razor читает эти поля из того же ключа (UiPrefs.StorageKey).
+        var json = UiPrefs.Serialize(new UiPrefs.Prefs { NotificationsPosition = "bottom" });
+        Assert.Contains("\"NotificationsMax\":10", json);
+        Assert.Contains("\"NotificationsPosition\":\"bottom\"", json);
+    }
 }
