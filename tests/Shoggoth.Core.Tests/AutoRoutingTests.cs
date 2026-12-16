@@ -24,9 +24,9 @@ public sealed class AutoRoutingTests
 
     private static readonly LlmRequest Request = new() { Messages = [], MaxTokens = 512 };
 
-    private static async Task Drain(ILlmClient client, CancellationToken ct = default)
+    private static async Task Drain(ILlmClient client, CancellationToken ct = default, LlmRequest? request = null)
     {
-        await foreach (var _ in client.StreamAsync(Request, ct)) { }
+        await foreach (var _ in client.StreamAsync(request ?? Request, ct)) { }
     }
 
     private sealed class Receiver : HttpMessageHandler
@@ -105,6 +105,30 @@ public sealed class AutoRoutingTests
         });
     }
 
+    [Fact]
+    [Trait("Priority", "P0")]
+    public async Task DedicatedDeviceLeavesSharedDeviceForConcurrentModel()
+    {
+        var receiver = new Receiver { Reply = _ => ReplyText("ok") };
+        var slots = Setup(receiver);
+        var shared = Device(1, "a", "b");
+        var dedicated = Device(2, "a") with { Generation = new string('d', 32) };
+        slots.SyncGateway([(Endpoint(count: 2), 2), (Endpoint("b"), 1)], Snapshot(shared, dedicated));
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var first = slots.Resolve("a").StreamAsync(Request, timeout.Token).GetAsyncEnumerator();
+        Assert.True(await first.MoveNextAsync());
+        Assert.Equal((1, 1), slots.GatewayAvailability("b"));
+
+        await Drain(slots.Resolve("b"), timeout.Token);
+        Assert.Equal([$"/p/a/v1/slots/{dedicated.Id}/chat/completions",
+            $"/p/b/v1/slots/{shared.Id}/chat/completions"], receiver.Paths);
+        Assert.Equal([dedicated.Generation, shared.Generation], receiver.Generations);
+        Assert.Equal((1, 2), slots.GatewayAvailability());
+        while (await first.MoveNextAsync()) { }
+        Assert.Equal((2, 2), slots.GatewayAvailability());
+    }
+
     private static HttpResponseMessage Response(HttpStatusCode code, string content, int seconds = 0)
     {
         var response = new HttpResponseMessage(code) { Content = new StringContent(content) };
@@ -144,6 +168,78 @@ public sealed class AutoRoutingTests
         Assert.Equal([true, false], changes);
         Assert.Empty(receiver.Paths);
         Assert.Equal(0, slots.GetGate("a")!.Active);
+    }
+
+    [Fact]
+    [Trait("Priority", "P0")]
+    public async Task CancellationWhileMarkingDispatchClearsMarkerAndReleasesDeviceWithoutPost()
+    {
+        var receiver = new Receiver { Reply = _ => Response(HttpStatusCode.OK, Done) };
+        var slots = Setup(receiver);
+        using var cancel = new CancellationTokenSource();
+        var marks = new List<bool>();
+        var request = Request with { MarkDispatch = active =>
+        {
+            marks.Add(active);
+            if (active) cancel.Cancel();
+        } };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Drain(slots.Resolve("a", 0, "agent"), cancel.Token, request));
+        Assert.Equal([true, false], marks);
+        Assert.Empty(receiver.Paths);
+        Assert.Empty(slots.Usage.List());
+        Assert.Equal(0, slots.GetGate("a")!.Active);
+        Assert.Equal((1, 1), slots.GatewayAvailability());
+        await Drain(slots.Resolve("a"));
+        Assert.Single(receiver.Paths);
+    }
+
+    [Fact]
+    [Trait("Priority", "P0")]
+    public async Task CancellationAfterPostPreservesUncertainMarkerAndNeverReplays()
+    {
+        using var cancel = new CancellationTokenSource();
+        var receiver = new Receiver { Reply = _ =>
+        {
+            cancel.Cancel();
+            throw new OperationCanceledException(cancel.Token);
+        } };
+        var slots = Setup(receiver);
+        var marks = new List<bool>();
+        var request = Request with { MarkDispatch = marks.Add };
+
+        var failure = await Assert.ThrowsAsync<UnknownGenerationException>(() =>
+            Drain(slots.Resolve("a", 0, "agent"), cancel.Token, request));
+        Assert.IsAssignableFrom<OperationCanceledException>(failure.InnerException);
+        Assert.Equal([true], marks);
+        Assert.Single(receiver.Paths);
+        Assert.Empty(slots.Usage.List());
+        Assert.Equal(0, slots.GetGate("a")!.Active);
+        Assert.Equal((1, 1), slots.GatewayAvailability());
+    }
+
+    [Fact]
+    [Trait("Priority", "P0")]
+    public async Task ReconnectedDeviceWithSameIdInvalidatesGrantBeforePost()
+    {
+        var receiver = new Receiver { Reply = _ => Response(HttpStatusCode.OK, Done) };
+        var slots = Setup(receiver);
+        var replacement = Device(1, "a") with { Generation = new string('c', 32) };
+        var marks = new List<bool>();
+        var request = Request with { MarkDispatch = active =>
+        {
+            marks.Add(active);
+            if (active) slots.SyncGateway([(Endpoint(), 1)], Snapshot(replacement));
+        } };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Drain(slots.Resolve("a"), request: request));
+        Assert.Equal([true, false], marks);
+        Assert.Empty(receiver.Paths);
+        Assert.Equal(0, slots.GetGate("a")!.Active);
+        Assert.Equal((1, 1), slots.GatewayAvailability());
+        await Drain(slots.Resolve("a"));
+        Assert.Equal(replacement.Generation, Assert.Single(receiver.Generations));
     }
 
     [Theory]
