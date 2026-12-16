@@ -196,6 +196,29 @@ public sealed class AutoRoutingTests
     }
 
     [Fact]
+    public async Task AdmissionTimeoutWhileMarkingDispatchReleasesDeviceWithoutPost()
+    {
+        var receiver = new Receiver { Reply = _ => Response(HttpStatusCode.OK, Done) };
+        var slots = Setup(receiver);
+        slots.SlotWaitTimeout = TimeSpan.FromMilliseconds(250);
+        var marks = new List<bool>();
+        var request = Request with { MarkDispatch = active =>
+        {
+            marks.Add(active);
+            // Синхронная запись маркера длится дольше допуска. Токен вызывающего не отменён.
+            if (active) Thread.Sleep(750);
+        } };
+
+        await Assert.ThrowsAsync<SlotWaitTimeoutException>(() =>
+            Drain(slots.Resolve(null, 0, "job"), request: request));
+        Assert.Equal([true, false], marks);
+        Assert.Empty(receiver.Paths);
+        Assert.Empty(slots.Usage.List());
+        Assert.Equal(0, slots.GetGate("a")!.Active);
+        Assert.Equal((1, 1), slots.GatewayAvailability());
+    }
+
+    [Fact]
     [Trait("Priority", "P0")]
     public async Task CancellationAfterPostPreservesUncertainMarkerAndNeverReplays()
     {
@@ -445,11 +468,15 @@ public sealed class AutoRoutingTests
         slots.SyncGateway([(Endpoint(), 0), (Endpoint("b"), 0), (Endpoint("c"), 0)],
             Snapshot(Device(1, "a") with { Available = false }, Device(2, "b", "c") with { Available = false }));
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-        var pending = new[] { "a", "b", "c" }.Select(m => Drain(slots.Resolve(m, 1, m), cts.Token)).ToArray();
+        var request = Request with { MaxTokens = 1024 };
+        var pending = new[] { "a", "b", "c" }.Select(m => Drain(slots.Resolve(m, 1, m), cts.Token, request)).ToArray();
         try
         {
             Assert.Equal(1, slots.QueueFor("b")?.Position);
             Assert.Equal(2, slots.QueueFor("c")?.Position);
+            slots.ModelProfiles.Save(slots.Endpoints.Single(e => e.Id == "b"), new() { ContextLimit = 512 });
+            Assert.Equal(1, slots.QueueFor("c")?.Position);
+            Assert.Null(slots.QueueFor("b"));
         }
         finally
         {
@@ -1005,6 +1032,38 @@ public sealed class AutoRoutingTests
             finally { idle.Release(); }
         }
         finally { warm.Release(); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task QueuedProfileOverflowSignalsCompactionBeforeAdmission(bool deviceFreed)
+    {
+        var receiver = new Receiver { Reply = _ => Response(HttpStatusCode.OK, Done) };
+        var slots = Setup(receiver);
+        slots.SlotWaitTimeout = TimeSpan.FromSeconds(2);
+        var route = slots.Endpoints.Single();
+        void Publish(bool free) => slots.SyncGateway([(route, free ? 1 : 0)],
+            Snapshot(Device(1, "a") with { Available = free }));
+        Publish(false);
+        var request = Request with
+        {
+            Messages = [new() { Role = ChatRole.User, Content = new string('x', 4000) }]
+        };
+        var lease = slots.AcquireTurnLease(null, 0, requirements: new(1000, request.MaxTokens, false, false));
+        try
+        {
+            var pending = Drain(lease.Client, request: request);
+            Assert.Equal(1, slots.WaitingFor(route.Id));
+            slots.ModelProfiles.Save(route, new() { ContextLimit = 1024 });
+            Publish(deviceFreed);
+
+            await Assert.ThrowsAsync<GatewayContextException>(() => pending);
+            Assert.Empty(receiver.Paths);
+            Assert.Equal(0, slots.WaitingFor(route.Id));
+            Assert.False(lease.IsHeld);
+        }
+        finally { lease.Release(); }
     }
 
     [Fact]

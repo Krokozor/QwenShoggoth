@@ -34,10 +34,16 @@ public sealed partial class SlotManager
             if (ordered.FirstOrDefault(w => w.Agent == agentId) is { } own)
             {
                 if (!Ready) return null;
+                var ownNeeds = WithActiveWindow(own);
                 var compatible = _capacity!.Devices.Where(d =>
-                    own.Needs.Fits(d, own.Endpoint, own.Substitute)).ToArray();
+                    ownNeeds.Fits(d, own.Endpoint, own.Substitute)).ToArray();
+                if (compatible.Length == 0) return null;
                 var ahead = ordered.TakeWhile(w => w != own)
-                    .Count(w => compatible.Any(d => w.Needs.Fits(d, w.Endpoint, w.Substitute)));
+                    .Count(w =>
+                    {
+                        var needs = WithActiveWindow(w);
+                        return compatible.Any(d => needs.Fits(d, w.Endpoint, w.Substitute));
+                    });
                 return new(own.Endpoint.Id, false, ahead + 1);
             }
             foreach (var (serverId, gate) in _gates)
