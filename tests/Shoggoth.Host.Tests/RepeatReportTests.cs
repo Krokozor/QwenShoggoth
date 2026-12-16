@@ -4,10 +4,41 @@ namespace Shoggoth.Host.Tests;
 
 public class RepeatReportTests
 {
-    static List<ChatMessage> Pair(int i, string result = "secret", string args = "private", long? ms = 0) =>
+    [Fact]
+    [Trait("Priority", "P1")]
+    public void ParallelResultsMatchByCallIdEvenWhenCompletionOrderChanges()
+    {
+        static List<ChatMessage> Turn(int id, bool reverse)
+        {
+            var pair = Pair(id, result: "same", callId: $"first-{id}");
+            var other = $"second-{id}";
+            pair[0].ToolCalls.Add(new ToolCall { Id = other, Name = "read", ArgumentsJson = "other" });
+            pair[1].Id = reverse ? id + 2 : id + 1;
+            pair.Insert(reverse ? 1 : 2, new ChatMessage
+            {
+                Id = reverse ? id + 1 : id + 2, Role = ChatRole.Tool, ToolCallId = other,
+                DurationMs = 1, Content = $"varies-{id}"
+            });
+            return pair;
+        }
+
+        var run = Assert.Single(RepeatReport.Find([..Turn(1, false), ..Turn(4, true), ..Turn(7, false)]));
+        Assert.Equal((1, 7, 3), (run.First, run.Last, run.Count));
+    }
+
+    [Fact]
+    [Trait("Priority", "P1")]
+    public void DuplicateCallIdMakesEvenASingleResultAmbiguous()
+    {
+        var middle = Pair(3);
+        middle[0].ToolCalls.Add(new ToolCall { Id = "x", Name = "read", ArgumentsJson = "private" });
+        Assert.Empty(RepeatReport.Find([..Pair(1), ..middle, ..Pair(5)]));
+    }
+
+    static List<ChatMessage> Pair(int i, string result = "secret", string args = "private", long? ms = 0, string callId = "x") =>
     [
-        new() { Id = i, Role = ChatRole.Assistant, ToolCalls = [new() { Id = "x", Name = "read", ArgumentsJson = args }] },
-        new() { Id = i + 1, Role = ChatRole.Tool, ToolCallId = "x", DurationMs = ms, Content = result }
+        new() { Id = i, Role = ChatRole.Assistant, ToolCalls = [new() { Id = callId, Name = "read", ArgumentsJson = args }] },
+        new() { Id = i + 1, Role = ChatRole.Tool, ToolCallId = callId, DurationMs = ms, Content = result }
     ];
 
     [Fact]
