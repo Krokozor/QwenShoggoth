@@ -374,7 +374,8 @@ public sealed class GatewayDiscovery : BackgroundService
                 Model = m.Model,
                 MaxParallel = devices?.Length ?? m.Physical + m.QueueLimit,
                 Vision = devices?.Any(d => d.ImageTransport && d.Models[m.Model].Vision == true) == true,
-                ContextLimit = m.Context,
+                // Для общей очереди n_ctx — минимум. При адресной отправке Fits проверит окно конкретного устройства.
+                ContextLimit = devices?.Max(d => d.Models[m.Model].Context) ?? m.Context,
                 ApiKey = source.ApiKey
             }, devices?.Count(d => d.Available) ?? m.Free + m.QueueFree));
         }
