@@ -872,7 +872,18 @@ public sealed partial class SlotManager
                 //   исключение) нейтрален для здоровья endpoint'а (W3-3).
                 try
                 {
-                    // SLOT_LIFETIME: в holdSlot-режиме слот НЕ отпускается здесь —
+                    // За время отправки промпта последнее место мог занять другой клиент.
+                    // Сначала блокируем новые аренды до свежей сводки шлюза,
+                    // иначе следующий ожидающий тут же повторит тот же отказ.
+                    var gatewayBusy = _gateway && streamError is LlmHttpStatusException
+                        { StatusCode: 429, GatewayBusyRetryAfter: not null };
+                    if (gatewayBusy)
+                    {
+                        _gate.UpdateRemoteCapacity(0, 0);
+                        if (_holdSlot) ReleaseHeldSlot();
+                    }
+
+                    // SLOT_LIFETIME: при обычном ходе в holdSlot-режиме слот остаётся —
                     // он держится до конца хода (явный TurnSlotLease.Release по интенту).
                     // В per-stream режиме (holdSlot=false) снимаем аренду как раньше:
                     // исключение из DisposeAsync не должно пропускать Release
@@ -893,7 +904,7 @@ public sealed partial class SlotManager
                     {
                         _manager.ReportSuccess(_serverId);
                     }
-                    else if (streamError is not null && !cancellationToken.IsCancellationRequested)
+                    else if (!gatewayBusy && streamError is not null && !cancellationToken.IsCancellationRequested)
                     {
                         // 4xx (кроме 408/429) — вина клиента, endpoint жив (P2-4).
                         if (streamError is not LlmHttpStatusException { IsClientError: true })

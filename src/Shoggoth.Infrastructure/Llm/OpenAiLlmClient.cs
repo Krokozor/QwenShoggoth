@@ -99,6 +99,15 @@ public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IDispos
             // Тело ошибки сервера — ценная диагностика (400 с описанием проблемы
             // запроса); без него остаётся только «StatusCode: 400».
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (_gateway && response.StatusCode == System.Net.HttpStatusCode.TooManyRequests
+                && AllGatewaySlotsBusy(body))
+            {
+                throw new LlmHttpStatusException(429, "HTTP 429. Все слоты модели на шлюзе заняты.")
+                {
+                    GatewayBusyRetryAfter = response.Headers.RetryAfter?.Delta ?? TimeSpan.Zero,
+                };
+            }
+
             var snippet = body.Length > 500 ? body[..500] : body;
             if (assignment is not null && response.StatusCode == System.Net.HttpStatusCode.Conflict
                 && RejectedBeforeDispatch(body))
@@ -476,6 +485,25 @@ public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IDispos
         }
 
         return $"data:{attachment.Mime};base64,{Convert.ToBase64String(bytes)}";
+    }
+
+    // Только явный отказ при приёме задания. Сам движок тоже может вернуть 429.
+    private static bool AllGatewaySlotsBusy(string body)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(body);
+            return json.RootElement.ValueKind == JsonValueKind.Object
+                && json.RootElement.TryGetProperty("error", out var error)
+                && error.ValueKind == JsonValueKind.Object
+                && error.TryGetProperty("message", out var message)
+                && message.ValueKind == JsonValueKind.String
+                && message.ValueEquals("all_slots_busy");
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static string RoleName(ChatRole role) => role switch
