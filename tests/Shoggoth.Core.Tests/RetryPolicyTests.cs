@@ -187,6 +187,34 @@ public class RetryPolicyTests : IDisposable
         Assert.Equal(2, llm.Attempts); // первичный + один повтор до срабатывания капа
     }
 
+    [Fact]
+    public async Task BusyGateway_DelaysRetryWithinConfiguredLimit()
+    {
+        using var handler = new GatewaySlotTests.BusyHandler("all_slots_busy");
+        using var client = new Shoggoth.Infrastructure.Llm.OpenAiLlmClient("https://gateway.invalid/v1", handler, gateway: true);
+        var failure = await Assert.ThrowsAsync<LlmHttpStatusException>(async () =>
+        {
+            await foreach (var _ in client.StreamAsync(new LlmRequest { Messages = [] })) { }
+        });
+        var llm = new FlakyLlmClient(1, failure);
+        var supervisor = CreateSupervisor(llm, options =>
+        {
+            options.RetryBackoffBaseMs = 1;
+            options.RetryBackoffMaxMs = 300;
+        });
+        var id = supervisor.Spawn("worker", "Воркер");
+        var watch = new System.Diagnostics.Stopwatch();
+        llm.OnAttempt = n =>
+        {
+            if (n == 1) watch.Start();
+            if (n == 2) watch.Stop();
+        };
+        var outcome = await supervisor.RunTurnAsync(id);
+        Assert.Null(outcome.Error);
+        Assert.Equal(2, llm.Attempts);
+        Assert.InRange(watch.ElapsedMilliseconds, 250, 1800);
+    }
+
     private AgentSupervisor CreateSupervisor(
         ILlmClient llm, Action<HostRuntimeOptions>? configure, HostRuntimeOptions? existing = null)
     {

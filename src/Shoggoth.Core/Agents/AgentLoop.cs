@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Shoggoth.Core.Board;
@@ -27,6 +28,7 @@ public sealed class AgentLoop
         var mcpSearch = McpToolSearch.ForTurn(request);
         var toolCallsExecuted = 0;
         var emptyRerolls = 0; // волна 4: счётчик рероллов пустого ответа.
+        var retryingEmptyAnswer = false;
 
         // TOOL_SHELVES: имя → группа тулз для гейта исполнения (снапшот реестра
         // на старте хода; тулзы без группы — Core, гейт их не касается).
@@ -94,11 +96,15 @@ public sealed class AgentLoop
             var reasoning = new StringBuilder();
             var builders = new SortedDictionary<int, ToolCallBuilder>();
 
+            if (retryingEmptyAnswer) request.OnEmptyRetry?.Invoke();
+            retryingEmptyAnswer = false;
+
             // Расход токенов этой итерации (Final-чанк): пришиваем к
             // assistant-сообщению — пер-сообщение видимость токенов (QP-паттерн
             // TokenInfo, MessageViewModel.ApplyParsed). Null — сервер не слал.
             LlmUsage? usage = null;
 
+            var started = Stopwatch.GetTimestamp();
             await foreach (var chunk in request.Llm.StreamAsync(llmRequest, cancellationToken))
             {
                 switch (chunk.Kind)
@@ -181,6 +187,7 @@ public sealed class AgentLoop
                 }
 
                 emptyRerolls++;
+                retryingEmptyAnswer = true;
                 continue; // реролл: тот же разговор, пустое сообщение не добавлено.
             }
 
@@ -191,6 +198,7 @@ public sealed class AgentLoop
                 Content = content.ToString(),
                 Reasoning = reasoning.Length > 0 ? reasoning.ToString() : null,
                 Usage = usage,
+                DurationMs = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds,
                 Timestamp = DateTimeOffset.UtcNow,
                 PromptSnapshot = promptSnapshot,
                 // CHAT_STYLE_EDGES (волна 2): кто реально сгенерировал — слот
@@ -414,10 +422,11 @@ public sealed class AgentLoop
                         // чтобы не оставить tool_call без ответа.
                         result = request.Context.Fail($"Error: {ex.Message}");
                     }
-                    finally
-                    {
-                        durationMs = sw.ElapsedMilliseconds;
-                    }
+
+                    // При отмене следующего вызова FlushBatch не пришлёт событие.
+                    // Фиксируем завершённый замер здесь, до буферизации и заглушек.
+                    durationMs = sw.ElapsedMilliseconds;
+                    request.OnToolMeasured?.Invoke(durationMs.Value);
                 }
 
                 // ROSLYN.md: результат буферизуется — диагностика приклеится к

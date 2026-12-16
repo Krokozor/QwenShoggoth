@@ -10,7 +10,19 @@ public sealed record LlmRequest
     [System.Text.Json.Serialization.JsonIgnore]
     public Action<int?>? ReportGatewayPosition { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal GenerationObservation? Observation { get; init; }
+
     public required IReadOnlyList<ChatMessage> Messages { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ExactSlot? Assignment { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Action<bool>? MarkDispatch { get; init; }
+
+    // Суммаризация использует служебный резерв текущего хода.
+    internal bool IsCompaction { get; init; }
 
     /// <summary>
     /// Имя модели с выбранного endpoint'а (D-10, волна 4). Пусто/null — не
@@ -19,6 +31,10 @@ public sealed record LlmRequest
     public string? Model { get; init; }
 
     public IReadOnlyList<ToolDefinition> Tools { get; init; } = [];
+
+    // Метаданные адресной отправки. Не передаются на сервер.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal Action<string, string, TimeSpan, TimeSpan>? ReportDispatch { get; init; }
 
     public double Temperature { get; init; } = 0.2;
 
@@ -134,6 +150,17 @@ public sealed record LlmChunk
 /// <summary>Расход токенов (только серверные значения, без оценок — DESIGN.md §16.1).</summary>
 public sealed record LlmUsage(int PromptTokens, int CompletionTokens)
 {
+    // В старой истории 0 также означал отсутствие поля. Сохраняем числовые
+    // счётчики для сумм сессии, наличие полей учитываем при отображении.
+    public bool? HasPrompt { get; init; }
+    public bool? HasCompletion { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int? ReportedPrompt => (HasPrompt ?? PromptTokens > 0) ? PromptTokens : null;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int? ReportedCompletion => (HasCompletion ?? CompletionTokens > 0) ? CompletionTokens : null;
+
     /// <summary>Часть входа из кеша. Null — сервер не сообщил пригодное значение.</summary>
     public int? CachedTokens { get; init; }
 

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
 namespace Shoggoth.Core.Llm;
@@ -31,6 +32,12 @@ public sealed class RetryingLlmClient : ILlmClient, ITokenCounter
         LlmRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        // Единственное решение о повторном назначении принимает диспетчер физических слотов.
+        if (request.Assignment is not null)
+        {
+            await foreach (var chunk in _inner.StreamAsync(request, cancellationToken)) yield return chunk;
+            yield break;
+        }
         for (var attempt = 1; ; attempt++)
         {
             var yieldedAny = false;
@@ -68,9 +75,15 @@ public sealed class RetryingLlmClient : ILlmClient, ITokenCounter
             }
 
             // Экспоненциальный бэкофф и новая попытка.
-            await Task.Delay(
-                TimeSpan.FromMilliseconds(_baseDelay.TotalMilliseconds * Math.Pow(2, attempt - 1)),
-                cancellationToken);
+            var started = Stopwatch.GetTimestamp();
+            try
+            {
+                await Task.Delay(
+                    TimeSpan.FromMilliseconds(_baseDelay.TotalMilliseconds * Math.Pow(2, attempt - 1)),
+                    cancellationToken);
+            }
+            finally { request.Observation?.RetryPaused(Stopwatch.GetElapsedTime(started)); }
+            request.Observation?.NetworkRetried();
         }
     }
 

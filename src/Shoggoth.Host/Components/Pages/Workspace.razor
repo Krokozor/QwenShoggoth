@@ -872,7 +872,9 @@
     private bool _autoGrowPending;
     private ReaderOverlay.ReaderView? reader;
     private List<NodeModel> Nodes = [];
-    private DateTime lastStreamRender = DateTime.MinValue;
+    private CanvasRefresh? _streamRefresh;
+    private ProjectContainer? _streamProject;
+    private bool _disposed;
 
     /// <summary>Хаб браузеров (BROWSER.md волна 3): null — фича выключена.</summary>
     private IBrowserHub? _browserHub;
@@ -900,7 +902,7 @@
     {
         _browserHub = Services.GetService<IBrowserHub>();
         Hub.Changed += OnChanged;
-        Hub.StreamChanged += OnStreamChanged;
+        Hub.CanvasChanged += OnStreamChanged;
         Rebuild();
     }
 
@@ -1120,18 +1122,30 @@
         StateHasChanged();
     }
 
-    private void OnStreamChanged(AgentId agentId) => InvokeAsync(() =>
+    private void OnStreamChanged(ProjectContainer project)
     {
-        var now = DateTime.UtcNow;
-        if (now - lastStreamRender < TimeSpan.FromMilliseconds(250))
+        if (_disposed || Projects.Active != project) return;
+        _ = InvokeAsync(() =>
         {
-            return;
-        }
-
-        lastStreamRender = now;
-        Rebuild();
-        StateHasChanged();
-    });
+            if (_disposed || Projects.Active != project) return;
+            if (_streamProject != project)
+            {
+                _streamRefresh?.Dispose();
+                _streamProject = project;
+                _streamRefresh = new CanvasRefresh(TimeSpan.FromMilliseconds(250), () =>
+                {
+                    if (_disposed) return;
+                    _ = InvokeAsync(() =>
+                    {
+                        if (_disposed || Projects.Active != project || _streamProject != project) return;
+                        Rebuild();
+                        StateHasChanged();
+                    });
+                });
+            }
+            _streamRefresh?.Request();
+        });
+    }
 
     private void Rebuild()
     {
@@ -2223,7 +2237,7 @@
     /// </summary>
     private string RailSlotSummary()
     {
-        var endpoints = Slots.RoutedEndpoints.ToList();
+        var endpoints = Slots.MonitoredEndpoints;
         if (endpoints.Count == 0)
         {
             return "нет серверов";
@@ -2231,14 +2245,19 @@
 
         var active = 0;
         var capacity = 0;
+        var leases = 0;
         var waiting = 0;
         var down = 0;
         foreach (var endpoint in endpoints)
         {
             var gate = Slots.GetGate(endpoint.Id);
-            active += gate?.Active ?? 0;
-            capacity += gate?.Capacity ?? endpoint.MaxParallel;
-            waiting += gate?.WaitCount ?? 0;
+            if (endpoint.ExactRouting) leases += gate?.Active ?? 0;
+            else
+            {
+                active += gate?.Active ?? 0;
+                capacity += gate?.Capacity ?? endpoint.MaxParallel;
+            }
+            waiting += Slots.WaitingFor(endpoint.Id);
             if (Slots.GetState(endpoint.Id) != EndpointState.Up)
             {
                 down++;
@@ -2246,6 +2265,11 @@
         }
 
         var text = $"{active}/{capacity}";
+        if (endpoints.Any(e => e.ExactRouting))
+        {
+            var free = Slots.GatewayAvailability() is { } devices ? $"{devices.Free}/{devices.Total}" : "—";
+            text = (capacity > 0 ? $"{text} · " : "") + $"своб. {free} · аренд {leases}";
+        }
         if (waiting > 0)
         {
             text += $" +{waiting}";
@@ -2339,7 +2363,9 @@
 
     public void Dispose()
     {
+        _disposed = true;
+        _streamRefresh?.Dispose();
         Hub.Changed -= OnChanged;
-        Hub.StreamChanged -= OnStreamChanged;
+        Hub.CanvasChanged -= OnStreamChanged;
     }
 }

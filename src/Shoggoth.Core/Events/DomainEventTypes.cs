@@ -15,6 +15,8 @@ public static class DomainEventTypes
     public const string TaskStatusChanged = "task.status_changed";
     public const string TaskAssigned = "task.assigned";
     public const string TaskUpdated = "task.updated";
+    public const string TaskDecisionLinked = "task.decision_linked";
+    public const string TaskDecisionRevoked = "task.decision_revoked";
     public const string TaskDeleted = "task.deleted";
     public const string TaskDescriptionVersioned = "task.description_versioned";
     public const string TaskDescriptionVersionHidden = "task.description_version_hidden";
@@ -72,6 +74,7 @@ public static class DomainEventTypes
     public const string ReviewMergeStarted = "review.merge_started";
     public const string ReviewApproved = "review.approved";
     public const string RegressionChecked = "review.regression_checked";
+    public const string MergeCheckStarted = "review.merge_check_started";
     public const string MergeChecked = "review.merge_checked";
     public const string ReviewRejected = "review.rejected";
     public const string ReviewMergedManually = "review.merged_manually";

@@ -775,6 +775,7 @@ app.Logger.LogInformation("Загружено проектов: {Count}", projec
 var restoredSessions = 0;
 foreach (var container in projects.Containers)
 {
+    await container.Review.RestorePublicationGuardsAsync(message => Notice("review", message));
     restoredSessions += container.Supervisor.RestoreSessions();
 }
 

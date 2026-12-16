@@ -11,6 +11,7 @@ using Shoggoth.Core.Concurrency;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Git;
 using Shoggoth.Core.Llm;
+using Shoggoth.Core.Mcp;
 using Shoggoth.Core.Roslyn;
 using Shoggoth.Core.Serialization;
 using Shoggoth.Core.Slots;
@@ -18,6 +19,7 @@ using Shoggoth.Core.Storage;
 using Shoggoth.Core.Tools;
 using Shoggoth.Core.Tools.Images;
 using Shoggoth.Core.Tools.Management;
+using static Shoggoth.Core.Runtime.TurnRetryBudget;
 using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
 namespace Shoggoth.Core.Runtime;
@@ -26,6 +28,10 @@ namespace Shoggoth.Core.Runtime;
 public sealed class AgentSession
 {
     public required Agent Agent { get; init; }
+
+    internal TurnJournal Turns { get; } = new();
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<TurnTrace> RecentTurns => Turns.Recent;
 
     /// <summary>
     /// Профиль агента. Подтягивается в начале каждого хода из реестра
@@ -299,6 +305,9 @@ public enum CompactionOutcome
 
     /// <summary>Компакция не настроена (нет стора/опций — тесты, прямой запуск).</summary>
     NotConfigured,
+
+    /// <summary>Сводка могла быть принята шлюзом, автоматика не должна повторять её.</summary>
+    Unknown,
 }
 
 /// <summary>
@@ -657,11 +666,13 @@ public sealed class AgentSupervisor
     }
 
     /// <summary>Создаёт агента и назначает задачу только после подготовки каталога.</summary>
+    /// <param name="notify">По умолчанию (API) отправляем карточку только при наличии
+    /// действующих решений. Явное false отключает уведомление о назначении.</param>
     public async Task<AgentId> SpawnAndAssignAsync(
         string profileId, string name, bool persistent, string? taskId, string actor,
-        int slotPriority = 0, AgentId? spawnedBy = null, bool notify = false,
+        int slotPriority = 0, AgentId? spawnedBy = null, bool? notify = null,
         string? taskNote = null, CancellationToken cancellationToken = default, string? gatewayModel = null,
-        IReadOnlyList<string>? serverPreference = null)
+        IReadOnlyList<string>? serverPreference = null, string? firstMessage = null)
     {
         if (!string.IsNullOrWhiteSpace(taskId) && _kanban.Find(taskId) is null)
             throw new InvalidOperationException($"Задача {taskId} не найдена на доске");
@@ -680,12 +691,20 @@ public sealed class AgentSupervisor
             serverPreference = [gatewayServer];
         }
         var id = Spawn(profileId, name, persistent, slotPriority: slotPriority, spawnedBy: spawnedBy, serverPreference: serverPreference);
-        if (string.IsNullOrWhiteSpace(taskId)) return id;
-
         try
         {
-            await AssignTask(id, taskId, actor, notify, taskNote, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(taskId))
+                await AssignTaskCore(id, taskId, actor, notify, taskNote, cancellationToken, firstMessage);
+            else if (!string.IsNullOrWhiteSpace(firstMessage))
+                Send(id, firstMessage, from: actor);
             return id;
+        }
+        catch (Exception ex) when (taskId is not null && _kanban.Find(taskId)?.Assignee == id)
+        {
+            // Доска уже записана. Оставляем доступ к исполнителю даже при отказе inbox.
+            throw new InvalidOperationException(
+                $"Задача {taskId} уже назначена агенту {id.Value}. Проверьте его чат и входящие. " +
+                "Если задания нет, отправьте его этому агенту вручную.", ex);
         }
         catch
         {
@@ -1544,6 +1563,7 @@ public sealed class AgentSupervisor
         // хода: finally освобождает/удерживает migrator.CurrentLease.
         MigratingTurnClient? migrator = null;
         var holdLease = false;
+        string? compactionWarning = null;
 
         // Отмена хода (P1): внешний токен + внутренний CTS для CancelTurn.
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -1552,16 +1572,19 @@ public sealed class AgentSupervisor
         // Kill между TryBeginTurn и регистрацией CTS был невидим для CancelTurn
         // (волна 2, P3-10): проверяем Killed под тем же локом, что и Kill. Либо
         // CancelTurn catches зарегистрированный CTS, либо мы здесь видим Killed.
+        TurnRecorder trace;
         lock (session)
         {
-            if (session.Killed || _paused)
+            if (session.Killed || _paused || linkedCts.IsCancellationRequested)
             {
                 return new TurnOutcome { Canceled = true };
             }
 
             session.Agent.State = AgentState.Running;
+            trace = new TurnRecorder(id.Value, session.Agent.CurrentTaskId);
         }
 
+        session.Turns.Publish(_store as ITurnTraceStore, trace.Start);
         try
         {
             // Профиль подтягивается в начале хода (DESIGN §16.1: правка в UI
@@ -1602,9 +1625,20 @@ public sealed class AgentSupervisor
             // SLOT_LIFETIME: аренда слота на весь ход (не на стрим). Переиспользуем
             // удерживаемую с прошлого хода (ответ человеку — слот тёплый), иначе берём
             // новую. Ход владеет арендой до finally; HeldSlotLease очищен под неё.
-            // «Список исчерпан» (SERVER_PREFERENCE) — ретраится политикой: агент
-            // ЖДЁТ восстановления сервера, а не падает на авто-выбор.
-            turnLease = await AcquireTurnLeaseWithRetryAsync(session, linkedCts.Token);
+            var tools = BuildToolDefinitions(session, out var gatewayCatalog);
+            if (session.Profile.EffectiveRole == AgentRole.Director && _slots.ModelProfiles.DirectorNote(_slots) is { } note)
+                gatewayCatalog = gatewayCatalog is null ? note : gatewayCatalog + "\n" + note;
+            var limits = session.Profile.Limits;
+            var advertised = McpToolSearch.ForTurn(session.Profile, _tools, tools)?.Tools ?? tools;
+            var requirements = TurnRequirements.From(session.ConversationSnapshot(), advertised, limits.MaxTokens,
+                limits.ReasoningEffort, limits.EnableThinking == true || limits.PreserveThinking == true,
+                _compaction?.ReserveTokens ?? 0, gatewayCatalog,
+                _multimodal?.ImageTokenEstimate ?? MultimodalOptions.DefaultImageTokenEstimate)
+                with { SessionEffort = session.ReasoningEffortOverride };
+            // «Список исчерпан» (SERVER_PREFERENCE) — ретраится политикой: агент ЖДЁТ
+            // восстановления сервера, а не падает на авто-выбор. requirements уходят
+            // в аренду — без них device-routing (#73) для хода мёртв.
+            turnLease = await AcquireTurnLeaseWithRetryAsync(session, requirements, linkedCts.Token);
 
             // Горячая смена сервера (CHAT_SLOTS волна 4): перед каждым шагом
             // генерации клиент хода перечитывает пиннинг чата — переключение
@@ -1615,19 +1649,25 @@ public sealed class AgentSupervisor
                 turnLease,
                 () => EffectiveServerPreference(session),
                 session.Agent.SlotPriority,
-                session.Agent.Id.Value) { SessionReasoningEffort = session.ReasoningEffortOverride };
+                session.Agent.Id.Value)
+            {
+                SessionReasoningEffort = session.ReasoningEffortOverride,
+                BeginGeneration = trace.BeginGeneration
+            };
 
             var request = BuildLoopRequest(
                 session,
                 migrator,
                 string.IsNullOrWhiteSpace(turnLease.Endpoint.Model) ? null : turnLease.Endpoint.Model,
                 turnLease.ServerId,
-                turnLease.Endpoint.Vision);
+                turnLease.Endpoint.Vision, tools, gatewayCatalog);
 
             // После миграции — обновить атрибуцию хода (модель/слот подписей
             // сообщений) и записать фолбэк/LastServerId (та же анти-спам-логика,
             // что и на старте хода).
             migrator.OnMigrated = endpoint => OnTurnMigrated(session, request, endpoint);
+            request.OnEmptyRetry = trace.EmptyRetried;
+            request.OnToolMeasured = trace.ToolFinished;
 
             // Overflow-retry строго один (DESIGN §16.1, волна 2, P2-5): 400 с
             // сигнатурой переполнения контекста → принудительная компакция →
@@ -1644,8 +1684,7 @@ public sealed class AgentSupervisor
             // Снапшот на старте хода (issue #51, DESIGN §16.1): смена настроек
             // в UI действует со следующего хода, текущий идёт в стабильном наборе.
             var retryPolicy = _hostOptions?.SnapshotRetryPolicy() ?? RetryPolicySnapshot.Default;
-            var serverRetries = 0;
-            DateTimeOffset? retryStartedAt = null;
+            migrator.RetryPolicy = retryPolicy;
             while (true)
             {
                 try
@@ -1693,16 +1732,27 @@ public sealed class AgentSupervisor
 
                     break;
                 }
-                catch (LlmHttpStatusException ex) when (ex.IsContextOverflow && !overflowRetried)
+                catch (GatewayContextException) when (!overflowRetried && outcome.Iterations == 0)
+                {
+                    // Диспетчер отклонил запрос локально. Ещё ни одного POST с историей не было.
+                    overflowRetried = true;
+                    var compacted = await _compactionCoordinator.ForceCompactAsync(session, linkedCts.Token, migrator);
+                    if (compacted == CompactionOutcome.Unknown)
+                        throw new InvalidOperationException(AgentCompactionCoordinator.UnknownSummary);
+                    if (compacted != CompactionOutcome.Compacted) throw;
+                }
+                catch (LlmHttpStatusException ex) when (!migrator.CurrentLease.Endpoint.ExactRouting
+                    && ex.IsContextOverflow && !overflowRetried)
                 {
                     overflowRetried = true;
                     // Компакция идёт на слоте хода (клиент хода держит слот —
                     // отдельный клиент встал бы в очередь за ним до таймаута).
                     await _compactionCoordinator.ForceCompactAsync(
                         session, linkedCts.Token, migrator);
+                    trace.OverflowRetried();
                 }
-                catch (Exception ex) when (IsRetryableTurnError(ex)
-                    && CanRetryTurn(serverRetries, retryStartedAt, retryPolicy)
+                catch (Exception ex) when (!migrator.CurrentLease.Endpoint.ExactRouting && IsRetryableTurnError(ex)
+                    && migrator.Retries.CanRetry
                     && !linkedCts.IsCancellationRequested)
                 {
                     // Серверная ошибка (5xx) или насыщенный endpoint (слот-таймаут) —
@@ -1711,19 +1761,28 @@ public sealed class AgentSupervisor
                     // воркера растягивает ожидание директора — приемлемо. По исчерпании
                     // бюджета фильтр не сматчится — исключение уйдёт во внешний catch
                     // (outcome.Error).
-                    serverRetries++;
-                    retryStartedAt ??= DateTimeOffset.UtcNow;
+                    var serverRetries = migrator.Retries.NextAttempt();
                     session.SetWaitingForSlot(true);
                     SafeEvents.Invoke(SessionsChanged, OnEventError);
+                    var pauseStarted = Stopwatch.GetTimestamp();
                     try
                     {
-                        await Task.Delay(TurnRetryBackoff(serverRetries, retryPolicy), linkedCts.Token);
+                        var delay = TurnRetryBackoff(serverRetries, retryPolicy);
+                        if (ex is LlmHttpStatusException { GatewayBusyRetryAfter: { } suggested } && suggested > delay)
+                        {
+                            // Подсказка шлюза не расширяет бюджет и предел паузы из настроек.
+                            var limit = Math.Max(retryPolicy.BackoffBaseMs, retryPolicy.BackoffMaxMs);
+                            delay = TimeSpan.FromMilliseconds(Math.Min(suggested.TotalMilliseconds, limit));
+                        }
+                        await Task.Delay(delay, linkedCts.Token);
                     }
                     finally
                     {
+                        trace.RetryPaused(Stopwatch.GetElapsedTime(pauseStarted));
                         session.SetWaitingForSlot(false);
                         SafeEvents.Invoke(SessionsChanged, OnEventError);
                     }
+                    trace.ServerRetried();
 
                     // Отмена во время ожидания: Task.Delay кинет
                     // OperationCanceledException — она уйдёт во внешний catch
@@ -1738,8 +1797,9 @@ public sealed class AgentSupervisor
             // ещё не освобождена (finally ниже), и на сервере с MaxParallel=1
             // отдельный клиент компакции встал бы в очередь за этим же слотом
             // (дедлок до SlotWaitTimeout).
-            await _compactionCoordinator.MaybeCompactAsync(
-                session, linkedCts.Token, migrator);
+            if (await _compactionCoordinator.MaybeCompactWithOutcomeAsync(session, linkedCts.Token, migrator)
+                == CompactionOutcome.Unknown)
+                compactionWarning = AgentCompactionCoordinator.UnknownSummary;
 
             // Чистовой текст = отчёт начальству (DIRECTOR_PROTOCOL, волна 1):
             // маршрутизируем финальный текст спавнеру. Пустой текст не rout-ится
@@ -1829,9 +1889,9 @@ public sealed class AgentSupervisor
                 // показывает бейдж. Пара Error+At пишется под тем же локом, что
                 // и переход состояния, чтобы читатель под локом видел согласованную
                 // четвёрку (аудит: иначе рассинхрон Error/At между потоками).
-                if (outcome.Error is not null)
+                if ((outcome.Error ?? compactionWarning) is { } diagnostic)
                 {
-                    session.LastError = outcome.Error;
+                    session.LastError = diagnostic;
                     session.LastErrorAt = DateTimeOffset.UtcNow;
                 }
                 else
@@ -1841,18 +1901,7 @@ public sealed class AgentSupervisor
                 }
             }
 
-            if (_store is not null)
-            {
-                PersistHistory(session);
-                lock (session)
-                {
-                    // Пока писалась история, Kill мог успеть записать Dead.
-                    if (!session.Killed)
-                    {
-                        _store.SaveState(ToRecord(session));
-                    }
-                }
-            }
+            PersistTurn(session, outcome, trace, stopwatch);
 
             // Уведомление спавнера об отказе (FAILURE_NOTIFICATION): ошибка не
             // должна умирать внутри сессии — финальный текст маршрутизируется
@@ -1875,6 +1924,31 @@ public sealed class AgentSupervisor
         return outcome;
     }
 
+    private void PersistTurn(AgentSession session, TurnOutcome outcome, TurnRecorder trace, Stopwatch stopwatch)
+    {
+        // TurnEnded закрывает лишь поток UI. Ошибку сохранения передаём вызывающему как прежде.
+        var status = TurnStatus.HistoryFailed;
+        try
+        {
+            if (_store is not null)
+            {
+                PersistHistory(session);
+                status = TurnStatus.StateFailed;
+                lock (session)
+                {
+                    // Пока писалась история, Kill мог успеть записать Dead.
+                    if (!session.Killed) _store.SaveState(ToRecord(session));
+                }
+            }
+            status = outcome.Canceled ? TurnStatus.Canceled
+                : outcome.Error is null ? TurnStatus.Succeeded : TurnStatus.Failed;
+        }
+        finally
+        {
+            session.Turns.Publish(_store as ITurnTraceStore, trace.Finish(status, stopwatch.Elapsed, outcome.Canceled));
+        }
+    }
+
     // — Политика ошибок хода (DIRECTOR_PROTOCOL волна 4, issue #48) —————————
 
     /// <summary>
@@ -1887,41 +1961,6 @@ public sealed class AgentSupervisor
     private static bool IsRetryableTurnError(Exception ex) =>
         ex is SlotWaitTimeoutException
             or LlmHttpStatusException { IsClientError: false };
-
-    /// <summary>
-    /// Разрешён ли повтор хода снапшотом политики, снятым на старте хода
-    /// (issue #51): failfast — никогда; bounded — до MaxAttempts; persistent —
-    /// пока суммарное ожидание не выйдет за PersistentMaxMinutes (кап от
-    /// бесконечных циклов — критерий приёмки issue #48).
-    /// </summary>
-    private static bool CanRetryTurn(int attempts, DateTimeOffset? startedAt, RetryPolicySnapshot policy)
-    {
-        switch (policy.Mode)
-        {
-            case RetryModes.FailFast:
-                return false;
-            case RetryModes.Persistent:
-                // Кап от бесконечных циклов (issue #48). 0 допустим только из
-                // тестов: Sanitize конфига и валидация UI не пропускают < 1.
-                return startedAt is null
-                    || DateTimeOffset.UtcNow - startedAt.Value
-                        < TimeSpan.FromMinutes(Math.Max(0, policy.PersistentMaxMinutes));
-            default:
-                return attempts < Math.Max(0, policy.MaxAttempts);
-        }
-    }
-
-    /// <summary>
-    /// Экспоненциальный бэкофф ретрая хода (волна 4): base·2^(n-1) с кэпом
-    /// снапшота — даёт серверу/слоту передышку перед повтором.
-    /// </summary>
-    private static TimeSpan TurnRetryBackoff(int attempt, RetryPolicySnapshot policy)
-    {
-        var baseMs = Math.Max(1, policy.BackoffBaseMs);
-        var maxMs = Math.Max(baseMs, policy.BackoffMaxMs);
-        var ms = Math.Min(maxMs, baseMs * Math.Pow(2, attempt - 1));
-        return TimeSpan.FromMilliseconds(ms);
-    }
 
     /// <summary>
     /// Персистентность разговора на конце хода (аудит: append-only история).
@@ -2469,20 +2508,28 @@ public sealed class AgentSupervisor
     /// git-воркспейс) + уведомление (со wake).
     /// </summary>
     /// <param name="notify">
-    /// Отправлять ли уведомление «Назначена задача…». false — когда задание агент
-    /// уже получил отдельным сообщением (например, first_message при спавне):
-    /// иначе он получает две копии одного и того же.
+    /// Отправлять ли уведомление «Назначена задача…».
     /// </param>
+    /// <param name="firstMessage">Заменяет текст карточки, сохраняя блок решений человека.</param>
     /// <param name="taskNote">Уточнение в конце уведомления о назначении.</param>
-    public async Task AssignTask(
+    public Task AssignTask(
         AgentId id,
         string taskId,
         string actor = Actors.Human,
         bool notify = true,
         string? taskNote = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? firstMessage = null) =>
+        AssignTaskCore(id, taskId, actor, notify, taskNote, cancellationToken, firstMessage);
+
+    private async Task AssignTaskCore(
+        AgentId id, string taskId, string actor, bool? notify, string? taskNote,
+        CancellationToken cancellationToken, string? firstMessage)
     {
         var session = GetSession(id);
+        string[] decisions;
+        var assigned = false;
+        var wake = false;
         var card = _kanban.Find(taskId)
             ?? throw new InvalidOperationException($"Задача {taskId} не найдена");
 
@@ -2525,31 +2572,38 @@ public sealed class AgentSupervisor
             lock (session)
             {
                 if (session.Killed) throw new InvalidOperationException("Агент уже остановлен");
-                card = _kanban.Assign(taskId, id, actor)
+                card = _kanban.Assign(taskId, id, actor, out decisions)
                     ?? throw new InvalidOperationException($"Задача {taskId} удалена во время назначения");
+                assigned = true;
                 session.WorkDir = workDir;
                 session.UsesTaskWorktree = repo is not null;
                 session.CheckRestoredWorktree = false;
                 session.Agent.CurrentTaskId = taskId;
                 _store?.SaveState(ToRecord(session));
             }
+
+            // Сохраняем задание до EndTurn. Другой AssignTask, в том числе из
+            // SessionsChanged, не сможет обогнать это сообщение. Не держим
+            // lock(session) при захвате InboxGate.
+            if ((notify ?? decisions.Length > 0) || !string.IsNullOrWhiteSpace(firstMessage))
+            {
+                var message = string.IsNullOrWhiteSpace(firstMessage) ? BuildAssignmentMessage(taskId, card) : firstMessage;
+                if (decisions.Length > 0)
+                    message += $"\n\nРешения человека для {taskId}:\n- {string.Join("\n- ", decisions)}";
+                if (!string.IsNullOrWhiteSpace(taskNote))
+                    message += $"\n\nУточнение к заданию:\n{taskNote}";
+
+                var entry = _inbox.EnqueueMessage(id, message, actor);
+                SafeEvents.AppendAfterCommit(_events, entry, $"задача {taskId}, исполнитель {id.Value}");
+                wake = true;
+            }
         }
         finally
         {
             session.EndTurn();
+            if (assigned) SafeEvents.Invoke(SessionsChanged, OnEventError);
         }
-        SafeEvents.Invoke(SessionsChanged, OnEventError);
-
-        if (notify)
-        {
-            var message = BuildAssignmentMessage(taskId, card);
-            if (!string.IsNullOrWhiteSpace(taskNote))
-            {
-                message += $"\n\nУточнение к заданию:\n{taskNote}";
-            }
-
-            Send(id, message, from: actor);
-        }
+        if (wake) Wake(id);
     }
 
     /// <summary>
@@ -2688,6 +2742,7 @@ public sealed class AgentSupervisor
                 LastReport = record.LastReport,
             };
 
+            session.Turns.Restore(_store as ITurnTraceStore, record.Id);
             var pending = _store.LoadInbox(record.Id);
             if (pending.Count > 0)
             {
@@ -2831,13 +2886,14 @@ public sealed class AgentSupervisor
     /// аренда на fallback-endpoint'е валидна, следующий ход всё равно разрешился
     /// бы в тот же endpoint.
     /// </summary>
-    private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(AgentSession session)
+    private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(AgentSession session, TurnRequirements requirements)
     {
         var held = session.TakeHeldSlot();
         if (held is { IsHeld: true })
         {
             var preference = EffectiveServerPreference(session);
-            if (held.CanReuse() && (preference is null || IsOnPreference(held, preference)))
+            if ((preference is null || IsOnPreference(held, preference))
+                && held.CanReuse(requirements, preference is { Count: > 0 } ? preference[0] : null))
             {
                 return held;
             }
@@ -2845,7 +2901,7 @@ public sealed class AgentSupervisor
             held.Release();
         }
 
-        return AcquireTurnLeaseForSession(session);
+        return AcquireTurnLeaseForSession(session, requirements);
     }
 
     /// <summary>
@@ -2873,28 +2929,26 @@ public sealed class AgentSupervisor
     /// какая модель нужна задаче.
     /// </summary>
     private async Task<SlotManager.TurnSlotLease> AcquireTurnLeaseWithRetryAsync(
-        AgentSession session, CancellationToken cancellationToken)
+        AgentSession session, TurnRequirements requirements, CancellationToken cancellationToken)
     {
-        var retryPolicy = _hostOptions?.SnapshotRetryPolicy() ?? RetryPolicySnapshot.Default;
-        var serverRetries = 0;
-        DateTimeOffset? retryStartedAt = null;
+        var budget = new TurnRetryBudget
+        {
+            Policy = _hostOptions?.SnapshotRetryPolicy() ?? RetryPolicySnapshot.Default,
+        };
         while (true)
         {
             try
             {
-                return AcquireOrReuseTurnLease(session);
+                return AcquireOrReuseTurnLease(session, requirements);
             }
             catch (ServerListUnavailableException) when (
-                CanRetryTurn(serverRetries, retryStartedAt, retryPolicy)
-                && !cancellationToken.IsCancellationRequested)
+                budget.CanRetry && !cancellationToken.IsCancellationRequested)
             {
-                serverRetries++;
-                retryStartedAt ??= DateTimeOffset.UtcNow;
                 session.SetWaitingForSlot(true);
                 SafeEvents.Invoke(SessionsChanged, OnEventError);
                 try
                 {
-                    await Task.Delay(TurnRetryBackoff(serverRetries, retryPolicy), cancellationToken);
+                    await Task.Delay(budget.NextDelay(), cancellationToken);
                 }
                 finally
                 {
@@ -2912,14 +2966,21 @@ public sealed class AgentSupervisor
     /// и сервисных вызовов) возвращает <see cref="SlotManager.TurnSlotLease"/>: слот
     /// держится между итерациями хода и освобождается явно по интенту финального ответа.
     /// </summary>
-    private SlotManager.TurnSlotLease AcquireTurnLeaseForSession(AgentSession session)
+    private SlotManager.TurnSlotLease AcquireTurnLeaseForSession(AgentSession session, TurnRequirements requirements)
     {
         var preference = EffectiveServerPreference(session);
         var lease = _slots.AcquireTurnLeaseFromPreference(
-            preference, session.Agent.SlotPriority, session.Agent.Id.Value);
-
-        RecordServerFallback(session, preference, lease.ServerId);
-        return lease;
+            preference, session.Agent.SlotPriority, session.Agent.Id.Value, requirements);
+        try
+        {
+            RecordServerFallback(session, preference, lease.ServerId);
+            return lease;
+        }
+        catch
+        {
+            lease.Release();
+            throw;
+        }
     }
 
     /// <summary>
@@ -3248,12 +3309,11 @@ public sealed class AgentSupervisor
         ILlmClient llm,
         string? llmModel,
         string llmServerId,
-        bool llmVision)
+        bool llmVision,
+        IReadOnlyList<ToolDefinition> tools,
+        string? gatewayCatalog)
     {
         var agentId = session.Agent.Id;
-        var tools = BuildToolDefinitions(session, out var gatewayCatalog);
-        if (session.Profile.EffectiveRole == AgentRole.Director && _slots.ModelProfiles.DirectorNote(_slots) is { } note)
-            gatewayCatalog = gatewayCatalog is null ? note : gatewayCatalog + "\n" + note;
         return new AgentLoopRequest
         {
             Conversation = session.Conversation,
@@ -3402,6 +3462,12 @@ public sealed class AgentSupervisor
         {
             return null;
         }
+    }
+
+    public IReadOnlyList<ToolDefinition> ContextTools(AgentSession session, out string? gatewayCatalog)
+    {
+        var definitions = BuildToolDefinitions(session, out gatewayCatalog);
+        return Shoggoth.Core.Mcp.McpToolSearch.ForTurn(session.Profile, _tools, definitions)?.Tools ?? definitions;
     }
 
     private IReadOnlyList<ToolDefinition> BuildToolDefinitions(AgentSession session, out string? gatewayCatalog)

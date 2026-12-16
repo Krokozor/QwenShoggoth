@@ -163,13 +163,17 @@ else
                             title="Показать/скрыть слои памяти агента (L1/L2/L3) — сводки сжатых сегментов разговора">
                         Память агента
                     </button>
+                    <button @onclick="() => { contextOpen = !contextOpen; CloseChatMenu(); }">Состав контекста</button>
                     <button @onclick="CompactNow" disabled="@(!CanCompact)"
                             title="@CompactTitle">Сжать контекст</button>
                     <button @onclick="CompactAllNow" disabled="@(!CanCompact)"
                             title="@CompactAllTitle">Сжать весь контекст</button>
                     <hr />
+                    <button @onclick="() => { repeatsOpen = !repeatsOpen; CloseChatMenu(); }">Повторяющиеся вызовы</button>
                     <button @onclick="ToggleFilesPanel"
                             title="Показать/скрыть панель файлов рабочего каталога агента">Файлы агента</button>
+                    <button @onclick="ToggleTurnsPanel"
+                            title="Показать или скрыть сводки ходов">Последние ходы</button>
                     <button @onclick="ToggleEventsPanel"
                             title="Показать/скрыть ленту последних событий агента">Последние события</button>
                     <hr />
@@ -180,11 +184,21 @@ else
         </div>
     </div>
 
+    @if (contextOpen)
+    {
+        <ContextPanel @key="session.Agent.Id" Session="session" Supervisor="Supervisor" Close="() => contextOpen = false" />
+    }
+
     @* TODO-панель (AGENT_TODO.md): логика в AgentTodoPanel (аудит: разрез
        бог-страницы). Открытость — здесь (тулбар), мутации — в компоненте. *@
     @if (todoOpen)
     {
         <AgentTodoPanel AgentId="@AgentId" OnClose="CloseTodoPanel" />
+    }
+
+    @if (repeatsOpen)
+    {
+        <RepeatPanel @key="session" Session="session" Hidden="hideToolMessages" Close="() => repeatsOpen = false" />
     }
 
     @* TEAM_SETUP решение #5: подтверждение убийства залоченной ноды.
@@ -407,7 +421,8 @@ else
     }
 
     @* Последние события: логика в AgentEventsPanel (аудит: разрез бог-страницы). *@
-    <AgentEventsPanel Events="recentEvents" Open="eventsOpen" />
+    <AgentEventsPanel Events="recentEvents" Open="eventsOpen"
+                      Turns="session.RecentTurns" TurnsOpen="turnsOpen" />
 }
 
 @code {
@@ -438,14 +453,17 @@ else
     // Кнопка-группа «Чат» и панели (открытость управляется меню; ручное
     // переключение <details> допустимо — поле синхронизируется само).
     private bool chatMenuOpen;
+    private bool repeatsOpen;
     private bool filesOpen;
     private bool eventsOpen;
     private bool serverMenuOpen;
+    private bool turnsOpen;
 
     // Замок скролла чата (scroll.js): 🔒 — чат перемещается вниз на каждом
     // НОВОМ сообщении; 🔓 — свободный скролл, авто-перемещений нет.
     // Per-agent в localStorage (тот же паттерн, что у драфта ввода).
     private bool chatLocked = true;
+    private bool contextOpen;
 
     private string LockKey => "shoggoth.chat.lock." + AgentId;
 
@@ -687,6 +705,12 @@ else
     private void ToggleFilesPanel()
     {
         filesOpen = !filesOpen;
+        chatMenuOpen = false;
+    }
+
+    private void ToggleTurnsPanel()
+    {
+        turnsOpen = !turnsOpen;
         chatMenuOpen = false;
     }
 
