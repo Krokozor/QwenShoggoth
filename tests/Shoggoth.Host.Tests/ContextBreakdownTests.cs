@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Shoggoth.Infrastructure.Storage;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Llm;
 using Shoggoth.Infrastructure.Llm;
@@ -6,6 +8,32 @@ namespace Shoggoth.Host.Tests;
 
 public class ContextBreakdownTests
 {
+    [Fact]
+    [Trait("Priority", "P1")]
+    public void ReloadedHistoryPreservesConfirmedZeroAndKeepsLegacyZeroUnknown()
+    {
+        var options = JsonFileStore.CompactOptions;
+        var legacy = JsonSerializer.Deserialize<ChatMessage>(
+            """{"Role":"assistant","Usage":{"PromptTokens":0,"CompletionTokens":4}}""", options)!;
+        var old = ContextBreakdown.Read([legacy], [], null, 0, null, 0);
+        Assert.NotNull(old.Latest);
+        Assert.Null(old.Latest.ReportedPrompt);
+        Assert.Equal(4, old.Latest.ReportedCompletion);
+
+        var answer = new ChatMessage
+        {
+            Role = ChatRole.Assistant, ServerId = "current", Model = "actual",
+            Usage = new(0, 0) { HasPrompt = true, HasCompletion = false }
+        };
+        var line = JsonSerializer.Serialize(answer, options);
+        var restored = JsonSerializer.Deserialize<ChatMessage>(line, options)!;
+        var report = ContextBreakdown.Read([legacy, restored, new() { Role = ChatRole.Tool }], [], null, 0, null, 0);
+        Assert.NotNull(report.Latest);
+        Assert.Equal(0, report.Latest.ReportedPrompt);
+        Assert.Null(report.Latest.ReportedCompletion);
+        Assert.Equal(("current", "actual"), (report.LastServer, report.LastModel));
+    }
+
     [Fact]
     public void AutoUsesOnlyAnUnambiguousLeaseAndLabelsActualModelSeparately()
     {
