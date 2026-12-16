@@ -234,8 +234,15 @@ public sealed partial class ReviewService
     {
         try
         {
-            return await ReadPublicationAsync(repo, taskId, token) == null
-                ? null : "Git уже обновлён. Откройте карточку и выберите «Завершить по журналу».";
+            var pending = await ReadPublicationAsync(repo, taskId, token);
+            if (pending == null) return null;
+            var card = _kanban.Find(taskId);
+            if (card == null || !await CanResumeAsync(card, repo, pending.Entry, token))
+                return "Git уже обновлён. Чтобы восстановить запись по журналу, проверьте настройки, " +
+                    "ревизию карточки и состояние основной ветки.";
+            var action = card.Status == TaskStatus.Done
+                ? "Дописать журнал" : "Завершить по журналу";
+            return $"Git уже обновлён. Откройте карточку и выберите «{action}».";
         }
         catch (InvalidOperationException ex) { return ex.Message; }
     }

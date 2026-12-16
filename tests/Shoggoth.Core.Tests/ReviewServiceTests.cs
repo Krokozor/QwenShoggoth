@@ -536,10 +536,15 @@ public class ReviewServiceTests : IDisposable
         var drag = new KanbanService.CardDrag(_kanban, done);
         var blocked = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             _review.DropCardAsync(drag, TaskStatus.Blocked, () => true));
-        Assert.Contains("Завершить по журналу", blocked.Message);
+        Assert.Contains("Дописать журнал", blocked.Message);
         Assert.Equal(done.Revision, _kanban.Find(card.Id)!.Revision);
         ConfigureCheck("changed");
         Assert.Null(await _review.PendingCheckedAsync(card.Id));
+        var unavailable = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _review.DropCardAsync(drag, TaskStatus.Blocked, () => true));
+        Assert.DoesNotContain("Дописать журнал", unavailable.Message);
+        Assert.Contains("восстановить", unavailable.Message);
+        Assert.Equal(done.Revision, _kanban.Find(card.Id)!.Revision);
         Assert.False((await _review.MergeCheckedAsync(card.Id, check.CheckId!)).Success);
         ConfigureCheck("{results}");
         Assert.False((await _review.MergeCheckedAsync(card.Id, "wrong-id")).Success);
