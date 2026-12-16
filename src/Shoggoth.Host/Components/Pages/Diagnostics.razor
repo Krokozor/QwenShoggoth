@@ -194,9 +194,9 @@
         var ping = await LlmPing.PingAsync(
             endpoint.BaseUrl, endpoint.Model, endpoint.ApiKey);
         return ping.Success
-            ? new CheckResult($"Endpoint '{endpoint.Id}'", true,
+            ? new CheckResult($"Сервер '{endpoint.Id}'", true,
                 $"{ping.LatencyMs} ms{(ping.Model is null ? "" : $", модель: {ping.Model}")}")
-            : new CheckResult($"Endpoint '{endpoint.Id}'", false,
+            : new CheckResult($"Сервер '{endpoint.Id}'", false,
                 $"{ping.LatencyMs} ms, {ping.Error}");
     }
 

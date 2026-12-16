@@ -32,6 +32,7 @@ using Shoggoth.Core.Tools.Shelf;
 using Shoggoth.Core.Tools.Shell;
 using Shoggoth.Core.Tools.Todo;
 using Shoggoth.Core.Tools.Web;
+using Shoggoth.Core.Toolbar;
 using Shoggoth.Host;
 using Shoggoth.Host.Components;
 using Shoggoth.Infrastructure.Config;
@@ -95,6 +96,8 @@ var toolsFile = Path.Combine(configDirectory, "tools.json");
 var toolsOrderFile = Path.Combine(configDirectory, "tools-order.json");
 var settingsFile = Path.Combine(configDirectory, "settings.json");
 var backgroundFile = Path.Combine(configDirectory, "background.json");
+var serverPreferenceFile = Path.Combine(configDirectory, "server-preference.json");
+var toolbarFile = Path.Combine(configDirectory, "toolbar.json");
 var mcpFile = Path.Combine(configDirectory, "mcp.json");
 var browserFile = Path.Combine(configDirectory, "browser.json");
 var roslynFile = Path.Combine(configDirectory, "roslyn.json");
@@ -157,6 +160,16 @@ var hostOptions = HostSettingsStore.Load(settingsFile, message => Notice("settin
 // параллельности, endpoint'ы и системные инструкции по типам. Мутабельный
 // синглтон: раннер читает значения при каждой джобе.
 var backgroundOptions = BackgroundConfigStore.Load(backgroundFile, message => Notice("background", message));
+
+// Глобальные приоритеты серверов (config/server-preference.json, SERVER_PREFERENCE):
+// хвост цепочки «нода → профиль → глобал → авто». Мутабельный синглтон: правка из
+// UI (Настройки → Серверы) действует немедленно — резолв читает на каждом ходе.
+var serverPreferenceOptions = ServerPreferenceStore.Load(
+    serverPreferenceFile, message => Notice("server-preference", message));
+
+// Конфигурация тулбаров (config/toolbar.json, TOOLBAR_WIDGETS): персонализация
+// виджетов хедеров. Мутабельный синглтон: правка из редактора действует немедленно.
+var toolbarConfig = ToolbarStore.Load(toolbarFile, message => Notice("toolbar", message));
 
 // Roslyn-диагностика (config/roslyn.json, ROSLYN.md): батчевая проверка .cs-правок.
 // Мутабельный синглтон: цикл/тулзы читают значение при каждом ходе — правка из UI
@@ -280,7 +293,7 @@ builder.Services.AddSingleton<SlotManager>(services => new SlotManager(
     }, modelProfiles: modelProfiles));
 builder.Services.AddSingleton(new ConfigPaths(
     configDirectory, profilesDir, serversFile, reposFile, toolsFile, dataDirectory, backgroundFile,
-    settingsFile, mcpFile, browserFile, roslynFile));
+    settingsFile, mcpFile, browserFile, roslynFile, serverPreferenceFile, toolbarFile));
 builder.Services.AddSingleton<IGitService>(_ => new GitService());
 builder.Services.AddSingleton<IProcessRunner>(sp =>
 {
@@ -326,9 +339,11 @@ RoslynService.InitializeHome(Path.Combine(repoRoot, "Shoggoth.slnx"));
 // Настройки фоновых джоб — глобальные (конфиг); очереди/типы/раннеры —
 // per-project (фабрика ниже, BACKGROUND_JOBS.md).
 builder.Services.AddSingleton(backgroundOptions);
+builder.Services.AddSingleton(serverPreferenceOptions);
+builder.Services.AddSingleton(toolbarConfig);
 
 // Единая точка «забыть сервер»: чистит Id endpoint'а из всех списков/пинов
-// (агенты, профили, фоновые джобы, воркфлоу) — см. ServerReferenceService.
+// (агенты, профили, фоновые джобы, глобальные приоритеты) — см. ServerReferenceService.
 builder.Services.AddSingleton<ServerReferenceService>();
 
 // MCP (волна 2): соединения глобальны на хост (config/mcp.json); тулзы
@@ -443,6 +458,7 @@ ProjectContainer Factory(
         defaultWorkDir: repoRoot,
         pinnedFiles: pinned,
         browserHub: browserHub);
+    supervisor.ServerPreference = serverPreferenceOptions;
     supervisor.Attention = attention;
 
     // BROWSER.md §4.4: архивация скачиваний при удалении агента — директор мог

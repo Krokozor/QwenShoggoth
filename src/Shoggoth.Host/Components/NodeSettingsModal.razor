@@ -1,7 +1,10 @@
 @* Настройки ноды (TEAM_SETUP волна 2): ручное редактирование конкретной ноды
    графа /workspace — имя, оверрайд системного промпта, лок, приоритет слотов,
-   родитель. Значения применяются через AgentSupervisor (обработчик в
-   Workspace.razor). Read-only: профиль/persistent/роль — свойства спавна. *@
+   родитель, приоритеты серверов (SERVER_PREFERENCE). Значения применяются
+   через AgentSupervisor (обработчик в Workspace.razor / Agents.razor).
+   Read-only: профиль/persistent/роль — свойства спавна. *@
+@inject SlotManager Slots
+@inject ServerReferenceService ServerRefs
 
 @if (Visible)
 {
@@ -59,6 +62,40 @@
                 <small class="muted">При нехватке слотов агенты с большим приоритетом обслуживаются раньше.</small>
             </div>
 
+            <div class="field">
+                <label>Приоритеты серверов</label>
+                <label style="display:flex;align-items:center;gap:8px;margin:4px 0;">
+                    <input type="checkbox" @bind="_overrideServers" style="width:auto;" />
+                    <span>Оверрайдить профиль агента</span>
+                </label>
+                @if (_overrideServers)
+                {
+                    <ServerPicker Mode="ServerPickerMode.Ordered"
+                                  Endpoints="Slots.RoutedEndpoints"
+                                  Selected="_serverPreference"
+                                  OnSelectionChanged="ids => _serverPreference = ids"
+                                  AllowDisabled="false"
+                                  OnForget="ForgetServer" />
+                    <small class="muted">
+                        Пустой список — «авто» на уровне ноды (глобальные настройки).
+                        Если ни один сервер списка не доступен — нода ждёт, на авто не падает.
+                    </small>
+                }
+                else
+                {
+                    <small class="muted">Нода наследует приоритеты профиля «@ProfileName».</small>
+                }
+                <small class="muted" style="display:block;margin-top:4px;">
+                    Цепочка: нода → профиль → глобал → авто.
+                    Профиль: @(ProfileServerPreference.Count > 0
+                        ? string.Join(" → ", ProfileServerPreference)
+                        : "авто") ·
+                    Глобал: @(GlobalServerPreference.Count > 0
+                        ? string.Join(" → ", GlobalServerPreference)
+                        : "авто")
+                </small>
+            </div>
+
             <label class="checkbox-row" style="display:flex;align-items:center;gap:8px;margin:10px 0;">
                 <input type="checkbox" @bind="_locked" style="width:auto;" />
                 <span>
@@ -100,6 +137,15 @@
     [Parameter] public bool Locked { get; set; }
     [Parameter] public int SlotPriority { get; set; }
 
+    /// <summary>Текущий оверрайд приоритетов серверов ноды (null — наследовать профиль).</summary>
+    [Parameter] public IReadOnlyList<string>? ServerPreference { get; set; }
+
+    /// <summary>Список приоритетов профиля — для read-only цепочки.</summary>
+    [Parameter] public IReadOnlyList<string> ProfileServerPreference { get; set; } = [];
+
+    /// <summary>Глобальный список приоритетов — для read-only цепочки.</summary>
+    [Parameter] public IReadOnlyList<string> GlobalServerPreference { get; set; } = [];
+
     /// <summary>Текущий родитель (null — корень).</summary>
     [Parameter] public string? CurrentParentId { get; set; }
 
@@ -120,6 +166,8 @@
     private string _parentId = "";
     private bool _locked;
     private int _slotPriority;
+    private bool _overrideServers;
+    private IReadOnlyList<string> _serverPreference = [];
     private string? _initializedFor;
 
     /// <summary>Первый клик «взять из профиля» при непустом оверрайте — ждём подтверждения.</summary>
@@ -187,6 +235,8 @@
         _parentId = CurrentParentId ?? "";
         _locked = Locked;
         _slotPriority = SlotPriority;
+        _overrideServers = ServerPreference is not null;
+        _serverPreference = ServerPreference ?? [];
         _confirmOverwrite = false;
     }
 
@@ -198,9 +248,13 @@
             string.IsNullOrWhiteSpace(_prompt) ? null : _prompt.Trim(),
             _locked,
             _slotPriority,
-            string.IsNullOrEmpty(_parentId) ? null : _parentId);
+            string.IsNullOrEmpty(_parentId) ? null : _parentId,
+            _overrideServers ? _serverPreference : null);
         return OnSave.InvokeAsync(payload);
     }
 
     private Task Close() => OnClose.InvokeAsync();
+
+    /// <summary>«Забыть» сироту: сервер вычищается из всех списков и пинов.</summary>
+    private void ForgetServer(string serverId) => ServerRefs.Forget(serverId);
 }

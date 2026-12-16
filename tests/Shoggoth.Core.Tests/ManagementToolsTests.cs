@@ -79,7 +79,7 @@ public class ManagementToolsTests : IDisposable
         Assert.DoesNotContain(_supervisor.GetSession(director).ConversationSnapshot(),
             m => m.Content.Contains("Ревью C#"));
         var worker = Assert.Single(_supervisor.Sessions, s => s.Agent.Id != director);
-        Assert.Equal("gw-code", worker.Agent.ServerId);
+        Assert.Equal("gw-code", worker.Agent.ServerPreference!.Single());
         _llm.EnqueueText("Проверил");
         _supervisor.Send(worker.Agent.Id, "Проверь код");
         await _supervisor.RunTurnAsync(worker.Agent.Id);
@@ -132,7 +132,7 @@ public class ManagementToolsTests : IDisposable
     {
         var director = StartDirector();
         if (scenario == "profile")
-            _supervisor.RegisterProfile(new AgentProfile { Id = "worker", ServerId = "test" });
+            _supervisor.RegisterProfile(new AgentProfile { Id = "worker", ServerPreference = ["test"] });
         if (scenario == "direct") _slots.SetRouting(true, false);
         if (scenario == "offline") _slots.SyncGateway([]);
         if (scenario == "disabled") _slots.SetEnabled("gw-code", false);

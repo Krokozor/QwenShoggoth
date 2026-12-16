@@ -84,6 +84,23 @@ public class HostSettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public void Load_CompactionStrategy_NormalizedOrSanitized()
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "settings.json");
+
+        // Ручная правка: регистр/пробелы/дефисы → канон (Normalize прощает).
+        File.WriteAllText(path, """{ "compactionStrategy": " First-Without-Compaction " }""");
+        Assert.Equal(CompactionStrategies.FirstWithoutCompaction,
+            HostSettingsStore.Load(path).CompactionStrategy);
+
+        // Мусор → дефолт (Sanitize, тот же паттерн, что у RetryMode/MaxTurns).
+        File.WriteAllText(path, """{ "compactionStrategy": "какая-то-чепуха" }""");
+        Assert.Equal(CompactionStrategies.CompressOnFirstMatch,
+            HostSettingsStore.Load(path).CompactionStrategy);
+    }
+
+    [Fact]
     public void Load_ValidFile_ReadsValues()
     {
         Directory.CreateDirectory(_root);

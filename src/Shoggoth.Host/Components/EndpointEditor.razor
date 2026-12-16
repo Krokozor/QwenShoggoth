@@ -5,16 +5,16 @@
 
 <div class="panel endpoint-editor">
     <h2>@(Endpoint is null
-        ? "Добавить endpoint"
+        ? "Добавить сервер"
         : Endpoint.GatewayManaged
             ? $"Профиль: {Endpoint.Id}"
-            : $"Правка endpoint'а: {Endpoint.Id}")</h2>
+            : $"Правка сервера: {Endpoint.Id}")</h2>
 
     @if (Endpoint is null or { GatewayManaged: false })
     {
         <h3>Подключение</h3>
         <div class="form-grid">
-            <label title="Уникальный идентификатор endpoint'а (латиница, без пробелов). Используется в профилях для пина сервера. При переименовании пины профилей, агентов и фоновых джоб переезжают на новый Id автоматически.">
+            <label title="Уникальный идентификатор сервера (латиница, без пробелов). Используется в профилях для пина сервера. При переименовании пины профилей, агентов и фоновых джоб переезжают на новый Id автоматически.">
                 Id
                 <input @bind="FormId" placeholder="qwen-main" />
             </label>
@@ -34,11 +34,11 @@
 
         <h3>Ёмкость и маршрутизация</h3>
         <div class="form-grid">
-            <label title="Приоритет выбора endpoint'а: больше — раньше берут при нескольких доступных серверах.">
+            <label title="Приоритет выбора сервера: больше — раньше берут при нескольких доступных серверах.">
                 Приоритет (больше = выше)
                 <input type="number" @bind="FormPriority" />
             </label>
-            <label title="Сколько параллельных генераций держит endpoint (аналог -np у llama-server). Слоты делятся между агентами по приоритету.">
+            <label title="Сколько параллельных генераций держит сервер (аналог -np у llama-server). Слоты делятся между агентами по приоритету.">
                 MaxParallel (слоты, -np)
                 <input type="number" @bind="FormMaxParallel" />
             </label>
@@ -253,7 +253,7 @@
                 if (Endpoint is null)
                 {
                     if (Slots.Endpoints.Any(e => e.Id == id))
-                        throw new ArgumentException($"Endpoint '{id}' уже существует.");
+                        throw new ArgumentException($"Сервер '{id}' уже существует.");
                     Slots.AddEndpoint(new ServerEndpoint
                     {
                         Id = id,
@@ -275,14 +275,14 @@
                         // Id — ключ пиннинга: переименовываем и переносим ссылки
                         // (пины агентов, профили, фоновые джобы).
                         if (!Slots.RenameEndpoint(oldId, id))
-                            throw new ArgumentException($"Не удалось переименовать endpoint '{oldId}'.");
+                            throw new ArgumentException($"Не удалось переименовать сервер '{oldId}'.");
                         RenameServerReferences(oldId, id);
                         await OnRenamed.InvokeAsync((oldId, id));
                     }
                     if (!Slots.UpdateEndpoint(id, url, FormModel.Trim(), Math.Max(1, FormMaxParallel), FormPriority,
                             FormContextLimit, FormOutputLimit, apiKey, FormVision))
                         throw new InvalidOperationException(
-                            $"Endpoint '{id}' исчез из списка — изменения не сохранены.");
+                            $"Сервер '{id}' исчез из списка — изменения не сохранены.");
                 }
 
                 // Цензура секретов: ключ, добавленный/сменённый через UI в рантайме,
@@ -294,7 +294,7 @@
             var target = Slots.Endpoints.FirstOrDefault(e => e.Id == effectiveId);
             if (target is null)
                 throw new InvalidOperationException(
-                    $"Endpoint '{effectiveId}' исчез из списка — профиль не сохранён.");
+                    $"Сервер '{effectiveId}' исчез из списка — профиль не сохранён.");
             Slots.ModelProfiles.Save(target, draft);
 
             feedback = "Сохранено.";
@@ -395,12 +395,43 @@
         // Пины агентов: горячо + write-through в state.json.
         supervisor.RenameServerPin(oldId, newId);
 
-        // Профили: пиннинг сервера в config/profiles/*.json.
+        // Профили: приоритеты серверов в config/profiles/*.json. Легаси-пин
+        // (ServerId) мигрирует в список при загрузке — чистим и то, и другое.
         foreach (var profile in supervisor.Profiles.Values)
         {
+            var changed = false;
             if (string.Equals(profile.ServerId, oldId, StringComparison.Ordinal))
             {
                 profile.ServerId = newId;
+                changed = true;
+            }
+
+            for (var i = 0; i < profile.ServerPreference.Count; i++)
+            {
+                if (!string.Equals(profile.ServerPreference[i], oldId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                profile.ServerPreference[i] = newId;
+                changed = true;
+                break;
+            }
+
+            // Дедупликация: переименование могло слить два Id в один — дубль
+            // в списке сломал бы @key строк ServerPicker.
+            if (changed)
+            {
+                var distinct = new List<string>(profile.ServerPreference.Count);
+                foreach (var pref in profile.ServerPreference)
+                {
+                    if (!distinct.Contains(pref, StringComparer.Ordinal))
+                    {
+                        distinct.Add(pref);
+                    }
+                }
+
+                profile.ServerPreference = distinct;
                 ProfileStore.Save(Paths.ProfilesDirectory, profile);
             }
         }

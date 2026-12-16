@@ -15,4 +15,6 @@ public sealed record ConfigPaths(
     string SettingsFile,
     string McpFile,
     string BrowserFile,
-    string RoslynFile);
+    string RoslynFile,
+    string ServerPreferenceFile,
+    string ToolbarFile);

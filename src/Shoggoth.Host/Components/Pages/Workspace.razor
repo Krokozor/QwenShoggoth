@@ -5,6 +5,7 @@
 @inject DetachedProcessManager Detached
 @inject SlotManager Slots
 @inject ConfigPaths Paths
+@inject ToolbarConfig ToolbarConfig
 @inject DiskFileBrowser Disk
 @inject MultimodalOptions Multimodal
 @inject IJSRuntime JS
@@ -34,30 +35,6 @@
 
 <div class="ws-layout">
 <div class="ws-main">
-<div class="ws-toolbar">
-    <button class="btn" @onclick="FitAsync">Вписать</button>
-    @* WS_TIDY (2026-12-11): тидай по фактическим размерам нод (workspace.js
-       computeTidyPositions) — плавный переезд, авто-вписка, тост «Отменить»
-       с снапшотом прошлой раскладки. *@
-    <button class="btn" @onclick="ResetLayoutAsync"
-            title="Перестроить раскладку по фактическим размерам нод: без перекрытий, плавно; прошлую раскладку можно вернуть кнопкой «Отменить» в уведомлении">Навести порядок</button>
-    <button class="btn" @onclick="() => _workflowsOpen = true"
-            title="Воркфлоу команды: сохранить текущий состав, применить/экспорт/импорт шаблон (config/workflows)">🧩 Воркфлоу</button>
-    @* CHAT_STYLE_EDGES (волна 4): реестр пресетов рёбер — выбор на ходу,
-       сохраняется в localStorage (workspace.js). *@
-    <select class="ws-edge-style-select" value="@EdgeStyle" @onchange="OnEdgeStyleChange"
-            title="Стиль линий связи в графе: прямая / щупальце (кривая Безье) / пульс (ползущее штрихование) / свечение / живое щупальце (физика: качается и тянется за узлами). Тонкие пунктирные линии — потоки сообщений (кто кому писал); свежие пульсируют.">
-        <option value="line">линии: прямые</option>
-        <option value="tentacle">щупальца</option>
-        <option value="pulse">пульс</option>
-        <option value="glow">свечение</option>
-        <option value="squirm">живое щупальце</option>
-    </select>
-    <span class="muted ws-hint">
-        колесо — зум, фон — панорама, заголовок ноды — перетащить, правый нижний угол — растянуть
-    </span>
-</div>
-
 <div class="ws-canvas" id="ws-canvas"
      @ondragover:preventDefault="true"
      @ondrop="OnCanvasDrop">
@@ -174,153 +151,144 @@
                             @node.Name
                             <small class="muted">@node.Id</small>
                         </span>
-                        @* USER_ATTENTION: колокольчик выбора пресета оповещений
-                           этого агента (🔕 = выключено, 🔔 = пресет назначен).
-                           Меню и состояние ведёт attention.js (пресеты живут в
-                           localStorage браузера); кнопка отрисована Razor-ом —
-                           Blazor не сотрёт её при ре-рендере хедера. *@
-                        <button class="ws-attention-pick"
-                                title="Оповещения этого агента: выбрать пресет">🔕</button>
-                        <span class="badge state-@node.State">@node.State</span>
-                        @* CHAT_SLOTS: чип серверного слота — «где этот агент
-                           трудится сейчас». Живая аренда (агент держит слот) —
-                           пульс; пин — точка Up/Down. Нет пина и аренды — чипа
-                           нет (селект в хедере показывает «— (авто)»). *@
-                        @if (wait is null && SlotChip(node) is { } chip)
+                        @* TOOLBAR_WIDGETS: виджеты левой стороны в порядке из
+                           config/toolbar.json (дефолты реестра = прежнее
+                           поведение). Идентичность ноды (👤/🔒/имя) — не
+                           виджет, рисуется выше. *@
+                        @foreach (var widget in HeaderWidgets(ToolbarSide.Left))
                         {
-                            <span class="badge ws-slot-chip" title="@chip.Title">
-                                <span class="ws-slot-dot @chip.DotClass"></span>🖥 @ServerLabel(chip.ServerId) @chip.Slot
-                            </span>
+                            switch (widget.Descriptor.Id)
+                            {
+                                case "attention":
+                                    @* USER_ATTENTION: колокольчик выбора пресета
+                                       оповещений этого агента (🔕 = выключено,
+                                       🔔 = пресет назначен). Меню и состояние
+                                       ведёт attention.js (пресеты живут в
+                                       localStorage браузера); кнопка отрисована
+                                       Razor-ом — Blazor не сотрёт её при
+                                       ре-рендере хедера. *@
+                                    <button class="ws-attention-pick"
+                                            title="Оповещения этого агента: выбрать пресет">🔕</button>
+                                    break;
+                                case "state":
+                                    <span class="badge state-@node.State">@node.State</span>
+                                    break;
+                                case "slot":
+                                    @* CHAT_SLOTS: чип серверного слота — «где
+                                       этот агент трудится сейчас». Живая аренда
+                                       (агент держит слот) — пульс; пин — точка
+                                       Up/Down. Нет пина и аренды — чипа нет. *@
+                                    @if (wait is null && SlotChip(node) is { } chip)
+                                    {
+                                        <span class="badge ws-slot-chip" title="@chip.Title">
+                                            <span class="ws-slot-dot @chip.DotClass"></span>🖥 @ServerLabel(chip.ServerId) @chip.Slot
+                                        </span>
+                                    }
+                                    break;
+                            }
                         }
                         <div class="ws-header-actions">
-                            @* USER_ATTENTION: маркер «агент закончил и дал
+                            @* TOOLBAR_WIDGETS: виджеты правой стороны в
+                               сконфигурированном порядке (config/toolbar.json).
+                               USER_ATTENTION: маркер «агент закончил и дал
                                финальный ответ» ЖИВЁТ НАД НОДОЙ (см. начало
-                               <Body>) — мелкая кнопка в хедере была неудобной.
-                               Видимость/содержимое — attention.js. *@
-                            @* CHAT_SLOTS + SERVER_TOGGLE: пиннинг сервера на чат —
-                               кастомный дропдаун (в <select> кнопки не помещаются):
-                               строка = сервер + ⏻ вкл/выкл маршрутизацию. workspace.js
-                               игнорирует button в pointerdown — drag хедера не конфликтует. *@
-                            <div class="popup-group">
-                                <button class="btn btn-xs ws-server-pin-btn"
-                                        title="Сервер для ходов этого чата: — = сервер выбирает сам (по приоритету и свободным слотам); пиннутый сервер лёг или выключен — ходы уходят на доступный с предупреждением. Кнопка питания в списке — включить/выключить сервер. Переключение во время хода действует со следующего шага генерации — останавливать ход не нужно"
-                                        @onclick="() => ToggleServerMenu(node.Id)">
-                                    🖥 @(node.Session?.Agent.ServerId is { } pin ? ServerLabel(pin) : "авто")
-                                    <span class="caret">▾</span>
-                                </button>
-                                @if (ui.ServerMenuOpen)
+                               <Body>) — мелкая кнопка в хедере была неудобной. *@
+                            @foreach (var widget in HeaderWidgets(ToolbarSide.Right))
+                            {
+                                switch (widget.Descriptor.Id)
                                 {
-                                    <div class="popup-menu server-menu">
-                                        <button @onclick="() => PinServer(node, null)">
-                                            — (авто)@(node.Session?.Agent.ServerId is null ? " ✓" : "")
-                                        </button>
-                                        @foreach (var endpoint in Slots.RoutedEndpoints)
+                                    case "stop":
+                                        @if (node.Session is { Running: true })
                                         {
-                                            var isCurrent = node.Session?.Agent.ServerId == endpoint.Id;
-                                            var isUp = Slots.GetState(endpoint.Id) == EndpointState.Up;
-                                            var profile = Slots.ModelProfiles.Find(endpoint);
-                                            <div class="server-menu-row @(endpoint.Enabled ? "" : "off")">
-                                                <button class="server-menu-pick"
-                                                        disabled="@(!endpoint.Enabled)"
-                                                        @onclick="() => PinServer(node, endpoint.Id)"
-                                                        title="@(endpoint.Enabled
-                                                            ? $"Запинить этот чат на сервер {endpoint.Id}"
-                                                            : $"Сервер {endpoint.Id} выключен — включите его, чтобы пиннить")">
-                                                    <span class="ws-slot-dot @(endpoint.Enabled ? (isUp ? "ok" : "err") : "off")"></span>
-                                                    @ServerDisplay.Label(endpoint, profile)@(endpoint.Enabled ? "" : " (выключен)")@(isUp ? "" : " (лежит)")@(isCurrent ? " ✓" : "")
-                                                </button>
-                                                <button class="server-menu-toggle"
-                                                        title="@(endpoint.Enabled
-                                                            ? $"Выключить сервер {endpoint.Id}: перестанет выбираться автоматически и для пиннинга; агенты, запиненные на него, уйдут на доступные серверы"
-                                                            : $"Включить сервер {endpoint.Id}: вернётся в маршрутизацию")"
-                                                        @onclick="() => ToggleServerEnabled(endpoint.Id)">
-                                                    <svg class="power-icon" aria-hidden="true"><use href="#i-power" /></svg>
-                                                </button>
-                                            </div>
+                                            <button class="btn btn-danger btn-xs" title="Остановить текущий ход агента. Частичный вывод будет сохранён в историю разговора."
+                                                    @onclick="() => CancelTurn(node.Id)">стоп</button>
                                         }
-                                    </div>
-                                }
-                            </div>
-                            @if (node.Session is { Running: true })
-                            {
-                                <button class="btn btn-danger btn-xs" title="Остановить текущий ход агента. Частичный вывод будет сохранён в историю разговора."
-                                        @onclick="() => CancelTurn(node.Id)">стоп</button>
-                            }
-                            @if (_browserHub is not null)
-                            {
-                                @* BROWSER.md §7.2: открыть браузер агента без его
-                                   участия — вкладка создастся лениво (EnsurePage),
-                                   юзер сам зайдёт на нужный сайт/пройдёт логин,
-                                   агент подхватит уже открытую вкладку. *@
-                                <button class="btn btn-icon" title="Открыть браузер агента: вкладка создастся при открытии — можно сразу зайти на нужный сайт или пройти логин/капчу руками; агент подхватит уже открытую вкладку"
-                                        @onclick="() => OpenBrowserOverlay(node.Id)">🌐</button>
-                            }
-                            <div class="popup-group">
-                                <button class="btn btn-icon" title="Операции над чатом: копирование, сохранение, панели, полки инструментов, компакция, убить агента"
-                                        @onclick="() => ToggleMenu(node.Id)">⋮</button>
-                                @if (ui.MenuOpen)
-                                {
-                                    <div class="popup-menu">
-                                        <button @onclick="() => OpenNodeSettings(node)"
-                                                title="Переименовать, системный промпт, лок, родитель, приоритет слотов">
-                                            ⚙ Настройки ноды
-                                        </button>
-                                        <hr />
-                                        <button @onclick="() => CopyChatAsync(node)"
-                                                title="Скопировать весь разговор в буфер обмена">Скопировать чат</button>
-                                        <button @onclick="() => SaveChatAsync(node)"
-                                                title="Скачать весь разговор в .md (обход ограничений буфера обмена)">Сохранить в файл…</button>
-                                        <hr />
-                                        <button @onclick="() => ToggleMemory(node.Id)"
-                                                title="Показать/скрыть слои памяти агента (L1/L2/L3) — сводки сжатых сегментов разговора">
-                                            Память агента
-                                        </button>
-                                        <button @onclick="() => ToggleTodo(node.Id)"
-                                                title="Показать/скрыть TODO-план агента (todo.json): рабочие цели, которые агент ведёт тулзой todo_write. Правки видит агент на ближайшем ходе.">
-                                            TODO-план агента@(TodoBadge(node))
-                                        </button>
-                                        <button @onclick="() => CompactNowAsync(node)" disabled="@(!CanCompact(node))"
-                                                title="@CompactTitle(node)">Сжать контекст</button>
-                                        <button @onclick="() => CompactAllNowAsync(node)" disabled="@(!CanCompact(node))"
-                                                title="@CompactAllTitle(node)">Сжать весь контекст</button>
-                                        @if (node.Session is { } shelfSession)
+                                        break;
+                                    case "browser":
+                                        @if (_browserHub is not null)
                                         {
-                                            <hr />
-                                            <div class="muted" style="padding: 2px 10px; font-size: 0.85em;">Полки инструментов</div>
-                                            @foreach (var (group, description) in ShelfCatalog.Descriptions.OrderBy(pair => pair.Key))
+                                            @* BROWSER.md §7.2: открыть браузер агента без его
+                                               участия — вкладка создастся лениво (EnsurePage),
+                                               юзер сам зайдёт на нужный сайт/пройдёт логин,
+                                               агент подхватит уже открытую вкладку. *@
+                                            <button class="btn btn-icon" aria-label="Открыть браузер агента" title="Открыть браузер агента: вкладка создастся при открытии — можно сразу зайти на нужный сайт или пройти логин/капчу руками; агент подхватит уже открытую вкладку"
+                                                    @onclick="() => OpenBrowserOverlay(node.Id)">🌐</button>
+                                        }
+                                        break;
+                                    case "menu":
+                                        <div class="popup-group">
+                                            <button class="btn btn-icon" aria-label="Операции над нодой" title="Операции над чатом: копирование, сохранение, панели, полки инструментов, компакция, убить агента"
+                                                    @onclick="() => ToggleMenu(node.Id)">⋮</button>
+                                            @if (ui.MenuOpen)
                                             {
-                                                var name = group.ToString();
-                                                var isActive = shelfSession.ActiveShelves.Contains(name, StringComparer.OrdinalIgnoreCase);
-                                                var isPending = shelfSession.PendingShelves.Contains(name, StringComparer.OrdinalIgnoreCase);
-                                                <button @onclick="() => ToggleShelf(shelfSession, group)"
-                                                        title="@(description + (isActive
-                                                            ? (isPending
-                                                                ? " — помечена на деактивацию (тулзы выйдут при ближайшей естественной смене промпта); клик вернёт"
-                                                                : " — активна; клик деактивирует (staged: тулзы выйдут при ближайшей естественной смене промпта)")
-                                                            : " — неактивна; клик активирует (тулзы войдут в промпт со следующего хода)"))">
-                                                    @(isActive ? "✓" : "✗") @name.ToLowerInvariant()@(isPending ? " (→off)" : "")
-                                                </button>
+                                                <div class="popup-menu">
+                                                    <button @onclick="() => OpenNodeSettings(node)"
+                                                            title="Переименовать, системный промпт, лок, родитель, приоритет слотов">
+                                                        ⚙ Настройки ноды
+                                                    </button>
+                                                    <hr />
+                                                    <button @onclick="() => CopyChatAsync(node)"
+                                                            title="Скопировать весь разговор в буфер обмена">Скопировать чат</button>
+                                                    <button @onclick="() => SaveChatAsync(node)"
+                                                            title="Скачать весь разговор в .md (обход ограничений буфера обмена)">Сохранить в файл…</button>
+                                                    <hr />
+                                                    <button @onclick="() => ToggleMemory(node.Id)"
+                                                            title="Показать/скрыть слои памяти агента (L1/L2/L3) — сводки сжатых сегментов разговора">
+                                                        Память агента
+                                                    </button>
+                                                    <button @onclick="() => ToggleTodo(node.Id)"
+                                                            title="Показать/скрыть TODO-план агента (todo.json): рабочие цели, которые агент ведёт тулзой todo_write. Правки видит агент на ближайшем ходе.">
+                                                        TODO-план агента@(TodoBadge(node))
+                                                    </button>
+                                                    <button @onclick="() => CompactNowAsync(node)" disabled="@(!CanCompact(node))"
+                                                            title="@CompactTitle(node)">Сжать контекст</button>
+                                                    <button @onclick="() => CompactAllNowAsync(node)" disabled="@(!CanCompact(node))"
+                                                            title="@CompactAllTitle(node)">Сжать весь контекст</button>
+                                                    @if (node.Session is { } shelfSession)
+                                                    {
+                                                        <hr />
+                                                        <div class="muted" style="padding: 2px 10px; font-size: 0.85em;">Полки инструментов</div>
+                                                        @foreach (var (group, description) in ShelfCatalog.Descriptions.OrderBy(pair => pair.Key))
+                                                        {
+                                                            var name = group.ToString();
+                                                            var isActive = shelfSession.ActiveShelves.Contains(name, StringComparer.OrdinalIgnoreCase);
+                                                            var isPending = shelfSession.PendingShelves.Contains(name, StringComparer.OrdinalIgnoreCase);
+                                                            <button @onclick="() => ToggleShelf(shelfSession, group)"
+                                                                    title="@(description + (isActive
+                                                                        ? (isPending
+                                                                            ? " — помечена на деактивацию (тулзы выйдут при ближайшей естественной смене промпта); клик вернёт"
+                                                                            : " — активна; клик активирует (тулзы войдут в промпт со следующего хода)")
+                                                                        : " — неактивна; клик активирует (тулзы войдут в промпт со следующего хода)"))">
+                                                                @(isActive ? "✓" : "✗") @name.ToLowerInvariant()@(isPending ? " (→off)" : "")
+                                                            </button>
+                                                        }
+                                                    }
+                                                    <hr />
+                                                    <button @onclick="() => ToggleFiles(node.Id)"
+                                                            title="Показать/скрыть файлы рабочего каталога агента">Файлы агента</button>
+                                                    <button @onclick="() => ToggleProcesses(node.Id)"
+                                                            title="Показать/скрыть фоновые процессы агента (shell detach, PTY): статус, аптайм, лог">Процессы</button>
+                                                    <button @onclick="() => ToggleEvents(node.Id)"
+                                                            title="Показать/скрыть ленту последних событий агента">Последние события</button>
+                                                    <hr />
+                                                    <button class="danger" @onclick="() => KillAgentAsync(node)"
+                                                            title="Убить агента: остановить ход, убрать ноду с канвы. Worktree удаляется, ветки и работа в git сохраняются.">Убить агента</button>
+                                                </div>
                                             }
-                                        }
-                                        <hr />
-                                        <button @onclick="() => ToggleFiles(node.Id)"
-                                                title="Показать/скрыть файлы рабочего каталога агента">Файлы агента</button>
-                                        <button @onclick="() => ToggleProcesses(node.Id)"
-                                                title="Показать/скрыть фоновые процессы агента (shell detach, PTY): статус, аптайм, лог">Процессы</button>
-                                        <button @onclick="() => ToggleEvents(node.Id)"
-                                                title="Показать/скрыть ленту последних событий агента">Последние события</button>
-                                        <hr />
-                                        <button class="danger" @onclick="() => KillAgentAsync(node)"
-                                                title="Убить агента: остановить ход, убрать ноду с канвы. Worktree удаляется, ветки и работа в git сохраняются.">Убить агента</button>
-                                    </div>
+                                        </div>
+                                        break;
+                                    case "collapse":
+                                        <button class="btn btn-icon" title="свернуть/развернуть"
+                                                @onclick="() => ToggleCollapse(node.Id)">
+                                            @(Collapsed.Contains(node.Id) ? "▸" : "▾")
+                                        </button>
+                                        break;
+                                    case "openchat":
+                                        <a class="btn btn-icon" title="полный чат"
+                                           href="@($"/agents/{node.Id}/chat")">⤢</a>
+                                        break;
                                 }
-                            </div>
-                            <button class="btn btn-icon" title="свернуть/развернуть"
-                                    @onclick="() => ToggleCollapse(node.Id)">
-                                @(Collapsed.Contains(node.Id) ? "▸" : "▾")
-                            </button>
-                            <a class="btn btn-icon" title="полный чат"
-                               href="@($"/agents/{node.Id}/chat")">⤢</a>
+                            }
                         </div>
                     </Header>
                     <Body>
@@ -351,8 +319,8 @@
                                     @if (IsFallback(session))
                                     {
                                         <span class="badge badge-down"
-                                              title="Пиннутый сервер @(EffectivePin(session)) недоступен — ходы уходят на @(session.LastServerId). Пока сервер не восстановится, чат работает на нём.">
-                                            фолбэк: @session.LastServerId
+                                              title="Голова списка серверов лёг/выключена — ходы уходят на @(session.LastServerId). Пока сервер не восстановится, чат работает на следующем доступном.">
+                                            голова списка оффлайн: @session.LastServerId
                                         </span>
                                     }
                                     <span class="badge" title="Накопленный расход токенов за сессию: prompt / completion">
@@ -770,17 +738,14 @@
                    Role="@RoleLabel(SettingsNode)"
                    Locked="@(SettingsNode?.Session?.Agent.Locked ?? false)"
                    SlotPriority="@(SettingsNode?.Session?.Agent.SlotPriority ?? 0)"
+                   ServerPreference="@(SettingsNode?.Session?.Agent.ServerPreference)"
+                   ProfileServerPreference="@(SettingsNode?.Session?.Profile.ServerPreference ?? [])"
+                   GlobalServerPreference="@Supervisor.ServerPreference.AllowedEndpoints"
                    CurrentParentId="@SettingsNode?.Session?.Agent.SpawnedBy?.Value"
                    Parents="@ParentOptions()"
                    GenerationInProgress="@AnyAgentRunning()"
                    OnSave="SaveNodeSettings"
                    OnClose="CloseNodeSettings" />
-
-@* TEAM_SETUP волна 3: управление воркфлоу команды (сохранение/применение/
-   экспорт/импорт). Применение заменяет команду через WorkflowService. *@
-<WorkflowsModal Visible="_workflowsOpen"
-                Supervisor="Supervisor"
-                OnClose="() => _workflowsOpen = false" />
 
 @* TEAM_SETUP решение #5: подтверждение убийства залоченной ноды. *@
 <KillConfirmModal Visible="_confirmKillId is not null"
@@ -861,7 +826,6 @@
     private sealed class NodeUi
     {
         public bool MenuOpen;
-        public bool ServerMenuOpen;
         public bool MemoryOpen;
         public bool TodoOpen;
         public bool FilesOpen;
@@ -933,7 +897,6 @@
     // UiPrefs — тот же ключ, что у страницы чата и Settings). Волна 4: стиль
     // рёбер графа (реестр в workspace.js, выбор переживает перезагрузку).
     private bool ShowSignatures = true;
-    private string EdgeStyle = "line";
 
     protected override void OnInitialized()
     {
@@ -998,12 +961,6 @@
                 var prefsJson = await JS.InvokeAsync<string?>("getItem", UiPrefs.StorageKey);
                 var prefs = UiPrefs.Parse(prefsJson);
                 ShowSignatures = prefs.ShowSignatures;
-
-                var style = await JS.InvokeAsync<string?>("workspace.getEdgeStyle");
-                if (!string.IsNullOrEmpty(style))
-                {
-                    EdgeStyle = style;
-                }
 
                 loadedPrefs = true;
             }
@@ -1397,7 +1354,6 @@
     {
         var ui = Ui(agentId);
         ui.MenuOpen = !ui.MenuOpen;
-        ui.ServerMenuOpen = false;
     }
 
     private void ToggleMemory(string agentId)
@@ -1798,29 +1754,6 @@
         return $"{Math.Max(0, seconds):0.0}s";
     }
 
-    /// <summary>
-    /// Стиль рёбер графа (волна 4): реестр пресетов в workspace.js, выбор
-    /// переживает перезагрузку (localStorage).
-    /// </summary>
-    private async Task OnEdgeStyleChange(ChangeEventArgs e)
-    {
-        var value = e.Value?.ToString();
-        if (string.IsNullOrEmpty(value))
-        {
-            return;
-        }
-
-        EdgeStyle = value;
-        try
-        {
-            await JS.InvokeVoidAsync("workspace.setEdgeStyle", value);
-        }
-        catch
-        {
-            // JS-модуль устарел/не загрузился — косметика не критична.
-        }
-    }
-
     private bool HasBadges(AgentSession session, TodoList? agentTodo) =>
         session.Inbox.Count > 0
         || session.Agent.CurrentTaskId is not null
@@ -1833,17 +1766,13 @@
     // — Пиннинг сервера на чат (CHAT_SLOTS, волна 2) —
 
     /// <summary>
-    /// Эффективный пиннинг: пер-чат ServerId либо профильный. Null — авто
-    /// (любой доступный endpoint по приоритету).
+    /// Голова эффективного списка серверов (нода → профиль → глобал) оффлайн —
+    /// ходы ушли на следующий доступный (LastServerId). Авто — false.
     /// </summary>
-    private static string? EffectivePin(AgentSession session) =>
-        session.Agent.ServerId ?? session.Profile.ServerId;
-
-    /// <summary>Пиннутый сервер недоступен, ходы ушли на другой (LastServerId).</summary>
-    private static bool IsFallback(AgentSession session) =>
-        EffectivePin(session) is { } pin
+    private bool IsFallback(AgentSession session) =>
+        Supervisor.EffectiveServerPreference(session) is { Count: > 0 } pref
         && session.LastServerId is { } last
-        && last != pin;
+        && last != pref[0];
 
     /// <summary>Чип серверного слота ноды: id сервера, индекс слота, класс точки, тултип.</summary>
     private sealed record SlotChipView(string ServerId, string Slot, string DotClass, string Title);
@@ -1888,73 +1817,27 @@
                 $"(аренда с {lease.AcquiredAt.LocalDateTime:HH:mm:ss}).");
         }
 
-        // Пин: пер-чат ServerId либо профильный (EffectivePin).
-        if (EffectivePin(session) is { } pin)
+        // Голова эффективного списка приоритетов (нода → профиль → глобал).
+        if (Supervisor.EffectiveServerPreference(session) is { Count: > 0 } preference)
         {
-            // SERVER_TOGGLE: выключенный пин — отдельный случай (не «лежит»,
-            // а выключен вручную): ходы уходят на доступный сервер.
-            if (Slots.IsEndpointDisabled(pin))
+            var head = preference[0];
+
+            // SERVER_TOGGLE: выключенный сервер — отдельный случай (не «лежит»,
+            // а выключен вручную): ходы уходят на следующий доступный.
+            if (Slots.IsEndpointDisabled(head))
             {
-                return new SlotChipView(pin, "", "err",
-                    $"За этим чатом запинен сервер {pin}, но он выключен вручную — ходы уходят на доступный сервер (фолбэк). Включите сервер в настройках или выберите другой.");
+                return new SlotChipView(head, "", "err",
+                    $"Голова списка серверов — {head}, но он выключен вручную — ходы уходят на следующий доступный. Включите сервер в настройках или поправьте список.");
             }
 
-            return Slots.GetState(pin) == EndpointState.Up
-                ? new SlotChipView(pin, "", "ok",
-                    $"За этим чатом запинен сервер {pin} (Up). Ходы пойдут на него, когда освободится слот.")
-                : new SlotChipView(pin, "", "err",
-                    $"За этим чатом запинен сервер {pin}, но он лежит — ходы уходят на доступный сервер (фолбэк).");
+            return Slots.GetState(head) == EndpointState.Up
+                ? new SlotChipView(head, "", "ok",
+                    $"Голова списка серверов — {head} (Up). Ходы пойдут на него, когда освободится слот.")
+                : new SlotChipView(head, "", "err",
+                    $"Голова списка серверов — {head}, но он лежит — ходы уходят на следующий доступный из списка.");
         }
 
         return null;
-    }
-
-    // — Пиннинг сервера на чат (CHAT_SLOTS) + вкл/выкл серверов (SERVER_TOGGLE) —
-
-    private void ToggleServerMenu(string agentId)
-    {
-        var ui = Ui(agentId);
-        ui.ServerMenuOpen = !ui.ServerMenuOpen;
-        ui.MenuOpen = false;
-    }
-
-    /// <summary>
-    /// Запинить чат на сервер из дропдауна (null — авто). Выключенный сервер
-    /// (SERVER_TOGGLE) не предлагается: SetServerPin его отверг бы — молча пропускаем.
-    /// </summary>
-    private void PinServer(NodeModel node, string? serverId)
-    {
-        if (node.Session is not { } session)
-        {
-            return;
-        }
-
-        // Endpoint мог быть удалён/выключен между рендером и кликом —
-        // не применяем; перерисовка покажет актуальный список.
-        if (serverId is not null && !Slots.RoutedEndpoints.Any(x => x.Id == serverId && x.Enabled))
-        {
-            return;
-        }
-
-        Supervisor.SetServerPin(session.Agent.Id, serverId);
-        Ui(node.Id).ServerMenuOpen = false;
-    }
-
-    /// <summary>
-    /// Вкл/выкл маршрутизацию сервера (SERVER_TOGGLE): выключенный не выбирается
-    /// ни в авто-режиме, ни для пиннинга; пины на него мягко фолбэкаются.
-    /// Персист в servers.json — как в настройках.
-    /// </summary>
-    private void ToggleServerEnabled(string serverId)
-    {
-        var endpoint = Slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
-        if (endpoint is null)
-        {
-            return;
-        }
-
-        Slots.SetEnabled(serverId, !endpoint.Enabled);
-        ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
     }
 
     // — Ввод сообщения в ноде (драфт — тот же ключ, что у страницы чата) —
@@ -2179,9 +2062,6 @@
     /// <summary>Id ноды с открытой модалкой настроек (null — закрыта).</summary>
     private string? _settingsAgentId;
 
-    /// <summary>Модалка «Воркфлоу» открыта (волна 3).</summary>
-    private bool _workflowsOpen;
-
     private NodeModel? SettingsNode => _settingsAgentId is null
         ? null
         : Nodes.FirstOrDefault(n => n.Id == _settingsAgentId);
@@ -2251,6 +2131,18 @@
             }
         }
 
+        if (!SameServerPreference(session.Agent.ServerPreference, payload.ServerPreference))
+        {
+            try
+            {
+                Supervisor.SetServerPreference(id, payload.ServerPreference);
+            }
+            catch (InvalidOperationException ex)
+            {
+                ui.StatusText = ex.Message;
+            }
+        }
+
         var currentParent = session.Agent.SpawnedBy?.Value;
         if (currentParent != payload.ParentId)
         {
@@ -2267,6 +2159,10 @@
 
         StateHasChanged();
     }
+
+    /// <summary>Равенство списков приоритетов серверов (null — наследовать профиль).</summary>
+    private static bool SameServerPreference(IReadOnlyList<string>? a, IReadOnlyList<string>? b) =>
+        a is null == b is null && (a is null || a.SequenceEqual(b!));
 
     // — TEAM_SETUP волна 2: палитра + drag-and-drop спавн —
 
@@ -2287,6 +2183,16 @@
     private void OpenNewProfile() => Nav.NavigateTo("/settings?tab=profiles&new=1");
 
     /// <summary>
+    /// TOOLBAR_WIDGETS «оживление»: видимые виджеты стороны хедера ноды в
+    /// сконфигурированном порядке (config/toolbar.json). Нет записи — дефолт
+    /// реестра (прежнее поведение).
+    /// </summary>
+    private IReadOnlyList<ResolvedWidget> HeaderWidgets(ToolbarSide side) =>
+        ToolbarWidgetRegistry.Resolve(ToolbarWidgetRegistry.WorkspaceNode, ToolbarConfig)
+            .Where(w => w.Visible && w.Side == side)
+            .ToList();
+
+    /// <summary>
     /// Виджеты правого релса. Список пересобирается на каждый рендер:
     /// RenderFragment'ы захватывают актуальное состояние (саммари живые).
     /// </summary>
@@ -2305,9 +2211,19 @@
             @<span class="rail-summary">@RailSlotSummary()</span>;
         RenderFragment systemContent =
             @<SystemDock />;
+        RenderFragment canvasSummary =
+            @<span class="rail-summary">раскладка</span>;
+        RenderFragment canvasContent =
+            @<div class="rail-canvas-actions">
+                <button class="btn" @onclick="FitAsync">Вписать</button>
+                <button class="btn" @onclick="ResetLayoutAsync"
+                        title="Перестроить раскладку по фактическим размерам нод: без перекрытий, плавно; прошлую раскладку можно вернуть кнопкой «Отменить» в уведомлении">Навести порядок</button>
+            </div>;
 
         return
         [
+            new RailWidgetDescriptor("canvas", "Канва", "🖼",
+                canvasSummary, canvasContent, DefaultOpen: true),
             new RailWidgetDescriptor("agents", "Типы агентов", "🧩",
                 agentsSummary, agentsContent, agentsActions, DefaultOpen: true),
             new RailWidgetDescriptor("system", "Система", "🖥",

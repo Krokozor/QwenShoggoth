@@ -3,6 +3,7 @@
 @inject LiveHub Hub
 @inject DetachedProcessManager Detached
 @inject SlotManager Slots
+@inject ServerReferenceService ServerRefs
 @inject ConfigPaths Paths
 @inject MultimodalOptions Multimodal
 @inject IJSRuntime JS
@@ -42,16 +43,8 @@
             <input type="number" @bind="spawnSlotPriority"
                    title="Приоритет серверных слотов: при нехватке слотов агенты с большим приоритетом обслуживаются раньше"
                    placeholder="Приоритет слотов (больше = выше)" />
-            <select @bind="spawnServerId"
-                    title="Пиннинг сервера для агента: — = авто (профильный сервер либо любой доступный по приоритету). Выключенные серверы (SERVER_TOGGLE) пином быть не могут">
-                <option value="">— (авто)</option>
-                @foreach (var endpoint in Slots.RoutedEndpoints)
-                {
-                    <option value="@endpoint.Id" disabled="@(!endpoint.Enabled)">
-                        @ServerDisplay.Label(endpoint, Slots.ModelProfiles.Find(endpoint))@(endpoint.Enabled ? "" : " (выключен)")
-                    </option>
-                }
-            </select>
+            @* Серверы не задаём: новый агент наследует приоритеты профиля
+               (SERVER_PREFERENCE), оверрайд — гранулярная настройка ноды. *@
             <button class="btn btn-primary" @onclick="SpawnAgent">Спавнить</button>
         </div>
     }
@@ -88,19 +81,22 @@ else
                             <span class="color-chip" style="background:@chip"
                                   title="Цвет профиля: рамки сообщений и нода в /workspace"></span>
                         }
-                        <small class="muted">@id</small>
+                        <button type="button" class="agent-id-copy"
+                                title="@id — нажми, чтобы скопировать"
+                                aria-label="Скопировать id агента"
+                                @onclick="() => CopyAgentIdAsync(id)">@id</button>
                     </span>
                     <span class="badge state-@session.Agent.State">@session.Agent.State</span>
                     @if (session.LastError is not null)
                     {
                         <span class="badge badge-down" title="@session.LastError">⚠ ошибка</span>
                     }
-                    @if (EffectivePin(session) is { } pin
-                         && session.LastServerId is { } last && last != pin)
+                    @if (Supervisor.EffectiveServerPreference(session) is { Count: > 0 } pref
+                          && session.LastServerId is { } last && last != pref[0])
                     {
                         <span class="badge badge-down"
-                              title="Пиннутый сервер @pin недоступен — ходы уходят на @last. Пока сервер не восстановится, чат работает на нём.">
-                            фолбэк: @last
+                              title="Голова списка серверов (@pref[0]) лёг/выключена — ходы уходят на @last. Пока сервер не восстановится, чат работает на следующем доступном.">
+                            голова списка оффлайн: @last
                         </span>
                     }
                     @if (session.Agent.CurrentTaskId is { } task)
@@ -144,7 +140,21 @@ else
                     }
                     @{
                         var detachedCount = Detached.List(session.Agent.Id).Count;
+                        var tokenMeter = TokenMeter(session);
                     }
+                    <span class="agent-token-info"
+                          title="Токены с начала сессии: ↑ — prompt (вход), ↓ — completion (выход).">
+                        <span class="agent-tokens">
+                            ↑ @session.PromptTokens.ToString("N0") · ↓ @session.CompletionTokens.ToString("N0") токенов
+                        </span>
+                        @if (tokenMeter is not null)
+                        {
+                            <span class="token-meter" title="@tokenMeter.Title">
+                                <span class="token-meter-fill @tokenMeter.Class"
+                                      style="width:@tokenMeter.Percent%"></span>
+                            </span>
+                        }
+                    </span>
                     @if (detachedCount > 0)
                     {
                         <a class="badge badge-agent" href="/processes"
@@ -162,50 +172,28 @@ else
                             <span class="ws-slot-dot @slotChip.DotClass"></span>🖥 @slotChip.ServerId @slotChip.Slot
                         </span>
                     }
-                    <span class="muted agent-tokens" title="prompt / completion">
-                        @session.PromptTokens.ToString("N0") / @session.CompletionTokens.ToString("N0")
-                    </span>
                     <span class="spacer"></span>
 
-                    @* Пиннинг сервера на чат (CHAT_SLOTS) + вкл/выкл серверов
-                       (SERVER_TOGGLE) — тот же дропдаун, что у ноды /workspace. *@
+                    @* Приоритеты серверов чата (SERVER_PREFERENCE) — быстрый
+                       контроль; полный список — в «Настройках ноды». *@
                     <div class="popup-group">
                         <button class="btn btn-xs ws-server-pin-btn"
-                                title="Сервер для ходов этого чата: — = сервер выбирает сам (по приоритету и свободным слотам); пиннутый сервер лёг или выключен — ходы уходят на доступный с предупреждением. Кнопка питания в списке — включить/выключить сервер. Переключение во время хода действует со следующего шага генерации — останавливать ход не нужно"
+                                title="Серверы для ходов этого чата: — = сервер выбирает сам (профиль/глобал); голова списка легла — ходы уходят на следующий доступный. Кнопка питания в списке — включить/выключить сервер. Переключение во время хода действует со следующего шага генерации — останавливать ход не нужно"
                                 @onclick="() => ToggleServerMenu(id)">
-                            🖥 @(session.Agent.ServerId is null ? "авто" : ServerLabel(session.Agent.ServerId))
+                            🖥 @(session.Agent.ServerPreference is { Count: > 0 } headPref ? ServerLabel(headPref[0]) : "авто")
                             <span class="caret">▾</span>
                         </button>
                         @if (ui.ServerMenuOpen)
                         {
                             <div class="popup-menu server-menu">
-                                <button @onclick="() => PinServer(session, null)">
-                                    — (авто)@(session.Agent.ServerId is null ? " ✓" : "")
-                                </button>
-                                @foreach (var endpoint in Slots.RoutedEndpoints)
-                                {
-                                    var isCurrent = session.Agent.ServerId == endpoint.Id;
-                                    var isUp = Slots.GetState(endpoint.Id) == EndpointState.Up;
-                                    var profile = Slots.ModelProfiles.Find(endpoint);
-                                    <div class="server-menu-row @(endpoint.Enabled ? "" : "off")">
-                                        <button class="server-menu-pick"
-                                                disabled="@(!endpoint.Enabled)"
-                                                @onclick="() => PinServer(session, endpoint.Id)"
-                                                title="@(endpoint.Enabled
-                                                    ? $"Запинить этот чат на сервер {endpoint.Id}"
-                                                    : $"Сервер {endpoint.Id} выключен — включите его, чтобы пиннить")">
-                                            <span class="ws-slot-dot @(endpoint.Enabled ? (isUp ? "ok" : "err") : "off")"></span>
-                                            @ServerDisplay.Label(endpoint, profile)@(endpoint.Enabled ? "" : " (выключен)")@(isUp ? "" : " (лежит)")@(isCurrent ? " ✓" : "")
-                                        </button>
-                                        <button class="server-menu-toggle"
-                                                title="@(endpoint.Enabled
-                                                    ? $"Выключить сервер {endpoint.Id}: перестанет выбираться автоматически и для пиннинга; агенты, запиненные на него, уйдут на доступные серверы"
-                                                    : $"Включить сервер {endpoint.Id}: вернётся в маршрутизацию")"
-                                                @onclick="() => ToggleServerEnabled(endpoint.Id)">
-                                            <svg class="power-icon" aria-hidden="true"><use href="#i-power" /></svg>
-                                        </button>
-                                    </div>
-                                }
+                                <ServerPicker Mode="ServerPickerMode.Single"
+                                              Endpoints="Slots.RoutedEndpoints"
+                                              Selected="session.Agent.ServerPreference ?? []"
+                                              OnSelectionChanged="ids => SetServerPreference(session, ids)"
+                                              ShowPowerToggle="true"
+                                              OnToggleEnabled="ToggleServerEnabled"
+                                              AllowDisabled="false"
+                                              OnForget="ForgetServer" />
                             </div>
                         }
                     </div>
@@ -217,7 +205,8 @@ else
                        ноды /workspace): настройки, копирование/сохранение, память,
                        TODO, компакция, файлы, процессы, события, убить. *@
                     <div class="popup-group">
-                        <button class="btn btn-icon" title="Операции над агентом: настройки, копирование, сохранение, панели, компакция, убить"
+                        <button class="btn btn-icon" aria-label="Операции над агентом"
+                                title="Операции над агентом: настройки, копирование, сохранение, панели, компакция, убить"
                                 @onclick="() => ToggleMenu(id)">⋮</button>
                         @if (ui.MenuOpen)
                         {
@@ -269,23 +258,26 @@ else
                                         title="Показать/скрыть ленту последних событий агента">Последние события</button>
                                 <hr />
                                 <button class="danger" @onclick="() => KillAsync(session.Agent.Id)"
-                                        title="Убить агента: остановить ход, убрать сессию. Worktree удаляется, ветки и работа в git сохраняются.">Убить агента</button>
+                                        title="Убить агента: остановить ход, убрать сессию. Worktree удаляется, ветки и работа в git сохраняются.">🗑 Убить агента</button>
                             </div>
                         }
                     </div>
-                    <button class="btn btn-icon" title="@(isPinned ? "открепить" : "закрепить сверху")"
+                    <button class="btn btn-icon" aria-label="@(isPinned ? "Открепить агента" : "Закрепить агента сверху")"
+                            title="@(isPinned ? "открепить" : "закрепить сверху")"
                             @onclick="() => TogglePin(id)">@(isPinned ? "📌" : "📍")</button>
-                    <button class="btn btn-icon" title="@(isCollapsed ? "развернуть" : "свернуть")"
+                    <button class="btn btn-icon" aria-label="@(isCollapsed ? "Развернуть карточку агента" : "Свернуть карточку агента")"
+                            title="@(isCollapsed ? "развернуть" : "свернуть")"
                             @onclick="() => ToggleCollapse(id)">@(isCollapsed ? "▸" : "▾")</button>
-                    <button class="btn btn-icon" title="@(isFocused ? "выйти из фокуса" : "фокус (во весь экран)")"
+                    <button class="btn btn-icon" aria-label="@(isFocused ? "Выйти из фокуса" : "Фокус во весь экран")"
+                            title="@(isFocused ? "выйти из фокуса" : "фокус (во весь экран)")"
                             @onclick="() => ToggleFocus(id)">@(isFocused ? "⤡" : "⤢")</button>
                     @if (session.Agent.State == AgentState.Running)
                     {
                         <button class="btn btn-danger" title="отменить текущий ход"
-                                @onclick="() => CancelTurn(session.Agent.Id)">стоп</button>
+                                @onclick="() => CancelTurn(session.Agent.Id)">⏹ стоп</button>
                     }
                     <button class="btn btn-danger" title="убить агента"
-                            @onclick="() => KillAsync(session.Agent.Id)">убить</button>
+                            @onclick="() => KillAsync(session.Agent.Id)">🗑 убить</button>
                 </div>
 
                 @if (!isCollapsed)
@@ -399,7 +391,7 @@ else
                                 {
                                     <span class="attach-chip">
                                         <span>@(att.Caption ?? att.Path)</span>
-                                        <button type="button" title="Убрать вложение"
+                                        <button type="button" aria-label="Убрать вложение" title="Убрать вложение"
                                                 @onclick="() => RemoveAttachment(id, att)">✕</button>
                                     </span>
                                 }
@@ -408,6 +400,7 @@ else
 
                         <div class="agent-send">
                             <label class="btn btn-attach" title="Прикрепить картинку (png/jpeg/gif/webp)"
+                                   aria-label="Прикрепить картинку"
                                    style="display:inline-flex;align-items:center;cursor:pointer;">
                                 📎
                                 <InputFile OnChange="e => OnAttachmentSelected(id, e)"
@@ -434,9 +427,11 @@ else
                                       @onkeydown="e => OnSendKey(e, session)"
                                       placeholder="Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)" />
                             <button class="btn btn-continue" title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход."
+                                    aria-label="Продолжить генерацию"
                                     disabled="@(!CanContinue(session))"
                                     @onclick="() => ContinueAsync(session)">▶</button>
                             <button class="btn btn-primary" title="Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе."
+                                    aria-label="Отправить сообщение агенту"
                                     @onclick="() => Send(session)">➤</button>
                         </div>
 
@@ -475,6 +470,9 @@ else
                    Role="@RoleLabel(SettingsSession)"
                    Locked="@(SettingsSession?.Agent.Locked ?? false)"
                    SlotPriority="@(SettingsSession?.Agent.SlotPriority ?? 0)"
+                   ServerPreference="@(SettingsSession?.Agent.ServerPreference)"
+                   ProfileServerPreference="@(SettingsSession?.Profile.ServerPreference ?? [])"
+                   GlobalServerPreference="@Supervisor.ServerPreference.AllowedEndpoints"
                    CurrentParentId="@SettingsSession?.Agent.SpawnedBy?.Value"
                    Parents="@ParentOptions()"
                    GenerationInProgress="@AnyAgentRunning()"
@@ -494,7 +492,6 @@ else
     private string spawnProfile = "";
     private string spawnName = "";
     private int spawnSlotPriority;
-    private string spawnServerId = "";
 
     private readonly HashSet<string> pinned = [];
     private readonly HashSet<string> collapsed = [];
@@ -907,21 +904,15 @@ else
     private void OnFinalAnswerToUserChanged(AgentSession session, ChangeEventArgs e) =>
         Supervisor.SetFinalAnswerToUser(session.Agent.Id, e.Value?.ToString() == "user");
 
-    // — Пиннинг сервера на чат (CHAT_SLOTS) + вкл/выкл серверов (SERVER_TOGGLE) —
-
-    /// <summary>
-    /// Эффективный пиннинг чата: пер-чат ServerId либо профильный (CHAT_SLOTS).
-    /// Null — авто (любой доступный endpoint по приоритету).
-    /// </summary>
-    private static string? EffectivePin(AgentSession session) =>
-        session.Agent.ServerId ?? session.Profile.ServerId;
+    // — Приоритеты серверов чата (SERVER_PREFERENCE) + вкл/выкл серверов (SERVER_TOGGLE) —
 
     /// <summary>Чип серверного слота: id сервера, индекс слота, класс точки, тултип.</summary>
     private sealed record SlotChipView(string ServerId, string Slot, string DotClass, string Title);
 
     /// <summary>
     /// Чип серверного слота карточки (паритет с /workspace): живая аренда слота
-    /// (агент держит его прямо сейчас — пульс) либо пин (точка Up/Down).
+    /// (агент держит его прямо сейчас — пульс) либо голова списка приоритетов
+    /// (точка Up/Down).
     /// </summary>
     private SlotChipView? SlotChip(AgentSession session)
     {
@@ -940,35 +931,43 @@ else
                 $"(аренда с {lease.AcquiredAt.LocalDateTime:HH:mm:ss}).");
         }
 
-        if (EffectivePin(session) is { } pin)
+        if (Supervisor.EffectiveServerPreference(session) is { Count: > 0 } preference)
         {
-            if (Slots.IsEndpointDisabled(pin))
+            var head = preference[0];
+            if (Slots.IsEndpointDisabled(head))
             {
-                return new SlotChipView(pin, "", "err",
-                    $"За этим чатом запинен сервер {pin}, но он выключен вручную — ходы уходят на доступный сервер (фолбэк). Включите сервер в настройках или выберите другой.");
+                return new SlotChipView(head, "", "err",
+                    $"Голова списка серверов — {head}, но он выключен вручную — ходы уходят на следующий доступный. Включите сервер в настройках или поправьте список.");
             }
 
-            return Slots.GetState(pin) == EndpointState.Up
-                ? new SlotChipView(pin, "", "ok",
-                    $"За этим чатом запинен сервер {pin} (Up). Ходы пойдут на него, когда освободится слот.")
-                : new SlotChipView(pin, "", "err",
-                    $"За этим чатом запинен сервер {pin}, но он лежит — ходы уходят на доступный сервер (фолбэк).");
+            return Slots.GetState(head) == EndpointState.Up
+                ? new SlotChipView(head, "", "ok",
+                    $"Голова списка серверов — {head} (Up). Ходы пойдут на него, когда освободится слот.")
+                : new SlotChipView(head, "", "err",
+                    $"Голова списка серверов — {head}, но он лежит — ходы уходят на следующий доступный из списка.");
         }
 
         return null;
     }
 
-    private void PinServer(AgentSession session, string? serverId)
+    /// <summary>Быстрый контроль: выбор одного = оверрайд, пусто = наследовать профиль.</summary>
+    private void SetServerPreference(AgentSession session, IReadOnlyList<string> ids)
     {
-        // Endpoint мог быть удалён/выключен между рендером и кликом — не применяем.
-        if (serverId is not null && !Slots.RoutedEndpoints.Any(x => x.Id == serverId && x.Enabled))
+        try
         {
-            return;
+            Supervisor.SetServerPreference(session.Agent.Id, ids.Count == 0 ? null : ids);
+        }
+        catch (InvalidOperationException)
+        {
+            // Endpoint удалён/выключен (SERVER_TOGGLE) между рендером и выбором —
+            // игнор: перерисовка покажет актуальный список.
         }
 
-        Supervisor.SetServerPin(session.Agent.Id, serverId);
         Ui(session.Agent.Id.Value).ServerMenuOpen = false;
     }
+
+    /// <summary>«Забыть» сироту в селекторе: сервер вычищается из всех списков и пинов.</summary>
+    private void ForgetServer(string serverId) => ServerRefs.Forget(serverId);
 
     private void ToggleServerEnabled(string serverId)
     {
@@ -1082,6 +1081,18 @@ else
             }
         }
 
+        if (!SameServerPreference(session.Agent.ServerPreference, payload.ServerPreference))
+        {
+            try
+            {
+                Supervisor.SetServerPreference(id, payload.ServerPreference);
+            }
+            catch (InvalidOperationException ex)
+            {
+                ui.StatusText = ex.Message;
+            }
+        }
+
         var currentParent = session.Agent.SpawnedBy?.Value;
         if (currentParent != payload.ParentId)
         {
@@ -1098,6 +1109,10 @@ else
 
         StateHasChanged();
     }
+
+    /// <summary>Равенство списков приоритетов серверов (null — наследовать профиль).</summary>
+    private static bool SameServerPreference(IReadOnlyList<string>? a, IReadOnlyList<string>? b) =>
+        a is null == b is null && (a is null || a.SequenceEqual(b!));
 
     // — Драфт ввода (паритет с чатом: localStorage, тот же ключ) —
 
@@ -1303,12 +1318,10 @@ else
         }
 
         var name = string.IsNullOrWhiteSpace(spawnName) ? spawnProfile : spawnName;
-        Supervisor.Spawn(spawnProfile, name, slotPriority: spawnSlotPriority,
-            serverId: string.IsNullOrWhiteSpace(spawnServerId) ? null : spawnServerId);
+        Supervisor.Spawn(spawnProfile, name, slotPriority: spawnSlotPriority);
         showSpawnForm = false;
         spawnName = "";
         spawnSlotPriority = 0;
-        spawnServerId = "";
     }
 
     /// <summary>
@@ -1346,6 +1359,56 @@ else
         _confirmKillId = null;
         await Supervisor.Kill(id);
     }
+
+    /// <summary>Копирование id агента в буфер обмена (клик по id в шапке карточки).</summary>
+    private async Task CopyAgentIdAsync(string agentId)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("copyToClipboard", agentId);
+            Ui(agentId).StatusText = "id агента скопирован в буфер обмена";
+        }
+        catch
+        {
+            Ui(agentId).StatusText = "Буфер обмена недоступен";
+        }
+    }
+
+    /// <summary>
+    /// Заполненность контекста для мини-бара на карточке: оценка текущего
+    /// разговора (chars/4 — та же метрика, что у компакции) против окна
+    /// сервера (ContextLimit последнего сервера чата). Null — окно неизвестно
+    /// (сервер не разрешён / лимит не задан): бар скрываем, числа остаются.
+    /// </summary>
+    private TokenMeterView? TokenMeter(AgentSession session)
+    {
+        if (session.LastServerId is not { } serverId)
+        {
+            return null;
+        }
+
+        var endpoint = Slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
+        if (endpoint is null)
+        {
+            return null;
+        }
+
+        var profile = Slots.ModelProfiles.Find(endpoint);
+        var limit = profile?.ContextFor(endpoint) ?? endpoint.ContextLimit;
+        if (limit <= 0)
+        {
+            return null;
+        }
+
+        var used = ContextCompactor.EstimateTokens(session.ConversationSnapshot());
+        var percent = (int)Math.Clamp(used * 100L / limit, 0, 100);
+        return new TokenMeterView(
+            percent,
+            percent >= 90 ? "crit" : percent >= 70 ? "warn" : "",
+            $"Контекст ≈ {used:N0} из {limit:N0} токенов (окно сервера {serverId})");
+    }
+
+    private sealed record TokenMeterView(int Percent, string Class, string Title);
 
     private static string Truncate(string text, int max) =>
         string.IsNullOrEmpty(text) ? "" : text.Length <= max ? text : text[..max] + "…";

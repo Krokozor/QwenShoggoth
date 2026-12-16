@@ -3,10 +3,11 @@
 
 <h1>Сборки</h1>
 
+@* UI-ревью 2026-12-16: длинный технический путь убран в моно-бейдж с тултипом,
+   в заголовке остались только живые метрики. *@
 <p class="muted">
-    Каталог версий: <code>@Rebuild.RunDir</code> ·
-    активная: <strong>@(active ?? "—")</strong> ·
-    хранится версий: @Rebuild.KeepVersions
+    Активная: <strong>@(active ?? "—")</strong> · хранится версий: @Rebuild.KeepVersions
+    <code class="path-badge" title="@Rebuild.RunDir">@ShortenPath(Rebuild.RunDir)</code>
 </p>
 
 <div class="toolbar">
@@ -38,21 +39,42 @@ else
 {
     <table class="data-table">
         <thead>
-            <tr><th>Версия</th><th>Время</th><th>Статус</th></tr>
+            <tr>
+                <th>Версия</th><th>Время</th>
+                @if (HasFailures)
+                {
+                    <th>Статус</th>
+                }
+            </tr>
         </thead>
         <tbody>
             @foreach (var entry in entries.OrderByDescending(e => e.Timestamp))
             {
                 <tr>
-                    <td><code>@entry.Id</code></td>
-                    <td>@entry.Timestamp.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss")</td>
                     <td>
-                        <span class="badge @StatusClass(entry.Status)">@RuStatus(entry.Status)</span>
+                        <code>@entry.Id</code>
+                        @if (entry.Id == active)
+                        {
+                            <span class="badge badge-ok" title="Эта версия сейчас запущена (pointer run/current.txt)">▶ активная</span>
+                        }
                     </td>
+                    <td>@entry.Timestamp.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                    @if (HasFailures)
+                    {
+                        <td>
+                            <span class="badge @StatusClass(entry.Status)">@RuStatus(entry.Status)</span>
+                        </td>
+                    }
                 </tr>
             }
         </tbody>
     </table>
+    @if (!HasFailures)
+    {
+        @* UI-ревью 2026-12-16: колонка «задеплоена» у всех версий — шум;
+           прячем её, пока нет ни одного отличного исхода. *@
+        <p class="muted">Все записанные сборки завершились успешно — колонка статусов скрыта.</p>
+    }
 }
 
 @code {
@@ -136,6 +158,19 @@ else
         BuildStatus.FailedGate => "квота не пройдена",
         _ => status.ToString(),
     };
+
+    /// <summary>
+    /// Есть ли в журнале сборки с неуспешным итогом: если все «задеплоена»,
+    /// колонка статусов — шум (UI-ревью 2026-12-16), прячем её.
+    /// </summary>
+    private bool HasFailures => entries.Any(e => e.Status != BuildStatus.Deployed);
+
+    /// <summary>Путь к каталогу версий в бейдж: хвост из двух сегментов, полный — в тултипе.</summary>
+    private static string ShortenPath(string path)
+    {
+        var parts = path.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length <= 2 ? path : "…\\" + string.Join('\\', parts[^2..]);
+    }
 
     private static string StatusClass(BuildStatus status) => status switch
     {

@@ -391,17 +391,16 @@ public sealed partial class CoreReviewTests : IDisposable
         var template = new WorkflowTemplate
         {
             Name = "Moved between machines",
-            Profiles = [new AgentProfile { Id = "alt", ServerId = "b" }],
+            Profiles = [new AgentProfile { Id = "alt", ServerPreference = ["b"] }],
             Agents =
             [
-                new WorkflowAgentSpec { Key = "one", ProfileId = "alt", ServerId = "unavailable" },
-                new WorkflowAgentSpec { Key = "two", ProfileId = "alt" },
+                new WorkflowAgentSpec { Key = "one", ProfileId = "alt" },
             ],
         };
         _slots.SetEnabled("b", false);
         var service = new WorkflowService(p.Supervisor);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.ApplyAsync(template));
-        Assert.Contains("unavailable", error.Message);
+        Assert.Contains("b", error.Message);
         Assert.Contains("выключен", error.Message);
         Assert.True(p.Supervisor.IsAgentAlive(original), "The old team was removed before validating the server");
     }

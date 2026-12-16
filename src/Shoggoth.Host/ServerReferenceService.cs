@@ -1,6 +1,6 @@
 using Shoggoth.Core.Background;
 using Shoggoth.Core.Projects;
-using Shoggoth.Core.Workflows;
+using Shoggoth.Core.Slots;
 using Shoggoth.Infrastructure.Config;
 using Shoggoth.Infrastructure.Profiles;
 
@@ -8,10 +8,11 @@ namespace Shoggoth.Host;
 
 /// <summary>
 /// Единая точка «забыть сервер»: вычищает Id endpoint'а из всех мест, где он
-/// может быть упомянут, — пины агентов, пины профилей, белые списки фоновых
-/// джоб и пины воркфлоу. Сами хранилища остаются на своих местах (state.json,
-/// profiles/*.json, background.json, workflows/*.json); консолидировано именно
-/// действие — по образцу <c>RenameServerReferences</c> при переименовании.
+/// может быть упомянут, — пины агентов, пины профилей, глобальные приоритеты
+/// серверов и белые списки фоновых джоб. Сами хранилища остаются на своих
+/// местах (state.json, profiles/*.json, server-preference.json,
+/// background.json); консолидировано именно действие — по образцу
+/// <c>RenameServerReferences</c> при переименовании.
 /// </summary>
 public sealed class ServerReferenceService
 {
@@ -23,7 +24,11 @@ public sealed class ServerReferenceService
     private readonly List<Action<string>> _cleanups = new();
     private readonly object _gate = new();
 
-    public ServerReferenceService(ProjectRegistry projects, BackgroundJobOptions background, ConfigPaths paths)
+    public ServerReferenceService(
+        ProjectRegistry projects,
+        BackgroundJobOptions background,
+        ConfigPaths paths,
+        ServerPreferenceOptions? serverPreference = null)
     {
         _projects = projects;
         _background = background;
@@ -32,7 +37,18 @@ public sealed class ServerReferenceService
         // сервер» трогает все списки единообразно, а новые места хранения
         // подключаются тем же RegisterCleanup.
         RegisterCleanup(ForgetFromBackground);
-        RegisterCleanup(ForgetFromWorkflows);
+        if (serverPreference is not null)
+        {
+            // Write-through: правка в памяти без сохранения в файл жила бы до
+            // рестарта — забытый сервер воскресал бы из server-preference.json.
+            RegisterCleanup(id =>
+            {
+                if (serverPreference.AllowedEndpoints.Remove(id))
+                {
+                    ServerPreferenceStore.Save(_paths.ServerPreferenceFile, serverPreference);
+                }
+            });
+        }
     }
 
     /// <summary>
@@ -48,8 +64,8 @@ public sealed class ServerReferenceService
 
     /// <summary>
     /// Забывает сервер: сбрасывает пины агентов и профилей в авто, убирает Id из
-    /// белых списков джоб и из воркфлоу. Возвращает число разпиненных агентов
-    /// (для отчёта в UI).
+    /// глобальных приоритетов и белых списков джоб. Возвращает число разпиненных
+    /// агентов (для отчёта в UI).
     /// </summary>
     public int Forget(string serverId)
     {
@@ -60,17 +76,16 @@ public sealed class ServerReferenceService
             agents = supervisor.ForgetServerPin(serverId);
             foreach (var profile in supervisor.Profiles.Values)
             {
-                if (string.Equals(profile.ServerId, serverId, StringComparison.Ordinal))
+                if (profile.ServerPreference.Remove(serverId))
                 {
-                    profile.ServerId = null;
                     ProfileStore.Save(_paths.ProfilesDirectory, profile);
                 }
             }
         }
 
-        // Зарегистрированные чистки (белые списки джоб, воркфлоу и любые
-        // будущие контексты). Снимок списка — на случай регистрации во время
-        // обхода.
+        // Зарегистрированные чистки (глобальные приоритеты, белые списки джоб
+        // и любые будущие контексты). Снимок списка — на случай регистрации во
+        // время обхода.
         Action<string>[] cleanups;
         lock (_gate) cleanups = _cleanups.ToArray();
         foreach (var cleanup in cleanups) cleanup(serverId);
@@ -93,28 +108,6 @@ public sealed class ServerReferenceService
         if (changed)
         {
             BackgroundConfigStore.Save(_paths.BackgroundFile, _background);
-        }
-    }
-
-    private void ForgetFromWorkflows(string serverId)
-    {
-        var dir = Path.Combine(_paths.ConfigDirectory, "workflows");
-        foreach (var template in WorkflowStore.Load(dir))
-        {
-            var changed = false;
-            foreach (var agent in template.Agents)
-            {
-                if (string.Equals(agent.ServerId, serverId, StringComparison.Ordinal))
-                {
-                    agent.ServerId = null;
-                    changed = true;
-                }
-            }
-
-            if (changed)
-            {
-                WorkflowStore.Save(dir, template);
-            }
         }
     }
 }

@@ -34,6 +34,16 @@ public static class ProfileLoader
                     continue;
                 }
 
+                // Миграция легаси-пина (SERVER_PREFERENCE): одиночный serverId
+                // старого профиля становится списком из одного элемента.
+                // `is not { Count: > 0 }` — null-безопасно: «serverPreference»: null
+                // в битом/ручном JSON не должен ронять загрузку (политика файла).
+                if (profile.ServerId is { } legacy && profile.ServerPreference is not { Count: > 0 })
+                {
+                    profile.ServerPreference = [legacy];
+                    profile.ServerId = null;
+                }
+
                 result.Add(profile);
             }
             catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
@@ -103,7 +113,7 @@ public static class ProfileLoader
           "resultContract": "Финальный ответ — отчёт человеку: что сделано, состояние канбана (задачи/агенты), что заблокировано, что дальше.",
           "allowedTools": [],
           "deniedTools": [],
-          "serverId": null,
+          "serverPreference": [],
           "limits": { "temperature": 0.3, "maxTokens": 4096 }
         }
         """;
@@ -117,7 +127,7 @@ public static class ProfileLoader
           "resultContract": "Отчёт директору: состояние команды (кого нанял, что делает), прогресс по задачам, проблемы и эскалации.",
           "allowedTools": [],
           "deniedTools": ["rebuild_harness"],
-          "serverId": null,
+          "serverPreference": [],
           "limits": { "temperature": 0.3, "maxTokens": 4096 }
         }
         """;
@@ -131,7 +141,7 @@ public static class ProfileLoader
           "resultContract": "Отчёт для директора: что сделано; ключевые результаты; пути к созданным/изменённым файлам; предположения; что не получилось и почему.",
           "allowedTools": [],
           "deniedTools": ["create_task", "list_tasks", "move_task", "assign_task", "spawn_agent", "kill_agent", "send_to_agent", "list_agents", "set_slot_priority", "agent_status", "read_agent", "delegate_task", "merge_branch", "review_task", "rebuild_harness"],
-          "serverId": null,
+          "serverPreference": [],
           "limits": { "temperature": 0.2, "maxTokens": 4096 }
         }
         """;

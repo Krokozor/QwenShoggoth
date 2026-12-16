@@ -45,11 +45,14 @@
                         </button>
                     }
                     <hr />
-                    <button @onclick="OpenCreate" title="Создать новый проект (предыдущий встанет на паузу)">＋ Новый проект…</button>
+                    <button @onclick="OpenCreate" title="Создать новый проект (предыдущий встанет на паузу)">＋ Новый проект</button>
                     <button @onclick="OpenRename" disabled="@(Projects.Active is null)"
-                            title="Переименовать активный проект">✎ Переименовать…</button>
+                            title="Переименовать активный проект">✎ Переименовать</button>
                     <button class="danger" @onclick="OpenDelete" disabled="@(Projects.Active is null)"
-                            title="Удалить активный проект вместе со всеми чатами">🗑 Удалить…</button>
+                            title="Удалить активный проект вместе со всеми чатами">🗑 Удалить</button>
+                    <hr />
+                    <button @onclick="OpenWorkflows" disabled="@(Projects.Active is null)"
+                            title="Воркфлоу команды: сохранить состав, применить/экспорт/импорт шаблон (per-project)">🧩 Воркфлоу</button>
                 </div>
             }
         </div>
@@ -170,7 +173,7 @@
                                 <svg class="icon" aria-hidden="true"><use href="#i-bell" /></svg>
                                 @notice
                             </span>
-                            <button class="btn" @onclick="() => DismissNotice(notice)">✕</button>
+                            <button class="btn" aria-label="Скрыть уведомление" @onclick="() => DismissNotice(notice)">✕</button>
                         </div>
                     }
                 </div>
@@ -196,7 +199,7 @@
                 <input class="field repo-path-field" @bind="newRepoPath" @bind:event="oninput"
                        @onkeydown="OnCreateKeydown"
                        placeholder="Папка проекта (опционально) — станет репозиторием" />
-                <button class="btn" title="Выбрать папку…"
+                <button class="btn" aria-label="Выбрать папку проекта" title="Выбрать папку…"
                         disabled="@pickingFolder" @onclick="BrowseRepoPath">📁</button>
             </div>
             @if (RepoPathError is { } repoError)
@@ -254,6 +257,10 @@
     </div>
 }
 
+@* Палитра команд (Cmd/Ctrl+K): висит поверх всего, открывается хоткеем
+   из command-palette.js (см. Components/CommandPalette.razor). *@
+<CommandPalette />
+
 @* Иконки (inline SVG-спрайт, UI_PLAN §D2). *@
 <svg style="display: none" aria-hidden="true">
     <symbol id="i-work" viewBox="0 0 16 16">
@@ -281,8 +288,25 @@
     </symbol>
 </svg>
 
+@* TOOLBAR_WIDGETS: воркфлоу команды — per-project операция, открывается из
+   меню проектов (левый свитчер), рядом с созданием/переименованием/удалением. *@
+@if (Projects.Active is { } wfProject)
+{
+    <WorkflowsModal Visible="_workflowsOpen"
+                    Supervisor="wfProject.Supervisor"
+                    OnClose="() => _workflowsOpen = false" />
+}
+
 @code {
     private readonly HashSet<string> _dismissedNotices = new(StringComparer.Ordinal);
+
+    private bool _workflowsOpen;
+
+    private void OpenWorkflows()
+    {
+        menuOpen = false;
+        _workflowsOpen = true;
+    }
 
     private bool navigationOpen;
 

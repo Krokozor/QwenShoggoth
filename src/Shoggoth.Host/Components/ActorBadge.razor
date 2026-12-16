@@ -1,0 +1,19 @@
+@* Актор события в списках: «agent:{id}» показываем бейджем с коротким id
+   (полный — в тултипе), остальные (human/system/runtime/…) — как есть.
+   Раньше id приклеивался к слову («agented31b088») — UI-ревью 2026-12-16. *@
+
+@if (Shoggoth.Core.Events.Actors.IsAgent(Actor))
+{
+    <span class="badge badge-agent" title="@Actor">🤖 @Short(Shoggoth.Core.Events.Actors.ParseAgentId(Actor) ?? Actor)</span>
+}
+else
+{
+    <span>@Actor</span>
+}
+
+@code {
+    [Parameter] public string Actor { get; set; } = "";
+
+    /// <summary>Короткий вид id агента: первые 8 символов (полный — в title).</summary>
+    private static string Short(string id) => id.Length <= 8 ? id : id[..8];
+}

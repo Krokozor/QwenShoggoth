@@ -155,14 +155,14 @@ public class ServerToggleTests : IDisposable
         _events.Read().Where(e => e.Type == type).ToList();
 
     [Fact]
-    public void SetServerPin_DisabledEndpoint_ThrowsWithoutMutation()
+    public void SetServerPreference_DisabledEndpoint_ThrowsWithoutMutation()
     {
         var supervisor = CreateSupervisor();
         var id = supervisor.Spawn("worker", "W-1");
         _slots.SetEnabled("b", false);
 
-        Assert.Throws<InvalidOperationException>(() => supervisor.SetServerPin(id, "b"));
-        Assert.Null(supervisor.GetSession(id).Agent.ServerId);
+        Assert.Throws<InvalidOperationException>(() => supervisor.SetServerPreference(id, ["b"]));
+        Assert.Null(supervisor.GetSession(id).Agent.ServerPreference);
         Assert.Empty(EventsOfType("agent.server_pinned"));
     }
 
@@ -173,28 +173,26 @@ public class ServerToggleTests : IDisposable
         _slots.SetEnabled("b", false);
 
         Assert.Throws<InvalidOperationException>(
-            () => supervisor.Spawn("worker", "W-1", serverId: "b"));
+            () => supervisor.Spawn("worker", "W-1", serverPreference: ["b"]));
     }
 
     [Fact]
-    public async Task MidTurn_ServerDisabled_MigratesToAvailable_PinKept()
+    public async Task MidTurn_ServerDisabled_StaysOnCurrent_NoAutoFallback()
     {
         var supervisor = CreateSupervisor();
-        var id = supervisor.Spawn("worker", "W-1", serverId: "a");
+        var id = supervisor.Spawn("worker", "W-1", serverPreference: ["a"]);
         _tools.Register(new DisableServerTool(_slots, "a"));
 
-        // Шаг 1 на «a»: тулза выключает сервер посреди хода.
+        // Шаг 1 на «a»: тулза выключает сервер посреди хода. Явный список —
+        // ограничение: ход НЕ падает на авто-выбор («b»), остаётся на «a».
         _llm.EnqueueToolCall("disable_server", "{}");
-        // Шаг 2 уже должен быть на «b»: пин «a» выключен → ResolveEndpoint фолбэкит.
-        _llm.EnqueueText("Ответ с B");
+        _llm.EnqueueText("Ответ с A");
 
         await supervisor.RunTurnAsync(id);
 
-        Assert.Equal("b", supervisor.GetSession(id).LastServerId);
-        // Пинг СОХРАНЁН: при повторном включении «a» чат вернётся на него.
-        Assert.Equal("a", supervisor.GetSession(id).Agent.ServerId);
-        // Аренда на выключенном сервере освобождена.
-        Assert.Equal(0, _slots.GetGate("a")!.Active);
+        Assert.Equal("a", supervisor.GetSession(id).LastServerId);
+        // Список СОХРАНЁН: при повторном включении «a» чат вернётся на него.
+        Assert.Equal("a", supervisor.GetSession(id).Agent.ServerPreference!.Single());
     }
 
     /// <summary>Тестовая тулза: выключает сервер посреди хода (SERVER_TOGGLE).</summary>

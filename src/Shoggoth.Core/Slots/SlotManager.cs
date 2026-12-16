@@ -378,6 +378,260 @@ public sealed partial class SlotManager
     private bool HasFreeSlot(ServerEndpoint endpoint) =>
         _gates.TryGetValue(endpoint.Id, out var gate) && gate.Active < gate.Capacity;
 
+    /// <summary>Стратегия выбора сервера при нехватке контекста (настройка явного списка).</summary>
+    public enum CompactionStrategy
+    {
+        /// <summary>Строгий порядок: сжимаем на первом сервере, который может обслужить ход
+        /// (даже если следующий влезает целиком без сжатия). Дефолтное поведение.</summary>
+        CompressOnFirstMatch,
+        /// <summary>Сначала без сжатия: берём сервер, где полный ход влезает; если нет —
+        /// откатываемся к первому, способному сжаться. Осознанное исключение из строгого порядка.</summary>
+        FirstWithoutCompaction,
+    }
+
+    /// <summary>Вердикт одного кандидата на ход — срез проверки #73, вынесенный
+    /// для явного списка без полного пересорта <see cref="Baseline"/>.</summary>
+    private enum CandidateVerdict
+    {
+        /// <summary>Влезает целиком (без сжатия) и есть свободное устройство + допуск — берём сейчас.</summary>
+        Ready,
+        /// <summary>Возможности есть, но контекста не хватает — может обслужить со сжатием.</summary>
+        Compaction,
+        /// <summary>Влезает, но сейчас нет свободного устройства/допуска — ждём устройство (skipBusy может пропустить).</summary>
+        Busy,
+        /// <summary>Снимок шлюза устарел — ждём свежего опроса (не можем определить).</summary>
+        Wait,
+        /// <summary>Не может обслужить ход (несовместим/выключен) — к следующему в списке.</summary>
+        Skip,
+    }
+
+    /// <summary>
+    /// Проверяет ОДИН endpoint-кандидат на требования хода. Не занимает слот, не
+    /// тратит пробу, не шлёт в сеть. Собирается из хелперов #73 (<see cref="FindDevice"/>/
+    /// <see cref="HasAdmission"/>/<see cref="TurnRequirements.Fits"/>), ядро Baseline/
+    /// SelectExact не рефакторит. <paramref name="reason"/> — человекочитаемая причина
+    /// (для диагностики/UI).
+    /// </summary>
+    private CandidateVerdict EvaluateCandidate(ServerEndpoint endpoint, TurnRequirements? requirements, out string reason)
+    {
+        if (!IsAvailable(endpoint))
+        {
+            reason = "выключен или недоступен";
+            return CandidateVerdict.Skip;
+        }
+
+        if (!endpoint.ExactRouting)
+        {
+            // Прямой сервер: пула устройств нет — свободный слот есть Ready, занят — Busy.
+            if (HasFreeSlot(endpoint))
+            {
+                reason = "есть свободный слот";
+                return CandidateVerdict.Ready;
+            }
+            reason = "все слоты заняты";
+            return CandidateVerdict.Busy;
+        }
+
+        // Шлюз (ExactRouting): пул устройств из снимка.
+        if (!Ready)
+        {
+            reason = "снимок ёмкости шлюза устарел — ждём свежего опроса";
+            return CandidateVerdict.Wait;
+        }
+
+        var profile = ModelProfiles.Find(endpoint) ?? new();
+        var adjusted = (requirements ?? new TurnRequirements(0, 0, false, false)).ForProfile(endpoint, profile);
+
+        // Жёсткие возможности: есть ли устройство с моделью + требованиями?
+        // Если нет — Skip (не обслужит ход даже со сжатием).
+        if (!_capacity!.Devices.Any(d => adjusted.FitsCapabilities(d, endpoint, substitute: false)))
+        {
+            reason = "нет устройства с требуемой моделью/возможностями";
+            return CandidateVerdict.Skip;
+        }
+
+        // Контекст: влезает ли полный ход БЕЗ сжатия?
+        if (_capacity.Devices.Any(d => adjusted.Fits(d, endpoint, substitute: false)))
+        {
+            // Влезает — есть ли свободное устройство + локальный допуск?
+            if (HasAdmission(endpoint) && FindDevice(endpoint, adjusted, substitute: false, preview: true) is not null)
+            {
+                reason = "есть свободное совместимое устройство и локальный допуск";
+                return CandidateVerdict.Ready;
+            }
+            reason = "контекст влезает, но совместимое устройство занято";
+            return CandidateVerdict.Busy;
+        }
+
+        // Полный ход не влезает — поможет ли сжатие? (предрасчёт: дословный хвост)
+        if (adjusted.CompactedPrompt > 0)
+        {
+            var compacted = adjusted with { Prompt = adjusted.CompactedPrompt };
+            if (_capacity.Devices.Any(d => compacted.Fits(d, endpoint, substitute: false)))
+            {
+                reason = "полный ход не влезает, но сожмётся";
+                return CandidateVerdict.Compaction;
+            }
+        }
+        reason = "контекст не влезает и со сжатием не влезет";
+        return CandidateVerdict.Skip;
+    }
+
+    /// <summary>
+    /// Endpoint'а для агента с приоритетами серверов (SERVER_PREFERENCE):
+    /// preference null/пусто — авто (свободные слоты + глобальный Priority,
+    /// как <see cref="ResolveEndpoint"/> с null); непусто — идём по списку в
+    /// порядке согласно <paramref name="strategy"/>. <paramref name="skipBusy"/>
+    /// — считать Busy пропуском (переходить к следующему). Если ничего не
+    /// подошло — null: агент ЖДЁТ, без фолбэка на авто (решение владельца: юзер
+    /// знает, какая модель нужна задаче; тихая подмена ломает ожидание).
+    /// <paramref name="requirements"/> — требования хода для проверки кандидата
+    /// (null — мягкая проверка: только наличие модели).
+    /// </summary>
+    public ServerEndpoint? TryResolveFromPreference(
+        IReadOnlyList<string>? preference,
+        TurnRequirements? requirements = null,
+        CompactionStrategy strategy = CompactionStrategy.CompressOnFirstMatch,
+        bool skipBusy = false)
+    {
+        lock (_gate)
+        {
+            if (preference is null || preference.Count == 0)
+            {
+                var available = _endpoints.Where(IsAvailable).ToList();
+                var withFreeSlot = available.Where(HasFreeSlot).ToList();
+                return (withFreeSlot.Count > 0 ? withFreeSlot : available)
+                    .OrderByDescending(endpoint => endpoint.Priority)
+                    .ThenBy(endpoint => endpoint.Id, StringComparer.Ordinal)
+                    .FirstOrDefault();
+            }
+
+            // Позиции в словарь (первое вхождение побеждает) — как в
+            // TryResolveFromAllowed: порядок списка и есть приоритет.
+            var position = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (var i = 0; i < preference.Count; i++)
+            {
+                position.TryAdd(preference[i], i);
+            }
+
+            // Оцениваем кандидатов в порядке списка (skipBusy: Busy → Skip).
+            var evaluated = _endpoints
+                .Where(e => position.ContainsKey(e.Id))
+                .OrderBy(e => position[e.Id])
+                .ThenBy(e => e.Id, StringComparer.Ordinal)
+                .Select(e => (Endpoint: e, Verdict: ApplySkipBusy(EvaluateCandidate(e, requirements, out _), skipBusy)))
+                .ToArray();
+
+            if (strategy == CompactionStrategy.FirstWithoutCompaction)
+            {
+                // Проход 1: сервер, где полный ход влезает БЕЗ сжатия (Ready или Busy —
+                // Busy просто ждёт устройство, а не сжатие).
+                var noCompaction = evaluated.FirstOrDefault(x =>
+                    x.Verdict is CandidateVerdict.Ready or CandidateVerdict.Busy);
+                if (noCompaction.Endpoint is not null)
+                {
+                    return noCompaction.Endpoint;
+                }
+                // Проход 2: первый, кто обслужит ход со сжатием (Compaction или Wait).
+                var withCompaction = evaluated.FirstOrDefault(x =>
+                    x.Verdict is CandidateVerdict.Compaction or CandidateVerdict.Wait);
+                if (withCompaction.Endpoint is not null)
+                {
+                    return withCompaction.Endpoint;
+                }
+                return null;
+            }
+
+            // CompressOnFirstMatch: первый не-Skip (строгий порядок, порядок свят).
+            var first = evaluated.FirstOrDefault(x => x.Verdict != CandidateVerdict.Skip);
+            return first.Endpoint is not null ? first.Endpoint : null;
+        }
+    }
+
+    private static CandidateVerdict ApplySkipBusy(CandidateVerdict verdict, bool skipBusy) =>
+        skipBusy && verdict == CandidateVerdict.Busy ? CandidateVerdict.Skip : verdict;
+
+    /// <summary>
+    /// То же, что <see cref="TryResolveFromPreference"/>, но бросает, когда
+    /// endpoint'а нет: пустой preference и ничего доступного —
+    /// InvalidOperationException (жёсткая ошибка, как раньше); непустой список
+    /// и ничего доступного — ServerListUnavailableException (агент ждёт:
+    /// ретраи хода трактуют его как «сервер недоступен»).
+    /// </summary>
+    public ServerEndpoint ResolveEndpointFromPreference(IReadOnlyList<string>? preference, TurnRequirements? requirements = null,
+        CompactionStrategy strategy = CompactionStrategy.CompressOnFirstMatch, bool skipBusy = false)
+    {
+        var endpoint = TryResolveFromPreference(preference, requirements, strategy, skipBusy);
+        if (endpoint is not null)
+        {
+            return endpoint;
+        }
+
+        return preference is { Count: > 0 }
+            ? throw new ServerListUnavailableException(
+                "Ни один сервер из списка приоритетов недоступен — агент ждёт восстановления")
+            : throw new InvalidOperationException(
+                "Нет доступных LLM endpoint'ов (все Down/выключены или список пуст)");
+    }
+
+    /// <summary>Клиент для агента с приоритетами серверов (см. <see cref="TryResolveFromPreference"/>).</summary>
+    public ILlmClient ResolveFromPreference(IReadOnlyList<string>? preference, int slotPriority = 0, string? agentId = null, TurnRequirements? requirements = null) =>
+        Wrap(ResolveEndpointFromPreference(preference, requirements), slotPriority, agentId);
+
+    /// <summary>Endpoint + клиент для агента с приоритетами серверов.</summary>
+    public (ServerEndpoint Endpoint, ILlmClient Client) ResolveWithEndpointFromPreference(
+        IReadOnlyList<string>? preference, int slotPriority, string? agentId = null, TurnRequirements? requirements = null)
+    {
+        var endpoint = ResolveEndpointFromPreference(preference, requirements);
+        return (endpoint, Wrap(endpoint, slotPriority, agentId));
+    }
+
+    /// <summary>
+    /// Аренда слота на весь ход с приоритетами серверов (SLOT_LIFETIME).
+    /// <paramref name="requirements"/> просачиваются в аренду: без них device-routing
+    /// (#73) для ходов не работает — <c>WaitForDevice</c>/<c>AddressedAsync</c> берут
+    /// требования именно отсюда (<see cref="TurnSlotLease.Requirements"/>). В
+    /// preference-режиме подмену модели НЕ делаем (список юзера — вся политика),
+    /// поэтому <c>Substitute=false</c>; device-preview для ExactRouting — как в
+    /// <see cref="AcquireTurnLease"/>.
+    /// </summary>
+    public TurnSlotLease AcquireTurnLeaseFromPreference(
+        IReadOnlyList<string>? preference, int slotPriority, string? agentId = null,
+        TurnRequirements? requirements = null,
+        CompactionStrategy strategy = CompactionStrategy.CompressOnFirstMatch, bool skipBusy = false)
+    {
+        // Авто (явного списка нет) — полный device-routing #73: Baseline/SelectExact
+        // с подменой внутри групп совместимости. Preference-режим — ниже.
+        if (preference is null || preference.Count == 0)
+            return AcquireTurnLease(null, slotPriority, agentId, requirements);
+
+        var endpoint = ResolveEndpointFromPreference(preference, requirements, strategy, skipBusy);
+        lock (_gate)
+        {
+            if (!_gates.TryGetValue(endpoint.Id, out var gate))
+            {
+                throw new InvalidOperationException(
+                    $"Endpoint '{endpoint.Id}' удалён между выбором и арендой слота");
+            }
+
+            Grant? preview = endpoint.ExactRouting
+                ? FindDevice(endpoint, requirements ?? new TurnRequirements(0, 0, false, false),
+                    substitute: false, preview: true)
+                : null;
+
+            var client = new SlotLeaseLlmClient(
+                _clientFactory(endpoint),
+                endpoint,
+                gate,
+                slotPriority,
+                agentId,
+                this,
+                holdSlot: true) { Substitute = false, Requirements = requirements };
+            if (endpoint.ExactRouting) _starting.Add(client, preview?.Key);
+            return new TurnSlotLease(this, endpoint, client) { RequestedPin = endpoint.Id };
+        }
+    }
+
     /// <summary>Клиент для агента: выбранный endpoint + аренда слота + репортинг здоровья.</summary>
     public ILlmClient Resolve(string? pinnedServerId) => Resolve(pinnedServerId, slotPriority: 0);
 

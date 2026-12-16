@@ -63,7 +63,6 @@ public static class WorkflowSerializer
                 Name = agent.Name,
                 SystemPrompt = agent.SystemPromptOverride,
                 Persistent = agent.Persistent,
-                ServerId = agent.ServerId,
                 SlotPriority = agent.SlotPriority,
                 Locked = agent.Locked,
                 ParentKey = parentKey,

@@ -259,10 +259,10 @@ public sealed class TurnTraceTests : IDisposable
         var fail = new FailedClient(new LlmHttpStatusException(500, "secret-error"));
         var supervisor = Create(new SlotManager([Endpoint("a"), Endpoint("b")], e => e.Id == "a" ? fail : _llm));
         var task = _board.Create("secret-task");
-        var id = supervisor.Spawn("worker", "secret-agent", taskId: task.Id, serverId: "a");
+        var id = supervisor.Spawn("worker", "secret-agent", taskId: task.Id, serverPreference: new[] { "a" });
         fail.OnAttempt = () =>
         {
-            supervisor.SetServerPin(id, "b");
+            supervisor.SetServerPreference(id, new[] { "b" });
             supervisor.GetSession(id).Agent.CurrentTaskId = null;
         };
         supervisor.Send(id, "secret-prompt");

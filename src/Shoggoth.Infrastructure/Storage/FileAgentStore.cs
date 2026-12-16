@@ -315,7 +315,7 @@ public sealed class FileAgentStore : IAgentStore, ITurnTraceStore
             Persistent = record.Persistent,
             CurrentTaskId = record.CurrentTaskId,
             Version = record.Version,
-            ServerId = record.ServerId,
+            ServerPreference = record.ServerPreference,
             WorkDir = record.WorkDir,
             UsesTaskWorktree = record.UsesTaskWorktree,
             SlotPriority = record.SlotPriority,

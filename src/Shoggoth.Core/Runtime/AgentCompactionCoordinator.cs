@@ -117,9 +117,10 @@ public sealed class AgentCompactionCoordinator
         {
             (endpoint, client) = ResolveForCompaction(session, turnClient);
         }
-        catch (InvalidOperationException)
+        catch (Exception ex) when (ex is InvalidOperationException or ServerListUnavailableException)
         {
-            // нет доступных endpoint'ов
+            // нет доступных endpoint'ов (в т.ч. список приоритетов исчерпан —
+            // SERVER_PREFERENCE): деградируем к фиксированному порогу
         }
 
         if (!await NeedsCompactionAsync(session, snapshot, endpoint, client, cancellationToken))
@@ -247,7 +248,9 @@ public sealed class AgentCompactionCoordinator
             // переиспользует его клиент (QP-паттерн: сервисные вызовы идут
             // на слоте суммаризируемой сессии). Иначе на MaxParallel=1 она
             // встала бы в очередь за слотом, освободимым только после хода.
-            var pin = session.Agent.ServerId ?? session.Profile.ServerId;
+            var pin = session.Agent.ServerPreference is { Count: > 0 } ? session.Agent.ServerPreference[0]
+                : session.Profile.ServerPreference is { Count: > 0 } ? session.Profile.ServerPreference[0]
+                : session.Profile.ServerId;
             var warmClient = warm is { IsHeld: true } && (pin is null || pin == warm.ServerId)
                 && warm.CanReuse(pin: pin) ? warm.Client : null;
             if (warmClient is null) warm?.Release();

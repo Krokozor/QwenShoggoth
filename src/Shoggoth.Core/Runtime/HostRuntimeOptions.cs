@@ -80,6 +80,22 @@ public sealed class HostRuntimeOptions
     /// </summary>
     public int SlotWaitTimeoutSeconds { get; set; } = 300;
 
+    /// <summary>
+    /// Стратегия сжатия при выборе сервера из явного списка (SERVER_PREFERENCE):
+    /// «compress_on_first_match» (дефолт, строгий порядок: сжимаем на первом
+    /// сервере, способном обслужить ход) или «first_without_compaction» (сначала
+    /// сервер, где полный ход влезает; лишь затем первый, способный со сжатием).
+    /// См. <see cref="CompactionStrategies"/>.
+    /// </summary>
+    public string CompactionStrategy { get; set; } = CompactionStrategies.CompressOnFirstMatch;
+
+    /// <summary>
+    /// «Пропускать занятые»: если в явном списке совместимый, но занятый сервер
+    /// (нет свободного устройства), перейти к следующему в списке, а не ждать на
+    /// нём. Дефолт — false (ждать, порядок свят).
+    /// </summary>
+    public bool SkipBusyServers { get; set; }
+
     private readonly object _retrySync = new();
 
     /// <summary>
@@ -163,6 +179,8 @@ public sealed class HostRuntimeOptions
         {
             SlotWaitTimeoutSeconds = defaults.SlotWaitTimeoutSeconds;
         }
+
+        CompactionStrategy = CompactionStrategies.Normalize(CompactionStrategy);
     }
 }
 
@@ -211,6 +229,32 @@ public static class RetryModes
             FailFast or "fail_fast" => FailFast,
             Persistent => Persistent,
             _ => Bounded,
+        };
+    }
+}
+
+/// <summary>
+/// Имена стратегий сжатия при выборе сервера из явного списка
+/// (<see cref="HostRuntimeOptions.CompactionStrategy"/>). Строки, а не enum:
+/// settings.json правят руками и через UI, строка прощает регистр/пробелы;
+/// неизвестное значение нормализуется в дефолт.
+/// </summary>
+public static class CompactionStrategies
+{
+    /// <summary>Строгий порядок: сжимаем на первом сервере, способном обслужить ход (дефолт).</summary>
+    public const string CompressOnFirstMatch = "compress_on_first_match";
+
+    /// <summary>Сначала без сжатия: берём сервер, где полный ход влезает целиком.</summary>
+    public const string FirstWithoutCompaction = "first_without_compaction";
+
+    /// <summary>Нормализовать имя: регистр/пробелы/дефисы → канон; мусор → дефолт.</summary>
+    public static string Normalize(string? strategy)
+    {
+        var raw = (strategy ?? string.Empty).Trim().ToLowerInvariant().Replace('-', '_').Replace(' ', '_');
+        return raw switch
+        {
+            FirstWithoutCompaction or "without_compaction" => FirstWithoutCompaction,
+            _ => CompressOnFirstMatch,
         };
     }
 }

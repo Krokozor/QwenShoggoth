@@ -78,7 +78,18 @@ public sealed class AgentProfile
     /// </summary>
     public List<string>? ToolSnapshot { get; set; }
 
-    /// <summary>Пиннинг сервера (id endpoint'а из servers.json); null = любой доступный.</summary>
+    /// <summary>
+    /// Приоритеты серверов (SERVER_PREFERENCE): упорядоченный список Id
+    /// endpoint'ов, порядок = приоритет; пусто — авто (глобальные настройки).
+    /// Дефолт для спавнящихся агентов; нода может оверрайдить
+    /// (<see cref="Agent.ServerPreference"/>).
+    /// </summary>
+    public List<string> ServerPreference { get; set; } = [];
+
+    /// <summary>
+    /// Легаси-пин (старые профили): одиночный Id сервера. Мигрирует в
+    /// <see cref="ServerPreference"/> при загрузке; новые профили не пишут.
+    /// </summary>
     public string? ServerId { get; set; }
 
     /// <summary>

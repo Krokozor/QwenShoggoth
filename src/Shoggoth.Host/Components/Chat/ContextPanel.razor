@@ -35,7 +35,8 @@
 
     private void Refresh()
     {
-        var pin = Session.Agent.ServerId ?? Session.Profile.ServerId;
+        var pref = Supervisor.EffectiveServerPreference(Session);
+        var pin = pref is { Count: > 0 } ? pref[0] : null;
         captured = DateTimeOffset.Now;
         var id = ContextBreakdown.ActiveRoute(pin, Slots.Usage.List()
             .Where(x => x.AgentId == Session.Agent.Id.Value).Select(x => x.ServerId));

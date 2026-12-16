@@ -298,7 +298,7 @@ public sealed class SpawnAgentTool : ITool
             "The agent gets the description, criteria and clarification in one message. " +
             "For a standalone assignment use first_message (it replaces the card text).",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"profile_id":{"type":"string"},"name":{"type":"string"},"persistent":{"type":"boolean","description":"Persistent (lives between tasks)"},"task_note":{"type":"string","description":"Clarification for task_id. Incompatible with first_message."},"first_message":{"type":"string","description":"Full assignment instead of the card text. State the goal, paths, acceptance criteria and constraints."},"task_id":{"type":"string","description":"Optional: kanban card to link the agent to"},"slot_priority":{"type":"integer","description":"Server slot priority: when slots are scarce, agents with higher priority are served first (0 - normal)"}},"required":["profile_id"]}""",
+            """{"type":"object","properties":{"profile_id":{"type":"string"},"name":{"type":"string"},"persistent":{"type":"boolean","description":"Persistent (lives between tasks)"},"task_note":{"type":"string","description":"Clarification for task_id. Incompatible with first_message."},"first_message":{"type":"string","description":"Full assignment instead of the card text. State the goal, paths, acceptance criteria and constraints."},"task_id":{"type":"string","description":"Optional: kanban card to link the agent to"},"slot_priority":{"type":"integer","description":"Server slot priority: when slots are scarce, agents with higher priority are served first (0 - normal)"},"servers":{"type":"array","items":{"type":"string"},"description":"Server priority override for this agent: ordered endpoint ids, first = preferred. Omit to inherit the profile's server preference."}},"required":["profile_id"]}""",
     };
 
     // У прямых подключений и исполнителей остаётся прежняя схема и тот же префикс запроса.
@@ -338,13 +338,17 @@ public sealed class SpawnAgentTool : ITool
         if (document.RootElement.TryGetProperty("gateway_model", out _) && string.IsNullOrWhiteSpace(gatewayModel))
             return "Error: укажите точный ID модели шлюза или уберите gateway_model";
 
+        var servers = ToolArguments.GetStringArray(document, "servers");
+        if (servers is { Count: > 0 } && !string.IsNullOrWhiteSpace(gatewayModel))
+            return "Error: servers и gateway_model взаимоисключающи — выберите одно";
+
         AgentId id;
         try
         {
             id = await _supervisor.SpawnAndAssignAsync(
                 profileId, name, persistent, taskId, context.Actor, slotPriority, context.AgentId,
                 notify: true, taskNote: taskNote, cancellationToken: cancellationToken,
-                gatewayModel: gatewayModel, firstMessage: firstMessage);
+                gatewayModel: gatewayModel, serverPreference: servers, firstMessage: firstMessage);
         }
         catch (InvalidOperationException ex)
         {
@@ -697,7 +701,7 @@ public sealed class AgentStatusTool : ITool
             $"Агент {agent.Name} ({agent.Id.Value})",
             $"- Состояние: {agent.State}{(session.Running ? " (ход идёт)" : "")}",
             $"- Профиль: {agent.ProfileId}, задача: {agent.CurrentTaskId ?? "—"}",
-            $"- Приоритет слотов: {agent.SlotPriority}, сервер: {agent.ServerId ?? "любой"}",
+            $"- Приоритет слотов: {agent.SlotPriority}, серверы: {(agent.ServerPreference is { Count: > 0 } pref ? string.Join(" → ", pref) : "по профилю/авто")}",
             $"- Токены: prompt={session.PromptTokens}, completion={session.CompletionTokens}",
             $"- Сообщений в истории: {session.ConversationSnapshot().Count}",
         };

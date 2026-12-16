@@ -1,15 +1,19 @@
+using System.Text.Json;
 using Shoggoth.Core.Background;
 using Shoggoth.Core.Projects;
+using Shoggoth.Core.Slots;
 using Shoggoth.Host;
+using Shoggoth.Infrastructure.Storage;
 using Xunit;
 
 namespace Shoggoth.Host.Tests;
 
 /// <summary>
 /// ServerReferenceService: «забыть сервер» чистит его из всех списков разом.
-/// Здесь — механизм регистрации cleanup'ов (RegisterCleanup) и миграция чистки
-/// белых списков фоновых джоб на этот механизм. Пины агентов/профилей и
-/// воркфлоу требуют живого супервайзера/диска и покрываются интеграционно.
+/// Здесь — механизм регистрации cleanup'ов (RegisterCleanup), миграция чистки
+/// белых списков фоновых джоб на этот механизм и глобальные приоритеты
+/// серверов (write-through в файл). Пины агентов/профилей требуют живого
+/// супервайзера и покрываются интеграционно.
 /// </summary>
 public class ServerReferenceServiceTests : IDisposable
 {
@@ -26,7 +30,9 @@ public class ServerReferenceServiceTests : IDisposable
         SettingsFile: Path.Combine(_dir, "settings.json"),
         McpFile: Path.Combine(_dir, "mcp.json"),
         BrowserFile: Path.Combine(_dir, "browser.json"),
-        RoslynFile: Path.Combine(_dir, "roslyn.json"));
+        RoslynFile: Path.Combine(_dir, "roslyn.json"),
+        ServerPreferenceFile: Path.Combine(_dir, "server-preference.json"),
+        ToolbarFile: Path.Combine(_dir, "toolbar.json"));
 
     private ServerReferenceService NewService(BackgroundJobOptions background) =>
         new(new ProjectRegistry(new EmptyProjectStore(), _ => throw new InvalidOperationException()),
@@ -68,6 +74,29 @@ public class ServerReferenceServiceTests : IDisposable
         service.Forget("server-x");
 
         Assert.Equal(["server-y"], background.GetOrAddType("test").AllowedEndpoints);
+    }
+
+    [Fact]
+    public void Forget_RemovesServerFromGlobalPreference_AndPersists()
+    {
+        var preference = new ServerPreferenceOptions
+        {
+            AllowedEndpoints = ["server-x", "server-y"],
+        };
+        var service = new ServerReferenceService(
+            new ProjectRegistry(new EmptyProjectStore(), _ => throw new InvalidOperationException()),
+            new BackgroundJobOptions(),
+            Paths(),
+            preference);
+
+        service.Forget("server-x");
+
+        Assert.Equal(["server-y"], preference.AllowedEndpoints);
+        // Write-through: файл не должен хранить забытый Id — иначе сервер
+        // воскресал бы из server-preference.json после рестарта.
+        var saved = JsonSerializer.Deserialize<ServerPreferenceOptions>(
+            File.ReadAllText(Paths().ServerPreferenceFile), JsonFileStore.Options);
+        Assert.Equal(["server-y"], saved!.AllowedEndpoints);
     }
 
     /// <summary>Пустой store: Active в реестре остаётся null — чистка пинов агентов/профилей пропускается.</summary>

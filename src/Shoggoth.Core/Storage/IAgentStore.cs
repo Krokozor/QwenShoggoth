@@ -26,7 +26,22 @@ public sealed class AgentStateRecord
     /// </summary>
     public int Version { get; set; } = 1;
 
+    /// <summary>
+    /// Приоритеты серверов (SERVER_PREFERENCE): упорядоченный список Id
+    /// endpoint'ов (порядок = приоритет). Null — наследовать профиль; пусто —
+    /// «авто» на уровне ноды; непусто — whitelist (ждёт, если все легли).
+    /// </summary>
+    public List<string>? ServerPreference { get; set; }
+
+    /// <summary>
+    /// Легаси-пин (старый state.json): одиночный Id сервера. Мигрирует в
+    /// <see cref="ServerPreference"/> при чтении; новые записи не пишут.
+    /// </summary>
     public string? ServerId { get; set; }
+
+    /// <summary>Эффективный приоритет с миграцией легаси-пина (чтение старого state.json).</summary>
+    public List<string>? EffectiveServerPreference =>
+        ServerPreference ?? (ServerId is { } legacy ? [legacy] : null);
 
     /// <summary>
     /// Рабочая директория агента (cwd для shell/git-тулз). Пин директора

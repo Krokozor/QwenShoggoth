@@ -270,7 +270,7 @@ public sealed class AutoRoutingTests
         slots.RefreshRequested += () => slots.SyncGateway([(Endpoint(), 1)],
             Snapshot(Device(1, "a")) with { Started = DateTimeOffset.UtcNow.AddMilliseconds(1) });
         var lease = slots.AcquireTurnLease("a", 0);
-        MigratingTurnClient NewTurn() => new(slots, lease, () => "a", 0, "agent")
+        MigratingTurnClient NewTurn() => new(slots, lease, () => new[] { "a" }, 0, "agent")
             { RetryPolicy = new(RetryModes.Bounded, 1, 80, 80, 1) };
         try
         {
@@ -396,7 +396,7 @@ public sealed class AutoRoutingTests
         Assert.Equal("b", slots.ResolveEndpoint("b").Id);
         for (var n = 0; n < slots.FailureThreshold; n++) slots.ReportFailure("a");
         var lease = slots.AcquireTurnLease("a", 0, requirements: new(1, 512, false, false));
-        var client = new MigratingTurnClient(slots, lease, () => "a", 0, "agent");
+        var client = new MigratingTurnClient(slots, lease, () => new[] { "a" }, 0, "agent");
         try
         {
             Assert.Equal("c", lease.ServerId);
@@ -619,6 +619,78 @@ public sealed class AutoRoutingTests
         finally { lease.Release(); }
     }
 
+    [Fact]
+    public void PreferenceSkipsIncompatibleButKeepsOrder()
+    {
+        var receiver = new Receiver { Reply = _ => Response(HttpStatusCode.OK, Done) };
+        var slots = new SlotManager([], e => new OpenAiLlmClient(e.BaseUrl, receiver, gateway: true));
+        GatewayDevice Dev(int id, string model, bool vision) => Device(id, model) with
+        {
+            ImageTransport = vision,
+            Models = new Dictionary<string, DeviceModel>
+            {
+                [model] = new DeviceModel(16384, Tools: true, Vision: vision, MaxOutput: 8192),
+            },
+        };
+        var imageReqs = TurnRequirements.From(
+            [new() { Role = ChatRole.User, Attachments = [new() { Path = "img", Mime = "image/png" }] }],
+            [], 512, null, false, imageEstimate: 4096);
+
+        // A (модель "a") — только устройства БЕЗ зрения; у B устройство со зрением.
+        // Запрос с картинкой: A несовместим (Skip) → берём B.
+        slots.SyncGateway([(Endpoint("a"), 1), (Endpoint("b"), 1)],
+            Snapshot(Dev(1, "a", vision: false), Dev(2, "b", vision: true)));
+        Assert.Equal("b", slots.TryResolveFromPreference(["a", "b"], imageReqs)?.Id);
+
+        // У A тоже есть зрение → порядок свят: берём A (не перескакиваем на B).
+        slots.SyncGateway([(Endpoint("a"), 1), (Endpoint("b"), 1)],
+            Snapshot(Dev(1, "a", vision: true), Dev(2, "b", vision: true)));
+        Assert.Equal("a", slots.TryResolveFromPreference(["a", "b"], imageReqs)?.Id);
+    }
+
+    [Fact]
+    public void FirstWithoutCompactionPrefersServerThatFitsWhole()
+    {
+        var receiver = new Receiver { Reply = _ => Response(HttpStatusCode.OK, Done) };
+        var slots = new SlotManager([], e => new OpenAiLlmClient(e.BaseUrl, receiver, gateway: true));
+        GatewayDevice Dev(int id, string model, int context) => Device(id, model) with
+        {
+            Models = new Dictionary<string, DeviceModel> { [model] = new DeviceModel(context, Tools: true, MaxOutput: 8192) },
+        };
+        // «a» — маленькое окно (ход влезет только со сжатием); «b» — большое (влезет целиком).
+        slots.SyncGateway([(Endpoint("a"), 1), (Endpoint("b"), 1)],
+            Snapshot(Dev(1, "a", 2048), Dev(2, "b", 16384)));
+        // CompactedPrompt=1000 — после сжатия хвост+сводка влезают в окно «a» (2048).
+        var reqs = new TurnRequirements(4000, 512, false, false) with { CompactedPrompt = 1000 };
+
+        // Строгий порядок (дефолт): «a» первый, обслужит со сжатием → берём «a».
+        Assert.Equal("a", slots.TryResolveFromPreference(["a", "b"], reqs)?.Id);
+        // Сначала без сжатия: «a» требует сжатия, «b» влезет целиком → берём «b».
+        Assert.Equal("b", slots.TryResolveFromPreference(["a", "b"], reqs,
+            SlotManager.CompactionStrategy.FirstWithoutCompaction)?.Id);
+    }
+
+    [Fact]
+    public void SkipBusyToggleMovesPastOccupiedServer()
+    {
+        var receiver = new Receiver { Reply = _ => Response(HttpStatusCode.OK, Done) };
+        var slots = new SlotManager([], e => new OpenAiLlmClient(e.BaseUrl, receiver, gateway: true));
+        GatewayDevice Dev(int id, string model, bool available) => Device(id, model) with
+        {
+            Available = available,
+            Models = new Dictionary<string, DeviceModel> { [model] = new DeviceModel(16384, Tools: true, MaxOutput: 8192) },
+        };
+        // «a» совместим, но устройство недоступно (занято); «b» свободен.
+        slots.SyncGateway([(Endpoint("a"), 1), (Endpoint("b"), 1)],
+            Snapshot(Dev(1, "a", available: false), Dev(2, "b", available: true)));
+        var reqs = new TurnRequirements(512, 512, false, false);
+
+        // По умолчанию: «a» первый и совместим — ждём на нём (порядок свят).
+        Assert.Equal("a", slots.TryResolveFromPreference(["a", "b"], reqs)?.Id);
+        // «Пропускать занятые»: a → Skip, берём свободный b.
+        Assert.Equal("b", slots.TryResolveFromPreference(["a", "b"], reqs, skipBusy: true)?.Id);
+    }
+
     private static HttpResponseMessage ReplyText(string text) => Response(HttpStatusCode.OK,
         "data: " + JsonSerializer.Serialize(new
         {
@@ -644,7 +716,7 @@ public sealed class AutoRoutingTests
         try
         {
             var supervisor = Supervisor(root.FullName, slots);
-            var agent = supervisor.Spawn("worker", "Worker", serverId: change == "pin" ? "b" : null);
+            var agent = supervisor.Spawn("worker", "Worker", serverPreference: change == "pin" ? new[] { "b" } : null);
             var session = supervisor.GetSession(agent);
             await Drain(warm.Client);
             session.HeldSlotLease = warm;
@@ -740,7 +812,7 @@ public sealed class AutoRoutingTests
         try
         {
             var supervisor = Supervisor(root.FullName, slots);
-            var agent = supervisor.Spawn("worker", "Worker", serverId: "a");
+            var agent = supervisor.Spawn("worker", "Worker", serverPreference: new[] { "a" });
             var session = supervisor.GetSession(agent);
             session.Conversation.Add(new() { Role = ChatRole.User, Content = new string('x', 2600) });
             supervisor.Send(agent, "hello", wake: false);
