@@ -648,6 +648,48 @@ public sealed class AutoRoutingTests
         Assert.Equal("a", slots.TryResolveFromPreference(["a", "b"], imageReqs)?.Id);
     }
 
+    [Fact]
+    public void FirstWithoutCompactionPrefersServerThatFitsWhole()
+    {
+        var receiver = new Receiver { Reply = _ => Response(HttpStatusCode.OK, Done) };
+        var slots = new SlotManager([], e => new OpenAiLlmClient(e.BaseUrl, receiver, gateway: true));
+        GatewayDevice Dev(int id, string model, int context) => Device(id, model) with
+        {
+            Models = new Dictionary<string, DeviceModel> { [model] = new DeviceModel(context, Tools: true, MaxOutput: 8192) },
+        };
+        // «a» — маленькое окно (ход влезет только со сжатием); «b» — большое (влезет целиком).
+        slots.SyncGateway([(Endpoint("a"), 1), (Endpoint("b"), 1)],
+            Snapshot(Dev(1, "a", 2048), Dev(2, "b", 16384)));
+        var reqs = new TurnRequirements(4000, 512, false, false);
+
+        // Строгий порядок (дефолт): «a» первый, обслужит со сжатием → берём «a».
+        Assert.Equal("a", slots.TryResolveFromPreference(["a", "b"], reqs)?.Id);
+        // Сначала без сжатия: «a» требует сжатия, «b» влезет целиком → берём «b».
+        Assert.Equal("b", slots.TryResolveFromPreference(["a", "b"], reqs,
+            SlotManager.CompactionStrategy.FirstWithoutCompaction)?.Id);
+    }
+
+    [Fact]
+    public void SkipBusyToggleMovesPastOccupiedServer()
+    {
+        var receiver = new Receiver { Reply = _ => Response(HttpStatusCode.OK, Done) };
+        var slots = new SlotManager([], e => new OpenAiLlmClient(e.BaseUrl, receiver, gateway: true));
+        GatewayDevice Dev(int id, string model, bool available) => Device(id, model) with
+        {
+            Available = available,
+            Models = new Dictionary<string, DeviceModel> { [model] = new DeviceModel(16384, Tools: true, MaxOutput: 8192) },
+        };
+        // «a» совместим, но устройство недоступно (занято); «b» свободен.
+        slots.SyncGateway([(Endpoint("a"), 1), (Endpoint("b"), 1)],
+            Snapshot(Dev(1, "a", available: false), Dev(2, "b", available: true)));
+        var reqs = new TurnRequirements(512, 512, false, false);
+
+        // По умолчанию: «a» первый и совместим — ждём на нём (порядок свят).
+        Assert.Equal("a", slots.TryResolveFromPreference(["a", "b"], reqs)?.Id);
+        // «Пропускать занятые»: a → Skip, берём свободный b.
+        Assert.Equal("b", slots.TryResolveFromPreference(["a", "b"], reqs, skipBusy: true)?.Id);
+    }
+
     private static HttpResponseMessage ReplyText(string text) => Response(HttpStatusCode.OK,
         "data: " + JsonSerializer.Serialize(new
         {

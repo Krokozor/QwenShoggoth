@@ -378,16 +378,31 @@ public sealed partial class SlotManager
     private bool HasFreeSlot(ServerEndpoint endpoint) =>
         _gates.TryGetValue(endpoint.Id, out var gate) && gate.Active < gate.Capacity;
 
+    /// <summary>Стратегия выбора сервера при нехватке контекста (настройка явного списка).</summary>
+    public enum CompactionStrategy
+    {
+        /// <summary>Строгий порядок: сжимаем на первом сервере, который может обслужить ход
+        /// (даже если следующий влезает целиком без сжатия). Дефолтное поведение.</summary>
+        CompressOnFirstMatch,
+        /// <summary>Сначала без сжатия: берём сервер, где полный ход влезает; если нет —
+        /// откатываемся к первому, способному сжаться. Осознанное исключение из строгого порядка.</summary>
+        FirstWithoutCompaction,
+    }
+
     /// <summary>Вердикт одного кандидата на ход — срез проверки #73, вынесенный
     /// для явного списка без полного пересорта <see cref="Baseline"/>.</summary>
     private enum CandidateVerdict
     {
-        /// <summary>Может обслужить ход сейчас — берём.</summary>
+        /// <summary>Влезает целиком (без сжатия) и есть свободное устройство + допуск — берём сейчас.</summary>
         Ready,
+        /// <summary>Возможности есть, но контекста не хватает — может обслужить со сжатием.</summary>
+        Compaction,
+        /// <summary>Влезает, но сейчас нет свободного устройства/допуска — ждём устройство (skipBusy может пропустить).</summary>
+        Busy,
+        /// <summary>Снимок шлюза устарел — ждём свежего опроса (не можем определить).</summary>
+        Wait,
         /// <summary>Не может обслужить ход (несовместим/выключен) — к следующему в списке.</summary>
         Skip,
-        /// <summary>Совместим, но занят — ждём на нём (порядок свят, не перескакиваем).</summary>
-        Wait,
     }
 
     /// <summary>
@@ -407,14 +422,14 @@ public sealed partial class SlotManager
 
         if (!endpoint.ExactRouting)
         {
-            // Прямой сервер: пула устройств нет — свободный слот есть Ready, занят — Wait (не пропускаем).
+            // Прямой сервер: пула устройств нет — свободный слот есть Ready, занят — Busy.
             if (HasFreeSlot(endpoint))
             {
                 reason = "есть свободный слот";
                 return CandidateVerdict.Ready;
             }
             reason = "все слоты заняты";
-            return CandidateVerdict.Wait;
+            return CandidateVerdict.Busy;
         }
 
         // Шлюз (ExactRouting): пул устройств из снимка.
@@ -427,40 +442,48 @@ public sealed partial class SlotManager
         var profile = ModelProfiles.Find(endpoint) ?? new();
         var adjusted = (requirements ?? new TurnRequirements(0, 0, false, false)).ForProfile(endpoint, profile);
 
-        // Жёсткие возможности: есть ли устройство с моделью + требуемыми возможностями?
-        // Если нет — Skip (не обслужит ход даже со сжатием). Нехватка контекста — НЕ
-        // причина Skip (это работа компакции, шаг 3), а Wait.
+        // Жёсткие возможности: есть ли устройство с моделью + требованиями?
+        // Если нет — Skip (не обслужит ход даже со сжатием).
         if (!_capacity!.Devices.Any(d => adjusted.FitsCapabilities(d, endpoint, substitute: false)))
         {
             reason = "нет устройства с требуемой моделью/возможностями";
             return CandidateVerdict.Skip;
         }
 
-        // Возможности есть — есть ли свободный, полностью подходящий (включая контекст)
-        // + локальный допуск?
+        // Контекст: влезает ли полный ход БЕЗ сжатия?
+        if (!_capacity.Devices.Any(d => adjusted.Fits(d, endpoint, substitute: false)))
+        {
+            reason = "контекст не влезает — нужно сжатие";
+            return CandidateVerdict.Compaction;
+        }
+
+        // Контекст влезает — есть ли свободное устройство + локальный допуск?
         if (HasAdmission(endpoint) && FindDevice(endpoint, adjusted, substitute: false, preview: true) is not null)
         {
             reason = "есть свободное совместимое устройство и локальный допуск";
             return CandidateVerdict.Ready;
         }
 
-        // Возможности есть, но занято или контекста не хватает (сожмётся в потоке хода) — Wait.
-        reason = "есть устройство с возможностями, но оно занято или контекста не хватает";
-        return CandidateVerdict.Wait;
+        reason = "контекст влезает, но совместимое устройство занято";
+        return CandidateVerdict.Busy;
     }
 
     /// <summary>
     /// Endpoint'а для агента с приоритетами серверов (SERVER_PREFERENCE):
     /// preference null/пусто — авто (свободные слоты + глобальный Priority,
     /// как <see cref="ResolveEndpoint"/> с null); непусто — идём по списку в
-    /// порядке, первый кандидат, способный обслужить ход (Ready или Wait — на
-    /// нём ждём, порядок свят); Skip (несовместим/выключен) — следующий. Если
-    /// ничего не подошло — null: агент ЖДЁТ, без фолбэка на авто (решение
-    /// владельца: юзер знает, какая модель нужна задаче; тихая подмена ломает
-    /// ожидание). <paramref name="requirements"/> — требования хода для проверки
-    /// кандидата (null — мягкая проверка: только наличие модели).
+    /// порядке согласно <paramref name="strategy"/>. <paramref name="skipBusy"/>
+    /// — считать Busy пропуском (переходить к следующему). Если ничего не
+    /// подошло — null: агент ЖДЁТ, без фолбэка на авто (решение владельца: юзер
+    /// знает, какая модель нужна задаче; тихая подмена ломает ожидание).
+    /// <paramref name="requirements"/> — требования хода для проверки кандидата
+    /// (null — мягкая проверка: только наличие модели).
     /// </summary>
-    public ServerEndpoint? TryResolveFromPreference(IReadOnlyList<string>? preference, TurnRequirements? requirements = null)
+    public ServerEndpoint? TryResolveFromPreference(
+        IReadOnlyList<string>? preference,
+        TurnRequirements? requirements = null,
+        CompactionStrategy strategy = CompactionStrategy.CompressOnFirstMatch,
+        bool skipBusy = false)
     {
         lock (_gate)
         {
@@ -482,22 +505,42 @@ public sealed partial class SlotManager
                 position.TryAdd(preference[i], i);
             }
 
-            // Идём по списку в порядке: первый Ready или Wait — цель (Wait — ждём
-            // на нём, порядок свят), Skip — следующий. Подмены за пределы списка нет
-            // (список юзера — вся политика).
-            foreach (var candidate in _endpoints
-                         .Where(e => position.ContainsKey(e.Id))
-                         .OrderBy(e => position[e.Id])
-                         .ThenBy(e => e.Id, StringComparer.Ordinal))
+            // Оцениваем кандидатов в порядке списка (skipBusy: Busy → Skip).
+            var evaluated = _endpoints
+                .Where(e => position.ContainsKey(e.Id))
+                .OrderBy(e => position[e.Id])
+                .ThenBy(e => e.Id, StringComparer.Ordinal)
+                .Select(e => (Endpoint: e, Verdict: ApplySkipBusy(EvaluateCandidate(e, requirements, out _), skipBusy)))
+                .ToArray();
+
+            if (strategy == CompactionStrategy.FirstWithoutCompaction)
             {
-                if (EvaluateCandidate(candidate, requirements, out _) is not CandidateVerdict.Skip)
+                // Проход 1: сервер, где полный ход влезает БЕЗ сжатия (Ready или Busy —
+                // Busy просто ждёт устройство, а не сжатие).
+                var noCompaction = evaluated.FirstOrDefault(x =>
+                    x.Verdict is CandidateVerdict.Ready or CandidateVerdict.Busy);
+                if (noCompaction.Endpoint is not null)
                 {
-                    return candidate;
+                    return noCompaction.Endpoint;
                 }
+                // Проход 2: первый, кто обслужит ход со сжатием (Compaction или Wait).
+                var withCompaction = evaluated.FirstOrDefault(x =>
+                    x.Verdict is CandidateVerdict.Compaction or CandidateVerdict.Wait);
+                if (withCompaction.Endpoint is not null)
+                {
+                    return withCompaction.Endpoint;
+                }
+                return null;
             }
-            return null;
+
+            // CompressOnFirstMatch: первый не-Skip (строгий порядок, порядок свят).
+            var first = evaluated.FirstOrDefault(x => x.Verdict != CandidateVerdict.Skip);
+            return first.Endpoint is not null ? first.Endpoint : null;
         }
     }
+
+    private static CandidateVerdict ApplySkipBusy(CandidateVerdict verdict, bool skipBusy) =>
+        skipBusy && verdict == CandidateVerdict.Busy ? CandidateVerdict.Skip : verdict;
 
     /// <summary>
     /// То же, что <see cref="TryResolveFromPreference"/>, но бросает, когда
