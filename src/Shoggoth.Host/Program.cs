@@ -940,7 +940,7 @@ detachedManager.OnExit = exits =>
                 container is null ? "Система" : $"Система · {container.Project.Name}",
                 NotificationSeverity.Info,
                 groupExits.Count == 1
-                    ? FormatDetachedExit(groupExits[0])
+                    ? ToolResult.FormatDetachedExit(groupExits[0])
                     : $"Фоновые процессы завершились: {groupExits.Count}",
                 null,
                 container is null ? null : $"/processes?project={container.Project.Id}");
@@ -958,9 +958,9 @@ detachedManager.OnExit = exits =>
             }
 
             var text = group.Count() == 1
-                ? FormatDetachedExit(group.Single())
+                ? ToolResult.FormatDetachedExit(group.Single())
                 : "Фоновые процессы завершились:\n"
-                    + string.Join("\n", group.Select(exit => "- " + FormatDetachedExit(exit)));
+                    + string.Join("\n", group.Select(exit => "- " + ToolResult.FormatDetachedExit(exit)));
             container.Supervisor.Send(group.Key, text, from: Actors.Runtime);
         }
         catch (Exception ex)
@@ -1079,14 +1079,3 @@ static bool SecureApiKeyEquals(string? provided, string expected)
     var b = System.Text.Encoding.UTF8.GetBytes(expected);
     return a.Length == b.Length && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(a, b);
 }
-
-// Строка уведомления о завершении detach-процесса. ExitCode < 0 — код неизвестен
-// (процесс умер, пока хост был остановлен, либо хендл уже недоступен).
-static string FormatDetachedExit(Shoggoth.Core.Tools.Shell.DetachedExit exit)
-{
-    var code = exit.ExitCode >= 0
-        ? $"код выхода {exit.ExitCode}"
-        : "код выхода неизвестен (процесс завершился, пока хост был остановлен)";
-    return $"pid {exit.Pid} ({exit.Command}): {code}. Лог: {exit.LogPath}";
-}
-

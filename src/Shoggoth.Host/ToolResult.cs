@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Shoggoth.Core.Tools.Shell;
 
 namespace Shoggoth.Host;
 
@@ -55,6 +56,15 @@ public static class ToolResult
 
         return ToolResultStatus.Ok;
     }
+
+    public static string DetachedExitLabel(int? code) => $"вышел, код {DetachedExitCode(code)}";
+
+    public static string FormatDetachedExit(DetachedExit exit) =>
+        $"pid {exit.Pid} ({exit.Command}): код выхода {DetachedExitCode(exit.ExitCode)}. Лог: {exit.LogPath}";
+
+    /// <summary>DetachedProcessManager сохраняет -1, когда код выхода недоступен.</summary>
+    private static string DetachedExitCode(int? code) =>
+        code is null or -1 ? "неизвестен" : code.Value.ToString();
 
     public static string Label(ToolResultStatus status) => status switch
     {

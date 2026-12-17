@@ -96,8 +96,8 @@
                             else
                             {
                                 <span class="badge"
-                                          title="Процесс завершился; код возврата — из поллинга хоста">
-                                    вышел@(record.ExitCode is { } code ? $", код {code}" : "")
+                                          title="Процесс завершился">
+                                    @ToolResult.DetachedExitLabel(record.ExitCode)
                                 </span>
                             }
                         </td>
