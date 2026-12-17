@@ -68,7 +68,19 @@ public sealed class RebuildTool : ITool
 
         // D-9 (волна 4): graceful — Request больше не убивает процесс мгновенно,
         // а просит хост остановиться штатно (ход допишет персистентность в finally).
-        RestartRequest.Request(_rebuild.RunDir);
+        // 
+        // ВАЖНО (фикс 2026-12-17): не вызывать Request() синхронно здесь — это
+        // триггерит StopApplication() до того, как AgentLoop успеет записать
+        // результат тулзы в conversation. Хост убивает процесс, и сообщение о
+        // успешном ребилде теряется. Откладываем на следующий тик event loop:
+        // AgentLoop вернёт результат, запишет в историю, и только потом хост
+        // остановится.
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(100); // дать AgentLoop времени записать tool-result
+            RestartRequest.Request(_rebuild.RunDir);
+        });
+
         return $"Харнесс пересобран ({result.VersionId}), запрошен рестарт — хост выключается";
     }
 }
