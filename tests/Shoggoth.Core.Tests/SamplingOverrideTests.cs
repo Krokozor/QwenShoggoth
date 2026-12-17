@@ -132,8 +132,8 @@ public class SamplingOverrideTests : IDisposable
             $$"""{"agent":"{{id.Value}}","temperature":1.3,"top_p":0.9}""",
             context);
 
-        Assert.Contains("temperature=1,3", result);
-        Assert.Contains("top_p=0,9", result);
+        Assert.Contains($"temperature={1.3}", result);
+        Assert.Contains($"top_p={0.9}", result);
         var sampling = _supervisor.GetSession(id).SamplingOverride;
         Assert.NotNull(sampling);
         Assert.Equal(1.3, sampling!.Temperature);
