@@ -71,6 +71,7 @@ a { color: var(--accent); }
 .shell { display: flex; min-height: 100vh; }
 
 .sidebar {
+    position: relative; /* якорь для краевой вкладки сворачивания */
     width: 200px;
     flex-shrink: 0;
     background: var(--panel);
@@ -116,6 +117,52 @@ a { color: var(--accent); }
     stroke-width: 1.65;
     stroke-linecap: round;
     stroke-linejoin: round;
+}
+
+/* ── Свёртывание сайдбара (зеркало вкладки рела, WORKSPACE_RAIL) ─────────── */
+
+.sidebar.sidebar-hidden { display: none; }
+
+/* Краевая вкладка скрытия: как .ws-rail-tab, на правом краю сайдбара. */
+.sidebar-collapse {
+    position: absolute;
+    right: -13px;
+    top: 12px;
+    z-index: 30;
+    width: 22px;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--muted);
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.sidebar-collapse:hover {
+    border-color: var(--accent);
+    color: var(--text);
+}
+
+/* Свёрнутый сайдбар: пилюля восстановления у левого края контент-области. */
+.sidebar-restore-wrap {
+    flex-shrink: 0;
+    display: flex;
+    align-items: flex-start;
+    padding: 12px 0 0 4px;
+}
+
+.sidebar-restore-wrap .sidebar-collapse { position: static; }
+
+/* Адаптив: сайдбар — верхняя панель с гамбургером, краевая вкладка не нужна;
+   пилюля ВОССТАНОВЛЕНИЯ остаётся — иначе свёрнутый на десктопе сайдбар
+   на мобильном нечем вернуть. */
+@media (max-width: 900px) {
+    .sidebar .sidebar-collapse { display: none; }
 }
 
 /* Full-bleed: контент занимает всю ширину после сайдбара (кап 1500px давал
@@ -2581,11 +2628,67 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     overflow: hidden;
     border: 1px solid var(--border);
     border-radius: 8px;
-    background:
-        radial-gradient(circle, var(--border) 1px, transparent 1px) 0 0 / 24px 24px,
-        var(--bg);
+    background-color: var(--bg);
+    /* Фон канвы (workspace.js: BG_STYLES): паттерн выбирается через
+       data-ws-bg, а --ws-bg-ox/oy/size проставляет JS, когда фон привязан
+       к графу (панорама/зум); без них паттерн стоит на месте ('screen').
+       Цвета сцен canvas (пыль бездны) — тоже здесь: тема dark/light. */
+    --ws-bg-dust: rgba(148, 180, 235, 0.65);
+    --ws-bg-vignette: rgba(0, 0, 0, 0.30);
+    --ws-grid-line: color-mix(in srgb, var(--border) 55%, transparent);
+    --ws-grid-line-major: color-mix(in srgb, var(--border) 90%, transparent);
     cursor: grab;
     touch-action: none;
+}
+
+/* Светлая тема: пыль темнее, виньетка мягче (canvas читает эти же
+   переменные через getComputedStyle — см. bgColors в workspace.js). */
+[data-theme="light"] .ws-canvas {
+    --ws-bg-dust: rgba(60, 85, 130, 0.5);
+    --ws-bg-vignette: rgba(70, 90, 120, 0.14);
+}
+
+/* Точки — классический паттерн (бывший дефолт .ws-canvas). */
+.ws-canvas[data-ws-bg="dots"] {
+    background-image: radial-gradient(circle, var(--border) 1px, transparent 1px);
+    background-size: var(--ws-bg-size, 24px) var(--ws-bg-size, 24px);
+    background-position: var(--ws-bg-ox, 0px) var(--ws-bg-oy, 0px);
+}
+
+/* Мелкая миллиметровка-чертёж. */
+.ws-canvas[data-ws-bg="grid"] {
+    background-image:
+        linear-gradient(to right, var(--ws-grid-line) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--ws-grid-line) 1px, transparent 1px);
+    background-size: var(--ws-bg-size, 28px) var(--ws-bg-size, 28px);
+    background-position: var(--ws-bg-ox, 0px) var(--ws-bg-oy, 0px);
+}
+
+/* Каждая 10-я линия — жирнее и темнее («юбилейные» линейки миллиметровки).
+   Major-сетка = 10× шаг; общий background-position совмещает её линии с
+   минорными (каждая 10-я минорная попадает под жирную). */
+.ws-canvas[data-ws-bg="grid"][data-ws-grid-major="on"] {
+    background-image:
+        linear-gradient(to right, var(--ws-grid-line-major) 2px, transparent 2px),
+        linear-gradient(to bottom, var(--ws-grid-line-major) 2px, transparent 2px),
+        linear-gradient(to right, var(--ws-grid-line) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--ws-grid-line) 1px, transparent 1px);
+    background-size:
+        calc(var(--ws-bg-size, 28px) * 10) calc(var(--ws-bg-size, 28px) * 10),
+        calc(var(--ws-bg-size, 28px) * 10) calc(var(--ws-bg-size, 28px) * 10),
+        var(--ws-bg-size, 28px) var(--ws-bg-size, 28px),
+        var(--ws-bg-size, 28px) var(--ws-bg-size, 28px);
+    background-position: var(--ws-bg-ox, 0px) var(--ws-bg-oy, 0px);
+}
+
+/* Слой canvas-сцены (пыль бездны): под .ws-world (вставляется перед ним),
+   не перехватывает указатель. */
+.ws-bg-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
 }
 
 .ws-canvas:active { cursor: grabbing; }
@@ -2769,6 +2872,12 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
 .edge-style-card.selected span { color: inherit; }
 .esp-node { fill: var(--muted); }
 
+/* Слайдер «Частиц» фона канвы («Пыль бездны») — строка как у
+   .attention-size-row: подписанная метка + range. */
+.bg-option-row { display: flex; align-items: center; gap: 12px 24px; flex-wrap: wrap; margin: 10px 0; }
+.bg-option-row label { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.bg-option-row input[type="range"] { width: 220px; accent-color: var(--accent); }
+
 .ws-node-body {
     padding: 8px 10px;
     flex: 1;
@@ -2819,6 +2928,112 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     100% {
         box-shadow: 0 0 0 0 rgba(0, 0, 0, 0), 0 2px 8px rgba(0, 0, 0, 0.3);
     }
+}
+
+/* ── WORKSPACE_AESTHETICS волна 2: рождение и смерть нод ─────────────────── */
+
+/* Рождение (раскадровка владельца, §4.1): щупальце выдвигается из родителя
+   (ребро — JS: drawEdges/syncSquirm) → на кончике появляется «зерно» → зерно
+   раскрывается в окно. Нода скрыта, пока растёт щупальце (~300 мс), затем
+   зерно (scale 0.06) и раскрытие с overshoot. transform-origin ставит JS —
+   точка на периметре, обращённая к родителю, поэтому окно разворачивается из
+   места соединения. --birth-delay — стаггер массового спавна (наследуется
+   контенту). Пульс-кольцо «вот она, новая» — второй анимацией в списке. */
+.ws-node--birthing {
+    --birth-delay: 0ms;
+    animation:
+        ws-birth 760ms cubic-bezier(0.34, 1.3, 0.64, 1) var(--birth-delay) both,
+        ws-spawn-pulse 1.6s ease-out var(--birth-delay);
+}
+
+.ws-node--birthing > * {
+    animation: ws-birth-content 760ms ease var(--birth-delay) both;
+}
+
+@keyframes ws-birth {
+    /* щупальце растёт — нода ещё невидима */
+    0%, 38% { transform: scale(0.06); opacity: 0; }
+    /* зерно появляется на кончике щупальца */
+    42% { transform: scale(0.06); opacity: 1; }
+    /* зерно «подержано» — читается как крошечное окошко */
+    58% { transform: scale(0.06); opacity: 1; }
+    /* раскрытие в полноценное окно (oversoot даёт cubic-bezier выше) */
+    100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes ws-birth-content {
+    0%, 60% { opacity: 0; }
+    100% { opacity: 1; }
+}
+
+/* Смерть-«оболочка» (раскадровка §4.2, симметрично рождению): окно сжимается
+   в зерно у места касания щупальца → щупальце втягивает зерно в родителя.
+   transform-origin (точку касания) и --tx/--ty (вектор «касание → якорь
+   родителя») ставит JS. Фазы: 0–40% сжатие на месте, 40–100% втягивание к
+   родителю с затуханием. Если родителя нет — tx=ty=0, сжимается и тает на месте.
+   Не рабочая нода: pointer-events none, в nodes() не попадает (нет ws-node). */
+.ws-ghost {
+    position: absolute;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+    pointer-events: none;
+    z-index: 100000;
+    overflow: hidden;
+    animation: ws-ghost-absorb 700ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+.ws-ghost-title {
+    padding: 8px 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    animation: ws-ghost-dissolve 0.2s ease both;
+}
+
+@keyframes ws-ghost-dissolve {
+    to { opacity: 0; }
+}
+
+@keyframes ws-ghost-absorb {
+    0% {
+        transform: translate(0px, 0px) scale(1);
+        opacity: 1;
+    }
+    40% {
+        /* сжато в зерно у места касания щупальца (≈280 мс) */
+        transform: translate(0px, 0px) scale(0.06);
+        opacity: 1;
+    }
+    100% {
+        /* зерно втянуто в родителя (--tx/--ty), растворяется */
+        transform: translate(var(--tx, 0px), var(--ty, 0px)) scale(0.06);
+        opacity: 0;
+    }
+}
+
+/* Временный слой «втягивающегося» щупальца смерти: копия .ws-edges (те же
+   координаты графа), но drawEdges его не чистит — щупальце доживает анимацию. */
+.ws-edges-transient {
+    position: absolute;
+    top: 0;
+    left: 0;
+    overflow: visible;
+    pointer-events: none;
+    width: 1px;
+    height: 1px;
+}
+
+/* Уменьшение движения: ни рождения, ни смерти (JS тоже их не запускает). */
+@media (prefers-reduced-motion: reduce) {
+    html:not(.motion-override) .ws-node--birthing { animation: none; }
+    html:not(.motion-override) .ws-node--birthing > * { animation: none; }
+    html:not(.motion-override) .ws-ghost { display: none; }
+    html:not(.motion-override) .ws-edges-transient { display: none; }
 }
 
 /* Тост с «Отменить» после перестройки раскладки. Поверх .ws-world:
@@ -3533,16 +3748,32 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     stroke-dasharray: 3 5;
 }
 
-/* Свежий поток (последние ~10 c): пульс — «щупальце дёргается, когда рой
-   передаёт мысль». Свежесть считает JS по data-атрибутам (epochMs). */
+/* Свежий поток (последние ~10 c): зелёный = «недавно» (состояние, без
+   анимации). Пульс + бегущий штрих добавляет workspace.js только при
+   включённой анимации (animEnabled) — «анимации опциональны». Штрих бежит
+   от источника к цели (направление активности). Свежесть считает JS по
+   data-атрибутам (epochMs). */
 .ws-edge-fresh {
     stroke: var(--ok);
     opacity: 0.9;
-    animation: ws-edge-fresh-pulse 0.9s ease-in-out infinite;
+}
+.ws-edge-fresh.ws-edge-flowing {
+    animation:
+        ws-edge-fresh-pulse 0.9s ease-in-out infinite,
+        ws-edge-flow-dash 1s linear infinite;
 }
 @keyframes ws-edge-fresh-pulse {
     0%, 100% { opacity: 0.9; }
     50% { opacity: 0.25; }
+}
+@keyframes ws-edge-flow-dash {
+    to { stroke-dashoffset: -8; }
+}
+/* Уменьшение движения: свежее ребро остаётся зелёным (состояние), анимация гаснет. */
+@media (prefers-reduced-motion: reduce) {
+    html:not(.motion-override) .ws-edge-fresh.ws-edge-flowing {
+        animation: none;
+    }
 }
 
 /* ── TODO-панель агента (AGENT_TODO.md) ─────────────────────────────────

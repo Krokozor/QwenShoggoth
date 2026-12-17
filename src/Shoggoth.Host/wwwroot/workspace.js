@@ -12,11 +12,37 @@
     const STORAGE_KEY = 'shoggoth.workspace-layout-v1';
     const PREV_KEY = 'shoggoth.workspace-layout-prev-v1'; // снапшот для «Отменить»
     const EDGE_STYLE_KEY = 'shoggoth.workspace-edge-style-v1';
+    // Фон канвы: {style, anchor, dustCount, gridMajor}. style — из реестра
+    // BG_STYLES; anchor — 'world' (двигается/зумится вместе с нодами) или
+    // 'screen' (стоит на месте); dustCount — число частиц пыли; gridMajor —
+    // каждая 10-я линия сетки жирнее. Пыль живёт в координатах графа, поэтому
+    // для неё anchor всегда 'world' (принудительно в setBg/loadBg).
+    const BG_KEY = 'shoggoth.workspace-bg-v1';
+    // Расталкивание перекрывающихся нод (separation): '1'/'0'. Поведенческий
+    // параметр + производительность: выключено — ноды могут перекрываться.
+    const SEP_KEY = 'shoggoth.workspace-sep-v1';
+    // Стиль спавна нод (WORKSPACE_AESTHETICS волна 1): имя пресета из реестра
+    // SPAWN_STYLES. Выбор переживает перезагрузку (localStorage).
+    const SPAWN_KEY = 'shoggoth.workspace-spawn-v1';
+    // Анимации рождения/смерти нод (WORKSPACE_AESTHETICS волна 2): '1'/'0'.
+    const ANIM_KEY = 'shoggoth.workspace-anim-v1';
+    // Стаггер массового спавна (воркфлоу): задержка рождения следующей ноды.
+    const SPAWN_STAGGER_MS = 90;
     // Личные настройки UI — зеркалирует UiPrefs.StorageKey (C#, Settings →
     // Анимации). Поменяли ключ на стороне C# — поменяйте и здесь.
     const UI_PREFS_KEY = 'shoggoth.ui-prefs-v1';
     const FRESH_WINDOW_MS = 10000; // свежесть рёбер-потоков («пульс щупальца»)
     const PULSE_DUR_MS = 1100;     // длительность бегущего импульса по щупальцу
+    // Раскадровка рождения/смерти (WORKSPACE_AESTHETICS §4, эскиз владельца):
+    // рождение — щупальце растёт → на кончике зерно → зерно раскрывается в окно;
+    // смерть симметрична — окно сжимается в зерно у места касания щупальца →
+    // щупальце втягивается в родителя (зерно едет по кончику обратно).
+    // Длительности роста щупальца при рождении (все стили рёбер). Момент
+    // появления зерна зашит в CSS (.ws-node--birthing / ws-birth) — держим в
+    // синхроне: BIRTH_SEED_AT_MS ≈ 40% от ws-birth (760ms) ≈ 300ms.
+    const BIRTH_TENTACLE_MS = 300;  // рост щупальца родитель→ребёнок
+    const DEATH_SHRINK_MS = 280;    // сжатие окна в зерно (на месте, у касания)
+    const DEATH_RETRACT_MS = 420;   // втягивание щупальца с зерном в родителя
 
     // Реестр пресетов рёбер (CHAT_STYLE_EDGES волна 4): один пресет = один
     // класс + одна функция пути. Селектор — в «Настройках → Интерфейс →
@@ -58,6 +84,18 @@
             path: tentaclePath,
             live: true,
         },
+    };
+
+    // Реестр фонов канвы (Настройки → Интерфейс → Пространство → Фон канвы).
+    // kind 'css' — паттерн через data-ws-bg на .ws-canvas (правила в app.css),
+    // cell — шаг паттерна в px (JS масштабирует его в --ws-bg-size, когда фон
+    // привязан к графу). kind 'canvas' — сцена на слое <canvas> (rAF;
+    // prefers-reduced-motion → статичный кадр). Выбор переживает перезагрузку
+    // (localStorage), применяется на ходу — как EDGE_STYLES.
+    const BG_STYLES = {
+        dots: { kind: 'css', cell: 24 },
+        grid: { kind: 'css', cell: 28 },
+        dust: { kind: 'canvas', draw: drawDust },
     };
 
     // ── Живое щупальце (squirm): физика Верле ─────────────────────────────
@@ -138,6 +176,10 @@
         resizing: null,
         panning: null,
         edgeStyle: 'line', // пресет рёбер (реестр выше)
+        spawnStyle: 'tree', // стиль спавна нод (реестр SPAWN_STYLES ниже)
+        animEnabled: true, // анимации рождения/смерти (настройка ANIM_KEY)
+        nodeSnapshots: {}, // снимки живых нод для «оболочки» при смерти
+        birthingEdges: new Map(), // рёбра, растущие при рождении: "parent:child" → задержка стаггера (мс)
         edgeTimer: null,   // id интервала перерисовки рёбер (гасится, audit)
         liveEdges: new Map(), // squirm: ключ ребра → {path, pts, якоря, фаза}
         liveRaf: null,        // squirm: id requestAnimationFrame
@@ -145,6 +187,19 @@
         topZ: 0,             // z-order: взаимодействие с нодой поднимает её
         knownIds: new Set(), // реестр нод для детекта спавна (observe)
         panAnim: null,       // rAF авто-панорамы к только что заспавненной ноде
+        bgStyle: 'dust', // пресет фона канвы (реестр BG_STYLES выше)
+        bgAnchor: 'world',    // 'world' — фон едет с нодами, 'screen' — стоит
+        bgDustCount: 150,     // число частиц пыли (настройка, слайдер)
+        bgDustLife: 20,       // время жизни частицы, сек (настройка, слайдер)
+        bgGridMajor: true,    // каждая 10-я линия сетки жирнее (настройка)
+        bgParticles: [],      // частицы пыли: мировые координаты + скорость
+        bgBubbles: [],        // пузыри «выбросов» (эстетика погружения в бездну)
+        nextBurstT: 0,        // момент следующего выброса пузырей (сек, 0 — не задан)
+        bgLastT: 0,           // время предыдущего кадра пыли (сек) для dt
+        bgCanvas: null,       // <canvas> слоя фона (только kind 'canvas')
+        bgCtx: null,          // 2d-контекст слоя фона
+        bgRaf: null,          // id rAF-цикла фона (гасится при смене стиля)
+        sepEnabled: true,     // расталкивание перекрывающихся нод (настройка)
     };
 
     function init(canvasId) {
@@ -153,6 +208,7 @@
         world = container.querySelector('.ws-world');
         edgesSvg = container.querySelector('.ws-edges');
         stopSquirm(); // audit: реинит после навигации — старая Map ссылается на мёртвый DOM
+        stopBgLoop(); // audit: то же для rAF-цикла фона прошлой навигации
         hideToast(); // тост прошлой навигации висел в мёртвом DOM
         // audit: авто-панорам спавна (animatePan) — гасим при реините, иначе
         // хвост анимации спорил бы с вьюпортом новой страницы.
@@ -162,11 +218,19 @@
         }
         loadSaved();
         loadEdgeStyle();
+        loadSpawnStyle();
+        loadAnim();
+        loadBg();
+        loadSep();
         applyMotionOverride();
+        applyBg();
         applySaved();
         // Реестр «уже видимых» нод: детект спавна (detectSpawns) срабатывает
         // только на реально новые ноды, а не на всё, что есть при загрузке.
         state.knownIds = new Set(nodes().map(n => n.dataset.agentId));
+        // Снимки прошлой навигации — мусор: knownIds сброшен, «смерти» старых
+        // нод detectSpawns не увидит и снимки копились бы вечно.
+        state.nodeSnapshots = {};
         drawEdges();
         applyTransform();
         bind();
@@ -199,6 +263,38 @@
             if (saved && EDGE_STYLES[saved]) state.edgeStyle = saved;
         } catch {
             // localStorage недоступен — дефолт (прямые линии).
+        }
+    }
+
+    function loadSpawnStyle() {
+        try {
+            const saved = localStorage.getItem(SPAWN_KEY);
+            // Object.hasOwn — не «истинностное» значение: битое/подставное
+            // значение из localStorage ('constructor'/'toString' и т.п.) не
+            // должно приниматься за валидный пресет (иначе placeSpawn упадёт).
+            if (saved && Object.hasOwn(SPAWN_STYLES, saved)) state.spawnStyle = saved;
+        } catch {
+            // localStorage недоступен — дефолт (дерево).
+        }
+    }
+
+    function loadAnim() {
+        state.animEnabled = true;
+        try {
+            const saved = localStorage.getItem(ANIM_KEY);
+            if (saved !== null) state.animEnabled = saved === '1';
+        } catch {
+            // localStorage недоступен — дефолт (включено).
+        }
+    }
+
+    function loadSep() {
+        state.sepEnabled = true;
+        try {
+            const saved = localStorage.getItem(SEP_KEY);
+            if (saved !== null) state.sepEnabled = saved === '1';
+        } catch {
+            // localStorage недоступен — дефолт (включено).
         }
     }
 
@@ -280,6 +376,16 @@
         edgesSvg.appendChild(defs);
     }
 
+    // Классы ребра-потока (кто писал в ноду). Свежее (<10 c) зеленеет; пульс +
+    // бегущий штрих добавляем только при включённой анимации (animEnabled) —
+    // «анимации опциональны». Штрих бежит от источника к цели (направление
+    // активности), см. .ws-edge-flowing в app.css.
+    function flowEdgeClass(fresh) {
+        if (!fresh) return 'ws-edge ws-edge-flow';
+        if (!state.animEnabled) return 'ws-edge ws-edge-flow ws-edge-fresh';
+        return 'ws-edge ws-edge-flow ws-edge-fresh ws-edge-flowing';
+    }
+
     function drawEdges() {
         if (!edgesSvg) return;
         ensureArrowDefs();
@@ -320,8 +426,19 @@
             // Залитый пресет: marker-end не ставим (на замкнутом контуре
             // маркер сел бы в основание и смотрел бы назад) — вместо него
             // жало-стрелка на кончике.
-            addEdge(style, hier.from, hier.to, null, !style.filled);
-            if (style.filled) addStinger(hier.from, hier.to);
+            const edgeKey = parentId + ':' + n.dataset.agentId;
+            const birthing = state.birthingEdges.has(edgeKey);
+            const birthingDelay = birthing ? state.birthingEdges.get(edgeKey) : 0;
+            const hierPath = addEdge(style, hier.from, hier.to, null, !style.filled);
+            if (style.filled) {
+                // Рождение: конус «выдвигается» от родителя (частичная Безье),
+                // жало-стрелка появляется на кончике после роста.
+                if (birthing) primeFilledGrowth(hierPath, edgeKey, hier.from, hier.to, birthingDelay);
+                else addStinger(hier.from, hier.to);
+            } else if (birthing) {
+                // Рождение (штриховой стиль): ребро «прорастает» от родителя.
+                primeEdgeGrowth(hierPath, edgeKey, birthingDelay);
+            }
             // Рёбра-потоки (CHAT_STYLE_EDGES волна 4): data-flow-in=
             // "fromId:epochMs,..." — кто писал в эту ноду. Тоже от границы
             // к границе (не из центра в центр — линия не режет ноды).
@@ -333,8 +450,7 @@
                 if (!byId[fromId]) return;
                 const fresh = ts && now - Number(ts) <= FRESH_WINDOW_MS;
                 const flow = edgeBetween(rects[fromId], rects[n.dataset.agentId]);
-                addEdge(style, flow.from, flow.to,
-                    'ws-edge ws-edge-flow' + (fresh ? ' ws-edge-fresh' : ''));
+                addEdge(style, flow.from, flow.to, flowEdgeClass(fresh));
             });
         });
     }
@@ -348,6 +464,7 @@
         path.setAttribute('class', cls || style.cls);
         if (marker) path.setAttribute('marker-end', 'url(#ws-arrow)');
         edgesSvg.appendChild(path);
+        return path;
     }
 
     // ── squirm: живое щупальце (физика Верле) ──────────────────────────────
@@ -433,7 +550,7 @@
                 const fresh = ts && now - Number(ts) <= FRESH_WINDOW_MS;
                 const e = edgeBetween(rects[fromId], rects[n.dataset.agentId]);
                 desired.set('f:' + fromId + '>' + n.dataset.agentId, {
-                    cls: 'ws-edge ws-edge-flow' + (fresh ? ' ws-edge-fresh' : ''),
+                    cls: flowEdgeClass(fresh),
                     from: e.from, to: e.to, marker: false, filled: false,
                 });
             });
@@ -450,13 +567,40 @@
             if (!sim) {
                 sim = makeSquirmEdge(d.cls, d.from, d.to, d.marker, d.filled,
                     d.parentId, d.childId);
+                // Рождение: щупальце «выдвигается» из родителя — якорь ребёнка
+                // стартует от якоря родителя, физика Верле тянет цепочку за ним
+                // (stepSquirm интерполирует bx/by). Цепочку сворачиваем в точку
+                // основания, чтобы конус «вылезал», а не появлялся целиком.
+                const birthingKey = d.parentId ? d.parentId + ':' + d.childId : null;
+                if (birthingKey && state.birthingEdges.has(birthingKey)) {
+                    const bd = state.birthingEdges.get(birthingKey);
+                    state.birthingEdges.delete(birthingKey);
+                    sim.birth = {
+                        start: performance.now() + Math.max(0, bd),
+                        dur: BIRTH_TENTACLE_MS,
+                        fx: d.from.x, fy: d.from.y, tx: d.to.x, ty: d.to.y,
+                    };
+                    sim.bx = d.from.x;
+                    sim.by = d.from.y;
+                    for (const p of sim.pts) {
+                        p.x = d.from.x; p.y = d.from.y;
+                        p.px = d.from.x; p.py = d.from.y;
+                    }
+                }
                 state.liveEdges.set(key, sim);
             } else {
                 sim.path.setAttribute('class', d.cls);
                 sim.ax = d.from.x;
                 sim.ay = d.from.y;
-                sim.bx = d.to.x;
-                sim.by = d.to.y;
+                if (sim.birth) {
+                    // Якорь ведёт интерполяция рождения; обновляем лишь цель
+                    // (ноду могли сдвинуть во время роста).
+                    sim.birth.tx = d.to.x;
+                    sim.birth.ty = d.to.y;
+                } else {
+                    sim.bx = d.to.x;
+                    sim.by = d.to.y;
+                }
             }
         }
         ensureSquirmLoop();
@@ -504,6 +648,7 @@
             energy: 0,     // 0..1 — подхлёст физики на время импульса
             ax: from.x, ay: from.y, // якоря (цели для концов цепочки)
             bx: to.x, by: to.y,
+            birth: null,   // { start, dur, fx, fy, tx, ty } — выдвигание при рождении
             phase: Math.random() * Math.PI * 2, // у каждого щупальца свой ритм
         };
     }
@@ -512,6 +657,21 @@
         const t = now * 0.001;
         const dt2 = dt * dt;
         state.liveEdges.forEach(sim => {
+            // Рождение: якорь ребёнка плавно выдвигается от родителя к цели
+            // (ease-out). Концы цепочки прибиты к якорям ниже — щупальце
+            // «выползает» из родителя, физика тянет средние звенья за ними.
+            if (sim.birth) {
+                const p = Math.min(1, Math.max(0, (now - sim.birth.start) / sim.birth.dur));
+                if (p >= 1) {
+                    sim.bx = sim.birth.tx;
+                    sim.by = sim.birth.ty;
+                    sim.birth = null;
+                } else {
+                    const e = 1 - (1 - p) * (1 - p);
+                    sim.bx = sim.birth.fx + (sim.birth.tx - sim.birth.fx) * e;
+                    sim.by = sim.birth.fy + (sim.birth.ty - sim.birth.fy) * e;
+                }
+            }
             const pts = sim.pts;
             const n = pts.length;
             const dx = sim.bx - sim.ax;
@@ -631,7 +791,9 @@
     // что у tentaclePath) + статичный перпендикулярный изгиб (sin t·π,
     // амплитуда как в makeSquirmEdge). Изгиб не даёт кривой выродиться в
     // палку, когда ноды выстроены в линию, и не требует физики.
-    function sampleTentacle(a, b) {
+    // tMax — семплировать только участок [0, tMax] (рост щупальца при
+    // рождении: конус «выдвигается» от основания к ребёнку).
+    function sampleTentacle(a, b, tMax = 1) {
         const k = Math.min(130, Math.max(26, Math.hypot(b.x - a.x, b.y - a.y) * 0.42));
         const c1 = { x: a.x + a.dx * k, y: a.y + a.dy * k };
         const c2 = { x: b.x + b.dx * k, y: b.y + b.dy * k };
@@ -644,7 +806,7 @@
         const pts = [];
         const N = 12;
         for (let i = 0; i < N; i++) {
-            const t = i / (N - 1);
+            const t = (i / (N - 1)) * tMax;
             const mt = 1 - t;
             const w = Math.sin(t * Math.PI) * bend;
             pts.push({
@@ -659,8 +821,9 @@
     // пресет tentacle и prefers-reduced-motion. Тело толще squirm-овского
     // (11px у основания) и кончик тупой (2.5px): на обычном зуме тонкий конус
     // (6/0.5) читается как кривая линия, а не как щупальце.
-    function staticTentacle(a, b) {
-        return tentacleOutline(sampleTentacle(a, b), 11, 2.5);
+    // tMax — частичный конус [0, tMax] (рост щупальца при рождении).
+    function staticTentacle(a, b, tMax = 1) {
+        return tentacleOutline(sampleTentacle(a, b, tMax), 11, 2.5);
     }
 
     // «Жвало» — наконечник стрелки на кончике залитого щупальца. SVG-маркер
@@ -848,8 +1011,7 @@
                 if (byId[fromId].dataset.parent === n.dataset.agentId) return;
                 const fresh = ts && now - Number(ts) <= FRESH_WINDOW_MS;
                 const e = edgeBetween(rects[fromId], rects[n.dataset.agentId]);
-                addEdgePath('ws-edge ws-edge-flow' + (fresh ? ' ws-edge-fresh' : ''),
-                    tentaclePath(e.from, e.to));
+                addEdgePath(flowEdgeClass(fresh), tentaclePath(e.from, e.to));
             });
         });
     }
@@ -869,7 +1031,13 @@
         motionQueryBound = true;
         const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
         const onChange = () => {
-            if (container && container.isConnected) drawEdges();
+            if (container && container.isConnected) {
+                drawEdges();
+                // Фон-сцена: «уменьшение движения» включили/выключили —
+                // статичный кадр ↔ живая анимация (startBgLoop сам решает).
+                const bg = BG_STYLES[state.bgStyle];
+                if (bg && bg.kind === 'canvas') startBgLoop();
+            }
         };
         if (mq.addEventListener) mq.addEventListener('change', onChange);
         else if (mq.addListener) mq.addListener(onChange);
@@ -886,6 +1054,15 @@
         if (world) {
             world.style.transform =
                 `translate(${state.ox}px, ${state.oy}px) scale(${state.scale})`;
+        }
+        updateBgTransform();
+        // Фон-canvas под prefers-reduced-motion: статичный кадр рисуется один
+        // раз (без rAF), но панорама/зум двигает мир — перерисовываем кадр,
+        // иначе пыль останется приклеена к экрану, пока ноды уезжают (у
+        // squirm-рёбер этого нет: они живут внутри .ws-world и едут с ним).
+        const bg = BG_STYLES[state.bgStyle];
+        if (bg && bg.kind === 'canvas' && prefersReducedMotion()) {
+            drawBgFrame(state.bgLastT);
         }
     }
 
@@ -908,15 +1085,39 @@
 
     function detectSpawns() {
         const current = new Set();
-        nodes().forEach(n => current.add(n.dataset.agentId));
+        const seen = nodes();
+        seen.forEach(n => current.add(n.dataset.agentId));
         const fresh = [];
         current.forEach(id => {
             if (!state.knownIds.has(id)) fresh.push(id);
         });
+        // Смерть: были в knownIds, но исчезли. Надёжнее removedNodes у
+        // MutationObserver — Blazor рендерит ноды без @key (позиционный diff),
+        // поэтому удалённый DOM-узел не обязательно умершая нода.
+        const dead = [];
+        state.knownIds.forEach(id => {
+            if (!current.has(id)) dead.push(id);
+        });
+
+        // Снимки живых нод — для «оболочки» при смерти (WORKSPACE_AESTHETICS 2).
+        // Копим только при включённых анимациях: выключен — оболочки не
+        // рисуются, а снимок стоит reflow + computed style на каждую ноду.
+        if (state.animEnabled) {
+            seen.forEach(n => { state.nodeSnapshots[n.dataset.agentId] = snapshotOf(n); });
+        }
         state.knownIds = current;
-        fresh.forEach(id => {
-            const node = nodes().find(n => n.dataset.agentId === id);
-            if (node && !state.saved[id]) placeSpawn(node);
+
+        // Массовое исчезновение (>8) — тидаун/перерисовка, а не точечные смерти:
+        // оболочки не анимируем, только забываем снимки.
+        if (dead.length > 0 && dead.length <= 8 && state.animEnabled
+            && !prefersReducedMotion()) {
+            dead.forEach(id => ghostDeath(id));
+        }
+        dead.forEach(id => delete state.nodeSnapshots[id]);
+
+        fresh.forEach((id, i) => {
+            const node = seen.find(n => n.dataset.agentId === id);
+            if (node && !state.saved[id]) placeSpawn(node, i * SPAWN_STAGGER_MS);
         });
     }
 
@@ -942,7 +1143,365 @@
         return { x: cx - w / 2, y: cy - h / 2 };
     }
 
-    function placeSpawn(node) {
+    // ── Стили спавна (WORKSPACE_AESTHETICS волна 1) ────────────────────────
+    // Куда «хочется» новой ноде. Каждый стиль возвращает желаемый ЦЕНТР
+    // {x, y}; placeSpawn прогоняет его через findFreeSpot (страховка от
+    // коллизий — «где можно»). Якорь — родитель (семейный якорь): дети
+    // раскладываются вокруг него, а не где попало. Братья (сатерсы) нужны,
+    // чтобы не ставить ноду поверх уже стоящих детей родителя.
+
+    const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5)); // 137.5° — золотой угол
+
+    // Сатерсы новой ноды: уже стоящие дети того же родителя.
+    function siblingNodes(node) {
+        const pid = node.dataset.parent;
+        if (!pid) return [];
+        return nodes().filter(n => n !== node && n.dataset.parent === pid);
+    }
+
+    // «Дерево» (строгая эстетика): ребёнок растёт под родителем в свободную
+    // колонку справа от уже стоящих братьев; без братьев — прямо под родителем.
+    function placeTree(node, ctx) {
+        const pr = ctx.parentRect;
+        const gap = 60;
+        const sibs = ctx.siblings.map(rectOf);
+        if (sibs.length === 0) {
+            return { x: pr.x + pr.w / 2, y: pr.y + pr.h + gap + ctx.h / 2 };
+        }
+        const rightmost = Math.max(...sibs.map(r => r.x + r.w));
+        return { x: rightmost + gap + ctx.w / 2, y: pr.y + pr.h + gap + ctx.h / 2 };
+    }
+
+    // «Колония» (органика): кольцо вокруг родителя со случайным смещением —
+    // семья «пузырём», перекрывающихся расталкивает separation.
+    function placeColony(node, ctx) {
+        const pr = ctx.parentRect;
+        const cx = pr.x + pr.w / 2;
+        const cy = pr.y + pr.h / 2;
+        const angle = Math.random() * Math.PI * 2;
+        const dist = Math.max(pr.w, pr.h) / 2 + Math.max(ctx.w, ctx.h) / 2
+            + 40 + Math.random() * 80;
+        return { x: cx + Math.cos(angle) * dist, y: cy + Math.sin(angle) * dist };
+    }
+
+    // «Щупальце» (шогготская эстетика): дети раскрываются веером из нижней
+    // точки родителя, как щупальца из тела: первый — вниз, дальше ±35°.
+    function placeTentacle(node, ctx) {
+        const pr = ctx.parentRect;
+        const anchorX = pr.x + pr.w / 2;
+        const anchorY = pr.y + pr.h;
+        const i = ctx.siblings.length;
+        const fanStep = 35 * Math.PI / 180;
+        const k = Math.ceil(i / 2);
+        const sign = i === 0 ? 0 : (i % 2 === 1 ? 1 : -1);
+        const angle = sign * k * fanStep; // от вертикали
+        const dist = pr.h / 2 + ctx.h / 2 + 50;
+        return {
+            x: anchorX + Math.sin(angle) * dist,
+            y: anchorY + Math.cos(angle) * dist,
+        };
+    }
+
+    // «Спираль» (филлотаксис): дети вокруг центра родителя по золотому углу —
+    // каждый следующий на √i дальше и на 137.5° дальше. Первый — вниз.
+    function placeSpiral(node, ctx) {
+        const pr = ctx.parentRect;
+        const cx = pr.x + pr.w / 2;
+        const cy = pr.y + pr.h / 2;
+        const i = ctx.siblings.length;
+        const r0 = Math.max(pr.w, pr.h) / 2 + Math.max(ctx.w, ctx.h) / 2 + 40;
+        const radius = r0 + 30 * Math.sqrt(i);
+        const angle = Math.PI / 2 + i * GOLDEN_ANGLE; // PI/2 — вниз
+        return { x: cx + Math.cos(angle) * radius, y: cy + Math.sin(angle) * radius };
+    }
+
+    const SPAWN_STYLES = {
+        tree: { label: 'Дерево', place: placeTree },
+        colony: { label: 'Колония', place: placeColony },
+        tentacle: { label: 'Щупальце', place: placeTentacle },
+        spiral: { label: 'Спираль', place: placeSpiral },
+    };
+
+    // ── Рождение и смерть (WORKSPACE_AESTHETICS волна 2) ────────────────────
+
+    // Снимок живой ноды для «оболочки» при смерти: позиция/размер/имя/цвет
+    // рамки/родитель. Читаем rectOf + computed border (accent из ExtraStyle).
+    function snapshotOf(n) {
+        const r = rectOf(n);
+        let accent = '';
+        let name = '';
+        try {
+            accent = getComputedStyle(n).borderTopColor || '';
+            const t = n.querySelector('.ws-node-title');
+            if (t) name = (t.textContent || '').trim();
+        } catch {
+            // computed style может бросить на detached-узле — не критично.
+        }
+        return {
+            x: r.x, y: r.y, w: r.w, h: r.h,
+            parentId: n.dataset.parent || null,
+            accent, name,
+        };
+    }
+
+    // Точка transform-origin: периметр ноды в направлении цели (в % от размера
+    // ноды). Нода «разворачивается»/«сжимается» из точки соединения с родителем.
+    function originToward(rect, target) {
+        const cx = rect.x + rect.w / 2;
+        const cy = rect.y + rect.h / 2;
+        const dx = target.x - cx;
+        const dy = target.y - cy;
+        if (dx === 0 && dy === 0) return '50% 50%';
+        const scaleX = dx !== 0 ? (rect.w / 2) / Math.abs(dx) : Infinity;
+        const scaleY = dy !== 0 ? (rect.h / 2) / Math.abs(dy) : Infinity;
+        const t = Math.min(scaleX, scaleY);
+        const px = cx + dx * t;
+        const py = cy + dy * t;
+        const ox = ((px - rect.x) / rect.w) * 100;
+        const oy = ((py - rect.y) / rect.h) * 100;
+        return ox.toFixed(1) + '% ' + oy.toFixed(1) + '%';
+    }
+
+    // Анимация рождения (раскадровка WORKSPACE_AESTHETICS §4): щупальце
+    // выдвигается из родителя (ребро — см. birthingEdges) → на его кончике
+    // появляется «зерно» (нода в минимальном размере) → зерно раскрывается в
+    // окно. Раскрытие ноды — CSS (.ws-node--birthing / ws-birth: до ~300 мс
+    // нода скрыта, затем зерно → scale с overshoot), рост щупальца — JS
+    // (drawEdges/syncSquirm). transform-origin — к родителю (окно разворачивается
+    // из места соединения). delay — стаггер массового спавна: CSS-переменная
+    // --birth-delay (наследуется контентом ws-birth-content) + задержка роста
+    // ребра, чтобы фазы «щупальце → зерно → раскрытие» не рассинхронизировались.
+    function animateBirth(node, parentEl, delay) {
+        if (prefersReducedMotion()) return; // системное «уменьшить движение» — без анимаций
+        if (!state.animEnabled) {
+            // Новые анимации выключены — старое snappy-поведение: только
+            // пульс «вот она, новая» (как было до волны 2), без раскрытия.
+            node.classList.add('ws-node--spawn');
+            setTimeout(() => node.classList.remove('ws-node--spawn'), 1600);
+            return;
+        }
+        if (parentEl) {
+            const nr = rectOf(node);
+            const pr = rectOf(parentEl);
+            node.style.transformOrigin =
+                originToward(nr, { x: pr.x + pr.w / 2, y: pr.y + pr.h / 2 });
+        }
+        // Стаггер массового спавна: --birth-delay наследуется и контентом
+        // (ws-birth-content на детях) — иначе у стаггер-нод контент проявлялся
+        // бы раньше раскрытия.
+        if (delay > 0) {
+            node.style.setProperty('--birth-delay', delay + 'ms');
+        }
+        node.classList.add('ws-node--birthing');
+        // Класс держим дольше пульса-кольца (ws-spawn-pulse 1.6s): снять раньше
+        // — значит обрезать пульс на середине.
+        const total = 1600 + Math.max(0, delay);
+        setTimeout(() => {
+            node.classList.remove('ws-node--birthing');
+            node.style.removeProperty('--birth-delay');
+            node.style.transformOrigin = '';
+        }, total + 150);
+        // Рост ребра родитель→ребёнок — для всех стилей (штриховые: dashoffset,
+        // залитые: частичный конус, squirm: выдвигание якоря). drawEdges /
+        // syncSquirm подхватят ключ на ближайшем проходе.
+        if (parentEl) {
+            state.birthingEdges.set(
+                parentEl.dataset.agentId + ':' + node.dataset.agentId,
+                Math.max(0, delay || 0));
+        }
+    }
+
+    // ── Втягивание щупальца при смерти ──────────────────────────────────────
+    // Временный SVG-слой поверх .ws-edges (но под нодами): drawEdges чистит
+    // только .ws-edges, поэтому временное щупальце переживает перерисовку
+    // рёбер сразу после смерти ноды (иначе его стёрло бы тем же кадром).
+    let transientSvg = null;
+    function ensureTransientLayer() {
+        if (transientSvg && transientSvg.isConnected) return transientSvg;
+        transientSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        transientSvg.setAttribute('class', 'ws-edges-transient');
+        const edges = world.querySelector('.ws-edges');
+        if (edges && edges.nextSibling) world.insertBefore(transientSvg, edges.nextSibling);
+        else world.appendChild(transientSvg);
+        return transientSvg;
+    }
+
+    // Щупальце, втягивающееся в родителя: кончик едет от места касания
+    // (contact) к якорю родителя (anchor) и растворяется. До retractDelay
+    // (фаза сжатия окна в зерно) щупальце полное — кончик на месте касания.
+    // Форма — как у текущего стиля рёбер (залитый конус / штриховая кривая).
+    function animateRetraction(anchor, contact, retractDelay) {
+        const svg = ensureTransientLayer();
+        const style = EDGE_STYLES[state.edgeStyle] || EDGE_STYLES.line;
+        const filled = !!(style.filled || style.live);
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('class', style.cls);
+        svg.appendChild(path);
+        const total = retractDelay + DEATH_RETRACT_MS;
+        const start = performance.now();
+        const dirTo = (p1, p2) => {
+            const dx = p2.x - p1.x;
+            const dy = p2.y - p1.y;
+            const l = Math.hypot(dx, dy) || 1;
+            return { x: dx / l, y: dy / l };
+        };
+        const tick = (now) => {
+            if (!path.isConnected) return; // слой убрали — не мешаем
+            const t = now - start;
+            let tipX;
+            let tipY;
+            let alpha;
+            if (t < retractDelay) {
+                tipX = contact.x;
+                tipY = contact.y;
+                alpha = 1;
+            } else {
+                const p = Math.min(1, (t - retractDelay) / DEATH_RETRACT_MS);
+                const e = p * p * (3 - 2 * p); // smoothstep
+                tipX = contact.x + (anchor.x - contact.x) * e;
+                tipY = contact.y + (anchor.y - contact.y) * e;
+                alpha = 1 - 0.9 * p;
+            }
+            const a = { x: anchor.x, y: anchor.y };
+            const b = { x: tipX, y: tipY };
+            const d = dirTo(a, b);
+            a.dx = d.x; a.dy = d.y;
+            b.dx = -d.x; b.dy = -d.y;
+            // Форма — как у текущего стиля рёбер: залитые (tentacle/squirm) —
+            // конус, штриховые (line/pulse/glow) — их собственный path.
+            path.setAttribute('d', filled ? staticTentacle(a, b) : style.path(a, b));
+            path.style.opacity = String(alpha);
+            if (t < total) requestAnimationFrame(tick);
+            else path.remove();
+        };
+        // Первый кадр рисуем синхронно: реальное ребро убирает drawEdges в этом
+        // же rAF-цикле, без мгновенной отрисовки между ними была бы пустая
+        // вспышка (щупальца нет ни там, ни там).
+        tick(performance.now());
+    }
+
+    // «Оболочка» смерти (раскадровка WORKSPACE_AESTHETICS §4, симметрично
+    // рождению): окно сжимается в зерно у места касания щупальца → щупальце
+    // втягивает зерно обратно в родителя. Две фазы: (1) оболочка сжимается на
+    // месте к точке касания (transform-origin — точка периметра, обращённая к
+    // родителю); (2) зерно + щупальце втягиваются в родителя (--tx/--ty —
+    // вектор «касание → якорь родителя»). Если родителя нет/он мёртв — оболочка
+    // сжимается на месте и тает (без щупальца). Не рабочая нода:
+    // pointer-events none, в nodes() не попадает (нет класса ws-node).
+    function ghostDeath(agentId) {
+        if (!world) return;
+        const snap = state.nodeSnapshots[agentId];
+        if (!snap) return;
+        const childRect = { x: snap.x, y: snap.y, w: snap.w, h: snap.h };
+        const childCenter = { x: snap.x + snap.w / 2, y: snap.y + snap.h / 2 };
+        // Родитель жив, если всё ещё в DOM: к моменту detectSpawns мёртвые ноды
+        // уже удалены, а снимки мёртвого родителя ещё не стёрты — идём по DOM.
+        const parentSnap = snap.parentId ? state.nodeSnapshots[snap.parentId] : null;
+        const parentAlive = !!(snap.parentId &&
+            world.querySelector('.ws-node[data-agent-id="' + snap.parentId + '"]'));
+        const ghost = document.createElement('div');
+        ghost.className = 'ws-ghost';
+        ghost.style.left = snap.x + 'px';
+        ghost.style.top = snap.y + 'px';
+        ghost.style.width = snap.w + 'px';
+        ghost.style.height = snap.h + 'px';
+        if (snap.accent) ghost.style.borderColor = snap.accent;
+        let tx = 0;
+        let ty = 0;
+        if (parentSnap && parentAlive) {
+            const parentCenter = {
+                x: parentSnap.x + parentSnap.w / 2,
+                y: parentSnap.y + parentSnap.h / 2,
+            };
+            // Место касания щупальца — точка периметра ребёнка, обращённая к
+            // родителю; якорь родителя — его периметр, обращённый к ребёнку.
+            const contact = perimeterAnchor(childRect, parentCenter.x, parentCenter.y);
+            const parentAnchor = perimeterAnchor(
+                { x: parentSnap.x, y: parentSnap.y, w: parentSnap.w, h: parentSnap.h },
+                childCenter.x, childCenter.y);
+            // Фаза 2: зерно (в точке касания) втягивается к якорю родителя.
+            tx = parentAnchor.x - contact.x;
+            ty = parentAnchor.y - contact.y;
+            ghost.style.transformOrigin = originToward(childRect, parentCenter);
+            // Щупальце втягивается в родителя (переживает drawEdges — свой слой).
+            animateRetraction(parentAnchor, contact, DEATH_SHRINK_MS);
+        } else {
+            ghost.style.transformOrigin = '50% 50%';
+        }
+        ghost.style.setProperty('--tx', tx + 'px');
+        ghost.style.setProperty('--ty', ty + 'px');
+        const title = document.createElement('div');
+        title.className = 'ws-ghost-title';
+        title.textContent = snap.name;
+        ghost.appendChild(title);
+        world.appendChild(ghost);
+        // Страховка: если animationend не придёт (скрытая вкладка и т.п.) —
+        // удаляем по таймеру (сжатие + втягивание + запас).
+        const total = DEATH_SHRINK_MS + DEATH_RETRACT_MS + 250;
+        setTimeout(() => { if (ghost.isConnected) ghost.remove(); }, total);
+    }
+
+    // Рост ребра при рождении: штрих «прорисовывается» от родителя к ребёнку
+    // (stroke-dashoffset L → 0). Вызывается из drawEdges сразу после создания
+    // пути, пока ребро ещё не отрисовано полностью (иначе была бы вспышка).
+    // delay — стаггер массового спавна (штрих скрыт до начала роста).
+    function primeEdgeGrowth(path, edgeKey, delay) {
+        let len = 0;
+        try { len = path.getTotalLength(); } catch { len = 0; }
+        if (!len) { state.birthingEdges.delete(edgeKey); return; }
+        // Ключ снимаем СРАЗУ: если drawEdges прогонится ещё раз до конца
+        // анимации (цикл separation, драг, 3-секундный таймер), рост не
+        // перезапустится с нуля — ребро просто проявится целиком. Иначе
+        // запущенный separation «съедал» бы рост на всю свою длину.
+        state.birthingEdges.delete(edgeKey);
+        path.style.strokeDasharray = String(len);
+        path.style.strokeDashoffset = String(len);
+        requestAnimationFrame(() => {
+            const anim = path.animate(
+                [{ strokeDashoffset: String(len) }, { strokeDashoffset: '0' }],
+                {
+                    duration: BIRTH_TENTACLE_MS,
+                    delay: Math.max(0, delay || 0),
+                    easing: 'ease-out',
+                    fill: 'forwards',
+                });
+            const done = () => {
+                path.style.strokeDasharray = '';
+                path.style.strokeDashoffset = '';
+            };
+            if (anim.finished) anim.finished.then(done, done);
+            else anim.onfinish = done;
+        });
+    }
+
+    // Рост залитого щупальца при рождении: конус «выдвигается» от родителя к
+    // ребёнку (частичная Безье t: 0→1, механика staticTentacle/tMax). Жало-
+    // стрелка (stinger) добавляется на кончике уже после роста. delay — стаггер
+    // массового спавна. Если drawEdges пересоберёт ребро во время роста
+    // (3-секундный таймер / драг), путь осиротевает — кадр проверяет
+    // isConnected и не мешает (новая копия рисуется целиком, со жвалом).
+    function primeFilledGrowth(path, edgeKey, from, to, delay) {
+        state.birthingEdges.delete(edgeKey);
+        const start = performance.now() + Math.max(0, delay || 0);
+        // Сразу сворачиваем конус в точку у основания — иначе addEdge уже
+        // отрисовал полный конус и была бы вспышка (всё в одном кадре).
+        path.setAttribute('d', staticTentacle(from, to, 0.02));
+        const tick = (now) => {
+            if (!path.isConnected) return; // осиротел — не мешаем
+            const p = Math.min(1, Math.max(0, (now - start) / BIRTH_TENTACLE_MS));
+            const e = 1 - (1 - p) * (1 - p); // ease-out
+            path.setAttribute('d', staticTentacle(from, to, Math.max(0.02, e)));
+            if (p < 1) {
+                requestAnimationFrame(tick);
+            } else {
+                path.setAttribute('d', staticTentacle(from, to));
+                if (path.isConnected) addStinger(from, to);
+            }
+        };
+        requestAnimationFrame(tick);
+    }
+
+    function placeSpawn(node, delay) {
         const w = node.offsetWidth;
         const h = node.offsetHeight;
         const others = [];
@@ -958,9 +1517,17 @@
             ? nodes().find(n => n.dataset.agentId === parentId)
             : null;
         if (parentEl) {
-            const pr = rectOf(parentEl);
-            cx = pr.x + pr.w / 2;
-            cy = pr.y + pr.h + 40 + h / 2;
+            // Семейный якорь: позицию задаёт выбранный стиль спавна (реестр
+            // SPAWN_STYLES); findFreeSpot ниже — страховка от коллизий.
+            const style = SPAWN_STYLES[state.spawnStyle] || SPAWN_STYLES.tree;
+            const desired = style.place(node, {
+                parentRect: rectOf(parentEl),
+                siblings: siblingNodes(node),
+                w,
+                h,
+            });
+            cx = desired.x;
+            cy = desired.y;
         } else if (others.length > 0) {
             let sx = 0;
             let sy = 0;
@@ -987,10 +1554,7 @@
         saveSaved();
         raise(node);
         panIntoView(node);
-        if (!prefersReducedMotion()) {
-            node.classList.add('ws-node--spawn');
-            setTimeout(() => node.classList.remove('ws-node--spawn'), 1600);
-        }
+        animateBirth(node, parentEl, delay || 0);
     }
 
     // Плавная панорама (easeOutCubic, ~280 мс). Ручной пан отменяет её.
@@ -1339,6 +1903,7 @@
                 r.node.style.width = w + 'px';
                 r.node.style.height = h + 'px';
                 drawEdges();
+                sepEnsure();
             } else if (state.dragging) {
                 const dx = (e.clientX - state.dragging.startX) / state.scale;
                 const dy = (e.clientY - state.dragging.startY) / state.scale;
@@ -1354,6 +1919,7 @@
                     y,
                 };
                 drawEdges();
+                sepEnsure();
             } else if (state.panning) {
                 state.ox = state.panning.ox + (e.clientX - state.panning.startX);
                 state.oy = state.panning.oy + (e.clientY - state.panning.startY);
@@ -1396,6 +1962,10 @@
                 applySaved();
                 detectSpawns();
                 drawEdges();
+                // Страховка: если после спавна/перерисовки ноды легли внахлёст
+                // (placeSpawn не нашёл свободное место / оверрайды перекрываются),
+                // мягко расталкиваем. На уже разложенной сетке — дешёвый no-op.
+                sepEnsure();
             });
         });
         observer.observe(world, { childList: true });
@@ -1412,6 +1982,545 @@
         } catch {
             return true;
         }
+    }
+
+    // ── Фон канвы (BG_STYLES) ───────────────────────────────────────────────
+    // Слой фона живёт ПОД .ws-world (вставляется перед ним — позиционированные
+    // элементы рисуются в порядке DOM). Два режима отрисовки:
+    //   css    — паттерн на самом .ws-canvas (data-ws-bg + --ws-bg-* переменные);
+    //   canvas — <canvas> с rAF-сценой (щупальца/пыль), prefers-reduced-motion
+    //            даёт статичный кадр (та же семантика, что у squirm-рёбер).
+    // Привязка (anchor): 'world' — фон едет с панорамой/зумом графа;
+    // 'screen' — фон неподвижен (для css-паттернов переменные не ставятся,
+    // для canvas-сцен координаты берутся экранные).
+
+    function loadBg() {
+        state.bgStyle = 'dust';
+        state.bgAnchor = 'world';
+        state.bgDustCount = 150;
+        state.bgDustLife = 20;
+        state.bgGridMajor = true;
+        try {
+            const p = JSON.parse(localStorage.getItem(BG_KEY) || 'null');
+            if (p && Object.hasOwn(BG_STYLES, p.style)) state.bgStyle = p.style;
+            if (p && (p.anchor === 'screen' || p.anchor === 'world')) {
+                state.bgAnchor = p.anchor;
+            }
+            if (p && typeof p.dustCount === 'number' && isFinite(p.dustCount)) {
+                state.bgDustCount = clampDustCount(p.dustCount);
+            }
+            if (p && typeof p.dustLife === 'number' && isFinite(p.dustLife)) {
+                state.bgDustLife = clampDustLife(p.dustLife);
+            }
+            if (p && typeof p.gridMajor === 'boolean') {
+                state.bgGridMajor = p.gridMajor;
+            }
+        } catch {
+            // localStorage недоступен — дефолт (пыль бездны, привязана к графу).
+        }
+        // Пыль живёт в координатах графа — привязка всегда 'world'.
+        if (state.bgStyle === 'dust') state.bgAnchor = 'world';
+    }
+
+    function clampDustCount(n) {
+        return Math.max(5, Math.min(400, Math.round(n)));
+    }
+
+    function clampDustLife(sec) {
+        return Math.max(3, Math.min(120, Math.round(sec)));
+    }
+
+    function applyBg() {
+        if (!container) return;
+        container.dataset.wsBg = state.bgStyle;
+        container.dataset.wsGridMajor = state.bgGridMajor ? 'on' : 'off';
+        const style = BG_STYLES[state.bgStyle] || BG_STYLES.dots;
+        if (style.kind === 'canvas') {
+            ensureBgCanvas();
+            startBgLoop();
+        } else {
+            stopBgLoop();
+            if (state.bgCanvas) {
+                state.bgCanvas.remove();
+                state.bgCanvas = null;
+                state.bgCtx = null;
+            }
+        }
+        updateBgTransform();
+    }
+
+    function ensureBgCanvas() {
+        if (state.bgCanvas && state.bgCanvas.isConnected) return;
+        const c = document.createElement('canvas');
+        c.className = 'ws-bg-canvas';
+        c.setAttribute('aria-hidden', 'true');
+        // До .ws-world: фон рисуется под нодами.
+        container.insertBefore(c, world);
+        state.bgCanvas = c;
+        state.bgCtx = c.getContext('2d');
+    }
+
+    function stopBgLoop() {
+        if (state.bgRaf) {
+            cancelAnimationFrame(state.bgRaf);
+            state.bgRaf = null;
+        }
+    }
+
+    function startBgLoop() {
+        stopBgLoop();
+        if (!state.bgCanvas) return;
+        // prefers-reduced-motion (и опция «игнорировать» выключена): один
+        // статичный кадр, без rAF — как у squirm-рёбер.
+        if (prefersReducedMotion()) {
+            drawBgFrame(0);
+            return;
+        }
+        const step = (ts) => {
+            state.bgRaf = requestAnimationFrame(step);
+            // Канвас отсоединён (ушли со страницы) — гасим цикл, как edgeTimer.
+            if (!container || !container.isConnected ||
+                !state.bgCanvas || !state.bgCanvas.isConnected) {
+                stopBgLoop();
+                return;
+            }
+            drawBgFrame(ts / 1000);
+        };
+        state.bgRaf = requestAnimationFrame(step);
+    }
+
+    function drawBgFrame(t) {
+        const c = state.bgCanvas;
+        const ctx = state.bgCtx;
+        if (!c || !ctx || !container) return;
+        // Backing store под CSS-размер с учётом DPR — иначе на retina мыло.
+        const dpr = window.devicePixelRatio || 1;
+        const cw = c.clientWidth;
+        const ch = c.clientHeight;
+        if (cw === 0 || ch === 0) return;
+        if (c.width !== Math.round(cw * dpr) || c.height !== Math.round(ch * dpr)) {
+            c.width = Math.round(cw * dpr);
+            c.height = Math.round(ch * dpr);
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, cw, ch);
+        const style = BG_STYLES[state.bgStyle];
+        if (style && style.kind === 'canvas') style.draw(ctx, cw, ch, t);
+    }
+
+    // CSS-паттерны, привязанные к графу: JS гонит панораму/зум в переменные,
+    // которые читают правила .ws-canvas[data-ws-bg=…] в app.css. Для 'screen'
+    // (или не-css стиля) переменные снимаются — паттерн стоит на месте.
+    function updateBgTransform() {
+        if (!container) return;
+        const style = BG_STYLES[state.bgStyle];
+        if (style && style.kind === 'css' && state.bgAnchor === 'world') {
+            container.style.setProperty('--ws-bg-ox', state.ox + 'px');
+            container.style.setProperty('--ws-bg-oy', state.oy + 'px');
+            container.style.setProperty('--ws-bg-size',
+                (style.cell * state.scale) + 'px');
+        } else {
+            container.style.removeProperty('--ws-bg-ox');
+            container.style.removeProperty('--ws-bg-oy');
+            container.style.removeProperty('--ws-bg-size');
+        }
+    }
+
+    // Цвета сцены — из CSS-переменных .ws-canvas (темы dark/light различаются
+    // в app.css): canvas не знает про тему, но наследует палитру контейнера.
+    function bgColors() {
+        const cs = getComputedStyle(container);
+        const v = (name, fallback) =>
+            (cs.getPropertyValue(name) || '').trim() || fallback;
+        return {
+            dust: v('--ws-bg-dust', 'rgba(148, 180, 235, 0.55)'),
+            vignette: v('--ws-bg-vignette', 'rgba(0, 0, 0, 0.30)'),
+        };
+    }
+
+    // ── Пыль бездны (физика) ───────────────────────────────────────────────
+    // Частицы медленно всплывают, как пузырьки из бездны, и, наткнувшись на
+    // ноду, обтекают её слева/справа (выталкиваются к ближайшему боку и
+    // уходят в сторону, продолжая всплывать). Живут в МИРОВЫХ координатах —
+    // как и ноды, — поэтому стиль работает только с привязкой 'world' (см.
+    // setBg/loadBg). Количество частиц — настройка (bgDustCount).
+    function dustSpawn(w, h) {
+        // Мировые границы видимой области (экран → мир через панораму/зум).
+        const scale = state.scale || 1;
+        const left = -state.ox / scale;
+        const top = -state.oy / scale;
+        const right = (w - state.ox) / scale;
+        const bottom = (h - state.oy) / scale;
+        return {
+            // Частица рождается в случайной точке видимой области и там же
+            // растворяется («из фокуса») — без потока «снизу»: глубина
+            // читается как взвесь, а не как фонтан.
+            x: left + Math.random() * (right - left),
+            y: top + Math.random() * (bottom - top),
+            drift: (Math.random() - 0.5) * 20,      // px/s — боковой снос
+            rise: 4 + Math.random() * 24,           // px/s — скорость всплытия
+            r: 1.0 + Math.random() * 2.4,           // радиус (мировые px)
+            phase: Math.random() * Math.PI * 2,
+            wobbleAmp: 2 + Math.random() * 12,      // px — амплитуда покачивания
+            wobbleFreq: 0.3 + Math.random() * 1.0,  // рад/с
+            alpha: 0.3 + Math.random() * 0.55,      // базовая прозрачность
+            // Время жизни: у каждой частицы своё (вокруг настройки bgDustLife),
+            // чтобы не гасли все синхронно. Старение + затухание — в drawDust.
+            age: 0,
+            maxLife: Math.max(1, state.bgDustLife * (0.6 + Math.random() * 0.8)),
+        };
+    }
+
+    // ── «Выбросы пузырей» (эстетика погружения в бездну) ─────────────────────
+    // Периодически (в случайном интервале) в случайной точке видимой области
+    // поднимается небольшой поток пузырей. Пузыри рождаются со случайными
+    // задержками и скоростями, поэтому поток «размазан» во времени, а не
+    // выстреливает залпом. Живут отдельно от пыли (state.bgBubbles) и рисуются
+    // тем же цветом, но чуть подвижнее и быстрее пыли.
+    const BURST_GAP_MIN = 2.5;   // сек — минимальная пауза между выбросами
+    const BURST_GAP_MAX = 7;     // сек — максимальная пауза
+    const BURST_COUNT_MIN = 4;   // пузырей в выбросе
+    const BURST_COUNT_MAX = 9;
+
+    function spawnBubbleBurst(w, h) {
+        const scale = state.scale || 1;
+        const left = -state.ox / scale;
+        const top = -state.oy / scale;
+        const right = (w - state.ox) / scale;
+        const bottom = (h - state.oy) / scale;
+        // Точка выброса: случайная по X, смещена к нижней части кадра по Y —
+        // пузыри идут вверх, «поднимаясь из бездны».
+        const ox = left + Math.random() * (right - left);
+        const oy = top + (0.35 + Math.random() * 0.55) * (bottom - top);
+        const count = BURST_COUNT_MIN
+            + Math.floor(Math.random() * (BURST_COUNT_MAX - BURST_COUNT_MIN + 1));
+        const bubbles = state.bgBubbles;
+        for (let i = 0; i < count; i++) {
+            bubbles.push({
+                x: ox + (Math.random() - 0.5) * 36,
+                y: oy + (Math.random() - 0.5) * 24,
+                rise: 16 + Math.random() * 30,       // px/s — быстрее пыли
+                drift: (Math.random() - 0.5) * 10,
+                r: 0.8 + Math.random() * 2.2,
+                phase: Math.random() * Math.PI * 2,
+                wobbleAmp: 1 + Math.random() * 5,
+                wobbleFreq: 0.5 + Math.random() * 1.2,
+                alpha: 0.25 + Math.random() * 0.4,
+                delay: Math.random() * 1.4,          // размазываем поток во времени
+                age: 0,
+                maxLife: 3 + Math.random() * 4,
+            });
+        }
+    }
+
+    // ── Пространственный грид нод (ускоритель обтекания) ───────────────────
+    // Прямоугольники нод раскиданы по равномерной сетке ячеек DUST_CELL:
+    // частица проверяет только свою ячейку, а не все ноды (O(1) вместо O(N)
+    // на частицу). Ноды раскидываются с запасом DUST_MARGIN (> максимального
+    // зазора частицы p.r+2), поэтому частица у границы ячейки всё равно видит
+    // соседнюю ноду в своей ячейке — сканировать 3×3 ячеек не нужно.
+    //
+    // Грид перестраивается редко (раз в 0.2с — см. drawDust): чтение
+    // offsetWidth/Height вынуждает синхронный reflow, и на каждый кадр этого
+    // делать нельзя. Позиции нод при этом «едут» с задержкой до 0.2с — для
+    // косметики обтекания это незаметно.
+    const DUST_CELL = 192;
+    const DUST_MARGIN = 8;
+    const dustGrid = { rects: [], cells: new Map(), builtT: -1e9 };
+
+    function rebuildDustGrid(t) {
+        const nodeList = nodes();
+        const rects = [];
+        const cells = new Map();
+        for (let i = 0; i < nodeList.length; i++) {
+            const r = rectOf(nodeList[i]);
+            const idx = rects.length;
+            rects.push(r);
+            const c0x = Math.floor((r.x - DUST_MARGIN) / DUST_CELL);
+            const c0y = Math.floor((r.y - DUST_MARGIN) / DUST_CELL);
+            const c1x = Math.floor((r.x + r.w + DUST_MARGIN) / DUST_CELL);
+            const c1y = Math.floor((r.y + r.h + DUST_MARGIN) / DUST_CELL);
+            for (let cy = c0y; cy <= c1y; cy++) {
+                for (let cx = c0x; cx <= c1x; cx++) {
+                    const key = cx + ',' + cy;
+                    let arr = cells.get(key);
+                    if (!arr) { arr = []; cells.set(key, arr); }
+                    arr.push(idx);
+                }
+            }
+        }
+        dustGrid.rects = rects;
+        dustGrid.cells = cells;
+        dustGrid.builtT = t;
+    }
+
+    function drawDust(ctx, w, h, t) {
+        const colors = bgColors();
+        // Виньетка: края темнее — «глубина».
+        const g = ctx.createRadialGradient(
+            w / 2, h / 2, Math.min(w, h) * 0.3,
+            w / 2, h / 2, Math.max(w, h) * 0.72);
+        g.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        g.addColorStop(1, colors.vignette);
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+
+        const scale = state.scale || 1;
+        const left = -state.ox / scale;
+        const top = -state.oy / scale;
+        const right = (w - state.ox) / scale;
+        const bottom = (h - state.oy) / scale;
+
+        // Популяция: недостающие — дорисовываем «где угодно» по видимой области
+        // (иначе канва была бы пустой, пока частицы не всплывут снизу), лишние
+        // — отрезаем (слайдер).
+        const parts = state.bgParticles;
+        const need = state.bgDustCount;
+        if (parts.length > need) parts.length = need;
+        while (parts.length < need) {
+            parts.push(dustSpawn(w, h));
+        }
+
+        // Прямоугольники нод — через пространственный грид: перестраиваем его
+        // не чаще, чем раз в 0.2с (чтение offsetWidth вынуждает reflow, а на
+        // каждый кадр этого делать не нужно; позиции нод меняются редко).
+        if (t - dustGrid.builtT > 0.2) rebuildDustGrid(t);
+
+        // dt по времени кадра (кадр-независимость). Кламп покрывает и первый
+        // кадр (bgLastT=0 → dt большой), и скачок после переключения вкладки/
+        // стиля. dt=0 пропускаем намеренно: под prefers-reduced-motion
+        // applyTransform перерисовывает тот же кадр (t == bgLastT) при
+        // панораме/зуме — частицы должны стоять, а не дрейфовать по 0.016с на
+        // каждый кадр панорамы. (Раньше здесь стоял доп. условие
+        // «bgLastT > 0 ? … : 0.016», которое в reduced-motion (t всегда 0)
+        // давало 0.016 вместо 0 — частицы дрейфовали при панораме.)
+        let dt = t - state.bgLastT;
+        if (dt < 0 || dt > 0.1) dt = 0.016;
+        state.bgLastT = t;
+
+        ctx.fillStyle = colors.dust;
+        for (let i = 0; i < parts.length; i++) {
+            const p = parts[i];
+            p.age += dt;
+            // Респавн в случайной точке, если частица ушла из видимого мира
+            // (всплыла сверху / уехала боком / мир панорамировал) ИЛИ истекло
+            // время жизни. Рождение «из фокуса», а не снизу — см. dustSpawn.
+            if (p.age >= p.maxLife ||
+                p.y < top - 40 || p.x < left - 80 || p.x > right + 80) {
+                parts[i] = dustSpawn(w, h);
+                continue;
+            }
+            // Кинематика: всплытие + покачивание + боковой снос.
+            const wob = Math.sin(t * p.wobbleFreq + p.phase) * p.wobbleAmp;
+            p.x += (p.drift + wob * 0.4) * dt;
+            p.y -= p.rise * dt;
+
+            // Обтекание нод: проверяем только ячейку грида, в которой сейчас
+            // частица (ноды раскиданы с запасом DUST_MARGIN, поэтому одной
+            // ячейки хватает — все ноды, достижимые до частицы, лежат в ней).
+            // Внутри (с зазором) — выталкиваем к ближайшему боку и задаём снос
+            // от неё, чтобы частица огибала, а не липла.
+            const cand = dustGrid.cells.get(
+                Math.floor(p.x / DUST_CELL) + ',' + Math.floor(p.y / DUST_CELL));
+            if (cand) {
+                for (let j = 0; j < cand.length; j++) {
+                    const r = dustGrid.rects[cand[j]];
+                    const ex = p.r + 2;
+                    if (p.x > r.x - ex && p.x < r.x + r.w + ex &&
+                        p.y > r.y - ex && p.y < r.y + r.h + ex) {
+                        const dl = p.x - (r.x - ex);
+                        const dr = (r.x + r.w + ex) - p.x;
+                        if (dl < dr) {
+                            p.x = r.x - ex;
+                            p.drift = -(3 + Math.random() * 5);
+                        } else {
+                            p.x = r.x + r.w + ex;
+                            p.drift = 3 + Math.random() * 5;
+                        }
+                    }
+                }
+            }
+
+            // Мир → экран.
+            const sx = p.x * scale + state.ox;
+            const sy = p.y * scale + state.oy;
+            if (sx < -10 || sx > w + 10 || sy < -10 || sy > h + 10) continue;
+            // Плавное проявление в начале жизни и растворение в конце —
+            // частица не возникает/не исчезает рывком.
+            const lr = p.age / p.maxLife;
+            let fade = 1;
+            if (lr < 0.15) fade = lr / 0.15;
+            else if (lr > 0.75) fade = (1 - lr) / 0.25;
+            ctx.globalAlpha = p.alpha * fade;
+            ctx.beginPath();
+            ctx.arc(sx, sy, Math.max(0.5, p.r * scale), 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        // ── Выбросы пузырей ────────────────────────────────────────────────────
+        // Раз в случайный интервале в случайной точке поднимается поток пузырей;
+        // существующие всплывают, покачиваются и растворяются. Цвет тот же, что
+        // у пыли (fillStyle уже задан), движение — живее и быстрее.
+        if (state.nextBurstT <= 0) {
+            state.nextBurstT = t + 1 + Math.random() * 4;
+        }
+        if (t >= state.nextBurstT) {
+            spawnBubbleBurst(w, h);
+            state.nextBurstT = t + BURST_GAP_MIN
+                + Math.random() * (BURST_GAP_MAX - BURST_GAP_MIN);
+        }
+        const bubbles = state.bgBubbles;
+        for (let i = bubbles.length - 1; i >= 0; i--) {
+            const b = bubbles[i];
+            b.age += dt;
+            if (b.age < b.delay) continue;           // ещё не «родился»
+            const life = b.age - b.delay;
+            if (life >= b.maxLife ||
+                b.y < top - 40 || b.x < left - 80 || b.x > right + 80) {
+                bubbles.splice(i, 1);
+                continue;
+            }
+            const wob = Math.sin(t * b.wobbleFreq + b.phase) * b.wobbleAmp;
+            b.x += (b.drift + wob * 0.4) * dt;
+            b.y -= b.rise * dt;
+            const bx = b.x * scale + state.ox;
+            const by = b.y * scale + state.oy;
+            if (bx < -10 || bx > w + 10 || by < -10 || by > h + 10) continue;
+            const blr = life / b.maxLife;
+            let bfade = 1;
+            if (blr < 0.15) bfade = blr / 0.15;
+            else if (blr > 0.75) bfade = (1 - blr) / 0.25;
+            ctx.globalAlpha = b.alpha * bfade;
+            ctx.beginPath();
+            ctx.arc(bx, by, Math.max(0.5, b.r * scale), 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        ctx.globalAlpha = 1;
+    }
+
+    // ── Расталкивание перекрывающихся нод (separation) ─────────────────────
+    // Если две ноды перекрываются (наехали друг на друга при драге / спавне /
+    // перерисовке), они мягко расходятся — чтобы не перекрывать друг друга.
+    //
+    // Позиционная релаксация (как в движках), БЕЗ скоростей и осцилляций:
+    // каждый кадр пара сдвигается на ease-долю вектора разведения (MTV —
+    // minimum translation vector по оси минимального проникновения), пока зазор
+    // между нодами не станет >= SEP.margin. Сходится за ~10 кадров, дёргается
+    // мало. Ноды «кинематичны», пока их тащит пользователь (drag/resize) — их
+    // не толкаем, выталкиваем соседа; две свободные делят вытолк пополам.
+    //
+    // Для поиска пар — наивный O(N²) с ранним отсевом по осям: нод единицы-
+    // десятки, грид тут только усложнил бы дедупликацию пар (в отличие от
+    // пыли, где частиц сотни и грид оправдан).
+    //
+    // Жизненный цикл: sepEnsure() запускает rAF-цикл из мест, где может
+    // возникнуть overlap (драг/ресайз, MutationObserver спавна/перерисовки).
+    // Цикл гаснет сам, когда перекрываний не осталось, и сохраняет оверрайды.
+    const SEP = {
+        raf: null,
+        margin: 10,    // зазор между краями нод после разведения, px
+        ease: 0.3,     // доля вектора разведения за кадр (~60fps)
+        // Порог «сошлись»: penetration меньше eps считаем разведением. Без
+        // него зазор стремится к цели асимптотически (oy → 0, но не касается),
+        // и цикл крутился бы до maxFrames, каждый кадр дёргая drawEdges.
+        eps: 0.5,
+        frames: 0,     // страховка от патологического бесконечного цикла
+        maxFrames: 900,
+    };
+
+    function isKinematic(id) {
+        return (state.dragging && state.dragging.id === id) ||
+               (state.resizing && state.resizing.id === id);
+    }
+
+    // Сдвиг ноды + обновление оверрайда. В памяти (state.saved) — сразу, чтобы
+    // applySaved при следующих перерисовках не вернул ноду обратно; в
+    // localStorage — когда цикл погас (sepStep).
+    function moveNodeSep(node, dx, dy) {
+        const p = pos(node);
+        const x = p.x + dx;
+        const y = p.y + dy;
+        node.style.left = x + 'px';
+        node.style.top = y + 'px';
+        const id = node.dataset.agentId;
+        const cur = state.saved[id] || {};
+        state.saved[id] = { ...cur, x, y };
+    }
+
+    // Запустить цикл разведения, если он не работает. No-op, если расталкивание
+    // выключено в настройках, цикл уже идёт, или канвы нет.
+    function sepEnsure() {
+        if (!state.sepEnabled) return;
+        if (SEP.raf || !container || !container.isConnected) return;
+        SEP.frames = 0;
+        SEP.raf = requestAnimationFrame(sepStep);
+    }
+
+    function sepStep() {
+        SEP.raf = null;
+        const moved = sepTick();
+        if (moved && SEP.frames < SEP.maxFrames) {
+            SEP.frames++;
+            SEP.raf = requestAnimationFrame(sepStep);
+        } else if (SEP.frames > 0) {
+            // Улеглись (или упёрлись в страховку) — сохраняем раскладку.
+            saveSaved();
+        }
+    }
+
+    // Один кадр разведения. Возвращает true, если были перекрывания (цикл
+    // продолжается), false — если все ноды разошлись.
+    function sepTick() {
+        if (!container || !container.isConnected) return false;
+        const nodeList = nodes();
+        const n = nodeList.length;
+        if (n < 2) return false;
+        const rects = new Array(n);
+        for (let i = 0; i < n; i++) rects[i] = rectOf(nodeList[i]);
+
+        const ease = prefersReducedMotion() ? 1 : SEP.ease;
+        let movedAny = false;
+        for (let i = 0; i < n; i++) {
+            for (let j = i + 1; j < n; j++) {
+                const a = rects[i];
+                const b = rects[j];
+                const acx = a.x + a.w / 2, acy = a.y + a.h / 2;
+                const bcx = b.x + b.w / 2, bcy = b.y + b.h / 2;
+                // Penetration по осям (положительный = overlap с зазором margin)
+                const ox = (a.w + b.w) / 2 + SEP.margin - Math.abs(acx - bcx);
+                const oy = (a.h + b.h) / 2 + SEP.margin - Math.abs(acy - bcy);
+                if (ox <= SEP.eps || oy <= SEP.eps) continue; // разошлись
+
+                // MTV: двинуть i от j по оси минимального проникновения.
+                let sax = 0, say = 0;
+                if (ox < oy) sax = acx < bcx ? -ox : ox;
+                else say = acy < bcy ? -oy : oy;
+
+                const idI = nodeList[i].dataset.agentId;
+                const idJ = nodeList[j].dataset.agentId;
+                const kinI = isKinematic(idI);
+                const kinJ = isKinematic(idJ);
+                if (kinI && kinJ) continue; // обе под курсором — редкий случай
+
+                // Распределить вытолк: кинематичная нода стоит, свободные
+                // делят ease-долю вектора.
+                let wi, wj;
+                if (kinI) { wi = 0; wj = ease; }
+                else if (kinJ) { wi = ease; wj = 0; }
+                else { wi = ease / 2; wj = ease / 2; }
+
+                moveNodeSep(nodeList[i], sax * wi, say * wi);
+                rects[i].x += sax * wi;
+                rects[i].y += say * wi;
+                moveNodeSep(nodeList[j], -sax * wj, -say * wj);
+                rects[j].x -= sax * wj;
+                rects[j].y -= say * wj;
+                movedAny = true;
+            }
+        }
+        if (movedAny) drawEdges();
+        return movedAny;
     }
 
     window.workspace = {
@@ -1437,6 +2546,128 @@
         getEdgeStyleSaved() {
             try {
                 return localStorage.getItem(EDGE_STYLE_KEY);
+            } catch {
+                return null;
+            }
+        },
+        // Стиль спавна нод (WORKSPACE_AESTHETICS волна 1): смена на ходу,
+        // выбор переживает перезагрузку. Неизвестное имя — игнор.
+        setSpawnStyle(name) {
+            if (!Object.hasOwn(SPAWN_STYLES, name)) return;
+            state.spawnStyle = name;
+            try {
+                localStorage.setItem(SPAWN_KEY, name);
+            } catch {
+                // localStorage недоступен — косметика не критична.
+            }
+        },
+        getSpawnStyle() {
+            return state.spawnStyle;
+        },
+        // Чтение сохранённого стиля прямо из localStorage — для страницы
+        // настроек: state.spawnStyle наполняется лишь после workspace.init.
+        getSpawnStyleSaved() {
+            try {
+                return localStorage.getItem(SPAWN_KEY);
+            } catch {
+                return null;
+            }
+        },
+        // Анимации рождения/смерти нод (WORKSPACE_AESTHETICS волна 2): вкл/
+        // выкл. Пишет localStorage; на канве действует со следующего спавна/
+        // смерти (текущие анимации не прерываем).
+        setAnimEnabled(enabled) {
+            state.animEnabled = !!enabled;
+            try {
+                localStorage.setItem(ANIM_KEY, state.animEnabled ? '1' : '0');
+            } catch {
+                // localStorage недоступен — косметика не критична.
+            }
+        },
+        getAnimEnabled() {
+            return state.animEnabled;
+        },
+        getAnimSaved() {
+            try {
+                return localStorage.getItem(ANIM_KEY);
+            } catch {
+                return null;
+            }
+        },
+        // Фон канвы (Настройки → Пространство → Фон канвы). Принимает patch:
+        // {style?, anchor?, dustCount?, gridMajor?} — что передали, то и
+        // меняем. Пишет localStorage + применяет на ходу (applyBg — no-op без
+        // канвы). Пыль живёт в координатах графа → для неё anchor принудительно
+        // 'world' (чекбокс привязки в настройках для неё задизейблен).
+        setBg(patch) {
+            if (patch && typeof patch === 'object') {
+                if (patch.style && Object.hasOwn(BG_STYLES, patch.style)) {
+                    state.bgStyle = patch.style;
+                }
+                if (patch.anchor === 'screen' || patch.anchor === 'world') {
+                    state.bgAnchor = patch.anchor;
+                }
+                if (typeof patch.dustCount === 'number' &&
+                    isFinite(patch.dustCount)) {
+                    state.bgDustCount = clampDustCount(patch.dustCount);
+                }
+                if (typeof patch.dustLife === 'number' &&
+                    isFinite(patch.dustLife)) {
+                    state.bgDustLife = clampDustLife(patch.dustLife);
+                }
+                if (typeof patch.gridMajor === 'boolean') {
+                    state.bgGridMajor = patch.gridMajor;
+                }
+            }
+            if (state.bgStyle === 'dust') state.bgAnchor = 'world';
+            try {
+                localStorage.setItem(BG_KEY, JSON.stringify({
+                    style: state.bgStyle,
+                    anchor: state.bgAnchor,
+                    dustCount: state.bgDustCount,
+                    dustLife: state.bgDustLife,
+                    gridMajor: state.bgGridMajor,
+                }));
+            } catch {
+                // localStorage недоступен — косметика не критична.
+            }
+            applyBg();
+        },
+        getBg() {
+            return {
+                style: state.bgStyle,
+                anchor: state.bgAnchor,
+                dustCount: state.bgDustCount,
+                dustLife: state.bgDustLife,
+                gridMajor: state.bgGridMajor,
+            };
+        },
+        getBgSaved() {
+            try {
+                return localStorage.getItem(BG_KEY);
+            } catch {
+                return null;
+            }
+        },
+        // Расталкивание нод (Настройки → Пространство): вкл/выкл. Пишет
+        // localStorage; при выключении гасит уже запущенный цикл и сохраняет
+        // текущие позиции (ноды уже разведены — не теряем это).
+        setNodeSep(enabled) {
+            state.sepEnabled = !!enabled;
+            try {
+                localStorage.setItem(SEP_KEY, state.sepEnabled ? '1' : '0');
+            } catch {
+                // localStorage недоступен — косметика не критична.
+            }
+            if (!state.sepEnabled && SEP.raf) {
+                cancelAnimationFrame(SEP.raf);
+                SEP.raf = null;
+                saveSaved();
+            }
+        },
+        getNodeSepSaved() {
+            try {
+                return localStorage.getItem(SEP_KEY);
             } catch {
                 return null;
             }

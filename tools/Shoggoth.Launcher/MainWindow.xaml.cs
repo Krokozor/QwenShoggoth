@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net.Http;
+using System.Net.NetworkInformation;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -155,6 +156,17 @@ public partial class MainWindow : Window
         if (!File.Exists(watchdogExe))
         {
             Log($"Watchdog не найден: {watchdogExe} — выполни tools\\bootstrap.ps1");
+            return;
+        }
+
+        // Порт хоста должен быть свободен: иначе watchdog уйдёт в crash-loop
+        // «address already in use» (типичная причина — осиротевший `dotnet run`
+        // из терминала, который лаунчер не убивает: он вне run-каталога).
+        var portOwner = FindPortOwner(new Uri(HostUrl).Port);
+        if (portOwner is not null)
+        {
+            Log($"Не могу запустить: порт {new Uri(HostUrl).Port} занят процессом {portOwner}.");
+            Log("Закрой его (диспетчер задач / taskkill /PID <pid> /F) или запусти «netstat -ano | findstr :5080».");
             return;
         }
 
@@ -1403,6 +1415,87 @@ public partial class MainWindow : Window
         {
             Dispatcher.BeginInvoke(Append);
         }
+    }
+
+    /// <summary>
+    /// Кто слушает TCP-порт (хост — Kestrel, TCP): возвращает «имя (PID n)» или null,
+    /// если порт свободен. Занятость проверяем через <see cref="IPGlobalProperties"/>
+    /// (локаленезависимо): колонка состояния netstat локализована — на ru-RU это
+    /// «ОЖИДАНИЕ», а не «LISTENING», и поиск подстроки молча ничего не находил.
+    /// netstat -ano нужен лишь чтобы подписать владельца в сообщении об ошибке.
+    /// </summary>
+    private static string? FindPortOwner(int port)
+    {
+        try
+        {
+            // Порт реально слушается? LISTEN-сокеты на всех адресах (v4/v6).
+            if (!IPGlobalProperties.GetIPGlobalProperties()
+                    .GetActiveTcpListeners()
+                    .Any(l => l.Port == port))
+            {
+                return null; // порт свободен
+            }
+
+            // Занят — подписываем владельца (best effort; null → обобщённое сообщение).
+            return FindListeningProcessName(port) ?? $"процесс, слушающий порт {port}";
+        }
+        catch
+        {
+            // Проверка недоступна — не блокируем запуск, проверим на хосте.
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Имя процесса, слушающего порт, через netstat -ano. PID — последняя колонка
+    /// TCP-строки; состояние не парсим (локаль), отбрасываем строки с PID ≤ 0
+    /// (TIME_WAIT и прочее без процесса). Возвращает null, если владельца не нашли.
+    /// </summary>
+    private static string? FindListeningProcessName(int port)
+    {
+        var psi = new ProcessStartInfo("netstat", "-ano")
+        {
+            RedirectStandardOutput = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        using var netstat = Process.Start(psi);
+        if (netstat is null)
+        {
+            return null;
+        }
+
+        foreach (var line in netstat.StandardOutput.ReadToEnd().Split('\n'))
+        {
+            // Пример: "  TCP    127.0.0.1:5080    0.0.0.0:0    LISTENING    29812"
+            var cols = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (cols.Length < 5 || !cols[0].Equals("TCP", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (!cols[1].EndsWith($":{port}", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (!int.TryParse(cols[^1], out var pid) || pid <= 0)
+            {
+                continue;
+            }
+
+            try
+            {
+                using var proc = Process.GetProcessById(pid);
+                return $"{proc.ProcessName} (PID {pid})";
+            }
+            catch
+            {
+                return $"PID {pid}"; // процесс уже мёртв / нет доступа
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

@@ -32,8 +32,36 @@ window.setStoredSet = function (key, value) {
 window.setItem = function (key, value) {
     try {
         localStorage.setItem(key, value);
+        if (key === 'shoggoth.ui-prefs-v1') {
+            window.dispatchEvent(new CustomEvent('shoggoth:ui-prefs', { detail: value }));
+        }
     } catch {
         // localStorage недоступен (приватный режим/квота) — драфт не критичен
+    }
+};
+
+// Подписка NotificationPanel на смену UiPrefs: свой CustomEvent (запись в этом
+// же окне) + storage (соседняя вкладка). Обработчик один — панель в layout одна.
+window.uiPrefs = {
+    _handler: null,
+    subscribe: function (dotNetRef) {
+        this.unsubscribe();
+        const notify = value => {
+            dotNetRef.invokeMethodAsync('OnUiPrefsChanged', value ?? null).catch(() => {});
+        };
+        const onPrefs = e => notify(e.detail);
+        const onStorage = e => {
+            if (e.key === 'shoggoth.ui-prefs-v1') notify(e.newValue);
+        };
+        this._handler = { onPrefs, onStorage };
+        window.addEventListener('shoggoth:ui-prefs', onPrefs);
+        window.addEventListener('storage', onStorage);
+    },
+    unsubscribe: function () {
+        if (!this._handler) return;
+        window.removeEventListener('shoggoth:ui-prefs', this._handler.onPrefs);
+        window.removeEventListener('storage', this._handler.onStorage);
+        this._handler = null;
     }
 };
 
@@ -104,29 +132,52 @@ window.downloadFile = function (filename, content) {
     URL.revokeObjectURL(url);
 };
 
-// ── Вставка картинки из буфера в поле ввода чата (Ctrl+V) ────────────────────
+// ── Вставка файлов из буфера в поле ввода чата (Ctrl+V) ───────────────────────
 //
 // Blazor-события не несут данные буфера обмена, поэтому paste перехватывается
-// здесь: картинка кодируется в base64 и уходит на сервер ([JSInvokable]
-// OnPastedImage на странице чата). Валидация (MIME/размер) и сохранение в
-// uploads/ — на сервере, те же, что у 📎. Текст/не-картинки не трогаем —
-// обычная вставка работает как обычно.
+// здесь: ЛЮБОЙ файл (картинка, документ из проводника, скриншот) кодируется в
+// base64 и уходит на сервер. Картинка из whitelist станет multimodal-вложением,
+// прочее — анонсом <attachment> (агент читает read_file'ом). Валидация (размер)
+// и сохранение в uploads/ — на сервере. Текст/выделение не трогаем — обычная
+// вставка работает как обычно.
+//
+// Два режима привязки:
+// - пер-элементный: chatPaste.attach(el, ref) — страница чата агента
+//   (AgentChat.razor), один композер, ref → OnPastedFile(base64, mime, name);
+// - page-level: chatPaste.attachPage(ref) + атрибут data-paste-agent="<id>"
+//   на textarea — страницы с несколькими композерами (Agents.razor,
+//   Workspace.razor): JS маршрутизирует по атрибуту → OnPastedFileForAgent(
+//   agentId, base64, mime, name). Атрибут живёт вместе с элементом —
+//   перерисовка списка нод/карточек привязку не ломает.
 //
 // Слушатель — делегированный (document), как autogrow/Enter выше: элемент
 // поля пересоздаётся при перерисовке страницы, ссылка на него не живуча.
-// Привязка (attach) идемпотентна — страница чата вызывает её после рендера.
+// Привязка (attach/attachPage) идемпотентна — страницы вызывают её после рендера.
 
 window.chatPaste = {
+    _pageRef: null,
+
     attach(el, dotNetRef) {
         if (el) {
             el.__chatPasteRef = dotNetRef;
         }
     },
+
+    attachPage(dotNetRef) {
+        this._pageRef = dotNetRef;
+    },
 };
 
 document.addEventListener('paste', async (e) => {
     const el = e.target;
-    if (!(el instanceof HTMLTextAreaElement) || !el.__chatPasteRef) {
+    if (!(el instanceof HTMLTextAreaElement)) {
+        return;
+    }
+
+    const elementRef = el.__chatPasteRef;
+    const agentId = el.dataset.pasteAgent;
+    const pageRef = window.chatPaste._pageRef;
+    if (!elementRef && (agentId === undefined || !pageRef)) {
         return;
     }
 
@@ -135,34 +186,40 @@ document.addEventListener('paste', async (e) => {
         return;
     }
 
-    // Картинки из буфера (файлы-картинки; скриншоты тоже приходят как file).
-    const images = [];
+    // Файлы из буфера: копия из проводника, скриншоты — всё приходит как file.
+    const files = [];
     for (const item of items) {
         if (item.kind !== 'file') {
             continue;
         }
         const file = item.getAsFile();
-        if (file && file.type && file.type.startsWith('image/')) {
-            images.push(file);
+        if (file) {
+            files.push(file);
         }
     }
-    if (images.length === 0) {
+    if (files.length === 0) {
         return;
     }
 
-    // Картинка — в вложения, не в текст: гасим дефолтную вставку.
+    // Файлы — в вложения, не в текст: гасим дефолтную вставку.
     e.preventDefault();
 
-    for (const file of images) {
+    for (const file of files) {
         try {
             const bytes = new Uint8Array(await file.arrayBuffer());
             let binary = '';
-            const chunk = 0x8000; // стек-безопасно для больших картинок
+            const chunk = 0x8000; // стек-безопасно для больших файлов
             for (let i = 0; i < bytes.length; i += chunk) {
                 binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
             }
-            await el.__chatPasteRef.invokeMethodAsync(
-                'OnPastedImage', btoa(binary), file.type, file.name || '');
+            const base64 = btoa(binary);
+            const mime = file.type || '';
+            const name = file.name || '';
+            if (elementRef) {
+                await elementRef.invokeMethodAsync('OnPastedFile', base64, mime, name);
+            } else {
+                await pageRef.invokeMethodAsync('OnPastedFileForAgent', agentId, base64, mime, name);
+            }
         } catch {
             // сервер/компонент недоступны — best-effort
         }

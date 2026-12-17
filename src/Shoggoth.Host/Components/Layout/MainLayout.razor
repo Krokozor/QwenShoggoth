@@ -3,10 +3,12 @@
 @inject ProjectRegistry Projects
 @inject NavigationManager Nav
 @inject ConfigPaths Paths
+@inject IJSRuntime JS
 @implements IDisposable
 
 <div class="shell">
-    <aside class="sidebar @(navigationOpen ? "nav-open" : "")" @onkeydown="OnNavigationKey">
+    <aside class="sidebar @(navigationOpen ? "nav-open" : "") @(sidebarHidden ? "sidebar-hidden" : "")"
+           @onkeydown="OnNavigationKey">
         <div class="logo">
             <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
                 <rect x="1" y="1" width="30" height="30" rx="9" fill="currentColor"/>
@@ -151,7 +153,18 @@
                 </NavLink>
             </div>
         </nav>
+        @* Краевая вкладка сворачивания — зеркало .ws-rail-tab правого рела. *@
+        <button class="sidebar-collapse" title="Скрыть панель" aria-label="Скрыть панель"
+                @onclick="ToggleSidebar">◂</button>
     </aside>
+    @if (sidebarHidden)
+    {
+        @* Свёрнутый сайдбар: пилюля восстановления у левого края контент-области. *@
+        <div class="sidebar-restore-wrap">
+            <button class="sidebar-collapse" title="Показать панель" aria-label="Показать панель"
+                    @onclick="ToggleSidebar">▸</button>
+        </div>
+    }
     <main class="content">
         @* NOTIFICATIONS (волна 1): панель уведомлений — плавающий оверлей в левом
            верхнем (или нижнем) углу контент-области. Якорится к левому краю
@@ -318,6 +331,48 @@
     }
 
     private bool navigationOpen;
+
+    // ── Свёртывание сайдбара (зеркало правого рела, RailPanel) ─────────────
+    // Состояние — localStorage (shoggoth.sidebar-hidden): «1» — свёрнут.
+
+    private const string SidebarHiddenKey = "shoggoth.sidebar-hidden";
+
+    private bool sidebarHidden;
+
+    private async Task ToggleSidebar()
+    {
+        sidebarHidden = !sidebarHidden;
+        try
+        {
+            await JS.InvokeVoidAsync("setItem", SidebarHiddenKey, sidebarHidden ? "1" : "0");
+        }
+        catch
+        {
+            // localStorage недоступен — состояние живёт до перезагрузки.
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        try
+        {
+            var value = await JS.InvokeAsync<string?>("getItem", SidebarHiddenKey);
+            if (value == "1")
+            {
+                sidebarHidden = true;
+                StateHasChanged();
+            }
+        }
+        catch
+        {
+            // localStorage недоступен — сайдбар виден по умолчанию.
+        }
+    }
 
     // У пространства два маршрута. NavLink сравнивает URL буквально.
     private string WorkspaceLink =>

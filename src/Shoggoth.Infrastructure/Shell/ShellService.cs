@@ -112,12 +112,15 @@ public sealed class ShellService : IShellService
             : new ProcessStartInfo
             {
                 FileName = "cmd.exe",
-                Arguments = "/c " + command,
+                // chcp 65001 — UTF-8 в консоли, иначе кириллица приедет CP866-мохибэком.
+                Arguments = "/c chcp 65001 >nul & " + command,
                 WorkingDirectory = workDir,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
             };
 
         using var process = new Process { StartInfo = startInfo };

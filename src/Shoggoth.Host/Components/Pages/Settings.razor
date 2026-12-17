@@ -1243,6 +1243,75 @@ else if (Tab == TabUi)
                 }
             </div>
         </div>
+        <div class="edge-style-block"
+             title="Куда спавнятся новые ноды «Пространства»: дерево (строгая иерархия) / колония (органика вокруг родителя) / щупальце (веером, как щупальца) / спираль (золотой угол). Применяется на канве сразу и переживает перезагрузку.">
+            <div class="edge-style-title">Стиль спавна</div>
+            <div class="edge-style-picker">
+                @foreach (var (value, label, title) in SpawnStyleOptions)
+                {
+                    var v = value;
+                    <button type="button" class="edge-style-card @(_spawnStyle == v ? "selected" : "")"
+                            @onclick="() => SelectSpawnStyle(v)" title="@title">
+                        @SpawnPreview(v)
+                        <span>@label</span>
+                    </button>
+                }
+            </div>
+        </div>
+        <div class="edge-style-block"
+             title="Фон канвы «Пространства»: точки / сетка / пыль бездны. Применяется на канве сразу и переживает перезагрузку.">
+            <div class="edge-style-title">Фон канвы</div>
+            <div class="edge-style-picker">
+                @foreach (var (value, label, title) in BgStyleOptions)
+                {
+                    var v = value;
+                    <button type="button" class="edge-style-card @(_bgStyle == v ? "selected" : "")"
+                            @onclick="() => SelectBgStyle(v)" title="@title">
+                        @BgPreview(v)
+                        <span>@label</span>
+                    </button>
+                }
+            </div>
+            @if (_bgStyle == "dust")
+            {
+                <div class="bg-option-row">
+                    <label title="Сколько частиц пыли всплывает на канве. Больше — гуще, но чуть тяжелее отрисовка.">
+                        Частиц: @_bgDustCount
+                        <input type="range" min="5" max="400" step="5"
+                               @bind="_bgDustCount" @bind:after="PersistBgAsync" />
+                    </label>
+                    <label title="Сколько секунд живёт частица: появляется, всплывает и растворяется. Короче — больше движения, длиннее — спокойнее.">
+                        Время жизни: @_bgDustLife с
+                        <input type="range" min="3" max="120" step="1"
+                               @bind="_bgDustLife" @bind:after="PersistBgAsync" />
+                    </label>
+                </div>
+            }
+            @if (_bgStyle == "grid")
+            {
+                <label class="checkbox-row" title="Каждая 10-я линия сетки — жирнее и темнее, как «юбилейные» линейки в миллиметровке.">
+                    <input type="checkbox" checked="@_bgGridMajor" @onchange="OnBgGridMajorChanged" />
+                    Каждая 10-я линия жирнее
+                </label>
+            }
+            <label class="checkbox-row" title="Включено — фон панорамируется и зумится вместе с нодами (граф «едет» поверх фона); выключено — фон остаётся на месте. Пыль бездны живёт в координатах графа, поэтому для неё привязка всегда «вместе с нодами».">
+                <input type="checkbox" checked="@_bgAnchorWorld"
+                       disabled="@(_bgStyle == "dust")" @onchange="OnBgAnchorChanged" />
+                Фон двигается вместе с нодами
+                @if (_bgStyle == "dust")
+                {
+                    <span class="muted">— пыль живёт в координатах графа</span>
+                }
+            </label>
+        </div>
+        <label class="checkbox-row" title="Включено — перекрывающиеся ноды мягко расходятся (физика «расталкивания»). Выключите, если намеренно складываете ноды стопкой или хотите снять эту нагрузку при большом их числе.">
+            <input type="checkbox" checked="@_sepEnabled" @onchange="OnSepChanged" />
+            Расталкивать перекрывающиеся ноды
+        </label>
+        <label class="checkbox-row" title="Включено — новая нода «рождается» из зерна на кончике щупальца и раскрывается, мёртвая сворачивается в «оболочку» и втягивается в родителя; рёбра-потоки пульсируют, и по ним бежит штрих в сторону цели (направление активности). Выключите, если предпочитаете мгновенное появление/исчезновение нод и статичные рёбра.">
+            <input type="checkbox" checked="@_animEnabled" @onchange="OnAnimChanged" />
+            Анимации: ноды и рёбра
+        </label>
         <ToolbarConstructor Surface="@ToolbarWidgetRegistry.WorkspaceNode" />
     </div>
 
@@ -1391,7 +1460,7 @@ else if (Tab == TabUi)
     <div class="panel">
         <h2>Уведомления</h2>
         <p class="muted">
-            Панель уведомлений в сайдбаре (кнопка-колокол). Лента глобальная:
+            Панель уведомлений (кнопка-колокол у левого края). Лента глобальная:
             сигналы внимания, фоновые джобы, системные события. «Очистить» гасит
             ленту для всех наблюдателей.
         </p>
@@ -1403,7 +1472,7 @@ else if (Tab == TabUi)
             </label>
             <span class="muted">@_notificationsMax</span>
         </div>
-        <label title="Где стоит кнопка уведомлений в сайдбаре: под проектом (панель раскрывается вниз) или внизу (панель раскрывается вверх).">
+        <label title="Где стоит кнопка уведомлений у левого края контента: вверху (панель раскрывается вниз) или внизу (панель раскрывается вверх).">
             Положение кнопки
             <select @bind="_notificationsPosition" @bind:after="PersistUiPrefs">
                 <option value="top">вверху</option>
@@ -2514,6 +2583,10 @@ else if (Tab == TabUi)
         SkipBusyServers = HostOptions.SkipBusyServers;
         _globalServerPreference = [.. ServerPref.AllowedEndpoints];
         _ = LoadEdgeStyleAsync();
+        _ = LoadSpawnStyleAsync();
+        _ = LoadAnimAsync();
+        _ = LoadBgAsync();
+        _ = LoadSepAsync();
         // Живой индикатор «!» на вкладке «Серверы»: слоты и гейтвей меняются в фоне.
         Gateway.Changed += OnRoutingChanged;
         Routing.Changed += OnRoutingChanged;
@@ -2567,6 +2640,356 @@ else if (Tab == TabUi)
         {
             // workspace.js не загружен — стиль применится при следующем
             // открытии канвы.
+        }
+    }
+
+    // ── Пространство: стиль спавна нод (WORKSPACE_AESTHETICS волна 1) ──────
+
+    private string _spawnStyle = "tree";
+
+    /// <summary>Пресеты стиля спавна для пикера (реестр в workspace.js: SPAWN_STYLES).</summary>
+    private static readonly (string Value, string Label, string Title)[] SpawnStyleOptions =
+    [
+        ("tree", "дерево", "Строгая иерархия: дети в колонку под родителем, порядок всегда читаем"),
+        ("colony", "колония", "Органика: дети вокруг родителя, семья «пузырём», separation разводит"),
+        ("tentacle", "щупальце", "Шогготская эстетика: дети раскрываются веером из родителя, как щупальца"),
+        ("spiral", "спираль", "Филлотаксис: дети по золотому углу вокруг родителя — органично и детерминированно"),
+    ];
+
+    /// <summary>Мини-превью раскладки для карточки пикера (статичный SVG).</summary>
+    private static MarkupString SpawnPreview(string value) => value switch
+    {
+        "tree" => new MarkupString(SpawnSvg(SpawnTreeBody())),
+        "colony" => new MarkupString(SpawnSvg(SpawnColonyBody())),
+        "tentacle" => new MarkupString(SpawnSvg(SpawnTentacleBody())),
+        _ => new MarkupString(SpawnSvg(SpawnSpiralBody())),
+    };
+
+    private static string SpawnSvg(string body) =>
+        "<svg viewBox='0 0 150 44' class='edge-style-preview' aria-hidden='true'>" + body + "</svg>";
+
+    private static string SpawnTreeBody() =>
+        "<g stroke='var(--muted)' stroke-width='1' opacity='0.5'>"
+        + "<line x1='75' y1='15' x2='30' y2='27'/><line x1='75' y1='15' x2='75' y2='27'/><line x1='75' y1='15' x2='120' y2='27'/></g>"
+        + "<g fill='var(--muted)' opacity='0.85'>"
+        + "<rect x='58' y='4' width='34' height='11' rx='2'/>"
+        + "<rect x='17' y='27' width='26' height='11' rx='2'/>"
+        + "<rect x='62' y='27' width='26' height='11' rx='2'/>"
+        + "<rect x='107' y='27' width='26' height='11' rx='2'/></g>";
+
+    private static string SpawnColonyBody() =>
+        "<g stroke='var(--muted)' stroke-width='0.8' opacity='0.3'>"
+        + "<line x1='75' y1='22' x2='30' y2='10'/><line x1='75' y1='22' x2='118' y2='12'/>"
+        + "<line x1='75' y1='22' x2='24' y2='33'/><line x1='75' y1='22' x2='120' y2='32'/>"
+        + "<line x1='75' y1='22' x2='75' y2='36'/></g>"
+        + "<g fill='var(--muted)' opacity='0.85'>"
+        + "<rect x='62' y='16' width='26' height='12' rx='3'/>"
+        + "<rect x='22' y='5' width='16' height='10' rx='3'/>"
+        + "<rect x='110' y='7' width='16' height='10' rx='3'/>"
+        + "<rect x='16' y='28' width='16' height='10' rx='3'/>"
+        + "<rect x='112' y='27' width='16' height='10' rx='3'/>"
+        + "<rect x='67' y='31' width='16' height='10' rx='3'/></g>";
+
+    private static string SpawnTentacleBody() =>
+        "<g stroke='var(--muted)' stroke-width='1' opacity='0.5' fill='none'>"
+        + "<path d='M75 15 Q60 22 40 26'/><path d='M75 15 Q75 22 75 28'/>"
+        + "<path d='M75 15 Q90 22 110 26'/><path d='M75 15 Q45 20 18 30'/>"
+        + "<path d='M75 15 Q105 20 132 30'/></g>"
+        + "<g fill='var(--muted)' opacity='0.85'>"
+        + "<rect x='62' y='4' width='26' height='11' rx='2'/>"
+        + "<rect x='32' y='24' width='16' height='10' rx='2'/>"
+        + "<rect x='67' y='26' width='16' height='10' rx='2'/>"
+        + "<rect x='102' y='24' width='16' height='10' rx='2'/>"
+        + "<rect x='10' y='28' width='16' height='10' rx='2'/>"
+        + "<rect x='124' y='28' width='16' height='10' rx='2'/></g>";
+
+    private static string SpawnSpiralBody()
+    {
+        // Филлотаксис: дети вокруг родителя по золотому углу (радиус √i).
+        const double cx = 75, cy = 22;
+        // Инвариантная культура: под ru-RU формат «F1» даёт «58,4» — SVG-атрибут
+        // с запятой браузер не парсит, и превью съезжает в левый верхний угол.
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        string lines = "", rects = "";
+        for (var i = 0; i < 5; i++)
+        {
+            var ang = Math.PI / 2 + i * 2.399963; // золотой угол
+            var r = 10 + 3.2 * Math.Sqrt(i + 1);
+            var x = cx + Math.Cos(ang) * r * 1.7;
+            var y = cy + Math.Sin(ang) * r * 0.75;
+            lines += $"<line x1='{cx.ToString("F1", inv)}' y1='{cy.ToString("F1", inv)}' "
+                + $"x2='{x.ToString("F1", inv)}' y2='{y.ToString("F1", inv)}'/>";
+            rects += $"<rect x='{(x - 8).ToString("F1", inv)}' "
+                + $"y='{(y - 5).ToString("F1", inv)}' width='16' height='10' rx='2'/>";
+        }
+        return "<g stroke='var(--muted)' stroke-width='1' opacity='0.4'>" + lines + "</g>"
+            + "<g fill='var(--muted)' opacity='0.85'>"
+            + $"<rect x='{(cx - 13).ToString("F1", inv)}' y='{(cy - 6).ToString("F1", inv)}' "
+            + "width='26' height='12' rx='2'/>" + rects + "</g>";
+    }
+
+    private async Task LoadSpawnStyleAsync()
+    {
+        try
+        {
+            // workspace.getSpawnStyleSaved читает localStorage напрямую: eval
+            // заблокирован CSP, а state.spawnStyle наполняется лишь после
+            // workspace.init (на канве).
+            var saved = await JS.InvokeAsync<string?>("workspace.getSpawnStyleSaved");
+            if (!string.IsNullOrEmpty(saved) && SpawnStyleOptions.Any(o => o.Value == saved))
+            {
+                _spawnStyle = saved;
+            }
+        }
+        catch
+        {
+            // workspace.js не загружен или localStorage недоступен — дефолт.
+        }
+    }
+
+    private async Task SelectSpawnStyle(string value)
+    {
+        _spawnStyle = value;
+        try
+        {
+            // workspace.setSpawnStyle: пишет localStorage + обновляет state
+            // (no-op без канвы, безопасно и на странице настроек).
+            await JS.InvokeVoidAsync("workspace.setSpawnStyle", value);
+        }
+        catch
+        {
+            // workspace.js не загружен — стиль применится при следующем
+            // открытии канвы.
+        }
+    }
+
+    // ── Пространство: анимации рождения/смерти (WORKSPACE_AESTHETICS волна 2) ──
+
+    private bool _animEnabled = true;
+
+    private async Task LoadAnimAsync()
+    {
+        try
+        {
+            // workspace.getAnimSaved читает localStorage напрямую: eval
+            // заблокирован CSP, а state.animEnabled наполняется лишь после
+            // workspace.init (на канве).
+            var saved = await JS.InvokeAsync<string?>("workspace.getAnimSaved");
+            if (saved is not null) _animEnabled = saved == "1";
+        }
+        catch
+        {
+            // workspace.js не загружен или localStorage недоступен — дефолт.
+        }
+    }
+
+    private async Task OnAnimChanged(Microsoft.AspNetCore.Components.ChangeEventArgs e)
+    {
+        _animEnabled = e.Value is true;
+        try
+        {
+            // workspace.setAnimEnabled: пишет localStorage + обновляет state
+            // (no-op без канвы, безопасно и на странице настроек).
+            await JS.InvokeVoidAsync("workspace.setAnimEnabled", _animEnabled);
+        }
+        catch
+        {
+            // workspace.js не загружен — применится при следующем открытии канвы.
+        }
+    }
+
+    // ── Пространство: фон канвы (реестр в workspace.js: BG_STYLES) ──────────
+
+    private string _bgStyle = "dust";
+    private bool _bgAnchorWorld = true;
+    private int _bgDustCount = 150;
+    private int _bgDustLife = 20;
+    private bool _bgGridMajor = true;
+
+    /// <summary>Пресеты фона канвы для пикера (реестр в workspace.js: BG_STYLES).</summary>
+    private static readonly (string Value, string Label, string Title)[] BgStyleOptions =
+    [
+        ("dots", "точки", "Классическая точечная сетка — как было раньше"),
+        ("grid", "сетка", "Мелкая миллиметровка-чертёж"),
+        ("dust", "пыль бездны", "Частицы всплывают и обтекают ноды; живут в координатах графа"),
+    ];
+
+    /// <summary>Мини-превью фона для карточки пикера (статичный SVG).</summary>
+    private static MarkupString BgPreview(string value) => value switch
+    {
+        "dots" => new MarkupString(
+            "<svg viewBox='0 0 150 44' class='edge-style-preview' aria-hidden='true'>"
+            + DotsPreview() + "</svg>"),
+        "grid" => new MarkupString(
+            "<svg viewBox='0 0 150 44' class='edge-style-preview' aria-hidden='true'>"
+            + GridPreview() + "</svg>"),
+        _ => new MarkupString(
+            "<svg viewBox='0 0 150 44' class='edge-style-preview' aria-hidden='true'>"
+            + "<defs><radialGradient id='bgprev-dust'>"
+            + "<stop offset='55%' stop-color='var(--muted)' stop-opacity='0'/>"
+            + "<stop offset='100%' stop-color='var(--muted)' stop-opacity='0.3'/>"
+            + "</radialGradient></defs>"
+            + "<rect width='150' height='44' fill='url(#bgprev-dust)'/>"
+            + "<g fill='var(--muted)'>"
+            + "<circle cx='20' cy='12' r='1.2'/><circle cx='55' cy='30' r='1'/>"
+            + "<circle cx='85' cy='14' r='1.4'/><circle cx='115' cy='34' r='1'/>"
+            + "<circle cx='135' cy='10' r='1.1'/><circle cx='40' cy='38' r='0.9'/>"
+            + "<circle cx='100' cy='24' r='0.8'/><circle cx='70' cy='8' r='0.9'/>"
+            + "</g></svg>"),
+    };
+
+    private static string DotsPreview()
+    {
+        string dots = "<g fill='var(--muted)'>";
+        for (var y = 10; y <= 34; y += 12)
+        {
+            for (var x = 15; x <= 135; x += 30)
+            {
+                dots += $"<circle cx='{x}' cy='{y}' r='1.5'/>";
+            }
+        }
+        return dots + "</g>";
+    }
+
+    private static string GridPreview()
+    {
+        string lines = "<g stroke='var(--muted)' stroke-width='0.6' opacity='0.5'>";
+        for (var x = 15; x < 150; x += 15)
+        {
+            lines += $"<line x1='{x}' y1='0' x2='{x}' y2='44'/>";
+        }
+        for (var y = 11; y < 44; y += 11)
+        {
+            lines += $"<line x1='0' y1='{y}' x2='150' y2='{y}'/>";
+        }
+        return lines + "</g>";
+    }
+
+    private async Task LoadBgAsync()
+    {
+        try
+        {
+            // workspace.getBgSaved читает localStorage напрямую: eval
+            // заблокирован CSP, а state.bgStyle наполняется лишь после
+            // workspace.init (на канве).
+            var saved = await JS.InvokeAsync<string?>("workspace.getBgSaved");
+            if (string.IsNullOrEmpty(saved)) return;
+            using var doc = System.Text.Json.JsonDocument.Parse(saved);
+            // ValueKind-проверка: битое поле (не строка) игнорируем, а не
+            // роняем весь разбор — как в loadBg (workspace.js), где каждое
+            // поле проверяется по типу.
+            if (doc.RootElement.TryGetProperty("style", out var style) &&
+                style.ValueKind == System.Text.Json.JsonValueKind.String)
+            {
+                var s = style.GetString();
+                if (s is not null && BgStyleOptions.Any(o => o.Value == s))
+                {
+                    _bgStyle = s;
+                }
+            }
+            if (doc.RootElement.TryGetProperty("anchor", out var anchor) &&
+                anchor.ValueKind == System.Text.Json.JsonValueKind.String)
+            {
+                _bgAnchorWorld = (anchor.GetString() ?? "world") == "world";
+            }
+            if (doc.RootElement.TryGetProperty("dustCount", out var dustCount) &&
+                dustCount.TryGetInt32(out var dustCountValue))
+            {
+                _bgDustCount = Math.Clamp(dustCountValue, 5, 400);
+            }
+            if (doc.RootElement.TryGetProperty("dustLife", out var dustLife) &&
+                dustLife.TryGetInt32(out var dustLifeValue))
+            {
+                _bgDustLife = Math.Clamp(dustLifeValue, 3, 120);
+            }
+            if (doc.RootElement.TryGetProperty("gridMajor", out var gridMajor))
+            {
+                _bgGridMajor = gridMajor.ValueKind ==
+                    System.Text.Json.JsonValueKind.True;
+            }
+        }
+        catch
+        {
+            // workspace.js не загружен или localStorage недоступен — дефолт.
+        }
+    }
+
+    private async Task SelectBgStyle(string value)
+    {
+        _bgStyle = value;
+        await PersistBgAsync();
+    }
+
+    private async Task OnBgAnchorChanged(Microsoft.AspNetCore.Components.ChangeEventArgs e)
+    {
+        _bgAnchorWorld = e.Value is true;
+        await PersistBgAsync();
+    }
+
+    private async Task OnBgGridMajorChanged(Microsoft.AspNetCore.Components.ChangeEventArgs e)
+    {
+        _bgGridMajor = e.Value is true;
+        await PersistBgAsync();
+    }
+
+    private async Task PersistBgAsync()
+    {
+        try
+        {
+            // workspace.setBg(patch): пишет localStorage + обновляет state +
+            // применяет на канве (no-op без канвы, безопасно и на странице
+            // настроек). Передаём только актуальные поля — JS мерджит.
+            await JS.InvokeVoidAsync("workspace.setBg", new
+            {
+                style = _bgStyle,
+                anchor = _bgAnchorWorld ? "world" : "screen",
+                dustCount = _bgDustCount,
+                dustLife = _bgDustLife,
+                gridMajor = _bgGridMajor,
+            });
+        }
+        catch
+        {
+            // workspace.js не загружен — фон применится при следующем
+            // открытии канвы.
+        }
+    }
+
+    // ── Пространство: расталкивание нод (separation) ────────────────────────
+    // Поведенческий параметр + производительность: выключено — перекрывающиеся
+    // ноды не расходятся (можно складывать стопкой). Хранится в localStorage
+    // (workspace.js: SEP_KEY), применяется на канве сразу.
+
+    private bool _sepEnabled = true;
+
+    private async Task LoadSepAsync()
+    {
+        try
+        {
+            // workspace.getNodeSepSaved читает localStorage напрямую: eval
+            // заблокирован CSP, а state.sepEnabled наполняется лишь после
+            // workspace.init (на канве).
+            var saved = await JS.InvokeAsync<string?>("workspace.getNodeSepSaved");
+            if (saved is not null) _sepEnabled = saved == "1";
+        }
+        catch
+        {
+            // workspace.js не загружен или localStorage недоступен — дефолт.
+        }
+    }
+
+    private async Task OnSepChanged(Microsoft.AspNetCore.Components.ChangeEventArgs e)
+    {
+        _sepEnabled = e.Value is true;
+        try
+        {
+            // workspace.setNodeSep: пишет localStorage + обновляет state +
+            // гасит запущенный цикл разведения (no-op без канвы).
+            await JS.InvokeVoidAsync("workspace.setNodeSep", _sepEnabled);
+        }
+        catch
+        {
+            // workspace.js не загружен — применится при следующем открытии канвы.
         }
     }
 

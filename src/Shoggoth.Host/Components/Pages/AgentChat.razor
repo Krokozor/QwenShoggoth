@@ -92,13 +92,6 @@ else
                 процессы: @detachedCount
             </a>
         }
-        @if (session.Agent.State == AgentState.Running)
-        {
-            <button class="btn btn-danger" @onclick="CancelTurn"
-                    title="Остановить текущий ход агента. Частичный вывод будет сохранён в историю разговора.">
-                отменить ход
-            </button>
-        }
 
         @* CHAT_SLOTS + SERVER_PREFERENCE: приоритеты серверов этого чата —
            быстрый контроль (выбор одного = оверрайд, авто = наследовать
@@ -347,7 +340,8 @@ else
         </div>
     }
 
-    @* MULTIMODAL (волна 2): чипы прикреплённых (ещё не отправленных) картинок. *@
+    @* MULTIMODAL (волна 2) + волна 5: чипы прикреплённых (ещё не отправленных)
+       картинок и файлов любого типа. *@
     @if (pendingAttachments.Count > 0)
     {
         <div class="chat-attachments-pending" style="display:flex;flex-wrap:wrap;gap:6px;margin:4px 0;">
@@ -369,6 +363,13 @@ else
             📎
             <InputFile OnChange="OnAttachmentSelected"
                        accept="@string.Join(',', Multimodal.AllowedMimeTypes)" style="display:none;" />
+        </label>
+        @* Файлы ЛЮБОГО типа (паттерн QP AttachFiles): не-картинки уходят агенту
+           анонсом <attachment path> в тексте сообщения — читает их read_file'ом. *@
+        <label class="btn btn-attach" title="Прикрепить файл любого типа (можно несколько; агент прочитает его сам)"
+               style="display:inline-flex;align-items:center;cursor:pointer;margin-right:4px;">
+            📄
+            <InputFile OnChange="OnFileSelected" multiple style="display:none;" />
         </label>
         <select class="effort-select" value="@(session.ReasoningEffortOverride ?? "")"
                 @onchange="OnEffortChanged"
@@ -392,7 +393,7 @@ else
                 aria-pressed="@hideToolMessages">🔧</button>
         <textarea data-autogrow rows="1" @ref="_pasteInput" value="@draft" @oninput="OnDraftInput" @onkeydown="OnKeyDown"
                   placeholder="Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)"
-                  title="Сообщение агенту. Enter — отправить; Shift+Enter — перенос строки; Ctrl+V — картинка из буфера в вложения; черновик переживает перезагрузку страницы." />
+                  title="Сообщение агенту. Enter — отправить; Shift+Enter — перенос строки; Ctrl+V — файл/картинка из буфера в вложения; черновик переживает перезагрузку страницы." />
         <button class="btn btn-continue" @onclick="ContinueAsync" disabled="@(!CanContinue)"
                 title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход.">
             ▶
@@ -400,6 +401,14 @@ else
         <button class="btn btn-primary" @onclick="Send" disabled="@SendDisabled"
                 title="@SendTitle">
             Отправить
+        </button>
+        @* Управление активностью чата — в одном месте (паттерн QP ChatView.xaml:
+           нижний тулбар [Отправить][▶][⏹]): раньше «отменить ход» жил в верхнем
+           тулбаре, отдельно от кнопок отправки. *@
+        <button class="btn btn-danger" @onclick="CancelTurn"
+                disabled="@(session.Agent.State != AgentState.Running)"
+                title="Остановить текущий ход агента. Частичный вывод будет сохранён в историю разговора.">
+            ⏹
         </button>
     </div>
 
@@ -476,9 +485,9 @@ else
     // MULTIMODAL (волна 2): прикреплённые (ещё не отправленные) картинки.
     private readonly List<ChatAttachment> pendingAttachments = [];
 
-    // MULTIMODAL: Ctrl+V — картинка из буфера в вложения. Перехватывает JS
+    // MULTIMODAL: Ctrl+V — файл/картинка из буфера в вложения. Перехватывает JS
     // (chatPaste.attach в scroll.js): Blazor-события не несут буфер обмена,
-    // картинка приходит base64-ом в OnPastedImage ([JSInvokable]).
+    // файл приходит base64-ом в OnPastedFile ([JSInvokable]).
     private ElementReference _pasteInput;
     private DotNetObjectReference<AgentChat>? _selfRef;
     private ElementReference _pasteAttachedTo;
@@ -1156,10 +1165,9 @@ else
     }
 
     /// <summary>
-    /// MULTIMODAL (волна 2): прикрепить картинку через 📎. Валидация (MIME /
-    /// размер) — та же, что у upload-эндпоинта; байты кладём в uploads/ через
-    /// Store.SaveUpload (Blazor Server — прямой вызов стора, без HTTP). Файл
-    /// попадает в модель только после «Отправить» (как ChatAttachment-ссылка).
+    /// MULTIMODAL (волна 2): прикрепить картинку через 📎. Whitelist MIME —
+    /// только картинки (у 📄 свой скоуп: любой тип). Сохранение — общий
+    /// <see cref="TryAddAttachment"/>.
     /// </summary>
     private async Task OnAttachmentSelected(InputFileChangeEventArgs e)
     {
@@ -1175,9 +1183,50 @@ else
             return;
         }
 
+        await AddBrowserFileAsync(file);
+    }
+
+    /// <summary>
+    /// 📄 — файлы ЛЮБОГО типа (мультивыбор, паттерн QP AttachFiles). Невалидные
+    /// по размеру отсеивает <see cref="AddBrowserFileAsync"/>; MIME не фильтруем —
+    /// не-картинки уходят агенту анонсом &lt;attachment&gt; при отправке.
+    /// </summary>
+    private async Task OnFileSelected(InputFileChangeEventArgs e)
+    {
+        if (session is null)
+        {
+            return;
+        }
+
+        IReadOnlyList<IBrowserFile> files;
+        try
+        {
+            files = e.GetMultipleFiles(MaxAttachedFiles);
+        }
+        catch (InvalidOperationException)
+        {
+            statusText = $"Слишком много файлов за раз (лимит {MaxAttachedFiles})";
+            return;
+        }
+
+        foreach (var file in files)
+        {
+            await AddBrowserFileAsync(file);
+        }
+    }
+
+    /// <summary>Лимит файлов за один выбор через 📄 (защита от «выделить всё»).</summary>
+    private const int MaxAttachedFiles = 20;
+
+    /// <summary>
+    /// Прочитать выбранный файл и положить в вложения (общий путь 📄/Ctrl+V;
+    /// 📎 фильтрует MIME до вызова). Ошибки — в statusText, ход не роняем.
+    /// </summary>
+    private async Task AddBrowserFileAsync(IBrowserFile file)
+    {
         if (file.Size > Multimodal.MaxUploadBytes)
         {
-            statusText = $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ)";
+            statusText = $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ): {file.Name}";
             return;
         }
 
@@ -1185,20 +1234,44 @@ else
         {
             await using var ms = new MemoryStream();
             await file.OpenReadStream(Multimodal.MaxUploadBytes).CopyToAsync(ms);
-            var bytes = ms.ToArray();
-            var path = Store.SaveUpload(session.Agent.Id.Value, file.Name, bytes);
-            pendingAttachments.Add(new ChatAttachment
-            {
-                Path = path,
-                Mime = file.ContentType,
-                SizeBytes = bytes.Length,
-                Caption = file.Name,
-            });
+            TryAddAttachment(file.Name, file.ContentType, ms.ToArray());
+        }
+        catch (Exception ex)
+        {
+            statusText = $"Не удалось прикрепить {file.Name}: {ex.Message}";
+        }
+    }
+
+    /// <summary>
+    /// Положить байты в uploads/ и добавить чип неотправленных вложений
+    /// (общее ядро — <see cref="ChatAttachments.NewAttachment"/>: имя/MIME-
+    /// фолбэки там же). Картинка (whitelist) при отправке уйдёт multimodal-
+    /// частью запроса; прочее — анонсом &lt;attachment path&gt; в тексте.
+    /// </summary>
+    private bool TryAddAttachment(string fileName, string mime, byte[] bytes)
+    {
+        if (session is null)
+        {
+            return false;
+        }
+
+        if (bytes.LongLength > Multimodal.MaxUploadBytes)
+        {
+            statusText = $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ)";
+            return false;
+        }
+
+        try
+        {
+            pendingAttachments.Add(ChatAttachments.NewAttachment(
+                Store, session.Agent.Id.Value, fileName, mime, bytes));
             statusText = "";
+            return true;
         }
         catch (Exception ex)
         {
             statusText = $"Не удалось прикрепить: {ex.Message}";
+            return false;
         }
     }
 
@@ -1207,7 +1280,7 @@ else
     /// <summary>
     /// MULTIMODAL: Ctrl+V — привязать paste-обработчик (chatPaste.attach,
     /// scroll.js) к полю ввода. Blazor-события не несут буфер обмена, поэтому
-    /// картинку перехватывает JS и шлёт base64 в OnPastedImage. Привязка
+    /// файл перехватывает JS и шлёт base64 в OnPastedFile. Привязка
     /// идемпотентна: на том же элементе (ElementReference равен) — no-op;
     /// пересозданный элемент вешается заново.
     /// </summary>
@@ -1233,24 +1306,18 @@ else
     }
 
     /// <summary>
-    /// MULTIMODAL: Ctrl+V — картинка из буфера обмена (base64 от chatPaste).
-    /// Валидация (MIME/размер) — та же, что у 📎; байты в uploads/ через
-    /// Store.SaveUpload. В модель файл попадает только после «Отправить»
-    /// (как ChatAttachment-ссылка). Вызывается из JS — на sync-контексте
-    /// цепи, перерисовка явная (паттерн RailPanel.OnRailReorder).
+    /// MULTIMODAL: Ctrl+V — файл/картинка из буфера обмена (base64 от chatPaste).
+    /// Картинка (whitelist) станет multimodal-вложением; прочее — анонсируемым
+    /// файлом (&lt;attachment&gt; при отправке, агент читает read_file'ом).
+    /// Валидация размера и сохранение — общий <see cref="TryAddAttachment"/>.
+    /// Вызывается из JS — на sync-контексте цепи, перерисовка явная
+    /// (паттерн RailPanel.OnRailReorder).
     /// </summary>
     [JSInvokable]
-    public void OnPastedImage(string base64, string mime, string fileName)
+    public void OnPastedFile(string base64, string mime, string fileName)
     {
         if (session is null)
         {
-            return;
-        }
-
-        if (!Multimodal.AllowedMimeTypes.Contains(mime, StringComparer.OrdinalIgnoreCase))
-        {
-            statusText = $"Неподдерживаемый тип: {mime}";
-            StateHasChanged();
             return;
         }
 
@@ -1261,41 +1328,12 @@ else
         }
         catch (FormatException)
         {
-            statusText = "Не удалось прочитать картинку из буфера";
+            statusText = "Не удалось прочитать файл из буфера";
             StateHasChanged();
             return;
         }
 
-        if (bytes.LongLength > Multimodal.MaxUploadBytes)
-        {
-            statusText = $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ)";
-            StateHasChanged();
-            return;
-        }
-
-        try
-        {
-            // Имя из буфера часто «image.png» или пустое — для чипа и
-            // uploads/ генерируем своё, если расширения нет.
-            var name = string.IsNullOrWhiteSpace(fileName)
-                       || Path.GetExtension(fileName).Length == 0
-                ? $"paste-{DateTime.Now:yyyyMMdd-HHmmssfff}.{ExtensionForMime(mime)}"
-                : fileName;
-            var path = Store.SaveUpload(session.Agent.Id.Value, name, bytes);
-            pendingAttachments.Add(new ChatAttachment
-            {
-                Path = path,
-                Mime = mime,
-                SizeBytes = bytes.Length,
-                Caption = name,
-            });
-            statusText = "";
-        }
-        catch (Exception ex)
-        {
-            statusText = $"Не удалось прикрепить: {ex.Message}";
-        }
-
+        TryAddAttachment(fileName, mime, bytes);
         StateHasChanged();
     }
 
@@ -1304,9 +1342,6 @@ else
     // валидацией загрузок.
     private string AllowedMimeHint => string.Join(
         '/', Multimodal.AllowedMimeTypes.Select(m => m.Contains('/') ? m[(m.IndexOf('/') + 1)..] : m));
-
-    private static string ExtensionForMime(string mime) =>
-        ImageMimes.ExtensionFor(mime).TrimStart('.');
 
     private async Task Send()
     {
@@ -1331,11 +1366,18 @@ else
         }
 
         // Вложения уходят в inbox ссылками (path/mime/size), не base64.
+        // Картинки-whitelist — multimodal-частью запроса; файлы прочего типа
+        // — анонсом <attachment path> в ТЕКСТЕ (ChatAttachments, паттерн QP
+        // SendNowAsync: агент читает read_file'ом, MessageView рендерит
+        // только картинки).
+        var (text, images) = ChatAttachments.PrepareSend(
+            draft, pendingAttachments, Store, session.Agent.Id.Value, Multimodal);
+
         Supervisor.Send(
             session.Agent.Id,
-            draft,
+            text,
             "human",
-            attachments: pendingAttachments.Count > 0 ? [.. pendingAttachments] : null);
+            attachments: images.Count > 0 ? images : null);
         draft = "";
         pendingAttachments.Clear();
         _lastDraftSave = DateTime.UtcNow;

@@ -86,13 +86,14 @@ public sealed class ShellTool : ITool
             return context.Fail($"Error: неизвестный интерпретатор «{interpreterText}» (допустимы: cmd, powershell)");
         }
 
-        var timeout = ResolveTimeoutSeconds(document);
         var detach = ToolArguments.GetBool(document, "detach");
         var isBuild = ToolArguments.GetBool(document, "is_build");
         if (detach && isBuild)
         {
             return context.Fail("Error: для is_build нужна синхронная команда, уберите detach=true");
         }
+
+        var timeout = ResolveTimeoutSeconds(document, isBuild);
 
         return detach
             ? await RunDetachedAsync(context, command, interpreter, cancellationToken)
@@ -106,16 +107,20 @@ public sealed class ShellTool : ITool
     /// - модель не передала timeout_seconds → дефолт из настроек как есть
     ///   (-1 = без таймаута; потолок MaxTimeoutSeconds — про явные запросы
     ///   модели, к дефолту оператора не применяется);
+    /// - is_build=true без явного timeout → DefaultBuildTimeoutSeconds
+    ///   (сборки/тесты идут минутами, 60с дефолта недостаточно);
     /// - явный timeout_seconds: потолок -1 → любое значение (-1 = без
     ///   таймаута, 0 → 1); потолок ≥ 0 → клампинг в [1..потолок] (W5-11:
     ///   модель не может запросить больше потолка).
     /// </summary>
-    private int ResolveTimeoutSeconds(JsonDocument document)
+    private int ResolveTimeoutSeconds(JsonDocument document, bool isBuild = false)
     {
         var max = _limits.Shell.MaxTimeoutSeconds;
         if (!ToolArguments.TryGetInt(document, "timeout_seconds", out var requested))
         {
-            return _limits.Shell.DefaultTimeoutSeconds;
+            return isBuild
+                ? _limits.Shell.DefaultBuildTimeoutSeconds
+                : _limits.Shell.DefaultTimeoutSeconds;
         }
 
         if (max < 0)

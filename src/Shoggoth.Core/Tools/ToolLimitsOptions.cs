@@ -196,6 +196,13 @@ public sealed class ShellLimits
     public int DefaultTimeoutSeconds { get; set; } = 60;
 
     /// <summary>
+    /// Таймаут для is_build=true, когда модель не передала timeout_seconds.
+    /// Сборки и тесты (dotnet build/test) могут идти минутами — 60с дефолта
+    /// недостаточно, процесс убивается по таймауту и оставляет testhost-сирот.
+    /// </summary>
+    public int DefaultBuildTimeoutSeconds { get; set; } = 300;
+
+    /// <summary>
     /// Потолок, который модель может запросить сама. -1 = потолка нет: модель
     /// может запросить любой таймаут, включая -1 (без таймаута).
     /// </summary>

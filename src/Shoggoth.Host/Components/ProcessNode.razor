@@ -6,6 +6,7 @@
    Оболочка ноды — общий WorkspaceNode (атрибуты, заголовок, ручка ресайза). *@
 <WorkspaceNode NodeId="@NodeId"
                ParentId="@ParentId"
+               FlowIn="@FlowIn"
                AutoX="@AutoX"
                AutoY="@AutoY"
                CssClass="ws-node ws-node-process">
@@ -28,6 +29,10 @@
     [Parameter] public string? ParentId { get; init; }
     [Parameter] public required string Command { get; init; }
     [Parameter] public required int Pid { get; init; }
+    /// <summary>Рёбра-потоки в эту ноду («агент запустил консоль» — OnSpawn
+    /// пишет связь agent→proc в AgentLinkTracker). Формат "fromId:epochMs,...",
+    /// свежесть/пульс считает workspace.js по data-flow-in.</summary>
+    [Parameter] public string? FlowIn { get; init; }
     [Parameter] public double AutoX { get; init; }
     [Parameter] public double AutoY { get; init; }
     [Parameter] public EventCallback OnOpen { get; set; }

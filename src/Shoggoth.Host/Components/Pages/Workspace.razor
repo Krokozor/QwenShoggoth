@@ -116,6 +116,7 @@
                              ParentId="@node.ParentId"
                              Command="@node.Command"
                              Pid="@node.Pid"
+                             FlowIn="@node.FlowIn"
                              AutoX="@node.AutoX"
                              AutoY="@node.AutoY"
                              ReadTail="@(() => ReadProcessTail(node.ParentId, node.LogPath))"
@@ -646,6 +647,7 @@
 
                             <div class="ws-node-footer" @onclick:stopPropagation="true">
                                 <textarea data-autogrow data-draft-key="@DraftKey(node.Id)"
+                                          data-paste-agent="@node.Id"
                                           value="@GetDraft(node.Id)"
                                           @oninput="e => OnDraftInput(node.Id, e)"
                                           @onkeydown="e => OnDraftKeyDown(node.Id, e)"
@@ -662,6 +664,15 @@
                                     <InputFile OnChange="e => OnAttachmentSelected(node.Id, e)"
                                                accept="image/png,image/jpeg,image/gif,image/webp"
                                                style="display:none;" />
+                                </label>
+                                @* Файлы ЛЮБОГО типа (MULTIMODAL волна 5, паттерн QP
+                                   AttachFiles): не-картинки уходят агенту анонсом
+                                   <attachment path> в тексте — читает read_file'ом. *@
+                                <label class="btn btn-attach" title="Прикрепить файл любого типа (можно несколько; агент прочитает его сам)"
+                                       style="display:inline-flex;align-items:center;cursor:pointer;">
+                                    📄
+                                    <InputFile OnChange="e => OnFileSelected(node.Id, e)"
+                                               multiple style="display:none;" />
                                 </label>
                                 @if (node.Session is { } nodeSession)
                                 {
@@ -862,6 +873,13 @@
     private readonly Dictionary<string, List<ChatAttachment>> _pendingAttachments = [];
 
     /// <summary>
+    /// MULTIMODAL волна 5: Ctrl+V — page-level paste-обработчик (chatPaste.
+    /// attachPage в scroll.js). Textarea нод помечены data-paste-agent, JS
+    /// маршрутизирует файл нужному агенту через OnPastedFileForAgent.
+    /// </summary>
+    private DotNetObjectReference<Workspace>? _selfRef;
+
+    /// <summary>
     /// Значение поля ввода изменилось программно и ждёт отрисовки — после
     /// следующего рендера подгоняем высоту textarea (autoGrowAll). Нужно, когда
     /// value ставится мимо события `input`: загрузка драфта из localStorage и
@@ -911,6 +929,18 @@
         if (firstRender)
         {
             await JS.InvokeVoidAsync("workspace.init", "ws-canvas");
+
+            // MULTIMODAL волна 5: Ctrl+V в композеры нод — page-level привязка
+            // (ref живёт вместе с компонентом; перерисовку канвы переживает).
+            _selfRef ??= DotNetObjectReference.Create(this);
+            try
+            {
+                await JS.InvokeVoidAsync("chatPaste.attachPage", _selfRef);
+            }
+            catch
+            {
+                // JS недоступен — Ctrl+V не сработает, страница жива.
+            }
 
             // Драфты ввода — те же ключи, что у страницы чата агента:
             // набранное в ноде переживает перезагрузку и видно на /agents/.../chat.
@@ -1231,15 +1261,22 @@
         {
             foreach (var proc in Detached.List(session.Agent.Id))
             {
+                var procNodeId = $"proc-{session.Agent.Id.Value}-{proc.Pid}";
                 nodes.Add(new NodeModel
                 {
-                    Id = $"proc-{session.Agent.Id.Value}-{proc.Pid}",
+                    Id = procNodeId,
                     ParentId = session.Agent.Id.Value,
                     Name = proc.Command,
                     Kind = NodeKind.Process,
                     Pid = proc.Pid,
                     Command = proc.Command,
                     LogPath = proc.LogPath,
+                    // Ребро-поток «агент запустил эту консоль» (WORKSPACE_AESTHETICS):
+                    // связь пишется в OnSpawn (Program.cs), здесь становится
+                    // data-flow-in ноды → пульс при свежем спавне процесса.
+                    FlowIn = string.Join(",", links
+                        .Where(l => l.ToAgentId == procNodeId)
+                        .Select(l => $"{l.FromAgentId}:{l.LastAt.ToUnixTimeMilliseconds()}")),
                 });
             }
         }
@@ -1867,10 +1904,8 @@
         _pendingAttachments.TryGetValue(agentId, out var list) ? list : [];
 
     /// <summary>
-    /// Прикрепить картинку через 📎 (та же валидация, что у upload-эндпоинта:
-    /// MIME-whitelist и размер). Байты кладём в uploads/ через Store.SaveUpload
-    /// (Blazor Server — прямой вызов стора, без HTTP). В модель файл попадает
-    /// только после «Отправить» (в inbox уходит ссылка, не base64).
+    /// 📎 — прикрепить картинку (та же валидация, что у upload-эндпоинта:
+    /// MIME-whitelist и размер). Сохранение — общий путь (ChatAttachments).
     /// </summary>
     private async Task OnAttachmentSelected(string agentId, InputFileChangeEventArgs e)
     {
@@ -1884,9 +1919,46 @@
             return;
         }
 
+        await AddBrowserFileAsync(agentId, file);
+    }
+
+    /// <summary>
+    /// 📄 — файлы ЛЮБОГО типа (мультивыбор, паттерн QP AttachFiles). MIME не
+    /// фильтруем: не-картинки уходят агенту анонсом &lt;attachment&gt; при
+    /// отправке (ChatAttachments.PrepareSend).
+    /// </summary>
+    private async Task OnFileSelected(string agentId, InputFileChangeEventArgs e)
+    {
+        IReadOnlyList<IBrowserFile> files;
+        try
+        {
+            files = e.GetMultipleFiles(ChatAttachments.MaxFilesPerPick);
+        }
+        catch (InvalidOperationException)
+        {
+            Ui(agentId).StatusText =
+                $"Слишком много файлов за раз (лимит {ChatAttachments.MaxFilesPerPick})";
+            StateHasChanged();
+            return;
+        }
+
+        foreach (var file in files)
+        {
+            await AddBrowserFileAsync(agentId, file);
+        }
+    }
+
+    /// <summary>
+    /// Прочитать выбранный файл и положить в вложения ноды (общий путь
+    /// 📄/Ctrl+V; 📎 фильтрует MIME до вызова). Ошибки — в StatusText.
+    /// </summary>
+    private async Task AddBrowserFileAsync(string agentId, IBrowserFile file)
+    {
+        var ui = Ui(agentId);
         if (file.Size > Multimodal.MaxUploadBytes)
         {
-            ui.StatusText = $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ)";
+            ui.StatusText =
+                $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ): {file.Name}";
             StateHasChanged();
             return;
         }
@@ -1896,20 +1968,62 @@
             await using var ms = new MemoryStream();
             await file.OpenReadStream(Multimodal.MaxUploadBytes).CopyToAsync(ms);
             var bytes = ms.ToArray();
-            var path = Store.SaveUpload(agentId, file.Name, bytes);
 
             if (!_pendingAttachments.TryGetValue(agentId, out var list))
             {
                 _pendingAttachments[agentId] = list = [];
             }
 
-            list.Add(new ChatAttachment
+            list.Add(ChatAttachments.NewAttachment(Store, agentId, file.Name, file.ContentType, bytes));
+            ui.StatusText = "";
+        }
+        catch (Exception ex)
+        {
+            ui.StatusText = $"Не удалось прикрепить {file.Name}: {ex.Message}";
+        }
+
+        StateHasChanged();
+    }
+
+    /// <summary>
+    /// MULTIMODAL волна 5: Ctrl+V — файл из буфера в композер конкретной ноды
+    /// (page-level обработчик chatPaste: textarea помечена data-paste-agent,
+    /// JS маршрутизирует по атрибуту). Картинка-whitelist — multimodal-
+    /// вложение; прочее — анонсируемый файл (&lt;attachment&gt; при отправке).
+    /// Вызывается из JS — перерисовка явная.
+    /// </summary>
+    [JSInvokable]
+    public void OnPastedFileForAgent(string agentId, string base64, string mime, string fileName)
+    {
+        var ui = Ui(agentId);
+
+        byte[] bytes;
+        try
+        {
+            bytes = Convert.FromBase64String(base64);
+        }
+        catch (FormatException)
+        {
+            ui.StatusText = "Не удалось прочитать файл из буфера";
+            StateHasChanged();
+            return;
+        }
+
+        if (bytes.LongLength > Multimodal.MaxUploadBytes)
+        {
+            ui.StatusText = $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ)";
+            StateHasChanged();
+            return;
+        }
+
+        try
+        {
+            if (!_pendingAttachments.TryGetValue(agentId, out var list))
             {
-                Path = path,
-                Mime = file.ContentType,
-                SizeBytes = bytes.Length,
-                Caption = file.Name,
-            });
+                _pendingAttachments[agentId] = list = [];
+            }
+
+            list.Add(ChatAttachments.NewAttachment(Store, agentId, fileName, mime, bytes));
             ui.StatusText = "";
         }
         catch (Exception ex)
@@ -1951,8 +2065,13 @@
         }
 
         // Вложения уходят в inbox ссылками (path/mime/size), не base64.
-        Supervisor.Send(id, text ?? "", "human",
-            attachments: attachments.Count > 0 ? [.. attachments] : null);
+        // Картинки-whitelist — multimodal-частью запроса; файлы прочего типа —
+        // анонсом <attachment path> в ТЕКСТЕ (ChatAttachments, паттерн QP
+        // SendNowAsync: агент читает read_file'ом).
+        var (message, images) = ChatAttachments.PrepareSend(
+            text ?? "", attachments, Store, agentId, Multimodal);
+        Supervisor.Send(id, message, "human",
+            attachments: images.Count > 0 ? images : null);
         _drafts.Remove(agentId);
         _pendingAttachments.Remove(agentId);
 
@@ -2365,6 +2484,7 @@
     {
         _disposed = true;
         _streamRefresh?.Dispose();
+        _selfRef?.Dispose();
         Hub.Changed -= OnChanged;
         Hub.CanvasChanged -= OnStreamChanged;
     }

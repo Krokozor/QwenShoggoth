@@ -976,6 +976,24 @@ foreach (var container in projects.Containers)
     }
 }
 
+// Визуальная связь агент→процесс (WORKSPACE_AESTHETICS): спавн detach-процесса
+// пишет ребро-поток «агент запустил эту консоль» — нода процесса пульсирует как
+// таргетированное событие (по образцу браузер-нод). Вешаем ПОСЛЕ перерегистрации
+// переживших рестарт, чтобы восстановление не давало всплеск пульсов при старте.
+detachedManager.OnSpawn = (agentId, pid, command) =>
+{
+    try
+    {
+        var container = projects.FindByAgent(agentId);
+        container?.Supervisor.Links.Record(
+            agentId.Value, $"proc-{agentId.Value}-{pid}", DateTimeOffset.UtcNow);
+    }
+    catch
+    {
+        // Визуализация не критична — не роняем трекинг процессов.
+    }
+};
+
 app.MapGet("/health", () => Results.Ok(new
 {
     status = "ok",
