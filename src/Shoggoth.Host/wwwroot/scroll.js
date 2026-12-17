@@ -443,3 +443,57 @@ window.autoGrowAll = function (selector) {
         }
     });
 };
+
+// ── T-13: сохранение/восстановление позиции скролла ─────────────────────────
+// Сохраняет позицию скролла в localStorage при прокрутке (debounced 500ms).
+// Восстанавливает при загрузке страницы. Ключ: shoggoth.scroll.{elementId}
+
+let scrollSaveTimers = new Map();
+
+window.saveScrollPosition = function (elementId) {
+    const el = document.getElementById(elementId);
+    if (!el) return;
+
+    // Debounce: сохраняем только после остановки прокрутки (500ms).
+    if (scrollSaveTimers.has(elementId)) {
+        clearTimeout(scrollSaveTimers.get(elementId));
+    }
+
+    const timer = setTimeout(() => {
+        try {
+            localStorage.setItem(`shoggoth.scroll.${elementId}`, el.scrollTop.toString());
+        } catch (e) {
+            // localStorage может быть недоступен (приватный режим, quota).
+        }
+        scrollSaveTimers.delete(elementId);
+    }, 500);
+
+    scrollSaveTimers.set(elementId, timer);
+};
+
+window.restoreScrollPosition = function (elementId) {
+    const el = document.getElementById(elementId);
+    if (!el) return false;
+
+    try {
+        const saved = localStorage.getItem(`shoggoth.scroll.${elementId}`);
+        if (saved !== null) {
+            const pos = parseInt(saved, 10);
+            if (!isNaN(pos) && pos >= 0) {
+                el.scrollTop = pos;
+                return true;
+            }
+        }
+    } catch (e) {
+        // localStorage может быть недоступен.
+    }
+    return false;
+};
+
+window.clearScrollPosition = function (elementId) {
+    try {
+        localStorage.removeItem(`shoggoth.scroll.${elementId}`);
+    } catch (e) {
+        // Игнорируем.
+    }
+};

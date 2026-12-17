@@ -229,7 +229,7 @@ else
     @* Обёртка лога: замок скролла прибит к правому нижнему углу (под
        скроллбаром) — position:absolute внутри relative-контейнера. *@
     <div class="chat-log-wrap">
-        <div class="chat-log" id="chat-log">
+        <div class="chat-log" id="chat-log" @onscroll="() => OnChatScroll()">
         @if (session.LastCompactedAt is { } compactedAt)
         {
             <div class="compaction-banner"
@@ -680,6 +680,12 @@ else
         // MULTIMODAL: Ctrl+V — paste-обработчик на поле ввода. Элемент может
         // быть пересоздан (session null↔не null) — вешаем на новый.
         await AttachPasteAsync();
+
+        // T-13: восстановление позиции скролла при первой загрузке.
+        if (firstRender)
+        {
+            await RestoreScrollPosition();
+        }
 
         if (!firstRender)
         {
@@ -1226,6 +1232,42 @@ else
         catch
         {
             // элемент ещё не отрендерен — не критично
+        }
+    }
+
+    /// <summary>
+    /// T-13: сохранение позиции скролла при прокрутке (debounced в JS).
+    /// </summary>
+    private async Task OnChatScroll()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("saveScrollPosition", "chat-log");
+        }
+        catch
+        {
+            // JS может быть ещё не загружен — не критично.
+        }
+    }
+
+    /// <summary>
+    /// T-13: восстановление позиции скролла при загрузке страницы.
+    /// </summary>
+    private async Task RestoreScrollPosition()
+    {
+        try
+        {
+            var restored = await JS.InvokeAsync<bool>("restoreScrollPosition", "chat-log");
+            if (!restored)
+            {
+                // Если позиция не восстановлена — скроллим вниз (дефолт).
+                await ScrollToBottom();
+            }
+        }
+        catch
+        {
+            // JS может быть ещё не загружен — скроллим вниз.
+            await ScrollToBottom();
         }
     }
 
