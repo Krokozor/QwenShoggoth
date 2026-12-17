@@ -72,6 +72,12 @@ else
         <span class="badge" title="Накопленный расход токенов за сессию: prompt / completion">
             @session.PromptTokens.ToString("N0") / @session.CompletionTokens.ToString("N0") ток.
         </span>
+        @* Счётчик сообщений разговора (заметка владельца 2026-12-18): на
+           странице чата его не было — в /workspace он есть только в подписи
+           «…показаны последние N». Always-on, без условия. *@
+        <span class="badge" title="Сообщений в разговоре (история сессии)">
+            💬 @session.ConversationSnapshot().Count
+        </span>
         @if (session.Compacting)
         {
             <span class="badge badge-agent"
