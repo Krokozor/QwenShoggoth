@@ -12,6 +12,9 @@ const chromePath = process.env.CHROME_BIN || path.join(process.env.LOCALAPPDATA,
 assert(fs.existsSync(dll) && fs.existsSync(chromePath))
 const widgets = []
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qs-ui-check-'))
+const snapshot = path.join(root, 'data', 'notifications.json')
+fs.mkdirSync(path.dirname(snapshot))
+fs.writeFileSync(snapshot, JSON.stringify([{Id:1, Source:'Система', Text:'Старый выход', Ts:new Date(), Link:'/processes'}]))
 const dataDir = path.join(root, 'data')
 widgets.push({surface:'workspace-node', id:'state', side:'right', visible:true, order:1},
              {surface:'workspace-node', id:'menu', side:'left', visible:true, order:1})
@@ -294,7 +297,20 @@ async function check() {
   await until(() => run(`${row}?.innerText.includes('вышел')`), 'process exit without refresh')
   assert.doesNotMatch(await run(`${row}.innerText`), /убить/)
   await run("document.querySelector('.notif-toggle').click()")
-  await until(() => run(`document.querySelector('a.notif-text[href="/processes"]')?.innerText.includes('pid ${child.pid} ')`), 'exit link')
+  const note = `document.querySelector('a.notif-text[href="/processes?project=${beta.id}"]')`
+  await until(() => run(`${note}?.innerText.includes('pid ${child.pid} ')`), 'Beta exit link')
+  assert.equal(await run(`${note}.closest('.notif-body').querySelector('strong').innerText`), 'Система · Project Beta')
+  assert(await run("[...document.querySelectorAll('div.notif-text')].some(e => e.innerText === 'Старый выход')"))
+  // alpha уже захвачен выше при создании проекта (#84); повторный поиск не нужен.
+  await api('/api/projects/' + alpha.id + '/switch', {})
+  await until(() => run("document.querySelector('.project-name').textContent === 'Project Alpha'"), 'Alpha active')
+  await run(`${note}.click()`)
+  await until(() => run("document.querySelector('main > .empty-state')?.innerText.includes('Project Beta')"), 'Beta exit hint')
+  assert.match(await run("document.querySelector('main > .empty-state').innerText"), /Project Alpha/)
+  assert.equal(await run("document.querySelectorAll('.notif-panel, main > .panel, main > .toolbar, main .data-table').length"), 0)
+  assert.equal((await api('/api/projects')).find(p => p.active).id, alpha.id)
+  await api('/api/projects/' + beta.id + '/switch', {})
+  await until(() => run(`${row}?.innerText.includes('вышел')`), 'Beta exit after switch')
 }
 
 check().then(checkProjectReload).catch(error => {

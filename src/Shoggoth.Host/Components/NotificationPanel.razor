@@ -43,9 +43,10 @@
                                 <strong>@item.Source</strong>
                                 <span class="notif-time">@item.Ts.ToLocalTime().ToString("HH:mm")</span>
                             </div>
-                            @if (!string.IsNullOrEmpty(item.Link))
+                            @if (!string.IsNullOrEmpty(item.Link) && item.Link != "/processes")
                             {
-                                <a class="notif-text" href="@item.Link">@item.Text</a>
+                                <a class="notif-text" href="@item.Link"
+                                   @onclick='() => { if (item.Link.StartsWith("/processes?project=")) _open = false; }'>@item.Text</a>
                             }
                             else
                             {
