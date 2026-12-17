@@ -793,6 +793,24 @@ var projects = app.Services.GetRequiredService<ProjectRegistry>();
 projectsRef = projects;
 projectsHolder = projects;
 
+// T-12: сохранение истории агентов перед graceful shutdown (rebuild/рестарт).
+// Без этого последние сообщения теряются, так как finally-блоки RunTurnAsync
+// не успевают выполниться при принудительной остановке.
+app.Lifetime.ApplicationStopping.Register(() =>
+{
+    foreach (var container in projects.Containers)
+    {
+        try
+        {
+            container.Supervisor.FlushAllHistory();
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[supervisor] сбой сохранения истории: {ex.Message}");
+        }
+    }
+});
+
 // BROWSER.md §4.4: резолв «помойки» агента (downloads/) для перехвата
 // скачиваний — через реестр (паттерн detachedManager.ResolveRecordsPath ниже).
 if (browserHub is not null)

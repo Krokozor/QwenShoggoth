@@ -3739,6 +3739,27 @@ public sealed class AgentSupervisor
     public Task<(bool Ok, string Message)> RerollLastAsync(AgentId agentId) =>
         _history.RerollLastAsync(agentId);
 
+    /// <summary>
+    /// Принудительное сохранение истории всех активных агентов (T-12).
+    /// Вызывается из ApplicationStopping перед graceful shutdown, чтобы
+    /// последние сообщения не потерялись при rebuild/рестарте.
+    /// </summary>
+    public void FlushAllHistory()
+    {
+        foreach (var session in _sessions.Values)
+        {
+            try
+            {
+                PersistHistory(session);
+            }
+            catch (Exception ex)
+            {
+                // Не роняем shutdown из-за одного агента.
+                Console.Error.WriteLine($"[supervisor] flush history failed for {session.Agent.Id}: {ex.Message}");
+            }
+        }
+    }
+
     private static AgentStateRecord ToRecord(AgentSession session) =>
         SessionRecordMapper.ToRecord(session);
 }
