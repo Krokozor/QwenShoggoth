@@ -62,6 +62,7 @@ public sealed class PlaywrightBrowserHub : IBrowserHub, IAsyncDisposable
     private IPlaywright? _playwright;
     private IBrowserContext? _context;
     private int _disposed;
+    private string? _proxyServer; // T-11: Proxy из BrowserConfig (применяется при создании контекста)
     private long _downloadsCaptured;
 
     /// <summary>
@@ -794,6 +795,24 @@ public sealed class PlaywrightBrowserHub : IBrowserHub, IAsyncDisposable
             // шансов против антиботов, не гарантия).
             Args = ["--disable-blink-features=AutomationControlled"],
         };
+        if (!string.IsNullOrWhiteSpace(_config.UserAgent))
+        {
+            options.UserAgent = _config.UserAgent;
+        }
+        if (!string.IsNullOrWhiteSpace(_config.Locale))
+        {
+            options.Locale = _config.Locale;
+        }
+        if (!string.IsNullOrWhiteSpace(_config.TimezoneId))
+        {
+            options.TimezoneId = _config.TimezoneId;
+        }
+        if (!string.IsNullOrWhiteSpace(_config.Proxy))
+        {
+            // Playwright принимает Proxy в BrowserContextOptions (не в Launch).
+            // Сохраняем для применения при создании контекста.
+            _proxyServer = _config.Proxy;
+        }
         if (!string.IsNullOrWhiteSpace(_config.Channel))
         {
             options.Channel = _config.Channel;

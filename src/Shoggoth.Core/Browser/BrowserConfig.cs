@@ -48,6 +48,33 @@ public sealed class BrowserConfig
     /// <summary>Ресурс-гард: максимум одновременных страниц (волна 2 — LRU).</summary>
     public int MaxPages { get; set; } = 16;
 
+    /// <summary>
+    /// User-Agent строка (null — дефолтный Playwright). Для антибот-обхода:
+    /// подмена на реальный браузерный UA (Chrome/Firefox/Safari с актуальной
+    /// версии). Пример: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ..."
+    /// </summary>
+    public string? UserAgent { get; set; }
+
+    /// <summary>
+    /// Прокси-сервер (null — без прокси). Формат: "http://host:port",
+    /// "https://host:port" или "socks5://host:port". Для обхода гео-ограничений
+    /// и антибот-систем. Пример: "socks5://127.0.0.1:1080".
+    /// </summary>
+    public string? Proxy { get; set; }
+
+    /// <summary>
+    /// Локаль браузера (null — системная). Для эмуляции региона: "en-US",
+    /// "ru-RU", "de-DE" и т.д. Влияет на Accept-Language заголовок и
+    /// форматирование дат/чисел в JS.
+    /// </summary>
+    public string? Locale { get; set; }
+
+    /// <summary>
+    /// Часовой пояс браузера (null — системный). IANA timezone: "America/New_York",
+    /// "Europe/Moscow", "Asia/Tokyo". Влияет на Date в JS и таймстампы.
+    /// </summary>
+    public string? TimezoneId { get; set; }
+
     /// <summary>Таймаут одной браузерной операции (секунды).</summary>
     public int OperationTimeoutSeconds { get; set; } = 30;
 
