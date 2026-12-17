@@ -64,6 +64,13 @@ public sealed class AgentStateRecord
     public string? ReasoningEffortOverride { get; set; }
 
     /// <summary>
+    /// Горячий оверрайд параметров семплера (set_agent_sampling): null-поля —
+    /// значения профиля. Null — оверрайда нет. Write-through в state.json
+    /// (паттерн <see cref="ReasoningEffortOverride"/>), переживает рестарт.
+    /// </summary>
+    public Agents.AgentSamplingOverride? SamplingOverride { get; set; }
+
+    /// <summary>
     /// Тогл «кому уходит конечный ответ» (DIRECTOR_PROTOCOL, волна 2): true —
     /// на юзер-ходах финальный текст остаётся в чате (юзер — принимающий),
     /// false (default) — уходит спавнеру. Write-through в state.json.

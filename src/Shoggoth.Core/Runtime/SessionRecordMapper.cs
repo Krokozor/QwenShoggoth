@@ -22,6 +22,7 @@ internal static class SessionRecordMapper
         UsesTaskWorktree = session.UsesTaskWorktree,
         SlotPriority = session.Agent.SlotPriority,
         ReasoningEffortOverride = session.ReasoningEffortOverride,
+        SamplingOverride = session.SamplingOverride,
         FinalAnswerToUser = session.FinalAnswerToUser,
         ActiveShelves = [.. session.ActiveShelves],
         PendingShelves = [.. session.PendingShelves],

@@ -320,6 +320,7 @@ public sealed class FileAgentStore : IAgentStore, ITurnTraceStore
             UsesTaskWorktree = record.UsesTaskWorktree,
             SlotPriority = record.SlotPriority,
             ReasoningEffortOverride = record.ReasoningEffortOverride,
+            SamplingOverride = record.SamplingOverride,
             FinalAnswerToUser = record.FinalAnswerToUser,
             SpawnedBy = record.SpawnedBy,
             State = record.State,

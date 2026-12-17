@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
@@ -38,6 +40,7 @@ public static class ManagementTools
         registry.Register(new SendToAgentTool(supervisor));
         registry.Register(new ListAgentsTool(supervisor));
         registry.Register(new SetSlotPriorityTool(supervisor));
+        registry.Register(new SetSamplingTool(supervisor));
         registry.Register(new SetWorkDirTool(supervisor));
         registry.Register(new AgentStatusTool(supervisor));
         registry.Register(new ReadAgentTool(supervisor));
@@ -665,6 +668,159 @@ public sealed class SetSlotPriorityTool : ITool
 }
 
 /// <summary>
+/// Горячая замена параметров семплера агента (set_agent_sampling): директор/
+/// менеджер правит temperature/top_p/… «залупившегося» агента без рестарта.
+/// Оверрайд действует со следующего хода, персистится в state.json.
+/// </summary>
+public sealed class SetSamplingTool : ITool
+{
+    private readonly AgentSupervisor _supervisor;
+
+    public SetSamplingTool(AgentSupervisor supervisor) => _supervisor = supervisor;
+
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = ToolNames.SetAgentSampling,
+        Description = "Hot-override an agent's sampler parameters (temperature, top_p, top_k, penalties, seed, max_tokens). " +
+                      "Takes effect from the agent's next turn; omitted/null fields keep the profile value. " +
+                      "reset=true clears all overrides.",
+        ParametersJsonSchema =
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"},"temperature":{"type":"number","description":"0..2"},"top_p":{"type":"number","description":"0..1"},"top_k":{"type":"integer","description":">= 0"},"presence_penalty":{"type":"number","description":"-2..2"},"frequency_penalty":{"type":"number","description":"-2..2"},"repetition_penalty":{"type":"number","description":"> 0"},"seed":{"type":"integer"},"max_tokens":{"type":"integer","description":"1..4194304"},"reset":{"type":"boolean","description":"Clear all overrides (back to profile)"}},"required":["agent"]}""",
+    };
+
+    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var agentRef = ToolArguments.GetString(document, "agent");
+        if (string.IsNullOrWhiteSpace(agentRef))
+        {
+            return Task.FromResult("Error: обязателен agent");
+        }
+
+        var session = _supervisor.FindAgent(agentRef);
+        if (session is null)
+        {
+            return Task.FromResult($"Error: агент '{agentRef}' не найден");
+        }
+
+        // reset: true — сбросить все оверрайды (вернуться к профилю).
+        if (ToolArguments.GetBool(document, "reset"))
+        {
+            _supervisor.SetSamplingOverride(session.Agent.Id, null);
+            return Task.FromResult($"Оверрайды семплера агента {session.Agent.Name} сброшены — значения из профиля");
+        }
+
+        var sampling = new AgentSamplingOverride
+        {
+            Temperature = GetDouble(document, "temperature"),
+            TopP = GetDouble(document, "top_p"),
+            TopK = GetInt(document, "top_k"),
+            PresencePenalty = GetDouble(document, "presence_penalty"),
+            FrequencyPenalty = GetDouble(document, "frequency_penalty"),
+            RepetitionPenalty = GetDouble(document, "repetition_penalty"),
+            Seed = GetInt(document, "seed"),
+            MaxTokens = GetInt(document, "max_tokens"),
+        };
+        if (!sampling.HasAny)
+        {
+            return Task.FromResult("Error: не задан ни один параметр семплера (используй reset: true для сброса)");
+        }
+
+        // Валидация диапазонов — та же логика, что у профилей моделей
+        // (ModelProfile.Validate): собираем оверрайд как профиль и гоняем Check.
+        try
+        {
+            Validate(sampling);
+        }
+        catch (ArgumentException ex)
+        {
+            return Task.FromResult($"Error: {ex.Message}");
+        }
+
+        _supervisor.SetSamplingOverride(session.Agent.Id, sampling);
+        return Task.FromResult(
+            $"Оверрайд семплера агента {session.Agent.Name}: {Describe(sampling)} (действует со следующего хода)");
+    }
+
+    /// <summary>Диапазоны как у ModelProfile.Validate (тем же значениям — те же границы).</summary>
+    private static void Validate(AgentSamplingOverride sampling)
+    {
+        static void Check(double? value, double min, double max, string field)
+        {
+            if (value is double n && (!double.IsFinite(n) || n < min || n > max))
+                throw new ArgumentException($"{field} — от {min} до {max}.");
+        }
+
+        Check(sampling.Temperature, 0, 2, "Температура");
+        Check(sampling.TopP, 0, 1, "Top P");
+        Check(sampling.PresencePenalty, -2, 2, "Presence penalty");
+        Check(sampling.FrequencyPenalty, -2, 2, "Frequency penalty");
+        if (sampling.RepetitionPenalty is double penalty && (!double.IsFinite(penalty) || penalty <= 0))
+            throw new ArgumentException("Repetition penalty должен быть положительным.");
+        if (sampling.TopK is int topK && topK < 0)
+            throw new ArgumentException("Top K — от 0.");
+        if (sampling.MaxTokens is int maxTokens && (maxTokens < 1 || maxTokens > 4194304))
+            throw new ArgumentException("Max tokens — от 1 до 4 194 304.");
+    }
+
+    /// <summary>Человекочитаемый список заданных параметров (для отчёта тулзы).</summary>
+    private static string Describe(AgentSamplingOverride sampling)
+    {
+        var parts = new List<string>();
+        if (sampling.Temperature is double temperature) parts.Add($"temperature={temperature}");
+        if (sampling.TopP is double topP) parts.Add($"top_p={topP}");
+        if (sampling.TopK is int topK) parts.Add($"top_k={topK}");
+        if (sampling.PresencePenalty is double presence) parts.Add($"presence_penalty={presence}");
+        if (sampling.FrequencyPenalty is double frequency) parts.Add($"frequency_penalty={frequency}");
+        if (sampling.RepetitionPenalty is double repetition) parts.Add($"repetition_penalty={repetition}");
+        if (sampling.Seed is int seed) parts.Add($"seed={seed}");
+        if (sampling.MaxTokens is int maxTokens) parts.Add($"max_tokens={maxTokens}");
+        return string.Join(", ", parts);
+    }
+
+    /// <summary>
+    /// Double-параметр: отсутствует/null → null (взять из профиля); невалидное
+    /// значение → исключение (реестр превратит в "Error: ..." — строгость
+    /// ToolArguments, тихий fallback скрывал бы ошибку от модели).
+    /// </summary>
+    private static double? GetDouble(JsonDocument document, string property)
+    {
+        if (!TryGetProperty(document, property, out var value))
+        {
+            return null;
+        }
+
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var number))
+        {
+            return number;
+        }
+
+        // Строка «0.7» — модель часто кавычит числа; мусор — исключение.
+        if (value.ValueKind == JsonValueKind.String
+            && double.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
+        {
+            return parsed;
+        }
+
+        throw new InvalidOperationException(
+            $"неверное значение параметра '{property}': ожидалось число, получено {value.GetRawText()}");
+    }
+
+    /// <summary>Int-параметр: отсутствует/null → null; иначе строгий разбор ToolArguments.</summary>
+    private static int? GetInt(JsonDocument document, string property) =>
+        TryGetProperty(document, property, out _) ? ToolArguments.GetInt(document, property) : null;
+
+    /// <summary>Свойство присутствует и не null (JSON-null = «не задан», как в ToolArguments).</summary>
+    private static bool TryGetProperty(JsonDocument document, string property, out JsonElement value)
+    {
+        value = default;
+        return document.RootElement.ValueKind == JsonValueKind.Object
+            && document.RootElement.TryGetProperty(property, out value)
+            && value.ValueKind != JsonValueKind.Null;
+    }
+}
+
+/// <summary>
 /// Смена рабочей директории агента (cwd для shell/git-тулз). Директор может
 /// перенаправить агента в нужную папку (проект, репозиторий), чтобы shell
 /// работал там, а не в дефолтной папке хоста.
@@ -782,7 +938,9 @@ public sealed class AgentStatusTool : ITool
 
 /// <summary>
 /// Прочитать последние сообщения агента (паттерн subagent_read): процесс работы,
-/// а не только финальный отчёт. Читает историю сессии без побочных эффектов.
+/// а не только финальный отчёт. Историю сессии не меняет; единственный побочный
+/// эффект — запись ребра «читатель → прочитанный» в AgentLinkTracker (визуализация
+/// графа /workspace, WORKSPACE_AESTHETICS).
 /// </summary>
 public sealed class ReadAgentTool : ITool
 {
@@ -813,6 +971,12 @@ public sealed class ReadAgentTool : ITool
         {
             return Task.FromResult($"Error: агент '{agentRef}' не найден");
         }
+
+        // WORKSPACE_AESTHETICS (активность): чтение чужой истории — таргетированное
+        // событие. Пишем связь «читатель → прочитанный», чтобы граф нарисовал
+        // ребро-поток и пропульсировал его (направление: чьё внимание на кого).
+        // Self-read и не-акторы AgentLinkTracker игнорирует сам.
+        _supervisor.Links.Record(context.AgentId.Value, session.Agent.Id.Value, DateTimeOffset.UtcNow);
 
         var last = ToolArguments.GetInt(document, "last");
         if (last <= 0)
