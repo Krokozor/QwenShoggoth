@@ -634,7 +634,7 @@ else
     private static readonly TimeSpan DraftSaveInterval = TimeSpan.FromSeconds(2);
     private DateTime _lastDraftSave = DateTime.MinValue;
 
-    private string DraftKey => "shoggoth.chat.draft." + AgentId;
+    private string DraftKey => "shoggoth.chat.draft." + AgentId.ToLowerInvariant();
 
     // Метка времени ошибки хода для статусной строки (« (12:33)»).
     private string ErrorTimeSuffix =>
@@ -705,7 +705,7 @@ else
         try
         {
             var saved = await JS.InvokeAsync<string?>("getItem", DraftKey);
-            if (!string.IsNullOrEmpty(saved))
+            if (_lastDraftSave == DateTime.MinValue && !string.IsNullOrEmpty(saved))
             {
                 draft = saved;
                 _autoGrowPending = true;
@@ -1567,6 +1567,7 @@ else
 
         // Драфт: сохрани при уходе со страницы (fire-and-forget — Dispose
         // синхронный; IJSRuntime живёт дольше компонента).
+        if (_lastDraftSave == DateTime.MinValue) return;
         try
         {
             _ = string.IsNullOrWhiteSpace(draft)

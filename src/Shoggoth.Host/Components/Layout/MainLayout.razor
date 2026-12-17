@@ -195,7 +195,7 @@
                 </div>
             }
             @* При переключении в соседней вкладке черновики принадлежат прежнему проекту. *@
-            <CascadingValue @key="Projects.Active" Value="Projects.Active" IsFixed="true">
+            <CascadingValue @key="(Projects.Active, ChatAgentId)" Value="Projects.Active" IsFixed="true">
                 @Body
             </CascadingValue>
         }
@@ -354,6 +354,9 @@
             // localStorage недоступен — сайдбар виден по умолчанию.
         }
     }
+
+    private string? ChatAgentId => Nav.ToAbsoluteUri(Nav.Uri).AbsolutePath.Trim('/').ToLowerInvariant().Split('/')
+        is ["agents", var id, "chat"] ? id : null;
 
     // У пространства два маршрута. NavLink сравнивает URL буквально.
     private string WorkspaceLink =>
