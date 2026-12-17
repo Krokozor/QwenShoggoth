@@ -1956,7 +1956,7 @@
             const header = e.target.closest('.ws-node-header');
             if (header) {
                 const node = header.closest('.ws-node');
-                const p = state.saved[node.dataset.agentId] || autoPos(node);
+                const p = pos(node);
                 state.dragging = {
                     id: node.dataset.agentId,
                     node,
