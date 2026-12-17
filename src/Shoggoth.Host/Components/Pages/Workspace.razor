@@ -311,7 +311,9 @@
                             // бейджей», и для самого бейджа.
                             var agentTodo = Todos.Get(session.Agent.Id);
                             var serverChoice = ChatStyle.ServerChoice(Supervisor.EffectiveServerPreference(session), session.LastServerId);
-                            if (serverChoice is not null || HasBadges(session, agentTodo))
+                            // Meta-ряд (токены, TODO) — всегда виден (владелец,
+                            // 2026-12-18): раньше он «мигал» — появлялся только
+                            // при наличии условных бейджей (inbox/полки/процессы).
                             {
                                 <div class="ws-node-meta" @onclick:stopPropagation="true">
                                     @if (serverChoice is { } choice)
@@ -1903,18 +1905,6 @@
         var seconds = (DateTimeOffset.UtcNow - startedAt).TotalSeconds;
         return $"{Math.Max(0, seconds):0.0}s";
     }
-
-    private bool HasBadges(AgentSession session, TodoList? agentTodo) =>
-        session.Inbox.Count > 0
-        || session.Agent.CurrentTaskId is not null
-        || session.Compacting
-        || session.ActiveShelves.Count > 0
-        || Detached.List(session.Agent.Id).Count > 0
-        // Счётчики токенов и TODO показываем ВСЕГДА (заметка владельца
-        // 2026-12-18): раньше ряд «мигал» — появлялся только когда был
-        // ещё какой-то бейдж (inbox/полки/процессы/TODO).
-        || agentTodo is { Items.Count: > 0 }
-        || true;
 
     // — Пиннинг сервера на чат (CHAT_SLOTS, волна 2) —
 
