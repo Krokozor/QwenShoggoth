@@ -463,7 +463,7 @@
         // Полная перезагрузка страницы: страницы кэшируют данные контейнера
         // (борд, сессии, чаты) в OnInitialized/OnAfterRender — мягкий рендер
         // показал бы данные старого проекта.
-        Nav.NavigateTo(Nav.Uri, forceLoad: true);
+        Nav.Refresh(forceReload: true);
     }
 
     // ── Диалоги ────────────────────────────────────────────────────────────
@@ -581,7 +581,7 @@
         }
 
         CloseDialogs();
-        Nav.NavigateTo(Nav.Uri, forceLoad: true);
+        Nav.Refresh(forceReload: true);
     }
 
     private void RenameProject()
@@ -603,6 +603,6 @@
         }
 
         CloseDialogs();
-        Nav.NavigateTo(Nav.Uri, forceLoad: true);
+        Nav.Refresh(forceReload: true);
     }
 }

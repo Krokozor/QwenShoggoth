@@ -61,6 +61,39 @@ async function api(url, body) {
   return res.json()
 }
 
+async function checkProjectReload() {
+  const url = origin + '/agents?view=projects#selection'
+  await send('Page.navigate', {url})
+  async function openMenu(project) {
+    await until(() => run(`location.href === '${url}' && !!window.uiPrefs?._handler`), 'interactive ' + url)
+    assert.equal(await run("document.querySelector('.project-name').textContent"), project)
+    await run("document.querySelector('.project-switcher > button').click()")
+    await until(() => run("!!document.querySelector('.project-menu')"), 'project menu')
+  }
+  const documentId = async () => (await send('Page.getFrameTree')).frameTree.frame.loaderId
+  async function reload(action, project) {
+    const previous = await documentId()
+    await run(action)
+    await until(async () => await documentId() !== previous, 'new document for ' + project)
+    await openMenu(project)
+    assert.equal(await run("performance.getEntriesByType('navigation')[0].type"), 'reload')
+  }
+
+  await openMenu('Project Beta')
+  await reload(`[...document.querySelectorAll('.project-menu button')]
+    .find(e => e.textContent.trim() === 'Project Alpha').click()`, 'Project Alpha')
+  await run("document.querySelector('.project-menu [title^=Создать]').click()")
+  await until(() => run("!!document.querySelector('.modal input')"), 'create project')
+  await run("document.querySelector('.modal input').focus()")
+  await send('Input.insertText', {text:'Temporary'})
+  await reload("document.querySelector('.modal .btn-primary').click()", 'Temporary')
+  await run("document.querySelector('.project-menu .danger').click()")
+  await until(() => run("!!document.querySelector('.modal .btn-danger')"), 'delete project')
+  assert.equal(await run("document.querySelector('.modal strong').textContent"), 'Temporary')
+  await reload("document.querySelector('.modal .btn-danger').click()", 'Project Alpha')
+  assert.equal((await api('/api/projects')).some(p => p.name === 'Temporary'), false)
+}
+
 async function check() {
   await until(() => origin && port, 'host and browser')
   assert.equal((await api('/health')).dataDirectory, dataDir)
@@ -102,7 +135,7 @@ async function check() {
   assert.equal(draft, 'Beta-title', 'The form did not switch projects')
 }
 
-check().catch(error => {
+check().then(checkProjectReload).catch(error => {
   console.error(error)
   process.exitCode = 1
 }).finally(() => {
