@@ -26,6 +26,10 @@
     const SPAWN_KEY = 'shoggoth.workspace-spawn-v1';
     // Анимации рождения/смерти нод (WORKSPACE_AESTHETICS волна 2): '1'/'0'.
     const ANIM_KEY = 'shoggoth.workspace-anim-v1';
+    // Экономный режим щупалец (Настройки → Производительность интерфейса):
+    // '1' — кап ~30 fps физики squirm (щупальца качаются медленно, 60 кадров
+    // неотличимы от 30, цена кадра вдвое); '0'/отсутствует — плавные 60 fps.
+    const SQUIRM_ECO_KEY = 'shoggoth.workspace-squirm-eco-v1';
     // Стаггер массового спавна (воркфлоу): задержка рождения следующей ноды.
     const SPAWN_STAGGER_MS = 90;
     // Личные настройки UI — зеркалирует UiPrefs.StorageKey (C#, Settings →
@@ -98,6 +102,18 @@
         dust: { kind: 'canvas', draw: drawDust },
     };
 
+    // Производительность слоя фона (canvas-сцены):
+    // BG_MAX_DPR — кап разрешения backing store: пыль мягкая, на 1.25x не
+    //   заметимы, а пикселей в ~2.5 раза меньше, чем на 2x (стоимость кадра
+    //   растёт как dpr²);
+    // BG_MIN_FRAME_MS — кап 30 fps: пыль всплывает медленно (4–24 px/с),
+    //   60 кадров неотличимы от 30, цена кадра вдвое;
+    // BG_COLORS_TTL_MS — как часто перечитывать CSS-переменные темы
+    //   (getComputedStyle дорогой, каждый кадр не нужен).
+    const BG_MAX_DPR = 1.25;
+    const BG_MIN_FRAME_MS = 33;
+    const BG_COLORS_TTL_MS = 1000;
+
     // ── Живое щупальце (squirm): физика Верле ─────────────────────────────
     // Каждое ребро = цепочка из SQUIRM.points точек с ограничениями
     // расстояния; концы прибиты к якорям на периметрах нод. «Пловецкая»
@@ -113,6 +129,9 @@
         waveAmp: 150,    // px/s² — амплитуда «пловецкой» волны
         waveSpeed: 1.9,  // рад/с
     };
+    // Экономный режим (SQUIRM_ECO_KEY): кап ~30 fps физики squirm — те же 33 мс,
+    // что у пыли (BG_MIN_FRAME_MS): органичное медленное движение не требует 60.
+    const SQUIRM_ECO_MIN_FRAME_MS = 33;
 
     // Щупальце: кубическая Безье. Управляющие точки оттягиваются от якоря по
     // направлению «центр своей ноды → центр чужой», поэтому кривая органична
@@ -184,6 +203,9 @@
         liveEdges: new Map(), // squirm: ключ ребра → {path, pts, якоря, фаза}
         liveRaf: null,        // squirm: id requestAnimationFrame
         liveLast: 0,          // squirm: метка времени предыдущего кадра
+        liveLastDraw: 0,      // squirm: метка последнего ПРОРИСОВАНного кадра (эко-кап fps)
+        squirmEco: false,     // squirm: экономный режим (кап ~30 fps, настройка)
+        lastSnapshotT: 0,     // снимки нод для «оболочки» смерти: троттл ~1/с
         topZ: 0,             // z-order: взаимодействие с нодой поднимает её
         knownIds: new Set(), // реестр нод для детекта спавна (observe)
         panAnim: null,       // rAF авто-панорамы к только что заспавненной ноде
@@ -192,6 +214,15 @@
         bgDustCount: 150,     // число частиц пыли (настройка, слайдер)
         bgDustLife: 20,       // время жизни частицы, сек (настройка, слайдер)
         bgGridMajor: true,    // каждая 10-я линия сетки жирнее (настройка)
+        // BIOLUMINESCENCE: свечение активных нод в пыли бездны (только тёмная
+        // тема). bgBio — мастер; bgBioHalo — видимый ореол вокруг ноды;
+        // bgBioColorMode — 'accent' (цвет рамки агента) | 'custom' (bgBioColor);
+        // bgBubbleGap — базовая пауза между выбросами пузырей, сек (слайдер).
+        bgBio: true,
+        bgBioHalo: true,
+        bgBioColorMode: 'accent',
+        bgBioColor: '#67e8f9',
+        bgBubbleGap: 60,
         bgParticles: [],      // частицы пыли: мировые координаты + скорость
         bgBubbles: [],        // пузыри «выбросов» (эстетика погружения в бездну)
         nextBurstT: 0,        // момент следующего выброса пузырей (сек, 0 — не задан)
@@ -199,6 +230,9 @@
         bgCanvas: null,       // <canvas> слоя фона (только kind 'canvas')
         bgCtx: null,          // 2d-контекст слоя фона
         bgRaf: null,          // id rAF-цикла фона (гасится при смене стиля)
+        bgLastDrawTs: 0,      // метка последнего нарисованного кадра (кап 30 fps)
+        bgWorkEMA: 0,         // EMA времени отрисовки (мс) — адаптив частиц
+        bgPerfScale: 1,       // адаптивный множитель числа частиц (0.3..1)
         sepEnabled: true,     // расталкивание перекрывающихся нод (настройка)
     };
 
@@ -220,6 +254,7 @@
         loadEdgeStyle();
         loadSpawnStyle();
         loadAnim();
+        loadSquirmEco();
         loadBg();
         loadSep();
         applyMotionOverride();
@@ -288,6 +323,16 @@
         }
     }
 
+    function loadSquirmEco() {
+        state.squirmEco = false;
+        try {
+            const saved = localStorage.getItem(SQUIRM_ECO_KEY);
+            if (saved !== null) state.squirmEco = saved === '1';
+        } catch {
+            // localStorage недоступен — дефолт (плавные 60 fps).
+        }
+    }
+
     function loadSep() {
         state.sepEnabled = true;
         try {
@@ -320,13 +365,23 @@
     // нода без своего переопределения получает значения :root, а переопределившая
     // (браузер-превью) — свои. Ожидаются px. Number.isFinite, а не «|| фолбэк»:
     // 0 — валидное значение переменной, а не отсутствие (NaN/пусто → фолбэк).
+    // Кэш минимумов нод: --ws-node-min-* задаётся классом ноды (дефолт 400×300,
+    // браузер-превью 200×140, процесс-нода 220×120) и в рантайме не меняется,
+    // а getComputedStyle вынуждает resolve стилей. WeakMap по элементу — запись
+    // живёт ровно столько, сколько нода в DOM (ушла нода — запись соберётся).
+    const nodeMinSizeCache = new WeakMap();
     function nodeMinSize(node) {
-        const cs = getComputedStyle(node || document.documentElement);
+        const el = node || document.documentElement;
+        const cached = nodeMinSizeCache.get(el);
+        if (cached) return cached;
+        const cs = getComputedStyle(el);
         const px = (name, fallback) => {
             const v = parseFloat(cs.getPropertyValue(name));
             return Number.isFinite(v) ? v : fallback;
         };
-        return { w: px('--ws-node-min-w', 400), h: px('--ws-node-min-h', 300) };
+        const size = { w: px('--ws-node-min-w', 400), h: px('--ws-node-min-h', 300) };
+        nodeMinSizeCache.set(el, size);
+        return size;
     }
 
     // .NET кладёт auto-layout в data-auto-x/y; style.left/top может быть
@@ -339,6 +394,7 @@
     }
 
     function applySaved() {
+        markDustGridDirty();
         nodes().forEach(node => {
             const p = state.saved[node.dataset.agentId];
             if (!p) return;
@@ -676,7 +732,10 @@
             const n = pts.length;
             const dx = sim.bx - sim.ax;
             const dy = sim.by - sim.ay;
-            const dist = Math.hypot(dx, dy) || 1;
+            // sqrt(x²+y²) вместо Math.hypot: hypot страхуется от переполнения
+            // (лишние деления/проверки), а здесь заведомо малые пиксельные
+            // значения — на горячем пути (на каждый ребро-кадр) это заметно.
+            const dist = Math.sqrt(dx * dx + dy * dy) || 1;
             const perpX = -dy / dist; // перпендикуляр «якорь→якорь»
             const perpY = dx / dist;
             const rest = dist * SQUIRM.slack / (n - 1);
@@ -708,7 +767,9 @@
                     const q = pts[i + 1];
                     let ddx = q.x - p.x;
                     let ddy = q.y - p.y;
-                    const d = Math.hypot(ddx, ddy);
+                    // sqrt вместо hypot — самая горячая строка физики (итерации
+                    // × звенья × рёбра × кадры); см. комментарий выше.
+                    const d = Math.sqrt(ddx * ddx + ddy * ddy);
                     if (d === 0) continue;
                     const diff = (d - rest) / d;
                     ddx *= diff;
@@ -875,8 +936,8 @@
             const child = byId[sim.childId];
             const parent = byId[sim.parentId];
             if (!child || !parent) return;
-            const downTs = latestTs(child.dataset.flowIn, sim.parentId);
-            const upTs = latestTs(parent.dataset.flowIn, sim.childId);
+            const downTs = latestTsCached(child, sim.parentId);
+            const upTs = latestTsCached(parent, sim.childId);
             let newPulse = null;
             if (downTs > sim.seenDown) {
                 sim.seenDown = downTs;
@@ -905,17 +966,28 @@
     }
 
     // Последний timestamp из «id:ts,id:ts» для конкретного id (0 — нет связи).
-    function latestTs(flowIn, id) {
-        if (!flowIn) return 0;
-        let best = 0;
-        flowIn.split(',').forEach(entry => {
-            const parts = entry.split(':');
-            if (parts[0] === id) {
-                const v = Number(parts[1]) || 0;
-                if (v > best) best = v;
+    // updatePulses дёргается каждый rAF-кадр, а data-flow-in меняется редко
+    // (Blazor перерисовывает ноду на Hub.Changed) — кэшируем разбор по элементу
+    // и перепарсиваем лишь при смене атрибута. WeakMap: запись живёт, докда нода.
+    const flowInCache = new WeakMap();
+    function latestTsCached(node, id) {
+        if (!node) return 0;
+        const raw = node.dataset.flowIn || '';
+        let c = flowInCache.get(node);
+        if (!c || c.raw !== raw) {
+            const map = new Map();
+            if (raw) {
+                raw.split(',').forEach(entry => {
+                    const parts = entry.split(':');
+                    if (!parts[0]) return;
+                    const v = Number(parts[1]) || 0;
+                    map.set(parts[0], Math.max(map.get(parts[0]) || 0, v));
+                });
             }
-        });
-        return best;
+            c = { raw, map };
+            flowInCache.set(node, c);
+        }
+        return c.map.get(id) || 0;
     }
 
     // Точка на ломаной при параметре t (0..1) — линейная интерполяция звена.
@@ -955,6 +1027,7 @@
     function ensureSquirmLoop() {
         if (state.liveRaf !== null || state.liveEdges.size === 0) return;
         state.liveLast = performance.now();
+        state.liveLastDraw = state.liveLast;
         const tick = (now) => {
             state.liveRaf = null;
             // Audit: канвас отсоединён от DOM (уход со страницы) — гасим.
@@ -962,6 +1035,16 @@
                 stopSquirm();
                 return;
             }
+            // Экономный режим: кап ~30 fps. Щупальца качаются медленно — 60
+            // кадров неотличимы от 30, а физика Верле + пересборка SVG-пути
+            // вдвое дешевле. dt копится по liveLast (обновляется лишь на
+            // пропущенных кадрах), поэтому шаг симуляции — в реальном времени.
+            if (state.squirmEco &&
+                now - state.liveLastDraw < SQUIRM_ECO_MIN_FRAME_MS) {
+                state.liveRaf = requestAnimationFrame(tick);
+                return;
+            }
+            state.liveLastDraw = now;
             // Скрытая вкладка: браузер сам ставит rAF на паузу; при возврате
             // now прыгает — dt клампим, физика не взрывается.
             const dt = Math.min(0.033, Math.max(0.001, (now - state.liveLast) / 1000));
@@ -1092,8 +1175,9 @@
             if (!state.knownIds.has(id)) fresh.push(id);
         });
         // Смерть: были в knownIds, но исчезли. Надёжнее removedNodes у
-        // MutationObserver — Blazor рендерит ноды без @key (позиционный diff),
-        // поэтому удалённый DOM-узел не обязательно умершая нода.
+        // MutationObserver: даже с @key удалённый DOM-узел не обязательно
+        // умершая нода (переупорядочивание/перерисовка), а knownIds — явный
+        // снимок состава, не зависит от того, как Blazor диффил дерево.
         const dead = [];
         state.knownIds.forEach(id => {
             if (!current.has(id)) dead.push(id);
@@ -1102,8 +1186,17 @@
         // Снимки живых нод — для «оболочки» при смерти (WORKSPACE_AESTHETICS 2).
         // Копим только при включённых анимациях: выключен — оболочки не
         // рисуются, а снимок стоит reflow + computed style на каждую ноду.
+        // Троттлим до ~1/с: снимок нужен лишь для анимации смерти (редкое
+        // событие), а detectSpawns дёргается на каждый MutationObserver
+        // (стриминг агента = много раз в секунду) — переснимать всех нод
+        // каждый раз дорого. Ноды сами не ползают, так что снимок возрастом
+        // до секунды для «оболочки» не важен.
         if (state.animEnabled) {
-            seen.forEach(n => { state.nodeSnapshots[n.dataset.agentId] = snapshotOf(n); });
+            const nowMs = performance.now();
+            if (nowMs - state.lastSnapshotT >= 1000) {
+                state.lastSnapshotT = nowMs;
+                seen.forEach(n => { state.nodeSnapshots[n.dataset.agentId] = snapshotOf(n); });
+            }
         }
         state.knownIds = current;
 
@@ -1669,6 +1762,7 @@
     // Плавный переезд нод в новые позиции (класс .ws-node--moving = CSS
     // transition на left/top). prefers-reduced-motion — мгновенно.
     function moveNodes(positions, onDone) {
+        markDustGridDirty();
         const els = new Map(nodes().map(n => [n.dataset.agentId, n]));
         const animate = !prefersReducedMotion();
         if (animate) els.forEach(n => n.classList.add('ws-node--moving'));
@@ -1894,6 +1988,7 @@
         });
 
         container.addEventListener('pointermove', (e) => {
+            if (state.resizing || state.dragging) markDustGridDirty();
             if (state.resizing) {
                 const r = state.resizing;
                 const w = Math.max(r.min.w, r.startW + (e.clientX - r.startX) / state.scale);
@@ -1954,18 +2049,44 @@
         });
     }
 
-    function observe() {
-        // После перерисовки .NET: вернуть оверрайды, разложить свежий спавн
-        // (умное место + z-order + панорама) и перерисовать рёбра.
-        const observer = new MutationObserver(() => {
+    // Дебаунс тяжёлой части observer-каскада. drawEdges + sepEnsure читают
+    // offsetWidth/offsetHeight всех нод (→ reflow) и перестраивают рёбра; на
+    // потоке мутаций (стриминг агента = много Blazor-перерисовок в секунду)
+    // прогонять их на каждый MutationObserver — самое дорогое место кадра.
+    // applySaved/detectSpawns остаются мгновенными (rAF-коалесценция выше):
+    // detectSpawns размечает спавн без задержки (иначе новая нода мелькёт на
+    // auto-позиции до размещения), applySaved дешёв после кэша nodeMinSize.
+    // Тяжёлый проход коалесцируется в окно HEAVY_PASS_MS.
+    const HEAVY_PASS_MS = 80;
+    let heavyPassTimer = null;
+    function scheduleHeavyPass() {
+        if (heavyPassTimer !== null) return;
+        heavyPassTimer = setTimeout(() => {
+            heavyPassTimer = null;
+            if (!container || !container.isConnected) return;
             requestAnimationFrame(() => {
-                applySaved();
-                detectSpawns();
                 drawEdges();
                 // Страховка: если после спавна/перерисовки ноды легли внахлёст
                 // (placeSpawn не нашёл свободное место / оверрайды перекрываются),
                 // мягко расталкиваем. На уже разложенной сетке — дешёвый no-op.
                 sepEnsure();
+            });
+        }, HEAVY_PASS_MS);
+    }
+
+    function observe() {
+        // После перерисовки .NET: вернуть оверрайды, разложить свежий спавн
+        // (умное место + z-order + панорама) и перерисовать рёбра.
+        if (heavyPassTimer !== null) {
+            clearTimeout(heavyPassTimer);
+            heavyPassTimer = null;
+        }
+        const observer = new MutationObserver(() => {
+            requestAnimationFrame(() => {
+                markDustGridDirty();
+                applySaved();
+                detectSpawns();
+                scheduleHeavyPass();
             });
         });
         observer.observe(world, { childList: true });
@@ -2015,6 +2136,19 @@
             if (p && typeof p.gridMajor === 'boolean') {
                 state.bgGridMajor = p.gridMajor;
             }
+            // BIOLUMINESCENCE: те же поля с проверкой типа (как выше).
+            if (p && typeof p.bio === 'boolean') state.bgBio = p.bio;
+            if (p && typeof p.bioHalo === 'boolean') state.bgBioHalo = p.bioHalo;
+            if (p && (p.bioColorMode === 'accent' || p.bioColorMode === 'custom')) {
+                state.bgBioColorMode = p.bioColorMode;
+            }
+            if (p && typeof p.bioColor === 'string' &&
+                /^#[0-9a-f]{6}$/i.test(p.bioColor)) {
+                state.bgBioColor = p.bioColor;
+            }
+            if (p && typeof p.bubbleGap === 'number' && isFinite(p.bubbleGap)) {
+                state.bgBubbleGap = clampBubbleGap(p.bubbleGap);
+            }
         } catch {
             // localStorage недоступен — дефолт (пыль бездны, привязана к графу).
         }
@@ -2028,6 +2162,13 @@
 
     function clampDustLife(sec) {
         return Math.max(3, Math.min(120, Math.round(sec)));
+    }
+
+    // BIOLUMINESCENCE: базовая пауза выбросов пузырей, сек. Крайности «разумные»
+    // (15–180): ниже — спам, выше — мёртвая зона. Фактическая пауза ещё больше
+    // на разброс 5–20 с (см. drawDust), чтобы выбросы не были метрономными.
+    function clampBubbleGap(sec) {
+        return Math.max(15, Math.min(180, Math.round(sec)));
     }
 
     function applyBg() {
@@ -2084,6 +2225,10 @@
                 stopBgLoop();
                 return;
             }
+            // Кап 30 fps: пыль всплывает медленно, 60 кадров неотличимы от 30 —
+            // вдвое дешевле на слабых GPU.
+            if (ts - state.bgLastDrawTs < BG_MIN_FRAME_MS) return;
+            state.bgLastDrawTs = ts;
             drawBgFrame(ts / 1000);
         };
         state.bgRaf = requestAnimationFrame(step);
@@ -2093,8 +2238,9 @@
         const c = state.bgCanvas;
         const ctx = state.bgCtx;
         if (!c || !ctx || !container) return;
-        // Backing store под CSS-размер с учётом DPR — иначе на retina мыло.
-        const dpr = window.devicePixelRatio || 1;
+        // Backing store под CSS-размер с учётом DPR (с капом bgDpr) — иначе
+        // на retina мыло.
+        const dpr = bgDpr();
         const cw = c.clientWidth;
         const ch = c.clientHeight;
         if (cw === 0 || ch === 0) return;
@@ -2105,7 +2251,19 @@
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, cw, ch);
         const style = BG_STYLES[state.bgStyle];
-        if (style && style.kind === 'canvas') style.draw(ctx, cw, ch, t);
+        if (!style || style.kind !== 'canvas') return;
+        // Адаптив качества: замеряем время отрисовки (EMA). Медленно —
+        // снижаем число частиц (drawDust умножает bgDustCount на bgPerfScale);
+        // быстро — плавно возвращаем. Гистерезис (10/3 мс) не даёт колебаться.
+        const t0 = performance.now();
+        style.draw(ctx, cw, ch, t);
+        const work = performance.now() - t0;
+        state.bgWorkEMA = state.bgWorkEMA * 0.9 + work * 0.1;
+        if (state.bgWorkEMA > 10) {
+            state.bgPerfScale = Math.max(0.3, state.bgPerfScale - 0.05);
+        } else if (state.bgWorkEMA < 3) {
+            state.bgPerfScale = Math.min(1, state.bgPerfScale + 0.01);
+        }
     }
 
     // CSS-паттерны, привязанные к графу: JS гонит панораму/зум в переменные,
@@ -2128,14 +2286,211 @@
 
     // Цвета сцены — из CSS-переменных .ws-canvas (темы dark/light различаются
     // в app.css): canvas не знает про тему, но наследует палитру контейнера.
+    // Кэш с TTL: getComputedStyle вынуждает resolve стилей, а дёргается каждый
+    // кадр; смена темы редка, протухание в 1 с незаметно.
+    let bgColorsCache = null; // { t, dust, vignette }
     function bgColors() {
+        const now = performance.now();
+        if (bgColorsCache && now - bgColorsCache.t < BG_COLORS_TTL_MS) {
+            return bgColorsCache;
+        }
         const cs = getComputedStyle(container);
         const v = (name, fallback) =>
             (cs.getPropertyValue(name) || '').trim() || fallback;
-        return {
+        bgColorsCache = {
+            t: now,
             dust: v('--ws-bg-dust', 'rgba(148, 180, 235, 0.55)'),
             vignette: v('--ws-bg-vignette', 'rgba(0, 0, 0, 0.30)'),
         };
+        return bgColorsCache;
+    }
+
+    // Разрешение слоя фона: капим DPR — мягкие частицы не требуют retina-
+    // резкости, а стоимость заливки растёт как dpr².
+    function bgDpr() {
+        return Math.min(window.devicePixelRatio || 1, BG_MAX_DPR);
+    }
+
+    // Виньетка — в кэше offscreen-канваса: градиент зависит только от размера
+    // и цвета, но рисовался каждый кадр (самая дорогая операция кадра).
+    // Пересобираем лишь при resize/смене темы (ключ).
+    let vignetteCanvas = null;
+    let vignetteKey = '';
+    function ensureVignette(w, h, dpr, color) {
+        const key = w + 'x' + h + '@' + dpr + '|' + color;
+        if (vignetteCanvas && vignetteKey === key) return vignetteCanvas;
+        const c = vignetteCanvas || document.createElement('canvas');
+        c.width = Math.max(1, Math.round(w * dpr));
+        c.height = Math.max(1, Math.round(h * dpr));
+        const g = c.getContext('2d');
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const grad = g.createRadialGradient(
+            w / 2, h / 2, Math.min(w, h) * 0.3,
+            w / 2, h / 2, Math.max(w, h) * 0.72);
+        grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        grad.addColorStop(1, color);
+        g.fillStyle = grad;
+        g.fillRect(0, 0, w, h);
+        vignetteCanvas = c;
+        vignetteKey = key;
+        return c;
+    }
+
+    // Спрайт частицы: мягкий кружок в цвете пыли, рисуется один раз.
+    // drawImage дешевле arc+fill на каждую частицу (нет тесселяции пути),
+    // прозрачность — через globalAlpha. Перерисовываем при смене цвета (тема).
+    let dustSprite = null;
+    let dustSpriteColor = '';
+    function ensureDustSprite(color) {
+        if (dustSprite && dustSpriteColor === color) return dustSprite;
+        const size = 64;
+        const c = dustSprite || document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const g = c.getContext('2d');
+        g.clearRect(0, 0, size, size);
+        const grad = g.createRadialGradient(
+            size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+        // Плотное ядро + мягкий край: визуально — круг с антиалиасингом.
+        grad.addColorStop(0, color);
+        grad.addColorStop(0.7, color);
+        grad.addColorStop(1, fadeToTransparent(color));
+        g.fillStyle = grad;
+        g.fillRect(0, 0, size, size);
+        dustSprite = c;
+        dustSpriteColor = color;
+        return c;
+    }
+
+    // rgba(r, g, b, a) / #rgb / #rrggbb → тот же цвет с alpha=0; прочее →
+    // transparent. Важно: для градиента спрайта нужен именно «свой» цвет с
+    // нулевой альфой, иначе на мягком краю проступит тёмный ореол.
+    function fadeToTransparent(color) {
+        const m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/.exec(color);
+        if (m) return 'rgba(' + m[1] + ', ' + m[2] + ', ' + m[3] + ', 0)';
+        const h = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color);
+        if (h) {
+            let s = h[1];
+            if (s.length === 3) s = s[0] + s[0] + s[1] + s[1] + s[2] + s[2];
+            const r = parseInt(s.slice(0, 2), 16);
+            const g = parseInt(s.slice(2, 4), 16);
+            const b = parseInt(s.slice(4, 6), 16);
+            return 'rgba(' + r + ', ' + g + ', ' + b + ', 0)';
+        }
+        return 'transparent';
+    }
+
+    // ── Биолюминесценция (BIOLUMINESCENCE) ─────────────────────────────────
+    // Активные ноды (data-state='Running') — источники света: вода вокруг них
+    // мягко светится их цветом, пыль и пузырьки, проплывая сквозь свечение,
+    // принимают его цвет. Только тёмная тема (в светлой биолюминесценции не
+    // видно — фича не рисуется вовсе). Всё опционально (тумблеры в настройках).
+
+    // Тема сейчас светлая? data-theme ставит theme.js на <html>.
+    function isLightTheme() {
+        try {
+            return document.documentElement.getAttribute('data-theme') === 'light';
+        } catch { return false; }
+    }
+
+    // Разобрать цвет (#rgb/#rrggbb/rgb/rgba) → {r,g,b} или null.
+    function colorRGB(color) {
+        const m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/.exec(color);
+        if (m) return { r: +m[1], g: +m[2], b: +m[3] };
+        const h = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color);
+        if (h) {
+            let s = h[1];
+            if (s.length === 3) s = s[0] + s[0] + s[1] + s[1] + s[2] + s[2];
+            return {
+                r: parseInt(s.slice(0, 2), 16),
+                g: parseInt(s.slice(2, 4), 16),
+                b: parseInt(s.slice(4, 6), 16),
+            };
+        }
+        return null;
+    }
+
+    function rgbaStr(c, a) {
+        return 'rgba(' + c.r + ',' + c.g + ',' + c.b + ',' + a + ')';
+    }
+
+    // Спрайт мягкого свечения в цвете C (кэш по цвету: акцентов профилей мало).
+    // Форма как у пыли (плотное ядро + мягкий край), но рисуется аддитивно.
+    const glowSprites = new Map();
+    function ensureGlowSprite(color) {
+        let c = glowSprites.get(color);
+        if (c) return c;
+        if (glowSprites.size > 64) glowSprites.clear(); // страховка от разрастания
+        const size = 64;
+        c = document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const g = c.getContext('2d');
+        const grad = g.createRadialGradient(
+            size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+        grad.addColorStop(0, color);
+        grad.addColorStop(0.7, color);
+        grad.addColorStop(1, fadeToTransparent(color));
+        g.fillStyle = grad;
+        g.fillRect(0, 0, size, size);
+        glowSprites.set(color, c);
+        return c;
+    }
+
+    // Освещение в мировой точке (wx, wy): самый сильный источник в радиусе.
+    // Возвращает {color, i} (i — интенсивность 0..1 с учётом дыхания) или null.
+    function bioLightAt(wx, wy) {
+        const act = dustGrid.active;
+        if (!act.length) return null;
+        const custom = state.bgBioColorMode === 'custom';
+        let bestI = 0;
+        let bestColor = null;
+        for (let k = 0; k < act.length; k++) {
+            const s = act[k];
+            const dx = wx - s.cx;
+            const dy = wy - s.cy;
+            const d2 = dx * dx + dy * dy;
+            if (d2 >= s.r * s.r) continue;
+            let i = 1 - Math.sqrt(d2) / s.r;
+            i = i * i * s.breath; // мягкий спад + дыхание источника
+            if (i > bestI) {
+                bestI = i;
+                bestColor = custom
+                    ? state.bgBioColor
+                    : (s.accent || state.bgBioColor);
+            }
+        }
+        if (bestColor === null || bestI <= 0.02) return null;
+        return { color: bestColor, i: bestI };
+    }
+
+    // Ореол вокруг активных нод (тумблер bgBioHalo): радиальный градиент их
+    // цвета, дышит вместе с источником. Рисуется под частицами (канвас уже под
+    // .ws-world — ореол светится из-под ноды). Аддитивно — это свет, не тонировка.
+    function drawBioHalos(ctx, scale) {
+        const act = dustGrid.active;
+        if (!act.length) return;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let k = 0; k < act.length; k++) {
+            const s = act[k];
+            const color = state.bgBioColorMode === 'custom'
+                ? state.bgBioColor
+                : (s.accent || state.bgBioColor);
+            const rgb = colorRGB(color);
+            if (!rgb) continue;
+            const sx = s.cx * scale + state.ox;
+            const sy = s.cy * scale + state.oy;
+            const rr = s.r * scale;
+            const grad = ctx.createRadialGradient(sx, sy, 0, sx, sy, rr);
+            grad.addColorStop(0, rgbaStr(rgb, 0.13 * s.breath));
+            grad.addColorStop(1, rgbaStr(rgb, 0));
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(sx, sy, rr, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.restore();
     }
 
     // ── Пыль бездны (физика) ───────────────────────────────────────────────
@@ -2172,26 +2527,25 @@
     }
 
     // ── «Выбросы пузырей» (эстетика погружения в бездну) ─────────────────────
-    // Периодически (в случайном интервале) в случайной точке видимой области
-    // поднимается небольшой поток пузырей. Пузыри рождаются со случайными
-    // задержками и скоростями, поэтому поток «размазан» во времени, а не
-    // выстреливает залпом. Живут отдельно от пыли (state.bgBubbles) и рисуются
-    // тем же цветом, но чуть подвижнее и быстрее пыли.
-    const BURST_GAP_MIN = 2.5;   // сек — минимальная пауза между выбросами
-    const BURST_GAP_MAX = 7;     // сек — максимальная пауза
-    const BURST_COUNT_MIN = 4;   // пузырей в выбросе
-    const BURST_COUNT_MAX = 9;
+    // Редкие выбросы: раз в ~bubbleGap+разброс секунд (настройка, дефолт 60 с)
+    // из-под нижней кромки кадра поднимается небольшой поток пузырьков — «бездна
+    // выдыхается». Быстрее пыли (~3×) и с ускорением (настоящие пузырьки разгоня-
+    // ются вверх: давление падает — объём растёт). Поток размазан задержками, не
+    // выстреливает залпом. Живут отдельно от пыли (state.bgBubbles).
+    const BURST_COUNT_MIN = 3;   // пузырей в выбросе (мин)
+    const BURST_COUNT_MAX = 7;   // пузырей в выбросе (макс)
+    const BURST_SPREAD_MIN = 5;  // мин. разброс паузы (с) — анти-метроном
+    const BURST_SPREAD_MAX = 20; // макс. разброс паузы (с)
 
     function spawnBubbleBurst(w, h) {
         const scale = state.scale || 1;
         const left = -state.ox / scale;
-        const top = -state.oy / scale;
         const right = (w - state.ox) / scale;
         const bottom = (h - state.oy) / scale;
-        // Точка выброса: случайная по X, смещена к нижней части кадра по Y —
-        // пузыри идут вверх, «поднимаясь из бездны».
+        // Точка выброса: случайная по X, чуть НИЖЕ видимой низины по Y — пузыри
+        // входят в кадр снизу («из бездны»), а не появляются внутри кадра.
         const ox = left + Math.random() * (right - left);
-        const oy = top + (0.35 + Math.random() * 0.55) * (bottom - top);
+        const oy = bottom + 10 + Math.random() * 40;
         const count = BURST_COUNT_MIN
             + Math.floor(Math.random() * (BURST_COUNT_MAX - BURST_COUNT_MIN + 1));
         const bubbles = state.bgBubbles;
@@ -2199,7 +2553,8 @@
             bubbles.push({
                 x: ox + (Math.random() - 0.5) * 36,
                 y: oy + (Math.random() - 0.5) * 24,
-                rise: 16 + Math.random() * 30,       // px/s — быстрее пыли
+                rise: 45 + Math.random() * 40,       // px/s — быстрее пыли (~3×)
+                accel: 20 + Math.random() * 20,      // px/s² — разгон вверх
                 drift: (Math.random() - 0.5) * 10,
                 r: 0.8 + Math.random() * 2.2,
                 phase: Math.random() * Math.PI * 2,
@@ -2208,7 +2563,7 @@
                 alpha: 0.25 + Math.random() * 0.4,
                 delay: Math.random() * 1.4,          // размазываем поток во времени
                 age: 0,
-                maxLife: 3 + Math.random() * 4,
+                maxLife: 4 + Math.random() * 4,
             });
         }
     }
@@ -2226,14 +2581,27 @@
     // косметики обтекания это незаметно.
     const DUST_CELL = 192;
     const DUST_MARGIN = 8;
-    const dustGrid = { rects: [], cells: new Map(), builtT: -1e9 };
+    // BIOLUMINESCENCE: активные ноды (data-state='Running') — источники света для
+    // пыли и пузырьков. Пересобираются вместе с гридом (редко), центр/радиус —
+    // в мировых координатах. accent — цвет рамки ноды (для режима 'accent').
+    const dustGrid = { rects: [], cells: new Map(), builtT: -1e9, active: [] };
+    // Радиус светового поля: половина большей стороны ноды + отступ (мировые px).
+    // Больше стороны — чтобы ореол гарантированно выходил за габарит ноды.
+    const BIO_MARGIN = 100;
+    // Флаг «что-то сдвинулось»: мутации DOM (Blazor-перерисовка, спавн/смерть),
+    // драг/ресайз, расталкивание, тидай. Грид перестраивается только по нему —
+    // в покое offsetWidth-чтения (reflow) не происходит вовсе.
+    let dustGridDirty = true;
+    function markDustGridDirty() { dustGridDirty = true; }
 
     function rebuildDustGrid(t) {
         const nodeList = nodes();
         const rects = [];
         const cells = new Map();
+        const active = [];
         for (let i = 0; i < nodeList.length; i++) {
-            const r = rectOf(nodeList[i]);
+            const el = nodeList[i];
+            const r = rectOf(el);
             const idx = rects.length;
             rects.push(r);
             const c0x = Math.floor((r.x - DUST_MARGIN) / DUST_CELL);
@@ -2248,22 +2616,50 @@
                     arr.push(idx);
                 }
             }
+            // BIOLUMINESCENCE: светящаяся нода = Running. Читаем акцент (цвет
+            // рамки) только у активных — getComputedStyle дорогой, а нод в
+            // работе единицы. Период/фаза дыхания детерминированы от id, чтобы
+            // ореолы не пульсировали синхронно и не «прыгали» при перестройке.
+            if (el.dataset.state === 'Running') {
+                const id = el.dataset.agentId || String(idx);
+                let accent = '';
+                try {
+                    accent = getComputedStyle(el).borderTopColor || '';
+                } catch { /* нет доступа — режим 'custom' всё равно накроет */ }
+                active.push({
+                    cx: r.x + r.w / 2,
+                    cy: r.y + r.h / 2,
+                    r: Math.max(r.w, r.h) / 2 + BIO_MARGIN,
+                    accent: accent,
+                    phase: hashStr(id) % 628 / 100,        // 0..2π
+                    period: 4 + (hashStr(id + 'p') % 40) / 10, // 4..8 с
+                    breath: 1,
+                });
+            }
         }
         dustGrid.rects = rects;
         dustGrid.cells = cells;
+        dustGrid.active = active;
         dustGrid.builtT = t;
+    }
+
+    // Детерминированный хэш строки (fornax-like) — для фазы/периода дыхания
+    // ореола: один и тот же id всегда даёт одно и то же число.
+    function hashStr(s) {
+        let h = 2166136261;
+        for (let i = 0; i < s.length; i++) {
+            h ^= s.charCodeAt(i);
+            h = Math.imul(h, 16777619);
+        }
+        return h >>> 0;
     }
 
     function drawDust(ctx, w, h, t) {
         const colors = bgColors();
-        // Виньетка: края темнее — «глубина».
-        const g = ctx.createRadialGradient(
-            w / 2, h / 2, Math.min(w, h) * 0.3,
-            w / 2, h / 2, Math.max(w, h) * 0.72);
-        g.addColorStop(0, 'rgba(0, 0, 0, 0)');
-        g.addColorStop(1, colors.vignette);
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, w, h);
+        // Виньетка: края темнее — «глубина». Кэшируется в offscreen-канвас
+        // (ensureVignette): градиент зависит только от размера и цвета, а
+        // рисовался каждый кадр — самая дорогая операция кадра.
+        ctx.drawImage(ensureVignette(w, h, bgDpr(), colors.vignette), 0, 0, w, h);
 
         const scale = state.scale || 1;
         const left = -state.ox / scale;
@@ -2273,18 +2669,41 @@
 
         // Популяция: недостающие — дорисовываем «где угодно» по видимой области
         // (иначе канва была бы пустой, пока частицы не всплывут снизу), лишние
-        // — отрезаем (слайдер).
+        // — отрезаем (слайдер). На медленных машинах bgPerfScale прижимается
+        // вниз (замер в drawBgFrame), на быстрых — возвращается к 1.
         const parts = state.bgParticles;
-        const need = state.bgDustCount;
+        const need = Math.max(1, Math.round(state.bgDustCount * state.bgPerfScale));
         if (parts.length > need) parts.length = need;
         while (parts.length < need) {
             parts.push(dustSpawn(w, h));
         }
 
-        // Прямоугольники нод — через пространственный грид: перестраиваем его
-        // не чаще, чем раз в 0.2с (чтение offsetWidth вынуждает reflow, а на
-        // каждый кадр этого делать не нужно; позиции нод меняются редко).
-        if (t - dustGrid.builtT > 0.2) rebuildDustGrid(t);
+        // Прямоугольники нод — через пространственный грид. Перестраиваем
+        // только когда что-то могло сдвинуться (dustGridDirty: мутации DOM,
+        // драг, расталкивание), не чаще раза в 0.2с; плюс редкая страховка
+        // раз в 1.5с — вдруг что-то пропустили. Чтение offsetWidth вынуждает
+        // reflow, поэтому в покое кадры его не делают вовсе.
+        if (dustGridDirty && t - dustGrid.builtT > 0.2) {
+            rebuildDustGrid(t);
+            dustGridDirty = false;
+        } else if (t - dustGrid.builtT > 1.5) {
+            rebuildDustGrid(t);
+            dustGridDirty = false;
+        }
+
+        // BIOLUMINESCENCE: дыхание источников + ореолы активных нод. breath
+        // пересчитываем раз в кадр (период/фаза — от id ноды, см. rebuildDust-
+        // Grid), чтобы ореолы не пульсировали синхронно. Под prefers-reduced-
+        // motion t=0 → breath константен (статичный кадр, как вся пыль).
+        const bio = state.bgBio && !isLightTheme();
+        if (bio) {
+            const act = dustGrid.active;
+            for (let k = 0; k < act.length; k++) {
+                const s = act[k];
+                s.breath = 0.6 + 0.4 * Math.sin(t * 2 * Math.PI / s.period + s.phase);
+            }
+            if (state.bgBioHalo) drawBioHalos(ctx, scale);
+        }
 
         // dt по времени кадра (кадр-независимость). Кламп покрывает и первый
         // кадр (bgLastT=0 → dt большой), и скачок после переключения вкладки/
@@ -2298,7 +2717,7 @@
         if (dt < 0 || dt > 0.1) dt = 0.016;
         state.bgLastT = t;
 
-        ctx.fillStyle = colors.dust;
+        const sprite = ensureDustSprite(colors.dust);
         for (let i = 0; i < parts.length; i++) {
             const p = parts[i];
             p.age += dt;
@@ -2352,22 +2771,38 @@
             if (lr < 0.15) fade = lr / 0.15;
             else if (lr > 0.75) fade = (1 - lr) / 0.25;
             ctx.globalAlpha = p.alpha * fade;
-            ctx.beginPath();
-            ctx.arc(sx, sy, Math.max(0.5, p.r * scale), 0, Math.PI * 2);
-            ctx.fill();
+            const r = Math.max(0.5, p.r * scale);
+            ctx.drawImage(sprite, sx - r, sy - r, r * 2, r * 2);
+            // Биолюминесценция: частица в поле активной ноды вспыхивает её
+            // цветом (аддитивно — это свет, а не подмена частицы).
+            if (bio) {
+                const light = bioLightAt(p.x, p.y);
+                if (light) {
+                    const ga = p.alpha * fade * light.i * 0.9;
+                    if (ga > 0.02) {
+                        const gs = ensureGlowSprite(light.color);
+                        ctx.globalCompositeOperation = 'lighter';
+                        ctx.globalAlpha = ga;
+                        const gr = r * 2.4;
+                        ctx.drawImage(gs, sx - gr, sy - gr, gr * 2, gr * 2);
+                        ctx.globalCompositeOperation = 'source-over';
+                    }
+                }
+            }
         }
 
         // ── Выбросы пузырей ────────────────────────────────────────────────────
-        // Раз в случайный интервале в случайной точке поднимается поток пузырей;
-        // существующие всплывают, покачиваются и растворяются. Цвет тот же, что
-        // у пыли (fillStyle уже задан), движение — живее и быстрее.
+        // Редко (пауза = bubbleGap + разброс 5–20 с) из-под нижней кромки
+        // поднимается поток пузырьков; существующие всплывают (с ускорением),
+        // покачиваются и растворяются. Цвет тот же, что у пыли, движение живее.
         if (state.nextBurstT <= 0) {
-            state.nextBurstT = t + 1 + Math.random() * 4;
+            // Первый выброс — через 8–16 с (заметить), дальше — редкие.
+            state.nextBurstT = t + 8 + Math.random() * 8;
         }
         if (t >= state.nextBurstT) {
             spawnBubbleBurst(w, h);
-            state.nextBurstT = t + BURST_GAP_MIN
-                + Math.random() * (BURST_GAP_MAX - BURST_GAP_MIN);
+            state.nextBurstT = t + state.bgBubbleGap + BURST_SPREAD_MIN
+                + Math.random() * (BURST_SPREAD_MAX - BURST_SPREAD_MIN);
         }
         const bubbles = state.bgBubbles;
         for (let i = bubbles.length - 1; i >= 0; i--) {
@@ -2382,6 +2817,7 @@
             }
             const wob = Math.sin(t * b.wobbleFreq + b.phase) * b.wobbleAmp;
             b.x += (b.drift + wob * 0.4) * dt;
+            b.rise += b.accel * dt;   // разгон вверх (давление падает — объём растёт)
             b.y -= b.rise * dt;
             const bx = b.x * scale + state.ox;
             const by = b.y * scale + state.oy;
@@ -2391,9 +2827,24 @@
             if (blr < 0.15) bfade = blr / 0.15;
             else if (blr > 0.75) bfade = (1 - blr) / 0.25;
             ctx.globalAlpha = b.alpha * bfade;
-            ctx.beginPath();
-            ctx.arc(bx, by, Math.max(0.5, b.r * scale), 0, Math.PI * 2);
-            ctx.fill();
+            const br = Math.max(0.5, b.r * scale);
+            ctx.drawImage(sprite, bx - br, by - br, br * 2, br * 2);
+            // Биолюминесценция: пузырёк проплывает сквозь чужой ореол — на
+            // секунду вспыхивает его цветом и гаснет (принимает свет).
+            if (bio) {
+                const light = bioLightAt(b.x, b.y);
+                if (light) {
+                    const ga = b.alpha * bfade * light.i * 0.9;
+                    if (ga > 0.02) {
+                        const gs = ensureGlowSprite(light.color);
+                        ctx.globalCompositeOperation = 'lighter';
+                        ctx.globalAlpha = ga;
+                        const gr = br * 2.4;
+                        ctx.drawImage(gs, bx - gr, by - gr, gr * 2, gr * 2);
+                        ctx.globalCompositeOperation = 'source-over';
+                    }
+                }
+            }
         }
 
         ctx.globalAlpha = 1;
@@ -2438,6 +2889,7 @@
     // applySaved при следующих перерисовках не вернул ноду обратно; в
     // localStorage — когда цикл погас (sepStep).
     function moveNodeSep(node, dx, dy) {
+        markDustGridDirty();
         const p = pos(node);
         const x = p.x + dx;
         const y = p.y + dy;
@@ -2594,6 +3046,29 @@
                 return null;
             }
         },
+        // Экономный режим щупалец (Настройки → Производительность интерфейса):
+        // кап ~30 fps физики squirm. Пишет localStorage; на канве действует со
+        // следующего кадра (цикл читает state.squirmEco), без канвы — no-op.
+        setSquirmEco(enabled) {
+            state.squirmEco = !!enabled;
+            try {
+                localStorage.setItem(SQUIRM_ECO_KEY, state.squirmEco ? '1' : '0');
+            } catch {
+                // localStorage недоступен — косметика не критична.
+            }
+        },
+        getSquirmEco() {
+            return state.squirmEco;
+        },
+        // Чтение сохранённого режима прямо из localStorage — для страницы
+        // настроек: state.squirmEco наполняется лишь после workspace.init.
+        getSquirmEcoSaved() {
+            try {
+                return localStorage.getItem(SQUIRM_ECO_KEY);
+            } catch {
+                return null;
+            }
+        },
         // Фон канвы (Настройки → Пространство → Фон канвы). Принимает patch:
         // {style?, anchor?, dustCount?, gridMajor?} — что передали, то и
         // меняем. Пишет localStorage + применяет на ходу (applyBg — no-op без
@@ -2618,6 +3093,20 @@
                 if (typeof patch.gridMajor === 'boolean') {
                     state.bgGridMajor = patch.gridMajor;
                 }
+                // BIOLUMINESCENCE (настройки шлют все поля сразу — мерджим).
+                if (typeof patch.bio === 'boolean') state.bgBio = patch.bio;
+                if (typeof patch.bioHalo === 'boolean') state.bgBioHalo = patch.bioHalo;
+                if (patch.bioColorMode === 'accent' || patch.bioColorMode === 'custom') {
+                    state.bgBioColorMode = patch.bioColorMode;
+                }
+                if (typeof patch.bioColor === 'string' &&
+                    /^#[0-9a-f]{6}$/i.test(patch.bioColor)) {
+                    state.bgBioColor = patch.bioColor;
+                }
+                if (typeof patch.bubbleGap === 'number' &&
+                    isFinite(patch.bubbleGap)) {
+                    state.bgBubbleGap = clampBubbleGap(patch.bubbleGap);
+                }
             }
             if (state.bgStyle === 'dust') state.bgAnchor = 'world';
             try {
@@ -2627,6 +3116,11 @@
                     dustCount: state.bgDustCount,
                     dustLife: state.bgDustLife,
                     gridMajor: state.bgGridMajor,
+                    bio: state.bgBio,
+                    bioHalo: state.bgBioHalo,
+                    bioColorMode: state.bgBioColorMode,
+                    bioColor: state.bgBioColor,
+                    bubbleGap: state.bgBubbleGap,
                 }));
             } catch {
                 // localStorage недоступен — косметика не критична.
@@ -2640,6 +3134,11 @@
                 dustCount: state.bgDustCount,
                 dustLife: state.bgDustLife,
                 gridMajor: state.bgGridMajor,
+                bio: state.bgBio,
+                bioHalo: state.bgBioHalo,
+                bioColorMode: state.bgBioColorMode,
+                bioColor: state.bgBioColor,
+                bubbleGap: state.bgBubbleGap,
             };
         },
         getBgSaved() {

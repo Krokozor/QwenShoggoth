@@ -117,6 +117,28 @@ else
             }
         </div>
 
+        @* Цепочка семплера этого чата: оверрайд уровня агента (горячий, со
+           следующего хода); профиль/сервер — read-only, цепочка видна в одном
+           месте (SamplerChain, тот же вид что в настройках профиля/сервера). *@
+        <div class="popup-group">
+            <button type="button" class="btn btn-xs"
+                    title="Цепочка семплера: агент → профиль → сервер → дефолт. Здесь правится оверрайд уровня агента."
+                    @onclick="() => samplerMenuOpen = !samplerMenuOpen">
+                ⚙ Семплер
+            </button>
+            @if (samplerMenuOpen)
+            {
+                <div class="popup-overlay" @onclick="() => samplerMenuOpen = false"></div>
+                <div class="popup-menu sampler-menu">
+                    <SamplerChain Levels="SamplerChain.Level.Agent"
+                                  Agent="session.SamplingOverride"
+                                  Profile="session.Profile.Limits"
+                                  Server="ChatChainServer()"
+                                  OnAgentChanged="OnSamplingOverrideChanged" />
+                </div>
+            }
+        </div>
+
         @* Счётчик символов/с во время генерации (рядом с селектором сервера):
            честная метрика — символы за скользящее окно 3 с (токены сервер
            называет только в конце, в реальном времени их нет). Скрыт, когда
@@ -391,20 +413,20 @@ else
         <button type="button" class="btn btn-tools @(hideToolMessages ? "active" : "")"
                 @onclick="ToggleHideTools" title="@HideToolsTitle"
                 aria-pressed="@hideToolMessages">🔧</button>
-        <textarea data-autogrow rows="1" @ref="_pasteInput" value="@draft" @oninput="OnDraftInput" @onkeydown="OnKeyDown"
+        <textarea data-autogrow rows="1" data-paste-agent="@session.Agent.Id.Value" @ref="_pasteInput" value="@draft" @oninput="OnDraftInput" @onkeydown="OnKeyDown"
                   placeholder="Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)"
                   title="Сообщение агенту. Enter — отправить; Shift+Enter — перенос строки; Ctrl+V — файл/картинка из буфера в вложения; черновик переживает перезагрузку страницы." />
-        <button class="btn btn-continue" @onclick="ContinueAsync" disabled="@(!CanContinue)"
-                title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход.">
-            ▶
-        </button>
+        @* Управление активностью чата — в одном месте (паттерн QP ChatView.xaml:
+           нижний тулбар [Отправить][▶][⏹]): раньше «отменить ход» жил в верхнем
+           тулбаре, отдельно от кнопок отправки. *@
         <button class="btn btn-primary" @onclick="Send" disabled="@SendDisabled"
                 title="@SendTitle">
             Отправить
         </button>
-        @* Управление активностью чата — в одном месте (паттерн QP ChatView.xaml:
-           нижний тулбар [Отправить][▶][⏹]): раньше «отменить ход» жил в верхнем
-           тулбаре, отдельно от кнопок отправки. *@
+        <button class="btn btn-continue" @onclick="ContinueAsync" disabled="@(!CanContinue)"
+                title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход.">
+            ▶
+        </button>
         <button class="btn btn-danger" @onclick="CancelTurn"
                 disabled="@(session.Agent.State != AgentState.Running)"
                 title="Остановить текущий ход агента. Частичный вывод будет сохранён в историю разговора.">
@@ -504,6 +526,28 @@ else
     private bool filesOpen;
     private bool eventsOpen;
     private bool serverMenuOpen;
+    private bool samplerMenuOpen;
+
+    /// <summary>Профиль сервера для цепочки семплера: голова эффективного приоритета.</summary>
+    private ModelProfile? ChatChainServer()
+    {
+        if (session is null) return null;
+        var pref = Supervisor.EffectiveServerPreference(session);
+        if (pref is null) return null;
+        foreach (var id in pref)
+        {
+            var ep = Slots.Endpoints.FirstOrDefault(e => e.Id == id);
+            if (ep is not null) return Slots.ModelProfiles.Find(ep);
+        }
+        return null;
+    }
+
+    private Task OnSamplingOverrideChanged(AgentSamplingOverride? o)
+    {
+        if (session is null) return Task.CompletedTask;
+        Supervisor.SetSamplingOverride(session.Agent.Id, o);
+        return Task.CompletedTask;
+    }
     private bool turnsOpen;
 
     // Замок скролла чата (scroll.js): 🔒 — чат перемещается вниз на каждом
@@ -1306,34 +1350,25 @@ else
     }
 
     /// <summary>
-    /// MULTIMODAL: Ctrl+V — файл/картинка из буфера обмена (base64 от chatPaste).
-    /// Картинка (whitelist) станет multimodal-вложением; прочее — анонсируемым
-    /// файлом (&lt;attachment&gt; при отправке, агент читает read_file'ом).
-    /// Валидация размера и сохранение — общий <see cref="TryAddAttachment"/>.
-    /// Вызывается из JS — на sync-контексте цепи, перерисовка явная
+    /// MULTIMODAL: Ctrl+V — файл/картинка из буфера обмена. Байты уже сохранены
+    /// сервером (JS грузит их multipart-запросом в uploads/, фикс падения на
+    /// больших скриншотах: base64 через SignalR ронял цикл) — сюда приходят
+    /// только метаданные. Картинка (whitelist) станет multimodal-вложением;
+    /// прочее — анонсируемым файлом (&lt;attachment&gt; при отправке, агент
+    /// читает read_file'ом). Вызывается из JS, перерисовка явная
     /// (паттерн RailPanel.OnRailReorder).
     /// </summary>
     [JSInvokable]
-    public void OnPastedFile(string base64, string mime, string fileName)
+    public void OnUploadedFile(string path, string mime, long size, string fileName)
     {
         if (session is null)
         {
             return;
         }
 
-        byte[] bytes;
-        try
-        {
-            bytes = Convert.FromBase64String(base64);
-        }
-        catch (FormatException)
-        {
-            statusText = "Не удалось прочитать файл из буфера";
-            StateHasChanged();
-            return;
-        }
-
-        TryAddAttachment(fileName, mime, bytes);
+        pendingAttachments.Add(ChatAttachments.NewAttachmentFromSaved(
+            Store, session.Agent.Id.Value, fileName, mime, path, size));
+        statusText = "";
         StateHasChanged();
     }
 

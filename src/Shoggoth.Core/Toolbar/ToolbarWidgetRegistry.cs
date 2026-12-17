@@ -14,12 +14,13 @@ public static class ToolbarWidgetRegistry
 
     private static readonly Dictionary<string, ToolbarWidgetDescriptor[]> Descriptors = new(StringComparer.Ordinal)
     {
+        // «стоп» в хедере нет: кнопка остановки хода переехала в композер ноды
+        // (футер ws-node-footer, паритет с чатом агента [Отправить][▶][⏹]).
         [WorkspaceNode] =
         [
             new("attention", "Колокольчик оповещений", ToolbarSide.Left, true, 0),
             new("state", "Бейдж состояния", ToolbarSide.Left, true, 1),
             new("slot", "Чип серверного слота", ToolbarSide.Left, true, 2),
-            new("stop", "Кнопка «стоп»", ToolbarSide.Right, true, 0),
             new("browser", "Кнопка браузера", ToolbarSide.Right, true, 1),
             new("menu", "Меню «⋮»", ToolbarSide.Right, true, 2),
             new("collapse", "Свернуть/развернуть", ToolbarSide.Right, true, 3),

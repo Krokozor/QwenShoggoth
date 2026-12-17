@@ -45,7 +45,8 @@
         {
             if (node.Kind == NodeKind.Files)
             {
-                <WorkspaceNode NodeId="@node.Id"
+                <WorkspaceNode @key="@node.Id"
+                               NodeId="@node.Id"
                                ParentId="@node.ParentId"
                                AutoX="@node.AutoX"
                                AutoY="@node.AutoY"
@@ -98,7 +99,8 @@
                 @* BROWSER.md §7.1: нода 🌐 рядом с агентом (появляется при
                    ленивом спавне вкладки). Превью + редкий ре-рендер — внутри
                    компонента; клик → оверлей (§7.2). *@
-                <BrowserNode NodeId="@node.Id"
+                <BrowserNode @key="@node.Id"
+                             NodeId="@node.Id"
                              ParentId="@node.ParentId"
                              AgentId="@node.ParentId"
                              FlowIn="@node.FlowIn"
@@ -112,7 +114,8 @@
                 @* 🖥 Летающая нода фонового процесса (shell detach / PTY):
                    «чем агент занят» — живой хвост лога + «Открыть» (оверлей
                    консоли с полным логом и убийством процесса). *@
-                <ProcessNode NodeId="@node.Id"
+                <ProcessNode @key="@node.Id"
+                             NodeId="@node.Id"
                              ParentId="@node.ParentId"
                              Command="@node.Command"
                              Pid="@node.Pid"
@@ -129,9 +132,10 @@
                 @* CHAT_STYLE_EDGES: цвет рамки ноды = цвет профиля (волна 3);
                    data-flow-in — рёбра-потоки «кто писал в эту ноду» (волна 4,
                    формат "fromId:epochMs,...", свежесть считает workspace.js). *@
-                <WorkspaceNode NodeId="@node.Id"
+                <WorkspaceNode @key="@node.Id" NodeId="@node.Id"
                                ParentId="@node.ParentId"
                                FlowIn="@node.FlowIn"
+                               State="@node.State"
                                AutoX="@node.AutoX"
                                AutoY="@node.AutoY"
                                CssClass="@(Collapsed.Contains(node.Id) ? "ws-node collapsed" : "ws-node")"
@@ -198,13 +202,6 @@
                             {
                                 switch (widget.Descriptor.Id)
                                 {
-                                    case "stop":
-                                        @if (node.Session is { Running: true })
-                                        {
-                                            <button class="btn btn-danger btn-xs" title="Остановить текущий ход агента. Частичный вывод будет сохранён в историю разговора."
-                                                    @onclick="() => CancelTurn(node.Id)">стоп</button>
-                                        }
-                                        break;
                                     case "browser":
                                         @if (_browserHub is not null)
                                         {
@@ -691,11 +688,18 @@
                                         <option value="user">Юзер</option>
                                     </select>
                                 }
+                                @* Управление активностью чата — в одном месте
+                                   (паттерн чата агента: [Отправить][▶][⏹]): кнопка
+                                   остановки хода жила в хедере ноды, перенесена в
+                                   композер —disabled вне Running. *@
+                                <button class="btn btn-primary" title="Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе."
+                                        @onclick="() => SendAsync(node.Id)">➤</button>
                                 <button class="btn btn-continue" title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход."
                                         disabled="@(!CanContinue(node))"
                                         @onclick="() => ContinueAsync(node)">▶</button>
-                                <button class="btn btn-primary" title="Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе."
-                                        @onclick="() => SendAsync(node.Id)">➤</button>
+                                <button class="btn btn-danger" title="Остановить текущий ход агента. Частичный вывод будет сохранён в историю разговора."
+                                        disabled="@(node.Session is not { Running: true })"
+                                        @onclick="() => CancelTurn(node.Id)">⏹</button>
                             </div>
 
                             @if (node.Session is { } statusSession
@@ -755,6 +759,9 @@
                    CurrentParentId="@SettingsNode?.Session?.Agent.SpawnedBy?.Value"
                    Parents="@ParentOptions()"
                    GenerationInProgress="@AnyAgentRunning()"
+                   SamplingOverride="@(SettingsNode?.Session?.SamplingOverride)"
+                   ProfileLimits="@(SettingsNode?.Session?.Profile.Limits)"
+                   OnSamplingChanged="OnNodeSamplingChanged"
                    OnSave="SaveNodeSettings"
                    OnClose="CloseNodeSettings" />
 
@@ -1988,33 +1995,21 @@
     /// <summary>
     /// MULTIMODAL волна 5: Ctrl+V — файл из буфера в композер конкретной ноды
     /// (page-level обработчик chatPaste: textarea помечена data-paste-agent,
-    /// JS маршрутизирует по атрибуту). Картинка-whitelist — multimodal-
-    /// вложение; прочее — анонсируемый файл (&lt;attachment&gt; при отправке).
+    /// JS маршрутизирует по атрибуту). Байты уже сохранены сервером (JS грузит
+    /// multipart-запросом в uploads/, фикс падения на больших скриншотах) —
+    /// сюда приходят метаданные. Картинка-whitelist — multimodal-вложение;
+    /// прочее — анонсируемый файл (&lt;attachment&gt; при отправке).
     /// Вызывается из JS — перерисовка явная.
     /// </summary>
     [JSInvokable]
-    public void OnPastedFileForAgent(string agentId, string base64, string mime, string fileName)
+    public void OnUploadedFileForAgent(
+        string agentId,
+        string path,
+        string mime,
+        long size,
+        string fileName)
     {
         var ui = Ui(agentId);
-
-        byte[] bytes;
-        try
-        {
-            bytes = Convert.FromBase64String(base64);
-        }
-        catch (FormatException)
-        {
-            ui.StatusText = "Не удалось прочитать файл из буфера";
-            StateHasChanged();
-            return;
-        }
-
-        if (bytes.LongLength > Multimodal.MaxUploadBytes)
-        {
-            ui.StatusText = $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ)";
-            StateHasChanged();
-            return;
-        }
 
         try
         {
@@ -2023,7 +2018,7 @@
                 _pendingAttachments[agentId] = list = [];
             }
 
-            list.Add(ChatAttachments.NewAttachment(Store, agentId, fileName, mime, bytes));
+            list.Add(ChatAttachments.NewAttachmentFromSaved(Store, agentId, fileName, mime, path, size));
             ui.StatusText = "";
         }
         catch (Exception ex)
@@ -2192,6 +2187,13 @@
     }
 
     private void CloseNodeSettings() => _settingsAgentId = null;
+
+    /// <summary>Цепочка семплера в настройках ноды: оверрайд уровня агента (действует со следующего хода).</summary>
+    private void OnNodeSamplingChanged(AgentSamplingOverride? o)
+    {
+        if (SettingsNode?.Session is not { } s) return;
+        Supervisor.SetSamplingOverride(s.Agent.Id, o);
+    }
 
     /// <summary>
     /// Идёт ли генерация (ход хоть одного агента). Гейт «сборка команды до

@@ -121,8 +121,10 @@ public class LlmClientTests
     }
 
     [Fact]
-    public async Task Sampler_Defaults_OmittedFromPayload()
+    public async Task Sampler_FallsBackToCardDefaults()
     {
+        // Цепочка «агент → профиль → сервер → дефолт»: когда ничего не задано,
+        // payload получает дефолты карточки Qwen4 (SamplingDefaults).
         var handler = new SseHandler("data: [DONE]");
         var client = new OpenAiLlmClient("http://x/v1", handler);
 
@@ -131,8 +133,12 @@ public class LlmClientTests
         }
 
         var body = handler.LastBody!;
-        Assert.DoesNotContain("top_p", body);
-        Assert.DoesNotContain("top_k", body);
+        Assert.Contains("\"temperature\":1", body);
+        Assert.Contains("\"top_p\":0.95", body);
+        Assert.Contains("\"top_k\":20", body);
+        Assert.Contains("\"min_p\":0", body);
+        Assert.Contains("\"presence_penalty\":0", body);
+        Assert.Contains("\"repetition_penalty\":1", body);
         Assert.DoesNotContain("seed", body);
         Assert.DoesNotContain("reasoning_effort", body);
         Assert.DoesNotContain("chat_template_kwargs", body);

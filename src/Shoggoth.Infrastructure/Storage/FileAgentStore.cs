@@ -224,6 +224,9 @@ public sealed class FileAgentStore : IAgentStore, ITurnTraceStore
     public string ResolveAgentPath(string agentId, string relativePath) =>
         _store.Resolve(Path.Combine(AgentDir(agentId), relativePath));
 
+    public string ResolveUploadPath(string agentId, string dataRelativePath) =>
+        _store.Resolve(dataRelativePath);
+
     public string SaveAttachment(string agentId, string content)
     {
         lock (_gate)

@@ -14,7 +14,7 @@ namespace Shoggoth.Infrastructure.Llm;
 /// точный бюджет компакции, QP-паттерн; отсутствие эндпоинта деградирует в null).
 /// Шов для тестов: инъекция HttpMessageHandler (паттерн ICompletionSource, §16.2).
 /// </summary>
-public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IDisposable
+public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IContextProber, IDisposable
 {
     /// <summary>
     /// Дефолтный idle-таймаут стрима: нет данных 120с — обрыв (волна 2, P2-6).
@@ -264,6 +264,78 @@ public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IDispos
         return new Uri(root + "/tokenize");
     }
 
+    // ── IContextProber: реальный n_ctx сервера (llama.cpp /props) ──────────
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (int? Ctx, DateTime At)> _ctxCache = new();
+    private static readonly TimeSpan CtxCacheTtl = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// Реальный n_ctx сервера (QP EffectiveContextSize): /props → n_ctx (верхний
+    /// уровень или default_generation_settings). Кэш на 10 минут (маркер живёт с
+    /// процессом сервера). Null — сервер без /props (не llama.cpp / шлюз / сеть):
+    /// гвард использует настроенное окно.
+    /// </summary>
+    public async Task<int?> ProbeContextTokensAsync(CancellationToken cancellationToken = default)
+    {
+        if (_gateway) return null;
+
+        var key = _http.BaseAddress!.AbsoluteUri;
+        if (_ctxCache.TryGetValue(key, out var cached) && DateTime.UtcNow - cached.At < CtxCacheTtl)
+        {
+            return cached.Ctx;
+        }
+
+        int? ctx = null;
+        try
+        {
+            using var response = await _http.GetAsync(PropsUri(), cancellationToken);
+            if (response.IsSuccessStatusCode)
+            {
+                using var document = JsonDocument.Parse(
+                    await response.Content.ReadAsStringAsync(cancellationToken));
+                ctx = ReadPositiveInt(document.RootElement, "n_ctx")
+                      ?? ReadNestedPositiveInt(document.RootElement, "default_generation_settings", "n_ctx");
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException)
+        {
+            ctx = null; // нет /props — гвард живёт на настроенном окне
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            ctx = null; // таймаут HttpClient — не роняем гвард
+        }
+
+        _ctxCache[key] = (ctx, DateTime.UtcNow);
+        return ctx;
+    }
+
+    private Uri PropsUri()
+    {
+        var root = _http.BaseAddress!.AbsoluteUri.TrimEnd('/');
+        if (root.EndsWith("/v1", StringComparison.OrdinalIgnoreCase))
+        {
+            root = root[..^3];
+        }
+
+        return new Uri(root + "/props");
+    }
+
+    private static int? ReadPositiveInt(JsonElement element, string property) =>
+        element.ValueKind == JsonValueKind.Object
+        && element.TryGetProperty(property, out var value)
+        && value.ValueKind == JsonValueKind.Number
+        && value.TryGetInt32(out var number)
+        && number > 0
+            ? number
+            : null;
+
+    private static int? ReadNestedPositiveInt(JsonElement element, string nested, string property) =>
+        element.ValueKind == JsonValueKind.Object
+        && element.TryGetProperty(nested, out var child)
+        ? ReadPositiveInt(child, property)
+        : null;
+
     private static bool RejectedBeforeDispatch(string body)
     {
         try
@@ -285,9 +357,13 @@ public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IDispos
         {
             ["stream"] = true,
             ["stream_options"] = new JsonObject { ["include_usage"] = true },
-            ["temperature"] = request.Temperature,
             ["max_tokens"] = request.MaxTokens,
         };
+
+        // Цепочка «агент → профиль → сервер → дефолт»: запрос приходит уже
+        // разрешённым до серверного уровня; последний звено — дефолты карточки
+        // Qwen4 (SamplingDefaults), когда не задано ничего.
+        payload["temperature"] = request.Temperature ?? SamplingDefaults.Temperature;
 
         // D-10 (волна 4): модель из конфига endpoint'а. Без неё vLLM с
         // --served-model-name, OpenRouter и мульти-модельные серверы отвергают
@@ -297,13 +373,15 @@ public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IDispos
             payload["model"] = request.Model;
         }
 
-        // Семплер: отправляем только заданное (null = дефолт сервера).
-        if (request.TopP is { } topP) payload["top_p"] = topP;
-        if (request.TopK is { } topK) payload["top_k"] = topK;
-        if (request.PresencePenalty is { } pp) payload["presence_penalty"] = pp;
+        // Семплер: дефолты карточки Qwen4 на unset-поля (частый случай —
+        // ничего не задано на уровнях цепочки); frequency/seed без дефолта —
+        // null означает «не отправлять».
+        payload["top_p"] = request.TopP ?? SamplingDefaults.TopP;
+        payload["top_k"] = request.TopK ?? SamplingDefaults.TopK;
+        payload["presence_penalty"] = request.PresencePenalty ?? SamplingDefaults.PresencePenalty;
         if (request.FrequencyPenalty is { } fp) payload["frequency_penalty"] = fp;
-        if (request.RepetitionPenalty is { } rp) payload["repetition_penalty"] = rp;
-        if (request.MinP is { } minP) payload["min_p"] = minP;
+        payload["repetition_penalty"] = request.RepetitionPenalty ?? SamplingDefaults.RepetitionPenalty;
+        payload["min_p"] = request.MinP ?? SamplingDefaults.MinP;
         if (request.Seed is { } seed) payload["seed"] = seed;
         if (request.ReasoningEffort is { } effort) payload["reasoning_effort"] = effort;
 

@@ -183,12 +183,13 @@ public class AuditRegressionTests
             new() { Id = 8, Role = ChatRole.User, Content = "u3" },
         };
 
-        // Наивная граница (keep=2) попала бы на tool-ответ c2 — хвост начинался
-        // бы с tool-сообщения без вызова. Аудит P1-5: сдвигаем к u3.
+        // Объёмная граница (budget=4) набрала бы хвост до tool-ответа c2 — хвост
+        // начинался бы с tool-сообщения без вызова. Аудит P1-5: откатываемся к
+        // assistant-вызову c2, цепочка уходит в хвост целиком.
         var options = new CompactionOptions { MinMessagesToCompact = 2, KeepRatio = 0.3 };
         var boundary = ContextCompactor.FindBoundary(conversation, options);
 
-        Assert.Equal(7, boundary);
+        Assert.Equal(5, boundary);
         Assert.NotEqual(ChatRole.Tool, conversation[boundary].Role);
     }
 

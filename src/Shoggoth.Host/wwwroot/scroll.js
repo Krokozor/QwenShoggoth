@@ -153,6 +153,12 @@ window.downloadFile = function (filename, content) {
 // Слушатель — делегированный (document), как autogrow/Enter выше: элемент
 // поля пересоздаётся при перерисовке страницы, ссылка на него не живуча.
 // Привязка (attach/attachPage) идемпотентна — страницы вызывают её после рендера.
+//
+// ТРАНСПОРТ (фикс падения на больших скриншотах): файл уходит HTTP-загрузкой
+// (fetch multipart → /api/agents/<id>/attachments, сервер пишет стримом), а не
+// base64-строкой через SignalR: мегабайтный PNG в одном WebSocket-сообщении
+// ронял цикл (лимит SignalR + ×4 объёма в JS-строках). Blazor получает только
+// метаданные (путь/MIME/размер/имя) — чип вложения создаётся из них.
 
 window.chatPaste = {
     _pageRef: null,
@@ -206,22 +212,42 @@ document.addEventListener('paste', async (e) => {
 
     for (const file of files) {
         try {
-            const bytes = new Uint8Array(await file.arrayBuffer());
-            let binary = '';
-            const chunk = 0x8000; // стек-безопасно для больших файлов
-            for (let i = 0; i < bytes.length; i += chunk) {
-                binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+            // Целевой агент: page-level — из атрибута textarea; пер-элементный —
+            // страница кладёт его в data-paste-agent при attach (AgentChat).
+            const target = agentId || el.dataset.pasteAgent;
+            if (!target) {
+                continue;
             }
-            const base64 = btoa(binary);
-            const mime = file.type || '';
-            const name = file.name || '';
+
+            const form = new FormData();
+            form.append('file', file, file.name || 'paste');
+            const response = await fetch(`/api/agents/${encodeURIComponent(target)}/attachments`, {
+                method: 'POST',
+                body: form,
+            });
+            if (!response.ok) {
+                // Лимит/MIME/агент — сервер вернул JSON {error}; показываем его.
+                let message = `HTTP ${response.status}`;
+                try {
+                    const body = await response.json();
+                    if (body && body.error) {
+                        message = body.error;
+                    }
+                } catch { /* не-JSON — оставляем статус */ }
+                throw new Error(message);
+            }
+
+            const info = await response.json();
             if (elementRef) {
-                await elementRef.invokeMethodAsync('OnPastedFile', base64, mime, name);
+                await elementRef.invokeMethodAsync(
+                    'OnUploadedFile', info.path, info.mime, info.size, info.name);
             } else {
-                await pageRef.invokeMethodAsync('OnPastedFileForAgent', agentId, base64, mime, name);
+                await pageRef.invokeMethodAsync(
+                    'OnUploadedFileForAgent', target, info.path, info.mime, info.size, info.name);
             }
-        } catch {
-            // сервер/компонент недоступны — best-effort
+        } catch (err) {
+            // Сервер/компонент недоступны — best-effort: статус покажет Blazor-страница.
+            console.error('chatPaste: не удалось загрузить файл в буфер вложений', err);
         }
     }
 });

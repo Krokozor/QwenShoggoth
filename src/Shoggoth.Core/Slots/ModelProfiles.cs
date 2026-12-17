@@ -85,18 +85,23 @@ public sealed record ModelProfile
         return context > 1 ? Math.Min(result, context - 1) : result;
     }
 
+    /// <summary>
+    /// Каноничная цепочка «агент → профиль → сервер → дефолт»: запрос приходит
+    /// уже разрешённым до уровня сервера (агентский оверрайд ?? профиль), поэтому
+    /// профиль сервера ЗАПОЛНЯЕТ только незаполненные поля, а не перебивает.
+    /// </summary>
     internal LlmRequest Apply(LlmRequest request, ServerEndpoint server, string? sessionEffort) => request with
     {
         MaxTokens = OutputFor(server, request.MaxTokens),
-        Temperature = Temperature ?? request.Temperature,
-        TopP = TopP ?? request.TopP,
-        TopK = TopK ?? request.TopK,
-        MinP = MinP ?? request.MinP,
-        PresencePenalty = PresencePenalty ?? request.PresencePenalty,
-        FrequencyPenalty = FrequencyPenalty ?? request.FrequencyPenalty,
-        RepetitionPenalty = RepetitionPenalty ?? request.RepetitionPenalty,
-        Seed = Seed ?? request.Seed,
-        ReasoningEffort = sessionEffort ?? ReasoningEffort ?? request.ReasoningEffort
+        Temperature = request.Temperature ?? Temperature,
+        TopP = request.TopP ?? TopP,
+        TopK = request.TopK ?? TopK,
+        MinP = request.MinP ?? MinP,
+        PresencePenalty = request.PresencePenalty ?? PresencePenalty,
+        FrequencyPenalty = request.FrequencyPenalty ?? FrequencyPenalty,
+        RepetitionPenalty = request.RepetitionPenalty ?? RepetitionPenalty,
+        Seed = request.Seed ?? Seed,
+        ReasoningEffort = sessionEffort ?? request.ReasoningEffort ?? ReasoningEffort
     };
 }
 

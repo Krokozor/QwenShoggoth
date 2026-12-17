@@ -40,6 +40,30 @@ public static class ChatAttachments
         };
     }
 
+    /// <summary>
+    /// Чип вложения из уже сохранённого файла (стриминговые загрузки мимо
+    /// byte[]: большие скриншоты из буфера). Имя/MIME-фолбэки — как у
+    /// <see cref="NewAttachment"/>; путь — data-root-относительный (тот, что
+    /// вернул SaveUpload), ResolveUploadPath отдаёт абсолютный для стрима.
+    /// </summary>
+    public static ChatAttachment NewAttachmentFromSaved(
+        IAgentStore store,
+        string agentId,
+        string fileName,
+        string mime,
+        string dataRelativePath,
+        long sizeBytes)
+    {
+        var name = string.IsNullOrWhiteSpace(fileName) ? FallbackName(mime) : fileName;
+        return new ChatAttachment
+        {
+            Path = dataRelativePath,
+            Mime = string.IsNullOrWhiteSpace(mime) ? "application/octet-stream" : mime,
+            SizeBytes = sizeBytes,
+            Caption = name,
+        };
+    }
+
     /// <summary>Картинка из whitelist (модель увидит её image-частью)?</summary>
     public static bool IsImage(ChatAttachment attachment, MultimodalOptions multimodal) =>
         multimodal.AllowedMimeTypes.Contains(attachment.Mime, StringComparer.OrdinalIgnoreCase);

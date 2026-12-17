@@ -438,13 +438,13 @@ else
                                       @oninput="e => OnDraftInput(id, e)"
                                       @onkeydown="e => OnSendKey(e, session)"
                                       placeholder="Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)" />
+                            <button class="btn btn-primary" title="Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе."
+                                    aria-label="Отправить сообщение агенту"
+                                    @onclick="() => Send(session)">➤</button>
                             <button class="btn btn-continue" title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход."
                                     aria-label="Продолжить генерацию"
                                     disabled="@(!CanContinue(session))"
                                     @onclick="() => ContinueAsync(session)">▶</button>
-                            <button class="btn btn-primary" title="Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе."
-                                    aria-label="Отправить сообщение агенту"
-                                    @onclick="() => Send(session)">➤</button>
                         </div>
 
                         @if (session.LastError is not null || !string.IsNullOrEmpty(ui.StatusText))
@@ -488,6 +488,9 @@ else
                    CurrentParentId="@SettingsSession?.Agent.SpawnedBy?.Value"
                    Parents="@ParentOptions()"
                    GenerationInProgress="@AnyAgentRunning()"
+                   SamplingOverride="@(SettingsSession?.SamplingOverride)"
+                   ProfileLimits="@(SettingsSession?.Profile.Limits)"
+                   OnSamplingChanged="OnNodeSamplingChanged"
                    OnSave="SaveNodeSettings"
                    OnClose="CloseNodeSettings" />
 
@@ -1067,6 +1070,13 @@ else
 
     private void CloseNodeSettings() => _settingsAgentId = null;
 
+    /// <summary>Цепочка семплера в настройках ноды: оверрайд уровня агента (действует со следующего хода).</summary>
+    private void OnNodeSamplingChanged(AgentSamplingOverride? o)
+    {
+        if (SettingsSession is null) return;
+        Supervisor.SetSamplingOverride(SettingsSession.Agent.Id, o);
+    }
+
     private bool AnyAgentRunning() => Supervisor.Sessions.Any(s => s.Running);
 
     private static string RoleLabel(AgentSession? session) =>
@@ -1266,33 +1276,21 @@ else
     /// <summary>
     /// MULTIMODAL волна 5: Ctrl+V — файл из буфера в композер конкретного
     /// агента (page-level обработчик chatPaste: textarea помечена
-    /// data-paste-agent, JS маршрутизирует по атрибуту). Картинка-whitelist —
+    /// data-paste-agent, JS маршрутизирует по атрибуту). Байты уже сохранены
+    /// сервером (JS грузит multipart-запросом в uploads/, фикс падения на
+    /// больших скриншотах) — сюда приходят метаданные. Картинка-whitelist —
     /// multimodal-вложение; прочее — анонсируемый файл (&lt;attachment&gt; при
     /// отправке). Вызывается из JS — перерисовка явная.
     /// </summary>
     [JSInvokable]
-    public void OnPastedFileForAgent(string agentId, string base64, string mime, string fileName)
+    public void OnUploadedFileForAgent(
+        string agentId,
+        string path,
+        string mime,
+        long size,
+        string fileName)
     {
         var ui = Ui(agentId);
-
-        byte[] bytes;
-        try
-        {
-            bytes = Convert.FromBase64String(base64);
-        }
-        catch (FormatException)
-        {
-            ui.StatusText = "Не удалось прочитать файл из буфера";
-            StateHasChanged();
-            return;
-        }
-
-        if (bytes.LongLength > Multimodal.MaxUploadBytes)
-        {
-            ui.StatusText = $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ)";
-            StateHasChanged();
-            return;
-        }
 
         try
         {
@@ -1301,7 +1299,7 @@ else
                 _pendingAttachments[agentId] = list = [];
             }
 
-            list.Add(ChatAttachments.NewAttachment(Store, agentId, fileName, mime, bytes));
+            list.Add(ChatAttachments.NewAttachmentFromSaved(Store, agentId, fileName, mime, path, size));
             ui.StatusText = "";
         }
         catch (Exception ex)
