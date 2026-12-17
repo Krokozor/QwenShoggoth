@@ -672,24 +672,15 @@
                                           @onkeydown="e => OnDraftKeyDown(node.Id, e)"
                                           rows="1"
                                           placeholder="Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)" />
-                                @* MULTIMODAL (волна 2, паритет с чатом агента): 📎 —
-                                   прикрепить картинку. Валидация (MIME/размер) — та
-                                   же, что у upload-эндпоинта; байты кладём в uploads/
-                                   через Store.SaveUpload. Файл попадает в модель
-                                   только после «Отправить». *@
-                                <label class="btn btn-attach" title="Прикрепить картинку (png/jpeg/gif/webp)"
+                                @* MULTIMODAL (волна 2 + слияние кнопок 2026-12-17):
+                                   📎 — единая кнопка вложений ЛЮБОГО типа (мультивыбор).
+                                   Картинки-whitelist при отправке уходят multimodal-частью
+                                   запроса, прочее — анонсом <attachment path> в тексте
+                                   (ChatAttachments.PrepareSend) — сервер различает сам,
+                                   две кнопки (📎 картинка / 📄 файл) были избыточны. *@
+                                <label class="btn btn-attach" title="Прикрепить файл(ы): картинки (png/jpeg/gif/webp) уходят модель как изображение, прочее агент читает сам (mulrivбор до @ChatAttachments.MaxFilesPerPick файлов)"
                                        style="display:inline-flex;align-items:center;cursor:pointer;">
                                     📎
-                                    <InputFile OnChange="e => OnAttachmentSelected(node.Id, e)"
-                                               accept="image/png,image/jpeg,image/gif,image/webp"
-                                               style="display:none;" />
-                                </label>
-                                @* Файлы ЛЮБОГО типа (MULTIMODAL волна 5, паттерн QP
-                                   AttachFiles): не-картинки уходят агенту анонсом
-                                   <attachment path> в тексте — читает read_file'ом. *@
-                                <label class="btn btn-attach" title="Прикрепить файл любого типа (можно несколько; агент прочитает его сам)"
-                                       style="display:inline-flex;align-items:center;cursor:pointer;">
-                                    📄
                                     <InputFile OnChange="e => OnFileSelected(node.Id, e)"
                                                multiple style="display:none;" />
                                 </label>
@@ -2035,28 +2026,10 @@
         _pendingAttachments.TryGetValue(agentId, out var list) ? list : [];
 
     /// <summary>
-    /// 📎 — прикрепить картинку (та же валидация, что у upload-эндпоинта:
-    /// MIME-whitelist и размер). Сохранение — общий путь (ChatAttachments).
-    /// </summary>
-    private async Task OnAttachmentSelected(string agentId, InputFileChangeEventArgs e)
-    {
-        var ui = Ui(agentId);
-        var file = e.File;
-
-        if (!Multimodal.AllowedMimeTypes.Contains(file.ContentType, StringComparer.OrdinalIgnoreCase))
-        {
-            ui.StatusText = $"Неподдерживаемый тип: {file.ContentType}";
-            StateHasChanged();
-            return;
-        }
-
-        await AddBrowserFileAsync(agentId, file);
-    }
-
-    /// <summary>
-    /// 📄 — файлы ЛЮБОГО типа (мультивыбор, паттерн QP AttachFiles). MIME не
-    /// фильтруем: не-картинки уходят агенту анонсом &lt;attachment&gt; при
-    /// отправке (ChatAttachments.PrepareSend).
+    /// 📎 — единая кнопка вложений ЛЮБОГО типа (мультивыбор, паттерн QP
+    /// AttachFiles): картинки-whitelist при отправке уходят multimodal-частью
+    /// запроса, прочее — анонсом &lt;attachment&gt; в тексте
+    /// (ChatAttachments.PrepareSend); MIME-фильтр на стороне сервера.
     /// </summary>
     private async Task OnFileSelected(string agentId, InputFileChangeEventArgs e)
     {
@@ -2081,7 +2054,7 @@
 
     /// <summary>
     /// Прочитать выбранный файл и положить в вложения ноды (общий путь
-    /// 📄/Ctrl+V; 📎 фильтрует MIME до вызова). Ошибки — в StatusText.
+    /// 📎/Ctrl+V). Ошибки — в StatusText.
     /// </summary>
     private async Task AddBrowserFileAsync(string agentId, IBrowserFile file)
     {

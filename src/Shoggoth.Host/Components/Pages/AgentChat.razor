@@ -394,17 +394,13 @@ else
         </div>
     }
     <div class="chat-input">
-        <label class="btn btn-attach" title="@($"Прикрепить картинку ({AllowedMimeHint})")"
+        @* MULTIMODAL (волна 2 + слияние кнопок 2026-12-17): 📎 — единая кнопка
+           вложений ЛЮБОГО типа (мультивыбор). Картинки-whitelist при отправке
+           уходят multimodal-частью запроса, прочее — анонсом <attachment path>
+           в тексте (ChatAttachments.PrepareSend) — сервер различает сам. *@
+        <label class="btn btn-attach" title="@($"Прикрепить файл(ы): картинки ({AllowedMimeHint}) уходят модели как изображение, прочее агент читает сам (до {ChatAttachments.MaxFilesPerPick} за раз)")"
                style="display:inline-flex;align-items:center;cursor:pointer;margin-right:4px;">
             📎
-            <InputFile OnChange="OnAttachmentSelected"
-                       accept="@string.Join(',', Multimodal.AllowedMimeTypes)" style="display:none;" />
-        </label>
-        @* Файлы ЛЮБОГО типа (паттерн QP AttachFiles): не-картинки уходят агенту
-           анонсом <attachment path> в тексте сообщения — читает их read_file'ом. *@
-        <label class="btn btn-attach" title="Прикрепить файл любого типа (можно несколько; агент прочитает его сам)"
-               style="display:inline-flex;align-items:center;cursor:pointer;margin-right:4px;">
-            📄
             <InputFile OnChange="OnFileSelected" multiple style="display:none;" />
         </label>
         <select class="effort-select" value="@(session.ReasoningEffortOverride ?? "")"
@@ -1231,31 +1227,12 @@ else
     }
 
     /// <summary>
-    /// MULTIMODAL (волна 2): прикрепить картинку через 📎. Whitelist MIME —
-    /// только картинки (у 📄 свой скоуп: любой тип). Сохранение — общий
-    /// <see cref="TryAddAttachment"/>.
-    /// </summary>
-    private async Task OnAttachmentSelected(InputFileChangeEventArgs e)
-    {
-        if (session is null)
-        {
-            return;
-        }
-
-        var file = e.File;
-        if (!Multimodal.AllowedMimeTypes.Contains(file.ContentType, StringComparer.OrdinalIgnoreCase))
-        {
-            statusText = $"Неподдерживаемый тип: {file.ContentType}";
-            return;
-        }
-
-        await AddBrowserFileAsync(file);
-    }
-
-    /// <summary>
-    /// 📄 — файлы ЛЮБОГО типа (мультивыбор, паттерн QP AttachFiles). Невалидные
-    /// по размеру отсеивает <see cref="AddBrowserFileAsync"/>; MIME не фильтруем —
-    /// не-картинки уходят агенту анонсом &lt;attachment&gt; при отправке.
+    /// 📎 — единая кнопка вложений ЛЮБОГО типа (мультивыбор, паттерн QP
+    /// AttachFiles): картинки-whitelist при отправке уходят multimodal-частью
+    /// запроса, прочее — анонсом &lt;attachment&gt; при отправке
+    /// (ChatAttachments.PrepareSend). Невалидные по размеру отсеивает
+    /// <see cref="AddBrowserFileAsync"/>; MIME на стороне клиента не фильтруем —
+    /// сервер (upload-эндпоинт/PrepareSend) всё равно своё.
     /// </summary>
     private async Task OnFileSelected(InputFileChangeEventArgs e)
     {
