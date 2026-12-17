@@ -92,6 +92,9 @@ public static class ToolNames
     public const string BrowserNetwork = "browser_network";
     public const string BrowserConfig = "browser_config";
 
+    // ── Roslyn (ROSLYN.md волна 2; полка ToolGroup.Roslyn) ───────────────────
+    public const string RoslynDiagnostics = "roslyn_diagnostics";
+
     // ── Терминальные (завершают ход, DESIGN.md §4.3) ─────────────────────────
     // report_done/ask_director удалены (DIRECTOR_PROTOCOL, волна 1): чистовой
     // текст хода маршрутизирует начальству RouteFinalText.

@@ -21,6 +21,12 @@ public enum ToolGroup
     /// и полный набор browser_* — жилец полки приехал (BROWSER.md волна 2).
     /// </summary>
     Browser = 1,
+
+    /// <summary>
+    /// Roslyn (CodeAnalysis): диагностика, переименование, поиск ссылок — для
+    /// анализа и рефакторинга C#-кода. Активируется при работе с проектами.
+    /// </summary>
+    Roslyn = 2,
 }
 
 /// <summary>
@@ -37,6 +43,9 @@ public static class ShelfCatalog
                 "web pages via Playwright: navigation, clicks, typing, screenshots, text " +
                 "extraction. Activate when you need to work with sites like a human " +
                 "(logins, forms, 'seeing' pages with your eyes).",
+            [ToolGroup.Roslyn] =
+                "C# code analysis via Roslyn: diagnostics, rename, find references, extract " +
+                "method. Activate when you need to analyze or refactor C# code in tracked projects.",
         };
 
     /// <summary>Группа — реальная полка (не Core и описана в каталоге)?</summary>

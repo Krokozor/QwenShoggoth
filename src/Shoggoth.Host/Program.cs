@@ -28,6 +28,7 @@ using Shoggoth.Core.Tools.Browser;
 using Shoggoth.Core.Tools.Files;
 using Shoggoth.Core.Tools.Git;
 using Shoggoth.Core.Tools.Images;
+using Shoggoth.Core.Tools.Roslyn;
 using Shoggoth.Core.Tools.Management;
 using Shoggoth.Core.Tools.SelfBuild;
 using Shoggoth.Core.Tools.Shelf;
@@ -540,6 +541,12 @@ ProjectContainer Factory(
         var configStore = new BrowserConfigStoreAdapter(browserFile);
         BrowserTools.RegisterAll(toolRegistry, browserHub, toolLimits, configStore, browserFile);
     }
+
+    // ROSLYN.md волна 2: тулзы анализа C#-кода (полка ToolGroup.Roslyn).
+    // RoslynService инициализируется с домашним солюшеном (Shoggoth.slnx).
+    var roslynService = new RoslynService(Path.Combine(repoRoot, "Shoggoth.slnx"));
+    RoslynTools.RegisterAll(toolRegistry, roslynService, toolLimits);
+
     ShellTools.RegisterAll(toolRegistry, toolLimits, shellService, detachedManager);
     if (OperatingSystem.IsWindows())
     {
