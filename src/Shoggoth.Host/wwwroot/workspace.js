@@ -2362,12 +2362,52 @@
         return c;
     }
 
-    // rgba(r, g, b, a) / #rgb / #rrggbb → тот же цвет с alpha=0; прочее →
-    // transparent. Важно: для градиента спрайта нужен именно «свой» цвет с
-    // нулевой альфой, иначе на мягком краю проступит тёмный ореол.
-    function fadeToTransparent(color) {
+    // Спрайт для пузырьков: полупрозрачный круг с бликом сверху-слева — 
+    // выглядит как настоящий пузырь воздуха, а не просто точка.
+    let bubbleSprite = null;
+    let bubbleSpriteColor = '';
+    function ensureBubbleSprite(color) {
+        if (bubbleSprite && bubbleSpriteColor === color) return bubbleSprite;
+        const size = 64;
+        const c = bubbleSprite || document.createElement('canvas');
+        c.width = size;
+        c.height = size;
+        const g = c.getContext('2d');
+        g.clearRect(0, 0, size, size);
+        
+        // Основной полупрозрачный круг
+        const grad = g.createRadialGradient(
+            size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+        grad.addColorStop(0, fadeToTransparent(color, 0.3));
+        grad.addColorStop(0.6, fadeToTransparent(color, 0.15));
+        grad.addColorStop(1, fadeToTransparent(color, 0));
+        g.fillStyle = grad;
+        g.beginPath();
+        g.arc(size / 2, size / 2, size / 2 - 2, 0, Math.PI * 2);
+        g.fill();
+        
+        // Блик сверху-слева (имитация отражения света)
+        const highlight = g.createRadialGradient(
+            size * 0.35, size * 0.35, 0,
+            size * 0.35, size * 0.35, size * 0.25);
+        highlight.addColorStop(0, 'rgba(255,255,255,0.6)');
+        highlight.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = highlight;
+        g.beginPath();
+        g.arc(size * 0.35, size * 0.35, size * 0.25, 0, Math.PI * 2);
+        g.fill();
+        
+        bubbleSprite = c;
+        bubbleSpriteColor = color;
+        return c;
+    }
+
+    // rgba(r, g, b, a) / #rgb / #rrggbb → тот же цвет с заданной альфой (по умолчанию 0); 
+    // прочее → transparent. Важно: для градиента спрайта нужен именно «свой» цвет с
+    // нулевой/заданной альфой, иначе на мягком краю проступит тёмный ореол.
+    function fadeToTransparent(color, alpha = 0) {
         const m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/.exec(color);
-        if (m) return 'rgba(' + m[1] + ', ' + m[2] + ', ' + m[3] + ', 0)';
+        if (m) return `rgba(${m[1]}, ${m[2]}, ${m[3]}, ${alpha})`;
         const h = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color);
         if (h) {
             let s = h[1];
@@ -2375,7 +2415,7 @@
             const r = parseInt(s.slice(0, 2), 16);
             const g = parseInt(s.slice(2, 4), 16);
             const b = parseInt(s.slice(4, 6), 16);
-            return 'rgba(' + r + ', ' + g + ', ' + b + ', 0)';
+            return `rgba(${r}, ${g}, ${b}, ${alpha})`;
         }
         return 'transparent';
     }
@@ -2556,11 +2596,13 @@
                 rise: 45 + Math.random() * 40,       // px/s — быстрее пыли (~3×)
                 accel: 20 + Math.random() * 20,      // px/s² — разгон вверх
                 drift: (Math.random() - 0.5) * 10,
-                r: 0.8 + Math.random() * 2.2,
+                // Радиус увеличен (2–6 px вместо 0.8–3): пузырьки должны быть
+                // заметны как самостоятельные сущности, а не мелкая крошка.
+                r: 2 + Math.random() * 4,
                 phase: Math.random() * Math.PI * 2,
                 wobbleAmp: 1 + Math.random() * 5,
                 wobbleFreq: 0.5 + Math.random() * 1.2,
-                alpha: 0.25 + Math.random() * 0.4,
+                alpha: 0.35 + Math.random() * 0.35,  // чуть ярче пыли
                 delay: Math.random() * 1.4,          // размазываем поток во времени
                 age: 0,
                 maxLife: 4 + Math.random() * 4,
@@ -2828,7 +2870,9 @@
             else if (blr > 0.75) bfade = (1 - blr) / 0.25;
             ctx.globalAlpha = b.alpha * bfade;
             const br = Math.max(0.5, b.r * scale);
-            ctx.drawImage(sprite, bx - br, by - br, br * 2, br * 2);
+            // Пузырьки рисуются отдельным спрайтом с бликом (не dust).
+            const bubbleSprite = ensureBubbleSprite(colors.dust);
+            ctx.drawImage(bubbleSprite, bx - br, by - br, br * 2, br * 2);
             // Биолюминесценция: пузырёк проплывает сквозь чужой ореол — на
             // секунду вспыхивает его цветом и гаснет (принимает свет).
             if (bio) {
