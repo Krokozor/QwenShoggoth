@@ -922,19 +922,20 @@ detachedManager.OnExit = exits =>
 {
     foreach (var group in exits.GroupBy(exit => exit.AgentId))
     {
+        var container = projects.FindByAgent(group.Key);
         // NOTIFICATIONS: пользовательский сигнал о завершении фоновых процессов —
         // вне зависимости от того, жив ли агент (юзеру важно событие, не агент).
         try
         {
             var groupExits = group.ToList();
             notifications.Post(
-                "Система",
+                container is null ? "Система" : $"Система · {container.Project.Name}",
                 NotificationSeverity.Info,
                 groupExits.Count == 1
                     ? FormatDetachedExit(groupExits[0])
                     : $"Фоновые процессы завершились: {groupExits.Count}",
                 null,
-                "/processes");
+                container is null ? null : $"/processes?project={container.Project.Id}");
         }
         catch
         {
@@ -943,7 +944,6 @@ detachedManager.OnExit = exits =>
 
         try
         {
-            var container = projects.FindByAgent(group.Key);
             if (container is null || !container.Supervisor.IsAgentAlive(group.Key))
             {
                 continue;

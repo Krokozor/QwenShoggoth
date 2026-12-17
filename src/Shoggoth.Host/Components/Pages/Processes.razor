@@ -5,6 +5,8 @@
 @inject DetachedProcessManager Detached
 
 @code {
+    [SupplyParameterFromQuery(Name = "project")] private string? TargetProjectId { get; set; }
+
     // PROJECTS (волна 2, PROJECTS.md): процессы — из контейнера активного проекта.
     private ProjectContainer Proj => Projects.Active
         ?? throw new InvalidOperationException("Проект не выбран");
@@ -17,6 +19,14 @@
 }
 
 <h1>Процессы</h1>
+@if (TargetProjectId is not null && TargetProjectId != subscribedProject?.Project.Id)
+{
+    var target = Projects.Containers.FirstOrDefault(c => c.Project.Id == TargetProjectId)?.Project.Name;
+    var hint = target is null ? "Проект недоступен."
+        : $"Сейчас открыт проект «{subscribedProject?.Project.Name}». Выберите «{target}» в меню проектов, чтобы посмотреть результат.";
+    <p class="empty-state">@hint</p>
+    return;
+}
 <p class="muted">
     Фоновые процессы, запущенные агентами (shell detach, PTY): серверы, билды, игры.
     Переживают ход агента; по выходе агент получает уведомление в inbox.
@@ -153,13 +163,19 @@
     {
         subscribedProject = Proj;
         Notifications.Changed += OnChanged;
-        Refresh();
+        Projects.ContainersChanged += OnProjectsChanged;
     }
+
+    protected override void OnParametersSet() => Refresh();
+
     public void Dispose()
     {
         Notifications.Changed -= OnChanged;
+        Projects.ContainersChanged -= OnProjectsChanged;
         subscribedProject = null;
     }
+
+    private void OnProjectsChanged() => InvokeAsync(StateHasChanged);
 
     private void OnChanged() => InvokeAsync(() =>
     {
