@@ -179,6 +179,8 @@
     private bool addingRepo;
     private string? addRepoError;
 
+    [Inject] private ConfigPaths Paths { get; set; } = default!;
+
     /// <summary>D-17 (волна 4): капаем число rev-list-запросов на репозиторий.</summary>
     private const int MaxBranchStats = 50;
 
@@ -215,7 +217,7 @@
         try
         {
             // Читаем текущий repos.json
-            var reposPath = Path.Combine(Proj.ConfigDirectory, "repos.json");
+            var reposPath = Path.Combine(Paths.ConfigDirectory, "repos.json");
             var repos = new List<RepoConfig>();
             
             if (File.Exists(reposPath))
@@ -232,22 +234,23 @@
             }
 
             // Добавляем
-            repos.Add(new RepoConfig
+            var repo = new RepoConfig
             {
                 Name = newRepoName,
                 Path = newRepoPath,
                 BaseBranch = string.IsNullOrWhiteSpace(newRepoBranch) ? "main" : newRepoBranch,
                 MergeCheckCommand = null,
                 MergeCheckTimeoutSeconds = 300
-            });
+            };
+            repos.Add(repo);
 
             // Сохраняем
             var options = new System.Text.Json.JsonSerializerOptions { WriteIndented = true };
             var updatedJson = System.Text.Json.JsonSerializer.Serialize(repos, options);
             await File.WriteAllTextAsync(reposPath, updatedJson);
 
-            // Перезагружаем список
-            await Workspace.ReloadReposAsync();
+            // Горячее обновление workspace + списка
+            Workspace.AddRepo(repo);
             await RefreshAllAsync();
 
             // Очищаем форму
@@ -269,7 +272,7 @@
     {
         try
         {
-            var reposPath = Path.Combine(Proj.ConfigDirectory, "repos.json");
+            var reposPath = Path.Combine(Paths.ConfigDirectory, "repos.json");
             if (!File.Exists(reposPath)) return;
 
             var json = await File.ReadAllTextAsync(reposPath);
@@ -281,8 +284,9 @@
             var updatedJson = System.Text.Json.JsonSerializer.Serialize(repos, options);
             await File.WriteAllTextAsync(reposPath, updatedJson);
 
-            await Workspace.ReloadReposAsync();
-            await RefreshAllAsync();
+            Workspace.RemoveRepo(repo.Name);
+            states.Remove(repo.Name);
+            StateHasChanged();
         }
         catch (Exception ex)
         {
