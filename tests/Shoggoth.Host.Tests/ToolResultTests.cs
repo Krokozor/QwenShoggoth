@@ -1,3 +1,4 @@
+using Shoggoth.Core.Tools.Shell;
 using Shoggoth.Host;
 
 namespace Shoggoth.Host.Tests;
@@ -52,6 +53,24 @@ public class ToolResultTests
     public void Success_StaysOk(string? content, ToolResultStatus expected)
     {
         Assert.Equal(expected, ToolResult.Classify(content));
+    }
+
+    [Fact]
+    public void DetachedExitLabel_MissingCodeIsUnknown()
+    {
+        Assert.Equal("вышел, код неизвестен", ToolResult.DetachedExitLabel(null));
+    }
+
+    [Theory]
+    [InlineData(-1, "неизвестен")]
+    [InlineData(0, "0")]
+    [InlineData(7, "7")]
+    [InlineData(-2, "-2")]
+    public void DetachedExit_LabelAndNotificationAgree(int code, string expected)
+    {
+        var exit = new DetachedExit(new("worker"), 42, "task", code, "task.log", default, default);
+        Assert.Equal($"вышел, код {expected}", ToolResult.DetachedExitLabel(code));
+        Assert.Equal($"pid 42 (task): код выхода {expected}. Лог: task.log", ToolResult.FormatDetachedExit(exit));
     }
 
     [Theory]
