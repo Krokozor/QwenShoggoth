@@ -35,7 +35,7 @@ UI не ставит — работает только профильный `Age
   write-through `SaveState(ToRecord(session))` (поле в рекорде уже есть),
   `SessionsChanged` + домен-событие `agent.server_pinned` {agent, serverId}.
 - `Spawn(…, string? serverId = null)` — опциональный параметр в конец сигнатуры
-  (вызовы: тулзы spawn_agent/delegate_task, бутстрап — не ломаются).
+  (вызовы: тулза spawn_agent, бутстрап — не ломаются).
 - `AgentSession.LastServerId` (string?) — endpoint, реально использованный
   последним ходом; ставится в `ResolveLlm` (`AgentSupervisor.cs:1248`).
 - **Честный фолбэк без трогания SlotManager**: `ResolveLlm` знает pinned и

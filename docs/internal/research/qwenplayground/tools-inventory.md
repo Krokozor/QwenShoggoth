@@ -177,7 +177,7 @@ DESIGN §16.14. Базовый набор тулз — первый потреб
 | `TODO_add`/`TODO_manage` | **Реализовано 2026-12-10** (AGENT_TODO.md, DESIGN.md §19): пер-агент `todo.json` + одна тулза `todo_write` (весь список, opencode-семантика) + UI-панель QP-стиля. Вердикт «имеет смысл вместе со state-блоком» снят: видимость модели — через историю (без реинжекций: KV-кеш + галлюцинации), канбан не дубль (разные уровни планирования) |
 | `message_edit_content` | Хирургия контекста; придёт вместе с компакцией L1/L2/L3 |
 | `memory_*` (6 шт.) | Подсистема (классификация, дедуп, surfacing), не набор тулз; отдельная волна |
-| `spawn_subagent` + `subagent_*` (5 шт.) | Аналоги уже есть: spawn_agent, delegate_task, agent_status, read_agent, send_to_agent |
+| `spawn_subagent` + `subagent_*` (5 шт.) | Аналоги уже есть: spawn_agent, agent_status, read_agent, send_to_agent (синхронный delegate_task удалён 2026-12-18 — дедлок при одном слоте) |
 | `attach_image`/`load_image`/`remove_attachments` | **load_image взят** (TOOL_EXPANSION волна E, 2026-12-11 — «глаза модели»: стейджинг в uploads/ + инжект user-сообщения после батча); attach/remove — бэклог |
 | `webfetch` | **Взят** (TOOL_EXPANSION волна W, 2026-12-11): AngleSharp в Core допустим guard-тестами; ценность — HTML→markdown, outline/section/element-режимы, trust-notice |
 | `intuition_*` (3 шт.) | Требуют llama.cpp native API (пробы слотов, n_probs); мы только OpenAI-compatible |
