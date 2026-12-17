@@ -32,14 +32,16 @@ public sealed partial class SlotManager
 
     private bool Ready => _capacity is { Fresh: true } c && c.Started > _requirePollAfter;
 
-    private Grant? FindDevice(ServerEndpoint endpoint, TurnRequirements needs, bool substitute, bool preview)
+    private Grant? FindDevice(ServerEndpoint endpoint, TurnRequirements needs, bool substitute, bool preview,
+        SlotLeaseLlmClient? current = null)
     {
         if (!Ready) return null;
         var source = _capacity!.Source;
         return _capacity.Devices
             .Where(d => d.Available && needs.Fits(d, endpoint, substitute))
             .Select(d => new Grant(new DeviceKey(source, d.Id), d))
-            .Where(g => !_running.Contains(g.Key) && (!preview || !_starting.Values.Contains(g.Key)))
+            .Where(g => !_running.Contains(g.Key) && (!preview ||
+                !_starting.Any(pair => pair.Key != current && pair.Value == g.Key)))
             .OrderBy(g => g.Device.Models.Count)
             .ThenBy(g => _lastUse.GetValueOrDefault(g.Key))
             .ThenBy(g => g.Key.Id, StringComparer.Ordinal)
@@ -61,10 +63,11 @@ public sealed partial class SlotManager
         return alternate;
     }
 
-    private bool HasAdmission(ServerEndpoint route)
+    private bool HasAdmission(ServerEndpoint route, SlotLeaseLlmClient? current = null)
     {
         var gate = _gates[route.Id];
-        return gate.Active + _starting.Keys.Count(c => c.ServerId == route.Id && !c.IsSlotHeld) < gate.Capacity;
+        if (current?.HeldGate == gate) return true;
+        return gate.Active + _starting.Keys.Count(c => c != current && c.ServerId == route.Id && !c.IsSlotHeld) < gate.Capacity;
     }
 
     private (ServerEndpoint Route, Grant? Preview, bool Substitute) SelectExact(

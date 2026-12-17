@@ -676,7 +676,7 @@ public sealed class AutoRoutingTests
     }
 
     [Fact]
-    public void FirstWithoutCompactionPrefersServerThatFitsWhole()
+    public async Task FirstWithoutCompactionPrefersServerThatFitsWhole()
     {
         var receiver = new Receiver { Reply = _ => Response(HttpStatusCode.OK, Done) };
         var slots = new SlotManager([], e => new OpenAiLlmClient(e.BaseUrl, receiver, gateway: true));
@@ -685,8 +685,8 @@ public sealed class AutoRoutingTests
             Models = new Dictionary<string, DeviceModel> { [model] = new DeviceModel(context, Tools: true, MaxOutput: 8192) },
         };
         // «a» — маленькое окно (ход влезет только со сжатием); «b» — большое (влезет целиком).
-        slots.SyncGateway([(Endpoint("a"), 1), (Endpoint("b"), 1)],
-            Snapshot(Dev(1, "a", 2048), Dev(2, "b", 16384)));
+        slots.SyncGateway([(Endpoint("a"), 1), (Endpoint("b"), 1), (Endpoint("c"), 1)],
+            Snapshot(Dev(1, "a", 2048), Dev(2, "b", 16384), Device(3, "c")));
         // CompactedPrompt=1000 — после сжатия хвост+сводка влезают в окно «a» (2048).
         var reqs = new TurnRequirements(4000, 512, false, false) with { CompactedPrompt = 1000 };
 
@@ -695,10 +695,11 @@ public sealed class AutoRoutingTests
         // Сначала без сжатия: «a» требует сжатия, «b» влезет целиком → берём «b».
         Assert.Equal("b", slots.TryResolveFromPreference(["a", "b"], reqs,
             SlotManager.CompactionStrategy.FirstWithoutCompaction)?.Id);
+        await AssertTurnStaysOnB(slots, receiver, reqs, SlotManager.CompactionStrategy.FirstWithoutCompaction);
     }
 
     [Fact]
-    public void SkipBusyToggleMovesPastOccupiedServer()
+    public async Task SkipBusyToggleMovesPastOccupiedServer()
     {
         var receiver = new Receiver { Reply = _ => Response(HttpStatusCode.OK, Done) };
         var slots = new SlotManager([], e => new OpenAiLlmClient(e.BaseUrl, receiver, gateway: true));
@@ -708,14 +709,113 @@ public sealed class AutoRoutingTests
             Models = new Dictionary<string, DeviceModel> { [model] = new DeviceModel(16384, Tools: true, MaxOutput: 8192) },
         };
         // «a» совместим, но устройство недоступно (занято); «b» свободен.
-        slots.SyncGateway([(Endpoint("a"), 1), (Endpoint("b"), 1)],
-            Snapshot(Dev(1, "a", available: false), Dev(2, "b", available: true)));
+        slots.SyncGateway([(Endpoint("a"), 1), (Endpoint("b"), 1), (Endpoint("c"), 1)],
+            Snapshot(Dev(1, "a", available: false), Dev(2, "b", available: true), Device(3, "c")));
         var reqs = new TurnRequirements(512, 512, false, false);
 
         // По умолчанию: «a» первый и совместим — ждём на нём (порядок свят).
         Assert.Equal("a", slots.TryResolveFromPreference(["a", "b"], reqs)?.Id);
         // «Пропускать занятые»: a → Skip, берём свободный b.
         Assert.Equal("b", slots.TryResolveFromPreference(["a", "b"], reqs, skipBusy: true)?.Id);
+        await AssertTurnStaysOnB(slots, receiver, reqs, skipBusy: true);
+    }
+
+    private static async Task AssertTurnStaysOnB(SlotManager slots, Receiver receiver, TurnRequirements reqs,
+        SlotManager.CompactionStrategy strategy = SlotManager.CompactionStrategy.CompressOnFirstMatch, bool skipBusy = false)
+    {
+        slots.SlotWaitTimeout = TimeSpan.FromMilliseconds(300);
+        // Своя бронь на «b» не должна увести ход на свободный «c».
+        IReadOnlyList<string> preference = ["a", "b", "c"];
+        var lease = slots.AcquireTurnLeaseFromPreference(preference, 0, "agent", reqs, strategy, skipBusy);
+        var turn = new MigratingTurnClient(slots, lease, () => preference, 0, "agent");
+        try
+        {
+            Assert.Equal("b", lease.ServerId);
+            var request = Request with { Messages = [new() { Role = ChatRole.User, Content = new string('x', reqs.Prompt * 4) }] };
+            await Drain(turn, request: request);
+            Assert.True(lease.IsHeld);
+            await Drain(turn);
+            Assert.Equal(2, receiver.Paths.Count);
+            Assert.All(receiver.Paths, p => Assert.Equal("/p/b/v1/slots/000000000002/chat/completions", p));
+            Assert.All(receiver.Bodies, body => Assert.Contains("\"model\":\"b\"", body));
+        }
+        finally { turn.CurrentLease.Release(); }
+        Assert.All(slots.Endpoints, endpoint => Assert.Equal(0, slots.GetGate(endpoint.Id)!.Active));
+    }
+
+    [Fact]
+    public async Task HeldAdmissionDoesNotHideBusyDeviceAfterSwitchFromAuto()
+    {
+        var receiver = new Receiver { Reply = _ => Response(HttpStatusCode.OK, Done) };
+        var slots = Setup(receiver);
+        slots.SlotWaitTimeout = TimeSpan.FromMilliseconds(300);
+        var primary = Endpoint("primary");
+        primary.Priority = 1;
+        slots.SyncGateway([(primary, 0), (Endpoint(), 1)],
+            Snapshot(Device(3, "primary") with { Available = false }, Device(1, "a")));
+        Group(slots);
+        IReadOnlyList<string>? preference = null;
+        var lease = slots.AcquireTurnLeaseFromPreference(preference, 0, requirements: new(1, 512, false, false), skipBusy: true);
+        var turn = new MigratingTurnClient(slots, lease, () => preference, 0, null);
+        try
+        {
+            await Drain(turn);
+            // Явно выбранная «a» больше не подмена AUTO и допускает неизвестный лимит ответа.
+            preference = ["a", "b"];
+            slots.SyncGateway([(Endpoint(), 1)], Snapshot(Device(1, "a") with
+            {
+                Models = new Dictionary<string, DeviceModel> { ["a"] = new(16384) },
+            }));
+            await Drain(turn);
+            // Между шагами локальный слот удерживается, но устройство занял другой запрос.
+            slots.SyncGateway([(Endpoint(), 0), (Endpoint("b"), 1)],
+                Snapshot(Device(1, "a") with { Available = false }, Device(2, "b")));
+            await Drain(turn);
+            Assert.False(lease.IsHeld);
+            // После обновления ключа меняется клиент, но допуск по-прежнему наш.
+            var updated = Endpoint("b");
+            updated.ApiKey = "rotated";
+            slots.SyncGateway([(Endpoint(), 0), (updated, 1)],
+                Snapshot(Device(1, "a") with { Available = false }, Device(2, "b")));
+            await Drain(turn);
+            Assert.Same(updated, turn.CurrentLease.Endpoint);
+            Assert.Equal(["a", "a", "b", "b"], receiver.Paths.Select(p => p.Split('/')[2]));
+        }
+        finally { turn.CurrentLease.Release(); }
+        Assert.Equal(0, slots.GetGate("b")!.Active);
+    }
+
+    [Fact]
+    public async Task WarmTurnUsesUpdatedSkipBusyWithoutReplacingItsOwnLease()
+    {
+        var receiver = new Receiver { Reply = _ => ReplyText("ok") };
+        var slots = Setup(receiver);
+        slots.SlotWaitTimeout = TimeSpan.FromMilliseconds(300);
+        slots.SyncGateway([(Endpoint(), 0), (Endpoint("b"), 1)],
+            Snapshot(Device(1, "a") with { Available = false }, Device(2, "b")));
+        var root = Directory.CreateTempSubdirectory("shoggoth-supervisor");
+        try
+        {
+            var options = new HostRuntimeOptions { RetryMode = RetryModes.FailFast };
+            var supervisor = Supervisor(root.FullName, slots, options);
+            supervisor.RegisterProfile(new AgentProfile { Id = "director", Name = "Director" });
+            var agent = supervisor.Spawn("worker", "Worker", spawnedBy: supervisor.Spawn("director", "Director"),
+                serverPreference: ["b"]);
+            supervisor.SetFinalAnswerToUser(agent, true);
+            supervisor.Send(agent, "first", wake: false);
+            Assert.Null((await supervisor.RunTurnAsync(agent)).Error);
+            var session = supervisor.GetSession(agent);
+            var warm = Assert.IsType<SlotManager.TurnSlotLease>(session.HeldSlotLease);
+            options.SkipBusyServers = true;
+            supervisor.SetServerPreference(agent, ["a", "b"]);
+            supervisor.Send(agent, "second", wake: false);
+            Assert.Null((await supervisor.RunTurnAsync(agent)).Error);
+            Assert.Same(warm, session.HeldSlotLease);
+            Assert.Equal(["b", "b"], receiver.Paths.Select(p => p.Split('/')[2]));
+            await supervisor.Kill(agent);
+            Assert.False(warm.IsHeld);
+        }
+        finally { root.Delete(true); }
     }
 
     private static HttpResponseMessage ReplyText(string text) => Response(HttpStatusCode.OK,
