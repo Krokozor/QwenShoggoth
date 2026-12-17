@@ -256,7 +256,13 @@ async function uploadFilesToComposer(files, el) {
         return;
     }
 
+    const receiver = elementRef || pageRef;
+    // При сворачивании карточки textarea исчезает, но её черновик живёт на странице.
+    const owner = elementRef ? el : el.closest('.agent-grid, .ws-world');
+    await receiver.invokeMethodAsync('OnUploadState', target, true, null);
+    const errors = [];
     for (const file of files) {
+        if (!owner.isConnected) return;
         try {
             const form = new FormData();
             form.append('file', file, file.name || 'paste');
@@ -277,6 +283,7 @@ async function uploadFilesToComposer(files, el) {
             }
 
             const info = await response.json();
+            if (!owner.isConnected) return;
             if (elementRef) {
                 await elementRef.invokeMethodAsync(
                     'OnUploadedFile', info.path, info.mime, info.size, info.name);
@@ -285,10 +292,12 @@ async function uploadFilesToComposer(files, el) {
                     'OnUploadedFileForAgent', target, info.path, info.mime, info.size, info.name);
             }
         } catch (err) {
-            // Сервер/компонент недоступны — best-effort: статус покажет Blazor-страница.
+            if (!owner.isConnected) return;
+            errors.push(`Не удалось прикрепить ${file.name}: ${err.message}`);
             console.error('chatPaste: не удалось загрузить файл в буфер вложений', err);
         }
     }
+    if (owner.isConnected) await receiver.invokeMethodAsync('OnUploadState', target, false, errors.join(' ') || null);
 }
 
 document.addEventListener('paste', async (e) => {

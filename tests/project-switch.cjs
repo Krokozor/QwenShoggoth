@@ -236,6 +236,47 @@ async function check() {
     assert.deepEqual(Object.keys(await run(layout)).filter(id => id !== '__files').sort(), agents.map(a => a.id).sort())
   }
   assert.deepEqual(await run(layout), positions, 'Beta node positions changed after switching back')
+
+  const node = `document.querySelector('.ws-node[data-agent-id="${worker.id}"]')`
+  const input = `${node}.querySelector('textarea[data-paste-agent]')`
+  const disabled = `${node}.querySelector('.ws-node-footer .btn-primary').disabled`
+  const chips = `${node}.querySelectorAll('.attach-chip').length`
+  const enter = () => run(`${input}.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}))`)
+  await run(`{
+    // Задерживаем ответ HTTP и чтение файла через скрепку независимо.
+    const original = window.fetch
+    window.fetch = async (...args) => {
+      const response = await original(...args)
+      if (!response.url.endsWith('/attachments')) return response
+      window.fetch = original
+      return new Promise(resolve => window.finishUpload = () => resolve(response))
+    }
+    ${input}.value = 'draft'
+    ${input}.dispatchEvent(new Event('input', {bubbles:true}))
+    const clipboardData = new DataTransfer()
+    clipboardData.items.add(new File(['content'], 'file.txt', {type:'text/plain'}))
+    ${input}.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true}))
+    const read = Blob.prototype.arrayBuffer
+    Blob.prototype.arrayBuffer = async function () {
+      Blob.prototype.arrayBuffer = read
+      await new Promise(resolve => window.finishPick = resolve)
+      return read.call(this)
+    }
+    const picker = ${node}.querySelector('.ws-node-footer input[type=file]')
+    picker.files = clipboardData.files
+    picker.dispatchEvent(new Event('change', {bubbles:true}))
+  }`)
+  await until(() => run('!!window.finishUpload && !!window.finishPick'), 'Both uploads started')
+  await enter()
+  await run('window.finishUpload()')
+  await until(() => run(`${chips} === 1`), 'Pasted file')
+  assert(await run(disabled), 'Send enabled during file selection')
+  await enter()
+  await run('window.finishPick()')
+  await until(() => run(`!${disabled} && ${chips} === 2`), 'Attachments ready')
+  assert.equal(await run(`${input}.value`), 'draft', 'Enter sent the draft before the file was ready')
+  await enter()
+  await until(() => run(`${input}.value === '' && ${chips} === 0`), 'Explicit send')
   await api('/api/agents/' + worker.id + '/kill', {})
   await until(async () => !(await run(layout))[worker.id], 'Worker removed from Beta workspace')
 }
