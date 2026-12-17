@@ -4751,6 +4751,14 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
 
 .agent-tokens { font-size: 12px; font-variant-numeric: tabular-nums; }
 
+/* Текущее использование контекста: «12,345 / 32,768» — мелким шрифтом,
+   табулярные цифры для alinhации. */
+.agent-context-tokens {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+}
+
 .token-meter {
     height: 4px;
     border-radius: 2px;

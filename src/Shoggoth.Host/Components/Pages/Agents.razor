@@ -141,12 +141,22 @@ else
                     @{
                         var detachedCount = Detached.List(session.Agent.Id).Count;
                         var tokenMeter = TokenMeter(session);
+                        // Текущее использование контекста (для tooltip и явного числа).
+                        var contextUsed = tokenMeter?.UsedTokens ?? 0;
+                        var contextLimit = tokenMeter?.LimitTokens ?? 0;
                     }
                     <span class="agent-token-info"
-                          title="Токены с начала сессии: ↑ — prompt (вход), ↓ — completion (выход).">
+                          title="Токены с начала сессии: ↑ — prompt (вход), ↓ — completion (выход).@(contextLimit > 0 ? $" Текущий контекст: {contextUsed:N0} / {contextLimit:N0} токенов." : "")">
                         <span class="agent-tokens">
-                            ↑ @session.PromptTokens.ToString("N0") · ↓ @session.CompletionTokens.ToString("N0") токенов
+                            ↑ @session.PromptTokens.ToString("N0") · ↓ @session.CompletionTokens.ToString("N0")
                         </span>
+                        @if (tokenMeter is not null && contextLimit > 0)
+                        {
+                            <span class="agent-context-tokens" 
+                                  title="@($"{contextUsed:N0} из {contextLimit:N0} токенов ({tokenMeter.Percent}%)")">
+                                @contextUsed.ToString("N0") / @contextLimit.ToString("N0")
+                            </span>
+                        }
                         @if (tokenMeter is not null)
                         {
                             <span class="token-meter" title="@tokenMeter.Title">
@@ -1518,13 +1528,12 @@ else
 
         var used = ContextCompactor.EstimateTokens(session.ConversationSnapshot());
         var percent = (int)Math.Clamp(used * 100L / limit, 0, 100);
-        return new TokenMeterView(
-            percent,
+        return new TokenMeterView(percent, used, limit,
             percent >= 90 ? "crit" : percent >= 70 ? "warn" : "",
             $"Контекст ≈ {used:N0} из {limit:N0} токенов (окно сервера {serverId})");
     }
 
-    private sealed record TokenMeterView(int Percent, string Class, string Title);
+    private sealed record TokenMeterView(int Percent, int UsedTokens, int LimitTokens, string Class, string Title);
 
     private static string Truncate(string text, int max) =>
         string.IsNullOrEmpty(text) ? "" : text.Length <= max ? text : text[..max] + "…";
