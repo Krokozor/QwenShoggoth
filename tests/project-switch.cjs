@@ -16,6 +16,7 @@ const dataDir = path.join(root, 'data')
 widgets.push({surface:'workspace-node', id:'state', side:'right', visible:true, order:1},
              {surface:'workspace-node', id:'menu', side:'left', visible:true, order:1})
 const configDir = path.join(root, 'config')
+widgets.push({Surface:'workspace-node', Id:'browser', Side:'right', Visible:false, Order:1})
 widgets.push({surface:'agents-card', id:'menu', side:'left', visible:true, order:1},
              {surface:'agents-card', id:'todo', side:'left', visible:true, order:0},
              {surface:'agents-card', id:'state', visible:false})
@@ -139,6 +140,28 @@ async function check() {
   await send('Emulation.clearDeviceMetricsOverride')
   await send('Page.navigate', {url: origin + '/workspace'})
   await until(() => run(`!!document.querySelector('.ws-node-header:has(.badge[class*="state-"]) button[aria-label="Операции над нодой"]')`), 'Workspace state and menu')
+  await send('Page.navigate', {url: origin + '/settings'})
+  await until(() => run("location.pathname === '/settings' && !!window.uiPrefs?._handler"), 'settings')
+  await run(`[...document.querySelectorAll('button')].find(e => e.innerText.trim() === 'Интерфейс').click()`)
+  await until(() => run("document.querySelectorAll('.toolbar-constructor').length === 2"), 'independent editors')
+  await run(`[...document.querySelectorAll('summary')].find(e => e.innerText.trim() === 'Карточки агентов').click()`)
+  const card = "document.querySelector('details[open] .toolbar-constructor')"
+  assert.match(await run(`${card}.querySelector('.tc-preview h4').innerText`), /карточк/i)
+  const badges = `[...${card}.querySelectorAll('.tc-preview .badge')].filter(e => e.innerText.trim()).length`
+  assert.equal(await run(badges), 6, 'conditional card badges')
+  const toolbar = path.join(configDir, 'toolbar.json')
+  await run(`${card}.querySelector('.toolbar button').click()`)
+  await until(async () => await run(badges) === 7, 'state restored in preview')
+  assert.equal(fs.readFileSync(toolbar, 'utf8'), JSON.stringify({widgets}), 'reset stays local')
+  const fireDrag = (target, type) => run(`${target}.dispatchEvent(new DragEvent('${type}', {bubbles:true}))`)
+  for (const type of ['dragstart', 'drop', 'dragend']) await fireDrag(`${card}.querySelector('.tc-item')`, type)
+  await fireDrag("document.querySelector('.toolbar-constructor .tc-item')", 'dragstart')
+  await fireDrag(`${card}.querySelector('.tc-palette')`, 'drop')
+  await run(`${card}.querySelector('.toolbar .btn-primary').click()`)
+  await until(() => JSON.parse(fs.readFileSync(toolbar, 'utf8')).Widgets?.some(w => w.Surface === 'agents-card' && w.Id === 'state' && w.Visible && w.Order === 0), 'saved state first')
+  assert.deepEqual(JSON.parse(fs.readFileSync(toolbar, 'utf8')).Widgets.find(w => w.Id === 'browser'), widgets.find(w => w.Id === 'browser'))
+  await send('Page.navigate', {url: origin + '/agents'})
+  await until(() => run(`!!document.querySelector('.agent-card .agent-head .badge[class*="state-"]')`), 'state restored on agent card')
   const alpha = await api('/api/projects', {name:'Project Alpha'})
   assert.equal((await api('/api/board', {title:'Alpha-title', description:'Alpha-description'})).id, 'T-1')
 

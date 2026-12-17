@@ -10,7 +10,7 @@
 @inject ToolbarConfig Config
 @inject ConfigPaths Paths
 
-<div class="toolbar-constructor">
+<div class="toolbar-constructor" @ondragend="() => DragId = null">
     <div class="tc-palette"
          @ondragover:preventDefault="true"
          @ondrop="OnDropToPalette">
@@ -38,7 +38,7 @@
         </div>
     </div>
 
-    <div class="tc-bar">
+    <div class="tc-bar" style="@(Surface == ToolbarWidgetRegistry.AgentsCard ? "display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr))" : null)">
         <div class="tc-bar-zone"
              @ondragover:preventDefault="true"
              @ondrop="() => OnDropSide(ToolbarSide.Left)">
@@ -68,9 +68,9 @@
     </div>
 
     <div class="tc-preview">
-        <h4>Превью — так хедер ноды будет выглядеть на канве</h4>
+        <h4>@(Surface == ToolbarWidgetRegistry.AgentsCard ? "Превью карточки агента с примерами данных" : "Превью — так хедер ноды будет выглядеть на канве")</h4>
         <div class="tc-mock-node">
-            <div class="tc-mock-header">
+            <div class="tc-mock-header @(Surface == ToolbarWidgetRegistry.AgentsCard ? "agent-head" : null)">
                 <span class="tc-mock-title">👤 Директор <small>a73b6f3f</small></span>
                 @foreach (var id in Placed(ToolbarSide.Left))
                 {
@@ -175,6 +175,12 @@
     {
         "attention" => @<button class="btn btn-icon" aria-label="Колокольчик оповещений" title="Колокольчик оповещений">🔕</button>,
         "state" => @<span class="badge">Idle</span>,
+        "error" => @<span class="badge badge-down">⚠ ошибка</span>,
+        "head-offline" => @<span class="badge badge-down">голова списка оффлайн: резерв</span>,
+        "task" => @<span class="badge">задача T-1</span>,
+        "shelves" => @<span class="badge badge-agent">📚 browser</span>,
+        "todo" => @<span class="badge">☑ 1/2</span>,
+        "inbox" => @<span class="badge badge-agent">inbox: 2</span>,
         "slot" => @<span class="badge ws-slot-chip" title="Серверный слот"><span class="ws-slot-dot ok"></span>🖥 авто</span>,
         "browser" => @<button class="btn btn-icon" aria-label="Браузер агента" title="Браузер агента">🌐</button>,
         "menu" => @<button class="btn btn-icon" aria-label="Меню" title="Меню">⋮</button>,
@@ -195,10 +201,10 @@
         @<div class="tc-item" draggable="true"
               @ondragstart="() => OnDragStart(id)"
               @ondragover:preventDefault="true"
-              @ondrop="() => OnDropOn(id)">
+              @ondrop:stopPropagation="true" @ondrop="() => OnDropOn(id)">
             <span class="tc-grip">⠿</span>
             <span class="tc-icon">@GlyphOf(id)</span>
-            <span class="tc-item-title">@TitleOf(id)</span>
+            <span class="tc-item-title" style="@(Surface == ToolbarWidgetRegistry.AgentsCard ? "white-space:normal" : null)">@TitleOf(id)</span>
             <button class="tc-remove" title="Убрать (скрыть в хедере)"
                     @onclick="() => Remove(id)">✕</button>
         </div>;
