@@ -12,6 +12,22 @@
 
 <h1>Репозитории</h1>
 
+<div class="panel">
+    <h2>Добавить репозиторий</h2>
+    <div class="form-row">
+        <input type="text" placeholder="Имя" @bind="newRepoName" style="width: 150px;" />
+        <input type="text" placeholder="Путь (V:\Project)" @bind="newRepoPath" style="width: 300px;" />
+        <input type="text" placeholder="Base branch (main)" @bind="newRepoBranch" style="width: 150px;" />
+        <button class="btn btn-primary" @onclick="AddRepoAsync" disabled="@addingRepo">
+            @(addingRepo ? "Добавление…" : "Добавить")
+        </button>
+    </div>
+    @if (!string.IsNullOrEmpty(addRepoError))
+    {
+        <p class="error">@addRepoError</p>
+    }
+</div>
+
 @if (Workspace.Repos.Count == 0)
 {
     <p class="muted">
@@ -117,6 +133,7 @@
             <button class="btn" disabled="@fetching" @onclick="() => FetchAsync(repo)">
                 @(fetching ? "Fetch…" : "Fetch")
             </button>
+            <button class="btn btn-danger" @onclick="() => RemoveRepo(repo)">Удалить</button>
             @if (fetchResults.TryGetValue(repo.Name, out var fetchResult))
             {
                 <span class="muted">@fetchResult</span>
@@ -155,6 +172,13 @@
     private bool loading;
     private bool fetching;
 
+    // Добавление репозитория
+    private string newRepoName = "";
+    private string newRepoPath = "";
+    private string newRepoBranch = "main";
+    private bool addingRepo;
+    private string? addRepoError;
+
     /// <summary>D-17 (волна 4): капаем число rev-list-запросов на репозиторий.</summary>
     private const int MaxBranchStats = 50;
 
@@ -174,6 +198,96 @@
         finally
         {
             fetching = false;
+        }
+    }
+
+    private async Task AddRepoAsync()
+    {
+        addRepoError = null;
+        
+        if (string.IsNullOrWhiteSpace(newRepoName) || string.IsNullOrWhiteSpace(newRepoPath))
+        {
+            addRepoError = "Имя и путь обязательны";
+            return;
+        }
+
+        addingRepo = true;
+        try
+        {
+            // Читаем текущий repos.json
+            var reposPath = Path.Combine(Proj.ConfigDirectory, "repos.json");
+            var repos = new List<RepoConfig>();
+            
+            if (File.Exists(reposPath))
+            {
+                var json = await File.ReadAllTextAsync(reposPath);
+                repos = System.Text.Json.JsonSerializer.Deserialize<List<RepoConfig>>(json) ?? new List<RepoConfig>();
+            }
+
+            // Проверяем на дубликаты
+            if (repos.Any(r => r.Name.Equals(newRepoName, StringComparison.OrdinalIgnoreCase)))
+            {
+                addRepoError = $"Репозиторий с именем '{newRepoName}' уже существует";
+                return;
+            }
+
+            // Добавляем
+            repos.Add(new RepoConfig
+            {
+                Name = newRepoName,
+                Path = newRepoPath,
+                BaseBranch = string.IsNullOrWhiteSpace(newRepoBranch) ? "main" : newRepoBranch,
+                MergeCheckCommand = null,
+                MergeCheckTimeoutSeconds = 300
+            });
+
+            // Сохраняем
+            var options = new System.Text.Json.JsonSerializerOptions { WriteIndented = true };
+            var updatedJson = System.Text.Json.JsonSerializer.Serialize(repos, options);
+            await File.WriteAllTextAsync(reposPath, updatedJson);
+
+            // Перезагружаем список
+            await Workspace.ReloadReposAsync();
+            await RefreshAllAsync();
+
+            // Очищаем форму
+            newRepoName = "";
+            newRepoPath = "";
+            newRepoBranch = "main";
+        }
+        catch (Exception ex)
+        {
+            addRepoError = $"Ошибка: {ex.Message}";
+        }
+        finally
+        {
+            addingRepo = false;
+        }
+    }
+
+    private async Task RemoveRepo(RepoConfig repo)
+    {
+        try
+        {
+            var reposPath = Path.Combine(Proj.ConfigDirectory, "repos.json");
+            if (!File.Exists(reposPath)) return;
+
+            var json = await File.ReadAllTextAsync(reposPath);
+            var repos = System.Text.Json.JsonSerializer.Deserialize<List<RepoConfig>>(json) ?? new List<RepoConfig>();
+            
+            repos.RemoveAll(r => r.Name.Equals(repo.Name, StringComparison.OrdinalIgnoreCase));
+            
+            var options = new System.Text.Json.JsonSerializerOptions { WriteIndented = true };
+            var updatedJson = System.Text.Json.JsonSerializer.Serialize(repos, options);
+            await File.WriteAllTextAsync(reposPath, updatedJson);
+
+            await Workspace.ReloadReposAsync();
+            await RefreshAllAsync();
+        }
+        catch (Exception ex)
+        {
+            // Логируем, но не падаем
+            Console.Error.WriteLine($"[repos] remove failed: {ex.Message}");
         }
     }
 
