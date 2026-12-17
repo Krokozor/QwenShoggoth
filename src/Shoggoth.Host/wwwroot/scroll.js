@@ -133,96 +133,63 @@ window.downloadFile = function (filename, content) {
 };
 
 // ── Вставка файлов из буфера в поле ввода чата (Ctrl+V) ───────────────────────
-//
-// Blazor-события не несут данные буфера обмена, поэтому paste перехватывается
-// здесь: ЛЮБОЙ файл (картинка, документ из проводника, скриншот) кодируется в
-// base64 и уходит на сервер. Картинка из whitelist станет multimodal-вложением,
-// прочее — анонсом <attachment> (агент читает read_file'ом). Валидация (размер)
-// и сохранение в uploads/ — на сервере. Текст/выделение не трогаем — обычная
-// вставка работает как обычно.
-//
-// Два режима привязки:
-// - пер-элементный: chatPaste.attach(el, ref) — страница чата агента
-//   (AgentChat.razor), один композер, ref → OnPastedFile(base64, mime, name);
-// - page-level: chatPaste.attachPage(ref) + атрибут data-paste-agent="<id>"
-//   на textarea — страницы с несколькими композерами (Agents.razor,
-//   Workspace.razor): JS маршрутизирует по атрибуту → OnPastedFileForAgent(
-//   agentId, base64, mime, name). Атрибут живёт вместе с элементом —
-//   перерисовка списка нод/карточек привязку не ломает.
-//
-// Слушатель — делегированный (document), как autogrow/Enter выше: элемент
-// поля пересоздаётся при перерисовке страницы, ссылка на него не живуча.
-// Привязка (attach/attachPage) идемпотентна — страницы вызывают её после рендера.
+// InputFile заменяет свой набор доступных файлов при каждом change. Блокируем
+// повтор синхронно, ещё до первого ответа Blazor. Новое значение data-chat-pick
+// приходит после чтения всей группы (или ошибки) в конкретном композере.
+function uploadNotice(picker, message) {
+    const notice = picker.closest('[data-chat-composer]').querySelector('[data-upload-notice]');
+    notice.textContent = message;
+    notice.hidden = !message;
+}
 
-window.chatPaste = {
-    _pageRef: null,
+function uploadBusy(picker) {
+    if (!picker.hasAttribute('data-chat-ready')) {
+        uploadNotice(picker, 'Поле ещё загружалось. Повторите вставку или выбор файла.');
+        return true;
+    }
+    if (picker.pendingPick !== picker.dataset.chatPick) return false;
+    uploadNotice(picker, 'Загрузка ещё идёт. Повторите добавление файла после её завершения.');
+    return true;
+}
 
-    attach(el, dotNetRef) {
-        if (el) {
-            el.__chatPasteRef = dotNetRef;
-        }
-    },
+function guardChatPick(e) {
+    if (!(e.target instanceof HTMLInputElement) || e.target.type !== 'file') return;
+    const picker = e.target.closest('[data-chat-composer]')?.querySelector('input[data-chat-pick]');
+    if (!picker) return;
 
-    attachPage(dotNetRef) {
-        this._pageRef = dotNetRef;
-    },
-};
-
-document.addEventListener('paste', async (e) => {
-    const el = e.target;
-    if (!(el instanceof HTMLTextAreaElement)) {
+    if (uploadBusy(picker)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
         return;
     }
+    if (e.type !== 'change') return;
 
-    const elementRef = el.__chatPasteRef;
-    const agentId = el.dataset.pasteAgent;
-    const pageRef = window.chatPaste._pageRef;
-    if (!elementRef && (agentId === undefined || !pageRef)) {
+    // Не передаём в SignalR даже метаданные неограниченного списка файлов.
+    if (e.target.files.length > Number(picker.dataset.maxFiles)) {
+        e.stopImmediatePropagation();
+        uploadNotice(picker, 'Слишком много файлов за раз (лимит ' + picker.dataset.maxFiles + ')');
         return;
     }
+    uploadNotice(picker, '');
+    picker.pendingPick = picker.dataset.chatPick;
+}
 
-    const items = e.clipboardData ? e.clipboardData.items : null;
-    if (!items) {
-        return;
-    }
+document.addEventListener('click', guardChatPick, true);
+document.addEventListener('change', guardChatPick, true);
 
-    // Файлы из буфера: копия из проводника, скриншоты — всё приходит как file.
-    const files = [];
-    for (const item of items) {
-        if (item.kind !== 'file') {
-            continue;
-        }
-        const file = item.getAsFile();
-        if (file) {
-            files.push(file);
-        }
-    }
-    if (files.length === 0) {
-        return;
-    }
+document.addEventListener('paste', e => {
+    if (!(e.target instanceof HTMLTextAreaElement) || !e.clipboardData?.files.length) return;
+    const picker = e.target.closest('[data-chat-composer]')?.querySelector('input[data-chat-pick]');
+    if (!picker) return;
 
-    // Файлы — в вложения, не в текст: гасим дефолтную вставку.
     e.preventDefault();
+    if (uploadBusy(picker)) return;
 
-    for (const file of files) {
-        try {
-            const bytes = new Uint8Array(await file.arrayBuffer());
-            let binary = '';
-            const chunk = 0x8000; // стек-безопасно для больших файлов
-            for (let i = 0; i < bytes.length; i += chunk) {
-                binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-            }
-            const base64 = btoa(binary);
-            const mime = file.type || '';
-            const name = file.name || '';
-            if (elementRef) {
-                await elementRef.invokeMethodAsync('OnPastedFile', base64, mime, name);
-            } else {
-                await pageRef.invokeMethodAsync('OnPastedFileForAgent', agentId, base64, mime, name);
-            }
-        } catch {
-            // сервер/компонент недоступны — best-effort
-        }
+    try {
+        picker.files = e.clipboardData.files;
+        picker.dispatchEvent(new Event('change', { bubbles: true }));
+    } catch {
+        uploadNotice(picker, 'Не удалось прочитать файлы из буфера обмена. Выберите их через 📄.');
     }
 });
 

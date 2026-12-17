@@ -64,7 +64,8 @@ else
             var isCollapsed = collapsed.Contains(id);
             var isFocused = focused == id;
             var ui = Ui(id);
-            <div class="agent-card @(isPinned ? "pinned" : "") @(isFocused ? "focused" : "")"
+            var attachments = _pendingAttachments.GetOrCreateValue(session);
+            <div @key="session" class="agent-card @(isPinned ? "pinned" : "") @(isFocused ? "focused" : "")"
                  style="margin-left: @(depth * 28)px">
                 <div class="agent-head">
                     <span class="agent-name">
@@ -383,41 +384,23 @@ else
                             </div>
                         }
 
-                        @* MULTIMODAL (волна 2, паритет с чатом): чипы прикреплённых
-                           (ещё не отправленных) картинок. *@
-                        @if (GetPendingAttachments(id).Count > 0)
+                        @if (attachments.Count > 0)
                         {
                             <div class="ws-attach-chips">
-                                @foreach (var att in GetPendingAttachments(id))
+                                @foreach (var att in attachments)
                                 {
                                     <span class="attach-chip">
                                         <span>@(att.Caption ?? att.Path)</span>
                                         <button type="button" aria-label="Убрать вложение" title="Убрать вложение"
-                                                @onclick="() => RemoveAttachment(id, att)">✕</button>
+                                                @onclick="() => attachments.Remove(att)">✕</button>
                                     </span>
                                 }
                             </div>
                         }
 
-                        <div class="agent-send">
-                            <label class="btn btn-attach" title="Прикрепить картинку (png/jpeg/gif/webp)"
-                                   aria-label="Прикрепить картинку"
-                                   style="display:inline-flex;align-items:center;cursor:pointer;">
-                                📎
-                                <InputFile OnChange="e => OnAttachmentSelected(id, e)"
-                                           accept="image/png,image/jpeg,image/gif,image/webp"
-                                           style="display:none;" />
-                            </label>
-                            @* Файлы ЛЮБОГО типа (MULTIMODAL волна 5, паттерн QP
-                               AttachFiles): не-картинки уходят агенту анонсом
-                               <attachment path> в тексте — читает read_file'ом. *@
-                            <label class="btn btn-attach" title="Прикрепить файл любого типа (можно несколько; агент прочитает его сам)"
-                                   aria-label="Прикрепить файл"
-                                   style="display:inline-flex;align-items:center;cursor:pointer;">
-                                📄
-                                <InputFile OnChange="e => OnFileSelected(id, e)"
-                                           multiple style="display:none;" />
-                            </label>
+                        <div class="agent-send" data-chat-composer>
+                            <ChatFilePicker @key="attachments" Session="session" Pending="attachments"
+                                            OnStatus="message => ui.StatusText = message" />
                             <select class="effort-select" value="@(session.ReasoningEffortOverride ?? "")"
                                     @onchange="e => OnEffortChanged(session, e)"
                                     title="Усилие размышления для ходов этого агента: оверрайд значения профиля, действует со следующего хода. «профиль» — без оверрайда.">
@@ -529,15 +512,10 @@ else
 
     private readonly Dictionary<string, AgentUi> _uis = [];
 
-    /// <summary>Прикреплённые (ещё не отправленные) картинки по агентам.</summary>
-    private readonly Dictionary<string, List<ChatAttachment>> _pendingAttachments = [];
-
-    /// <summary>
-    /// MULTIMODAL волна 5: Ctrl+V — page-level paste-обработчик (chatPaste.
-    /// attachPage в scroll.js). Textarea композеров помечены data-paste-agent,
-    /// JS маршрутизирует файл нужному агенту через OnPastedFileForAgent.
-    /// </summary>
-    private DotNetObjectReference<Agents>? _selfRef;
+    // Сессии с одинаковым id не разделяют список вложений. После отправки
+    // новый список служит новым ключом загрузчика.
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<AgentSession, List<ChatAttachment>>
+        _pendingAttachments = new();
 
     private DateTime _lastDraftSave = DateTime.MinValue;
 
@@ -574,19 +552,6 @@ else
             }
 
             return;
-        }
-
-        // MULTIMODAL волна 5: Ctrl+V в композеры карточек — привязка один раз
-        // (page-level ref живёт вместе с компонентом; перерисовка списка его
-        // не сбрасывает, в отличие от per-element ссылок).
-        _selfRef ??= DotNetObjectReference.Create(this);
-        try
-        {
-            await JS.InvokeVoidAsync("chatPaste.attachPage", _selfRef);
-        }
-        catch
-        {
-            // JS недоступен — Ctrl+V не сработает, страница жива.
         }
 
         try
@@ -1178,150 +1143,6 @@ else
         }
     }
 
-    // — Вложения (MULTIMODAL, паритет с чатом; общее ядро — ChatAttachments) —
-
-    private List<ChatAttachment> GetPendingAttachments(string agentId) =>
-        _pendingAttachments.TryGetValue(agentId, out var list) ? list : [];
-
-    /// <summary>📎 — картинка (whitelist MIME). Сохранение — общий путь.</summary>
-    private async Task OnAttachmentSelected(string agentId, InputFileChangeEventArgs e)
-    {
-        var ui = Ui(agentId);
-        var file = e.File;
-
-        if (!Multimodal.AllowedMimeTypes.Contains(file.ContentType, StringComparer.OrdinalIgnoreCase))
-        {
-            ui.StatusText = $"Неподдерживаемый тип: {file.ContentType}";
-            StateHasChanged();
-            return;
-        }
-
-        await AddBrowserFileAsync(agentId, file);
-    }
-
-    /// <summary>
-    /// 📄 — файлы ЛЮБОГО типа (мультивыбор, паттерн QP AttachFiles). MIME не
-    /// фильтруем: не-картинки уходят агенту анонсом &lt;attachment&gt; при
-    /// отправке (ChatAttachments.PrepareSend).
-    /// </summary>
-    private async Task OnFileSelected(string agentId, InputFileChangeEventArgs e)
-    {
-        IReadOnlyList<IBrowserFile> files;
-        try
-        {
-            files = e.GetMultipleFiles(ChatAttachments.MaxFilesPerPick);
-        }
-        catch (InvalidOperationException)
-        {
-            Ui(agentId).StatusText =
-                $"Слишком много файлов за раз (лимит {ChatAttachments.MaxFilesPerPick})";
-            StateHasChanged();
-            return;
-        }
-
-        foreach (var file in files)
-        {
-            await AddBrowserFileAsync(agentId, file);
-        }
-    }
-
-    /// <summary>
-    /// Прочитать выбранный файл и положить в вложения ноды (общий путь
-    /// 📄/Ctrl+V; 📎 фильтрует MIME до вызова). Ошибки — в StatusText, рендер
-    /// явный (вызовы из обработчиков событий Blazor).
-    /// </summary>
-    private async Task AddBrowserFileAsync(string agentId, IBrowserFile file)
-    {
-        var ui = Ui(agentId);
-        if (file.Size > Multimodal.MaxUploadBytes)
-        {
-            ui.StatusText =
-                $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ): {file.Name}";
-            StateHasChanged();
-            return;
-        }
-
-        try
-        {
-            await using var ms = new MemoryStream();
-            await file.OpenReadStream(Multimodal.MaxUploadBytes).CopyToAsync(ms);
-            var bytes = ms.ToArray();
-
-            if (!_pendingAttachments.TryGetValue(agentId, out var list))
-            {
-                _pendingAttachments[agentId] = list = [];
-            }
-
-            list.Add(ChatAttachments.NewAttachment(Store, agentId, file.Name, file.ContentType, bytes));
-            ui.StatusText = "";
-        }
-        catch (Exception ex)
-        {
-            ui.StatusText = $"Не удалось прикрепить {file.Name}: {ex.Message}";
-        }
-
-        StateHasChanged();
-    }
-
-    /// <summary>
-    /// MULTIMODAL волна 5: Ctrl+V — файл из буфера в композер конкретного
-    /// агента (page-level обработчик chatPaste: textarea помечена
-    /// data-paste-agent, JS маршрутизирует по атрибуту). Картинка-whitelist —
-    /// multimodal-вложение; прочее — анонсируемый файл (&lt;attachment&gt; при
-    /// отправке). Вызывается из JS — перерисовка явная.
-    /// </summary>
-    [JSInvokable]
-    public void OnPastedFileForAgent(string agentId, string base64, string mime, string fileName)
-    {
-        var ui = Ui(agentId);
-
-        byte[] bytes;
-        try
-        {
-            bytes = Convert.FromBase64String(base64);
-        }
-        catch (FormatException)
-        {
-            ui.StatusText = "Не удалось прочитать файл из буфера";
-            StateHasChanged();
-            return;
-        }
-
-        if (bytes.LongLength > Multimodal.MaxUploadBytes)
-        {
-            ui.StatusText = $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ)";
-            StateHasChanged();
-            return;
-        }
-
-        try
-        {
-            if (!_pendingAttachments.TryGetValue(agentId, out var list))
-            {
-                _pendingAttachments[agentId] = list = [];
-            }
-
-            list.Add(ChatAttachments.NewAttachment(Store, agentId, fileName, mime, bytes));
-            ui.StatusText = "";
-        }
-        catch (Exception ex)
-        {
-            ui.StatusText = $"Не удалось прикрепить: {ex.Message}";
-        }
-
-        StateHasChanged();
-    }
-
-    private void RemoveAttachment(string agentId, ChatAttachment att)
-    {
-        if (_pendingAttachments.TryGetValue(agentId, out var list))
-        {
-            list.Remove(att);
-        }
-
-        StateHasChanged();
-    }
-
     // — Отправка, отмена, убийство —
 
     private void OnSendKey(KeyboardEventArgs e, AgentSession session)
@@ -1339,7 +1160,7 @@ else
         drafts.TryGetValue(key, out var text);
 
         // MULTIMODAL: отправить можно и без текста, если есть вложения.
-        var attachments = GetPendingAttachments(key);
+        var attachments = _pendingAttachments.GetOrCreateValue(session);
         if (string.IsNullOrWhiteSpace(text) && attachments.Count == 0)
         {
             return;
@@ -1347,7 +1168,7 @@ else
 
         // Агент мог быть убит между рендером и кликом (волна 2, P3-23):
         // Send бросил бы необработанное исключение в обработчике.
-        if (Supervisor.FindSession(session.Agent.Id) is null)
+        if (Projects.Active is not { } project || project.Supervisor.FindSession(session.Agent.Id) != session)
         {
             return;
         }
@@ -1357,11 +1178,11 @@ else
         // анонсом <attachment path> в ТЕКСТЕ (ChatAttachments, паттерн QP
         // SendNowAsync: агент читает read_file'ом).
         var (message, images) = ChatAttachments.PrepareSend(
-            text ?? "", attachments, Store, key, Multimodal);
-        Supervisor.Send(session.Agent.Id, message, "human",
+            text ?? "", attachments, project.Agents, key, Multimodal);
+        project.Supervisor.Send(session.Agent.Id, message, "human",
             attachments: images.Count > 0 ? images : null);
         drafts[key] = "";
-        _pendingAttachments.Remove(key);
+        _pendingAttachments.Remove(session);
 
         // Драфт очищен — пересчитаем высоту поля после рендера. Blazor ставит
         // value="" программно, БЕЗ события `input`, поэтому autoGrow сам не
@@ -1550,6 +1371,5 @@ else
     {
         Hub.Changed -= OnChanged;
         Hub.StreamChanged -= OnStreamChanged;
-        _selfRef?.Dispose();
     }
 }

@@ -1,0 +1,99 @@
+@inject ProjectRegistry Projects
+@inject MultimodalOptions Multimodal
+@implements IDisposable
+
+<label class="btn btn-attach" title="@($"Прикрепить картинку ({AllowedMimeHint})")"
+       aria-label="Прикрепить картинку" style="display:inline-flex;align-items:center;cursor:pointer;">
+    📎
+    <ChatInputFile OnReady="() => _imageReady = true" OnChange="e => AddFilesAsync(e, imagesOnly: true)"
+                   accept="@string.Join(',', Multimodal.AllowedMimeTypes)" style="display:none;" />
+</label>
+<label class="btn btn-attach" title="Прикрепить файл любого типа (можно несколько; агент прочитает его сам)"
+       aria-label="Прикрепить файл" style="display:inline-flex;align-items:center;cursor:pointer;">
+    📄
+    <ChatInputFile OnReady="() => _fileReady = true" OnChange="e => AddFilesAsync(e, imagesOnly: false)"
+                   multiple style="display:none;" data-chat-ready="@(_imageReady && _fileReady)"
+                   data-chat-pick="@_completed" data-max-files="@ChatAttachments.MaxFilesPerPick" />
+</label>
+<span @key="_completed" hidden role="alert" class="chat-status-error" data-upload-notice></span>
+
+@code {
+    // MainLayout и композер пересоздают компонент по ключам проекта и черновика.
+    [CascadingParameter] private ProjectContainer Project { get; set; } = default!;
+    [Parameter, EditorRequired] public AgentSession Session { get; set; } = default!;
+    [Parameter, EditorRequired] public List<ChatAttachment> Pending { get; set; } = default!;
+    [Parameter, EditorRequired] public EventCallback<string> OnStatus { get; set; }
+
+    private int _completed;
+    private bool _imageReady;
+    private bool _fileReady;
+    private bool _disposed;
+    private string AllowedMimeHint => string.Join(
+        '/', Multimodal.AllowedMimeTypes.Select(m => m.Contains('/') ? m[(m.IndexOf('/') + 1)..] : m));
+
+    private async Task AddFilesAsync(InputFileChangeEventArgs e, bool imagesOnly)
+    {
+        var (project, session, draft) = (Project, Session, Pending);
+        bool Current() => !_disposed && draft == Pending && session == Session
+            && Projects.Active == project && project.Supervisor.FindSession(session.Agent.Id) == session;
+
+        try
+        {
+            if (!Current()) return;
+            if (e.FileCount > ChatAttachments.MaxFilesPerPick)
+            {
+                await OnStatus.InvokeAsync($"Слишком много файлов за раз (лимит {ChatAttachments.MaxFilesPerPick})");
+                return;
+            }
+
+            var errors = new List<string>();
+            foreach (var file in e.GetMultipleFiles(ChatAttachments.MaxFilesPerPick))
+            {
+                if (!Current()) return;
+                var error = await AddFileAsync(file, imagesOnly, project, session, draft, Current);
+                if (error is not null) errors.Add(error);
+            }
+
+            if (Current()) await OnStatus.InvokeAsync(string.Join(" ", errors));
+        }
+        finally
+        {
+            // Сигнал scroll.js, разрешающий следующий выбор в этом композере.
+            _completed++;
+        }
+    }
+
+    private async Task<string?> AddFileAsync(IBrowserFile file, bool imagesOnly, ProjectContainer project,
+        AgentSession session, List<ChatAttachment> draft, Func<bool> current)
+    {
+        if (imagesOnly && !Multimodal.AllowedMimeTypes.Contains(file.ContentType, StringComparer.OrdinalIgnoreCase))
+            return $"Неподдерживаемый тип: {file.ContentType}";
+
+        var limit = Multimodal.MaxUploadBytes;
+        if (file.Size > limit)
+            return $"Файл крупнее лимита ({limit} байт): {file.Name}";
+
+        try
+        {
+            await using var stream = file.OpenReadStream(limit);
+            var bytes = new byte[checked((int)file.Size)];
+            await stream.ReadExactlyAsync(bytes);
+            if (!current()) return null;
+
+            Projects.WithActiveProject(project, () =>
+            {
+                if (!current()) return;
+                var attachment = ChatAttachments.NewAttachment(
+                    project.Agents, session.Agent.Id.Value, file.Name, file.ContentType, bytes);
+                if (current()) draft.Add(attachment);
+            });
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return $"Не удалось прикрепить {file.Name}: {ex.Message}";
+        }
+    }
+
+    public void Dispose() => _disposed = true;
+}
