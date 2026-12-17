@@ -13,6 +13,7 @@ namespace Shoggoth.Core.Slots;
 public sealed partial class SlotManager
 {
     public ModelProfiles ModelProfiles { get; }
+    public event Action? EnabledChanged;
 
     private readonly List<ServerEndpoint> _endpoints;
     private readonly Dictionary<string, EndpointHealth> _health;
@@ -97,6 +98,7 @@ public sealed partial class SlotManager
     /// </summary>
     public bool SetEnabled(string id, bool enabled)
     {
+        bool changed;
         lock (_gate)
         {
             var endpoint = _endpoints.Find(e => e.Id == id);
@@ -105,11 +107,13 @@ public sealed partial class SlotManager
                 return false;
             }
 
+            changed = endpoint.Enabled != enabled;
             endpoint.Enabled = enabled;
             if (!enabled && endpoint.ExactRouting) _gates[id].RejectWaiters();
             Dispatch();
-            return true;
         }
+        if (changed) Events.SafeEvents.Invoke(EnabledChanged);
+        return true;
     }
 
     /// <summary>
