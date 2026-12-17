@@ -51,6 +51,25 @@ public class LiveHubTests : IDisposable
     }
 
     [Fact]
+    public async Task WarmSlotShowsHeldServerAfterReplyAndDisappearsOnKill()
+    {
+        _supervisor.RegisterProfile(new AgentProfile { Id = "director", Name = "Director", SystemPrompt = "Ты — директор." });
+        var id = _supervisor.Spawn("worker", "Child", spawnedBy: _supervisor.Spawn("director", "Parent"));
+        var session = _supervisor.GetSession(id);
+        _supervisor.SetFinalAnswerToUser(id, true);
+        _llm.EnqueueText("Готово");
+        await _supervisor.RunTurnAsync(id);
+        var lease = Assert.Single(_slots.Usage.List());
+        var other = new AgentSupervisor(_tools, new FileEventLog(new JsonFileStore(_root)), _kanban, _slots);
+        Assert.Null(AgentEfficiencyReport.WarmSlot(other, session, [lease]));
+        var expected = ("test", "[0] ⏸", "off", "Ответ завершён. Между ходами хост удерживает для агента локальный слот сервера test.");
+        Assert.Equal(expected, AgentEfficiencyReport.WarmSlot(_supervisor, session, [lease]));
+        Assert.Equal("⏸", AgentEfficiencyReport.WarmSlot(_supervisor, session, [lease, lease])?.Slot);
+        await _supervisor.Kill(id);
+        Assert.Null(AgentEfficiencyReport.WarmSlot(_supervisor, session, [lease]));
+    }
+
+    [Fact]
     public void TwoAgentsAndAnIterationBoundaryRespectBothRefreshIntervals()
     {
         var a = AgentId.New();
