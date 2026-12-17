@@ -212,6 +212,23 @@ public class AgentEfficiencyReportTests
     }
 
     [Fact]
+    public void ServerPriorityDistinguishesHealthFromDisabledAndUnroutableEndpoints()
+    {
+        var slots = new SlotManager([new ServerEndpoint { Id = "A", BaseUrl = "http://localhost" }],
+            _ => throw new InvalidOperationException(), failureThreshold: 1);
+        Assert.Equal(("off", "Первый в списке — X. Сейчас недоступен для выбора."), AgentEfficiencyReport.ServerPriority(slots, "X"));
+        Assert.Equal(("ok", "Первый в списке — A. По данным хоста сервер доступен. Свободный слот не гарантирован."),
+            AgentEfficiencyReport.ServerPriority(slots, "A"));
+        slots.SetRouting(direct: false, gateway: true);
+        Assert.Equal(("off", "Первый в списке — A. Сейчас недоступен для выбора."), AgentEfficiencyReport.ServerPriority(slots, "A"));
+        slots.SetRouting(direct: true, gateway: false);
+        slots.ReportFailure("A");
+        Assert.Equal(("err", "Первый в списке — A. По данным хоста сервер недоступен."), AgentEfficiencyReport.ServerPriority(slots, "A"));
+        slots.SetEnabled("A", false);
+        Assert.Equal(("off", "Первый в списке — A. Выбор сервера отключён в настройках."), AgentEfficiencyReport.ServerPriority(slots, "A"));
+    }
+
+    [Fact]
     public void AGlobalQueuePositionIsSuppressedUntilThePreviousProjectReleasesTheSameId()
     {
         var wait = new SlotWait("secret", true, 3);

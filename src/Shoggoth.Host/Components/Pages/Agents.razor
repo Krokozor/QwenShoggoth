@@ -178,7 +178,7 @@ else
                        контроль; полный список — в «Настройках ноды». *@
                     <div class="popup-group">
                         <button class="btn btn-xs ws-server-pin-btn"
-                                title="Серверы для ходов этого чата: — = сервер выбирает сам (профиль/глобал); голова списка легла — ходы уходят на следующий доступный. Кнопка питания в списке — включить/выключить сервер. Переключение во время хода действует со следующего шага генерации — останавливать ход не нужно"
+                                title="Выберите сервер для чата. «Авто» возвращает настройки профиля или общие приоритеты. Кнопка питания разрешает или запрещает выбор сервера во всех чатах. Смена выбора не прерывает текущую генерацию."
                                 @onclick="() => ToggleServerMenu(id)">
                             🖥 @(session.Agent.ServerPreference is { Count: > 0 } headPref ? ServerLabel(headPref[0]) : "авто")
                             <span class="caret">▾</span>
@@ -966,17 +966,8 @@ else
         if (Supervisor.EffectiveServerPreference(session) is { Count: > 0 } preference)
         {
             var head = preference[0];
-            if (Slots.IsEndpointDisabled(head))
-            {
-                return new SlotChipView(head, "", "err",
-                    $"Голова списка серверов — {head}, но он выключен вручную — ходы уходят на следующий доступный. Включите сервер в настройках или поправьте список.");
-            }
-
-            return Slots.GetState(head) == EndpointState.Up
-                ? new SlotChipView(head, "", "ok",
-                    $"Голова списка серверов — {head} (Up). Ходы пойдут на него, когда освободится слот.")
-                : new SlotChipView(head, "", "err",
-                    $"Голова списка серверов — {head}, но он лежит — ходы уходят на следующий доступный из списка.");
+            var hint = AgentEfficiencyReport.ServerPriority(Slots, head);
+            return new SlotChipView(head, "", hint.DotClass, hint.Title);
         }
 
         return null;
