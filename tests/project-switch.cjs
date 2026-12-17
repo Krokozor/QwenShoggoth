@@ -247,7 +247,9 @@ async function check() {
       document.querySelector('.project-name')?.textContent === ${JSON.stringify(project.name)}`), project.name)
     assert.deepEqual(await run('window.foreignIds'), [], 'Foreign agent rendered on the previous canvas')
     const agents = await api('/api/agents')
-    assert.deepEqual(Object.keys(await run(layout)).filter(id => id !== '__files').sort(), agents.map(a => a.id).sort())
+    // На канвасе живут не только агенты: узел __files и щупальце TODO-плана
+    // (todo-<agentId>, см. feat 9eba347) — не записи /api/agents.
+    assert.deepEqual(Object.keys(await run(layout)).filter(id => id !== '__files' && !id.startsWith('todo-')).sort(), agents.map(a => a.id).sort())
   }
   assert.deepEqual(await run(layout), positions, 'Beta node positions changed after switching back')
   await api('/api/agents/' + worker.id + '/kill', {})
