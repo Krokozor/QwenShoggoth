@@ -47,12 +47,9 @@ else
         {
             <span class="badge state-Waiting" role="status" title="Сервер @wait.ServerId · занятые слоты в число ожидающих не входят">@wait.Label</span>
         }
-        @if (HeadOffline(session))
+        @if (ChatStyle.ServerChoice(Supervisor.EffectiveServerPreference(session), session.LastServerId) is { } choice)
         {
-            <span class="badge badge-down"
-                  title="Голова списка серверов лёг/выключена — ходы уходят на @(session.LastServerId). Пока сервер не восстановится, чат работает на следующем доступном из списка.">
-                голова списка оффлайн: @session.LastServerId
-            </span>
+            <span class="badge" title="@choice.Title">@choice.Text</span>
         }
         @if (session.Agent.CurrentTaskId is { } task)
         {
@@ -1457,15 +1454,6 @@ else
     }
 
     // — Приоритеты серверов чата (CHAT_SLOTS + SERVER_PREFERENCE) —
-
-    /// <summary>
-    /// Голова эффективного списка серверов оффлайн — ходы ушли на следующий
-    /// доступный (LastServerId). Авто (пустой список) — бейджа нет.
-    /// </summary>
-    private bool HeadOffline(AgentSession session) =>
-        Supervisor.EffectiveServerPreference(session) is { Count: > 0 } pref
-        && session.LastServerId is { } last
-        && last != pref[0];
 
     /// <summary>Быстрый контроль: выбор одного = оверрайд, пусто = наследовать профиль.</summary>
     private void OnServerPreferenceChanged(IReadOnlyList<string> ids)

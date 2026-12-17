@@ -82,6 +82,24 @@ public class ChatStyleTests
         Assert.Equal("от abcdef12", ChatStyle.UserSignature("agent:abcdef12"));
     }
 
+    [Fact]
+    public void ServerChoice_ShowsLastSelectionAndCurrentFirstServer()
+    {
+        Assert.Equal(("Последний выбор — B", "Сейчас первым в списке стоит A."),
+            ChatStyle.ServerChoice(["A"], "B"));
+        Assert.Equal(("Последний выбор — A", "Сейчас первым в списке стоит B."),
+            ChatStyle.ServerChoice(["B", "A"], "A"));
+    }
+
+    [Fact]
+    public void ServerChoice_HiddenForAutoMissingOrMatchingSelection()
+    {
+        Assert.Null(ChatStyle.ServerChoice(null, "B"));
+        Assert.Null(ChatStyle.ServerChoice([], "B"));
+        Assert.Null(ChatStyle.ServerChoice(["A"], null));
+        Assert.Null(ChatStyle.ServerChoice(["A", "B"], "A"));
+    }
+
     // — AssistantSignature —
 
     [Fact]
