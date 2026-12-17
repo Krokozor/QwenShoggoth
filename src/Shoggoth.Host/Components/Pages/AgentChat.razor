@@ -363,7 +363,8 @@ else
     }
 
     @* MULTIMODAL (волна 2) + волна 5: чипы прикреплённых (ещё не отправленных)
-       картинок и файлов любого типа. *@
+       картинок и файлов любого типа. Картинки-whitelist — с миниатюрой
+       (превью через /api/agents/{id}/data). *@
     @if (pendingAttachments.Count > 0)
     {
         <div class="chat-attachments-pending" style="display:flex;flex-wrap:wrap;gap:6px;margin:4px 0;">
@@ -371,6 +372,12 @@ else
             {
                 <span class="attach-chip"
                       style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:1px solid var(--border,#ccc);border-radius:6px;font-size:12px;">
+                    @if (att.Mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        <img class="attach-thumb"
+                             src="/api/agents/@Uri.EscapeDataString(AgentId)/data?path=@Uri.EscapeDataString(att.Path)"
+                             alt="@att.Caption" title="@att.Caption" />
+                    }
                     <span>@(att.Caption ?? att.Path)</span>
                     <button type="button" title="Убрать вложение"
                             style="border:none;background:none;cursor:pointer;color:inherit;padding:0;"

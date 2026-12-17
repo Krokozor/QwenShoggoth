@@ -22,6 +22,8 @@
         {
             <small class="muted">@Todo.DoneCount/@Todo.Items.Count</small>
         }
+        <button class="btn btn-icon ws-todo-close" title="Скрыть ноду (открыть снова — кнопка «☑ TODO» в шапке агента)"
+                @onclick="() => OnClose.InvokeAsync()" @onclick:stopPropagation="true">×</button>
     </Header>
     <Body>
         <AgentTodoPanel AgentId="@AgentId" ShowClose="false" />
@@ -29,6 +31,8 @@
 </WorkspaceNode>
 
 @code {
+    /// <summary>Запрос на скрытие ноды (кнопка «×» в шапке).</summary>
+    [Parameter] public EventCallback OnClose { get; set; }
     [Parameter] public required string NodeId { get; init; }
     [Parameter] public string? ParentId { get; init; }
 

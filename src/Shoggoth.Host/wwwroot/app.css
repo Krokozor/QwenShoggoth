@@ -3320,6 +3320,21 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     padding: 0;
 }
 
+/* Миниатюра прикреплённой картинки (композер ноды и чата агента):
+   маленькое превью из uploads/ (/api/agents/{id}/data). */
+.attach-thumb {
+    width: 36px;
+    height: 36px;
+    object-fit: cover;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    flex-shrink: 0;
+}
+
+.attach-chip-image {
+    gap: 6px !important;
+}
+
 /* Общий оверлей-ридер (ReaderOverlay.razor): закреплённые файлы workspace
    и результаты тулз в чате — одна реализация (TOOL_VISIBILITY волна 1). */
 
@@ -4522,7 +4537,6 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
 }
 
 /* ── Нода TODO-плана (T-5): «тентакль с записной книжкой» ───────────────── */
-/* Свиток-пергамент: тёплый янтарный акцент, узкая колонка списка целей. */
 .ws-node-todo {
     width: 320px;
     height: auto;
@@ -4556,6 +4570,11 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     background: linear-gradient(180deg, transparent, var(--warn), transparent);
     opacity: 0.7;
     pointer-events: none;
+}
+
+/* Кнопка «×» (скрыть ноду) — прижата вправо в шапке. */
+.ws-todo-close {
+    margin-left: auto;
 }
 
 /* Живой хвост лога: моноширинный, фикс-высота, скролл. */
