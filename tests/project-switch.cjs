@@ -53,6 +53,34 @@ async function run(expression) {
   return response.result.value
 }
 
+async function checkAgentChat() {
+  await api('/api/projects', {name:'Project Chat'})
+  const {id:a} = await api('/api/agents', {profileId:'worker', name:'Agent A', persistent:true})
+  const {id:b} = await api('/api/agents', {profileId:'worker', name:'Agent B', persistent:true})
+  const input = "document.querySelector('textarea[data-paste-agent]')"
+  const saved = id => run(`localStorage.getItem('shoggoth.chat.draft.${id}')`)
+  async function switchChat(id, draft) {
+    await run(`window.Blazor.navigateTo('/agents/${id}/chat')`)
+    await until(() => run(`${input}?.dataset.pasteAgent === '${id}' && ${input}.value === '${draft}'`), draft + ' in chat ' + id)
+  }
+  await send('Page.navigate', {url: origin + '/agents/' + a + '/chat'})
+  await until(() => run(`${input}?.dataset.pasteAgent === '${a}' && !!${input}.__chatPasteRef`), 'Agent A ready')
+  await run(`localStorage.setItem('shoggoth.chat.draft.${b}', 'draft-B')`)
+  await run(`{
+    ${input}.value = 'draft-A'
+    ${input}.dispatchEvent(new Event('input', {bubbles:true}))
+    const clipboardData = new DataTransfer()
+    clipboardData.items.add(new File(['A'], 'a.txt', {type:'text/plain'}))
+    ${input}.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true}))
+  }`)
+  const chip = "document.querySelector('.chat-attachments-pending .attach-chip')"
+  await until(() => run(chip + "?.textContent.includes('a.txt')"), 'Agent A attachment')
+  await switchChat(b, 'draft-B')
+  assert.equal(await run('!!' + chip), false)
+  await switchChat(a, 'draft-A')
+  assert.deepEqual([await saved(a), await saved(b)], ['draft-A', 'draft-B'])
+}
+
 async function api(url, body) {
   const res = await fetch(origin + url, body === undefined ? {} : {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
@@ -75,6 +103,7 @@ async function check() {
     else resolve(msg.result)
   }
   await new Promise(resolve => { socket.onopen = resolve })
+  await checkAgentChat()
   const beta = await api('/api/projects', {name:'Project Beta'})
   assert.equal((await api('/api/board', {title:'Beta-title', description:'Beta-description'})).id, 'T-1')
   await api('/api/projects', {name:'Project Alpha'})

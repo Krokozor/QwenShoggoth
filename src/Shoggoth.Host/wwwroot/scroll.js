@@ -257,6 +257,7 @@ async function uploadFilesToComposer(files, el) {
     }
 
     for (const file of files) {
+        if (elementRef && !el.isConnected) return;
         try {
             const form = new FormData();
             form.append('file', file, file.name || 'paste');
@@ -278,6 +279,7 @@ async function uploadFilesToComposer(files, el) {
 
             const info = await response.json();
             if (elementRef) {
+                if (!el.isConnected) return;
                 await elementRef.invokeMethodAsync(
                     'OnUploadedFile', info.path, info.mime, info.size, info.name);
             } else {
@@ -285,6 +287,7 @@ async function uploadFilesToComposer(files, el) {
                     'OnUploadedFileForAgent', target, info.path, info.mime, info.size, info.name);
             }
         } catch (err) {
+            if (elementRef && !el.isConnected) return;
             // Сервер/компонент недоступны — best-effort: статус покажет Blazor-страница.
             console.error('chatPaste: не удалось загрузить файл в буфер вложений', err);
         }
