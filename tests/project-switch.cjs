@@ -10,10 +10,15 @@ const dll = path.resolve(process.argv[2])
 const chromePath = process.env.CHROME_BIN || path.join(process.env.LOCALAPPDATA,
   'ms-playwright/chromium_headless_shell-1223/chrome-headless-shell-win64/chrome-headless-shell.exe')
 assert(fs.existsSync(dll) && fs.existsSync(chromePath))
+const widgets = []
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qs-ui-check-'))
 const dataDir = path.join(root, 'data')
 const configDir = path.join(root, 'config')
+widgets.push({surface:'agents-card', id:'menu', side:'left', visible:true, order:1},
+             {surface:'agents-card', id:'todo', side:'left', visible:true, order:0},
+             {surface:'agents-card', id:'state', visible:false})
 fs.mkdirSync(configDir)
+fs.writeFileSync(path.join(configDir, 'toolbar.json'), JSON.stringify({widgets}))
 const host = spawn('dotnet', [dll, '--urls', 'http://127.0.0.1:0', '--Shoggoth:RepoRoot', root,
   '--Shoggoth:DataDirectory', dataDir, '--Shoggoth:ConfigDirectory', configDir,
   '--Shoggoth:ServerUrl', 'http://127.0.0.1:1/v1'],
@@ -77,6 +82,17 @@ async function check() {
   await new Promise(resolve => { socket.onopen = resolve })
   const beta = await api('/api/projects', {name:'Project Beta'})
   assert.equal((await api('/api/board', {title:'Beta-title', description:'Beta-description'})).id, 'T-1')
+  await api('/api/agents/' + (await api('/api/agents'))[0].id + '/todo', {todos:[{content:'Проверить длинное название задачи в меню', status:'in_progress'}]})
+  await send('Emulation.setDeviceMetricsOverride', {width:640, height:900, deviceScaleFactor:1, mobile:false})
+  await send('Page.navigate', {url: origin + '/agents'})
+  await until(() => run("!!window.uiPrefs?._handler && !!document.querySelector('.agent-head .spacer')"), 'agent card')
+  assert.equal(await run(`document.querySelectorAll('.agent-head .badge[class*="state-"]').length`), 0, 'agents-card state')
+  assert(await run(`!!document.querySelector('.agent-head .badge[title^="TODO"] ~ .popup-group ~ .spacer')`), 'TODO before menu on the left')
+  await run(`document.querySelector('.agent-head [aria-label="Операции над агентом"]').click()`)
+  await until(() => run("document.querySelector('.agent-head .popup-menu')?.getBoundingClientRect().right <= innerWidth"), 'menu fits')
+  await send('Emulation.clearDeviceMetricsOverride')
+  await send('Page.navigate', {url: origin + '/workspace'})
+  await until(() => run(`!!document.querySelector('.ws-node-header:has(.badge[class*="state-"]) button[aria-label="Операции над нодой"]')`), 'Workspace state and menu')
   await api('/api/projects', {name:'Project Alpha'})
   assert.equal((await api('/api/board', {title:'Alpha-title', description:'Alpha-description'})).id, 'T-1')
   await send('Page.navigate', {url: origin + '/tasks/T-1'})
