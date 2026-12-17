@@ -1962,20 +1962,8 @@
         if (Supervisor.EffectiveServerPreference(session) is { Count: > 0 } preference)
         {
             var head = preference[0];
-
-            // SERVER_TOGGLE: выключенный сервер — отдельный случай (не «лежит»,
-            // а выключен вручную): ходы уходят на следующий доступный.
-            if (Slots.IsEndpointDisabled(head))
-            {
-                return new SlotChipView(head, "", "err",
-                    $"Голова списка серверов — {head}, но он выключен вручную — ходы уходят на следующий доступный. Включите сервер в настройках или поправьте список.");
-            }
-
-            return Slots.GetState(head) == EndpointState.Up
-                ? new SlotChipView(head, "", "ok",
-                    $"Голова списка серверов — {head} (Up). Ходы пойдут на него, когда освободится слот.")
-                : new SlotChipView(head, "", "err",
-                    $"Голова списка серверов — {head}, но он лежит — ходы уходят на следующий доступный из списка.");
+            var hint = AgentEfficiencyReport.ServerPriority(Slots, head);
+            return new SlotChipView(head, "", hint.DotClass, hint.Title);
         }
 
         return null;

@@ -51,6 +51,19 @@ public sealed record AgentEfficiencyReport(string Sample, bool Measured, IReadOn
     public static SlotWait? QueueFor(ProjectRegistry projects, SlotManager slots, AgentSession session) =>
         slots.QueueFor(session.Agent.Id.Value) is { } wait && OwnsSlot(projects, session) ? wait : null;
 
+    public static (string DotClass, string Title) ServerPriority(SlotManager slots, string head)
+    {
+        var prefix = $"Первый в списке — {head}.";
+        var endpoint = slots.RoutedEndpoints.FirstOrDefault(e => e.Id == head);
+        if (endpoint is null)
+            return ("off", $"{prefix} Сейчас недоступен для выбора.");
+        if (!endpoint.Enabled)
+            return ("off", $"{prefix} Выбор сервера отключён в настройках.");
+        return slots.GetState(head) == EndpointState.Up
+            ? ("ok", $"{prefix} По данным хоста сервер доступен. Свободный слот не гарантирован.")
+            : ("err", $"{prefix} По данным хоста сервер недоступен.");
+    }
+
     public static AgentEfficiencyReport Build(EfficiencyHistory history, bool hypotheses = false)
     {
         var calls = history.Points.Where(p => p.Position > 0).ToArray();
