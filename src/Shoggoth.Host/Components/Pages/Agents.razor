@@ -941,14 +941,12 @@ else
     /// <summary>Чип серверного слота: id сервера, индекс слота, класс точки, тултип.</summary>
     private sealed record SlotChipView(string ServerId, string Slot, string DotClass, string Title);
 
-    /// <summary>
-    /// Чип серверного слота карточки (паритет с /workspace): живая аренда слота
-    /// (агент держит его прямо сейчас — пульс) либо голова списка приоритетов
-    /// (точка Up/Down).
-    /// </summary>
     private SlotChipView? SlotChip(AgentSession session)
     {
-        var lease = Slots.Usage.List().FirstOrDefault(l => l.AgentId == session.Agent.Id.Value);
+        var usage = Slots.Usage.List();
+        if (AgentEfficiencyReport.WarmSlot(Supervisor, session, usage) is { } warm)
+            return new(warm.ServerId, warm.Slot, warm.DotClass, warm.Title);
+        var lease = usage.FirstOrDefault(l => l.AgentId == session.Agent.Id.Value);
         if (lease is not null && AgentEfficiencyReport.OwnsSlot(Projects, session))
         {
             var slot = lease.Capacity >= 2 && lease.SlotIndex >= 0

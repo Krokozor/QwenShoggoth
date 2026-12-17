@@ -125,7 +125,7 @@
             else
             {
                 var ui = Ui(node.Id);
-                var wait = Slots.QueueFor(node.Id);
+                var wait = node.Session is { } queued ? AgentEfficiencyReport.QueueFor(Projects, Slots, queued) : null;
                 @* CHAT_STYLE_EDGES: цвет рамки ноды = цвет профиля (волна 3);
                    data-flow-in — рёбра-потоки «кто писал в эту ноду» (волна 4,
                    формат "fromId:epochMs,...", свежесть считает workspace.js). *@
@@ -175,10 +175,6 @@
                                     <span class="badge state-@node.State">@node.State</span>
                                     break;
                                 case "slot":
-                                    @* CHAT_SLOTS: чип серверного слота — «где
-                                       этот агент трудится сейчас». Живая аренда
-                                       (агент держит слот) — пульс; пин — точка
-                                       Up/Down. Нет пина и аренды — чипа нет. *@
                                     @if (wait is null && SlotChip(node) is { } chip)
                                     {
                                         <span class="badge ws-slot-chip" title="@chip.Title">
@@ -1822,10 +1818,7 @@
     }
 
     /// <summary>
-    /// Чип серверного слота в заголовке ноды (CHAT_SLOTS): «где этот агент
-    /// трудится сейчас». Приоритет: живая аренда (агент держит слот endpoint'а
-    /// прямо сейчас — пульс) > пин (точка Up/Down). Нет пина и аренды — чипа
-    /// нет: селект в хедере показывает «— (авто)».
+    /// Аренда во время хода или между ходами, иначе первый сервер в списке.
     /// Индекс слота ([0]/[1] — какой кеш-слот ушёл агенту) показывается только
     /// у много слотовых серверов: у одно слотового он всегда [0] и только шумит.
     /// </summary>
@@ -1836,11 +1829,11 @@
             return null;
         }
 
-        // Живая аренда: агент держит слот сервера (стрим идёт). Учёт аренд
-        // ведётся SlotManager.Usage (§16.2); меняется во время хода — чип
-        // оживает на перерисовках StreamChanged/SessionsChanged.
-        var lease = Slots.Usage.List().FirstOrDefault(l => l.AgentId == node.Id);
-        if (lease is not null)
+        var usage = Slots.Usage.List();
+        if (AgentEfficiencyReport.WarmSlot(Supervisor, session, usage) is { } warm)
+            return new(warm.ServerId, warm.Slot, warm.DotClass, warm.Title);
+        var lease = usage.FirstOrDefault(l => l.AgentId == node.Id);
+        if (lease is not null && AgentEfficiencyReport.OwnsSlot(Projects, session))
         {
             var slot = lease.Capacity >= 2 && lease.SlotIndex >= 0
                 ? $"[{lease.SlotIndex}]"

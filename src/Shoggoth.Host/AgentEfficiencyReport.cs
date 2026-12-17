@@ -37,6 +37,16 @@ public sealed record AgentEfficiencyReport(string Sample, bool Measured, IReadOn
         return retry ? slot is null ? pause : $"{slot} {pause}" : slot;
     }
 
+    public static (string ServerId, string Slot, string DotClass, string Title)? WarmSlot(AgentSupervisor active, AgentSession session, IReadOnlyList<SlotLease> usage)
+    {
+        if (session.Running || session.Compacting || session.HeldSlotLease is not { IsHeld: true } held
+            || active.FindSession(session.Agent.Id) != session)
+            return null;
+        var matches = usage.Where(l => l.AgentId == session.Agent.Id.Value && l.ServerId == held.ServerId).ToArray();
+        var slot = matches is [{ Capacity: > 1, SlotIndex: >= 0 } lease] ? $"[{lease.SlotIndex}] ⏸" : "⏸";
+        return (held.ServerId, slot, "off", $"Ответ завершён. Между ходами хост удерживает для агента локальный слот сервера {held.ServerId}.");
+    }
+
     // SlotManager общий. Pause только запросил отмену, и у предыдущего
     // проекта ещё может оставаться позиция или аренда с тем же коротким ID.
     public static bool OwnsSlot(ProjectRegistry projects, AgentSession session)
