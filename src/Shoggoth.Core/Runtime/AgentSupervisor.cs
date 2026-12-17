@@ -1614,6 +1614,15 @@ public sealed class AgentSupervisor
             trace = new TurnRecorder(id.Value, session.Agent.CurrentTaskId);
         }
 
+        // Настройки выбора и повторов действуют со следующего хода (DESIGN §16.1).
+        // Сам список серверов перечитываем при каждой попытке аренды.
+        var retryPolicy = _hostOptions?.SnapshotRetryPolicy() ?? RetryPolicySnapshot.Default;
+        var strategy = CompactionStrategies.Normalize(_hostOptions?.CompactionStrategy)
+            == CompactionStrategies.FirstWithoutCompaction
+                ? SlotManager.CompactionStrategy.FirstWithoutCompaction
+                : SlotManager.CompactionStrategy.CompressOnFirstMatch;
+        var skipBusy = _hostOptions?.SkipBusyServers ?? false;
+
         session.Turns.Publish(_store as ITurnTraceStore, trace.Start);
         try
         {
@@ -1673,7 +1682,8 @@ public sealed class AgentSupervisor
             // «Список исчерпан» (SERVER_PREFERENCE) — ретраится политикой: агент ЖДЁТ
             // восстановления сервера, а не падает на авто-выбор. requirements уходят
             // в аренду — без них device-routing (#73) для хода мёртв.
-            turnLease = await AcquireTurnLeaseWithRetryAsync(session, requirements, linkedCts.Token);
+            turnLease = await AcquireTurnLeaseWithRetryAsync(
+                session, requirements, strategy, skipBusy, retryPolicy, linkedCts.Token);
 
             // Горячая смена сервера (CHAT_SLOTS волна 4): перед каждым шагом
             // генерации клиент хода перечитывает пиннинг чата — переключение
@@ -1716,9 +1726,6 @@ public sealed class AgentSupervisor
             // persistent (пока не освободится слот или не выйдет
             // PersistentRetryMaxMinutes — кап от бесконечных циклов). По
             // исчерпании бюджета — ошибка (исключение уйдёт во внешний catch).
-            // Снапшот на старте хода (issue #51, DESIGN §16.1): смена настроек
-            // в UI действует со следующего хода, текущий идёт в стабильном наборе.
-            var retryPolicy = _hostOptions?.SnapshotRetryPolicy() ?? RetryPolicySnapshot.Default;
             migrator.RetryPolicy = retryPolicy;
             while (true)
             {
@@ -2913,17 +2920,15 @@ public sealed class AgentSupervisor
     /// какая модель нужна задаче.
     /// </summary>
     private async Task<SlotManager.TurnSlotLease> AcquireTurnLeaseWithRetryAsync(
-        AgentSession session, TurnRequirements requirements, CancellationToken cancellationToken)
+        AgentSession session, TurnRequirements requirements, SlotManager.CompactionStrategy strategy,
+        bool skipBusy, RetryPolicySnapshot retryPolicy, CancellationToken cancellationToken)
     {
-        var budget = new TurnRetryBudget
-        {
-            Policy = _hostOptions?.SnapshotRetryPolicy() ?? RetryPolicySnapshot.Default,
-        };
+        var budget = new TurnRetryBudget { Policy = retryPolicy };
         while (true)
         {
             try
             {
-                return AcquireOrReuseTurnLease(session, requirements);
+                return AcquireOrReuseTurnLease(session, requirements, strategy, skipBusy);
             }
             catch (ServerListUnavailableException) when (
                 budget.CanRetry && !cancellationToken.IsCancellationRequested)
@@ -2950,15 +2955,10 @@ public sealed class AgentSupervisor
     /// и сервисных вызовов) возвращает <see cref="SlotManager.TurnSlotLease"/>: слот
     /// держится между итерациями хода и освобождается явно по интенту финального ответа.
     /// </summary>
-    private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(AgentSession session, TurnRequirements requirements)
+    private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(
+        AgentSession session, TurnRequirements requirements, SlotManager.CompactionStrategy strategy, bool skipBusy)
     {
         var preference = EffectiveServerPreference(session);
-        // Настройки из HostOptions: стратегия сжатия + «пропускать занятые» (settings.json → UI).
-        var strategy = CompactionStrategies.Normalize(_hostOptions?.CompactionStrategy)
-            == CompactionStrategies.FirstWithoutCompaction
-                ? SlotManager.CompactionStrategy.FirstWithoutCompaction
-                : SlotManager.CompactionStrategy.CompressOnFirstMatch;
-        var skipBusy = _hostOptions?.SkipBusyServers ?? false;
         // Тёплую аренду проверяем по тем же условиям нового хода, что и свежую.
         var held = session.TakeHeldSlot();
         if (held is { IsHeld: true })

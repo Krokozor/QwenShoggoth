@@ -125,6 +125,34 @@ public class RetryPolicyTests : IDisposable
     }
 
     [Fact]
+    public async Task FirstLeaseWait_PolicyChangeAppliesNextTurn()
+    {
+        var failure = new LlmHttpStatusException(500, "server error");
+        var llm = new FlakyLlmClient(1, failure, failuresAfterSuccess: 1);
+        var options = new HostRuntimeOptions { RetryMaxAttempts = 1, RetryBackoffBaseMs = 1, RetryBackoffMaxMs = 1 };
+        var supervisor = CreateSupervisor(llm, null, options);
+        var id = supervisor.Spawn("worker", "Воркер");
+        supervisor.ServerPreference.AllowedEndpoints = ["offline"];
+        int? attemptsAtChange = null;
+        supervisor.SessionsChanged += () =>
+        {
+            if (attemptsAtChange is not null || !supervisor.GetSession(id).WaitingForSlot) return;
+            attemptsAtChange = llm.Attempts;
+            options.ApplyRetryPolicy(RetryModes.FailFast, 1, 1, 1, 30);
+            supervisor.ServerPreference.AllowedEndpoints = ["test"];
+        };
+
+        var first = await supervisor.RunTurnAsync(id);
+        Assert.Equal(0, attemptsAtChange);
+        Assert.Null(first.Error);
+        Assert.Equal(2, llm.Attempts);
+
+        var second = await supervisor.RunTurnAsync(id);
+        Assert.Equal(failure.Message, second.Error);
+        Assert.Equal(3, llm.Attempts);
+    }
+
+    [Fact]
     public async Task NextTurn_UsesNewSettings()
     {
         // Сохранённый mid-turn failfast действует со следующего хода: второй ход

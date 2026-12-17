@@ -785,6 +785,50 @@ public sealed class AutoRoutingTests
         Assert.Equal(0, slots.GetGate("b")!.Active);
     }
 
+    [Theory]
+    [InlineData("a")] // занят
+    [InlineData("b")] // только со сжатием
+    public async Task LeaseRetryKeepsTurnSettingsButFollowsUpdatedPreference(string preferred)
+    {
+        var receiver = new Receiver { Reply = _ => ReplyText("ok") };
+        var slots = Setup(receiver);
+        slots.SlotWaitTimeout = TimeSpan.FromSeconds(2);
+        var b = Endpoint("b");
+        b.ContextLimit = 5600;
+        slots.SyncGateway([(Endpoint(), 1), (b, 1), (Endpoint("c"), 1)],
+            Snapshot(Device(1, "a"), Device(2, "b"), Device(3, "c")));
+        var gate = slots.GetGate("a")!;
+        await gate.AcquireAsync(0);
+        slots.QueueChanged += () => { if (slots.WaitingFor("a") > 0) gate.Release(); };
+        var root = Directory.CreateTempSubdirectory("shoggoth-supervisor");
+        try
+        {
+            var options = new HostRuntimeOptions { RetryMaxAttempts = 1, RetryBackoffBaseMs = 1,
+                SkipBusyServers = true, CompactionStrategy = CompactionStrategies.FirstWithoutCompaction };
+            var supervisor = Supervisor(root.FullName, slots, options);
+            var agent = supervisor.Spawn("worker", "Worker", serverPreference: ["a"]);
+            var session = supervisor.GetSession(agent);
+            session.Conversation.Add(new() { Role = ChatRole.User, Content = new string('x', 2600) });
+            supervisor.SessionsChanged += () =>
+            {
+                if (!session.WaitingForSlot || !options.SkipBusyServers) return;
+                options.SkipBusyServers = false;
+                options.CompactionStrategy = CompactionStrategies.CompressOnFirstMatch;
+                supervisor.SetServerPreference(agent, [preferred, "c"]);
+            };
+            foreach (var server in new[] { "c", preferred })
+            {
+                var before = receiver.Paths.Count;
+                supervisor.Send(agent, "hello", wake: false);
+                Assert.Null((await supervisor.RunTurnAsync(agent)).Error);
+                var sent = receiver.Paths.Skip(before);
+                Assert.NotEmpty(sent);
+                Assert.All(sent, path => Assert.Contains($"/p/{server}/", path));
+            }
+        }
+        finally { if (gate.Active > 0) gate.Release(); root.Delete(true); }
+    }
+
     [Fact]
     public async Task WarmTurnUsesUpdatedSkipBusyWithoutReplacingItsOwnLease()
     {
