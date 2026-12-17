@@ -109,6 +109,18 @@
                              OnOpen="() => OpenBrowserOverlay(node.ParentId)"
                              OnClose="() => CloseBrowserTab(node.ParentId)" />
             }
+            else if (node.Kind == NodeKind.Todo)
+            {
+                @* T-5: «тентакль с записной книжкой» — TODO-план агента как
+                   отдельная сущность на канвасе. Рендер — общий AgentTodoPanel. *@
+                <TodoNode @key="@node.Id"
+                          NodeId="@node.Id"
+                          ParentId="@node.ParentId"
+                          AgentId="@node.ParentId"
+                          FlowIn="@node.FlowIn"
+                          AutoX="@node.AutoX"
+                          AutoY="@node.AutoY" />
+            }
             else if (node.Kind == NodeKind.Process)
             {
                 @* 🖥 Летающая нода фонового процесса (shell detach / PTY):
@@ -791,7 +803,7 @@
 }
 
 @code {
-    private enum NodeKind { Agent, Files, Browser, Process }
+    private enum NodeKind { Agent, Files, Browser, Process, Todo }
 
     private sealed class NodeModel
     {
@@ -835,6 +847,13 @@
         public int Pid { get; init; }
         public string Command { get; init; } = "";
         public string LogPath { get; init; } = "";
+
+        /// <summary>
+        /// TODO-план агента (NodeKind.Todo, T-5): «тентакль с записной
+        /// книжкой» — нода на канвасе с планом целей. Показ: есть план ИЛИ
+        /// открыта вручную (ToggleTodoNode).
+        /// </summary>
+        public bool TodoForced { get; init; }
     }
 
     /// <summary>
@@ -896,6 +915,12 @@
     /// </summary>
     private bool _autoGrowPending;
     private ReaderOverlay.ReaderView? reader;
+    /// <summary>
+    /// Множество агентов, у которых нода TODO-плана открыта вручную (T-5):
+    /// переживает Rebuild (кэш нод пересобирается), пока агент жив.
+    /// </summary>
+    private readonly HashSet<string> _todoNodesOpendown = [];
+
     private List<NodeModel> Nodes = [];
     private CanvasRefresh? _streamRefresh;
     private ProjectContainer? _streamProject;
@@ -922,6 +947,12 @@
     // UiPrefs — тот же ключ, что у страницы чата и Settings). Волна 4: стиль
     // рёбер графа (реестр в workspace.js, выбор переживает перезагрузку).
     private bool ShowSignatures = true;
+
+    /// <summary>
+    /// Стиль отображения TODO (UiPrefs.TodoStyle): «canvas» — нода на канвасе
+    /// (дефолт), «panel» — панель над нодой (историческое поведение).
+    /// </summary>
+    private string TodoStyle = "canvas";
 
     protected override void OnInitialized()
     {
@@ -998,6 +1029,7 @@
                 var prefsJson = await JS.InvokeAsync<string?>("getItem", UiPrefs.StorageKey);
                 var prefs = UiPrefs.Parse(prefsJson);
                 ShowSignatures = prefs.ShowSignatures;
+                TodoStyle = prefs.TodoStyle == "panel" ? "panel" : "canvas";
 
                 loadedPrefs = true;
             }
@@ -1288,6 +1320,32 @@
             }
         }
 
+        // Нода TODO-плана (T-5, «тентакль с записной книжкой»): отдельная
+        // сущность на канвасе рядом с агентом. Показ: у агента есть план
+        // ИЛИ юзер открыл ноду вручную (ToggleTodoNode → TodoForced).
+        // Ребро агент→todo рисует workspace.js по data-parent; flow-in
+        // (агент→todo при todo_write) даёт пульс-вспышку при изменении плана.
+        foreach (var session in Supervisor.Sessions)
+        {
+            var hasTodo = Todos.Get(session.Agent.Id) is { Items.Count: > 0 };
+            var forced = _todoNodesOpendown.Contains(session.Agent.Id.Value);
+            if (hasTodo || forced)
+            {
+                var todoNodeId = $"todo-{session.Agent.Id.Value}";
+                nodes.Add(new NodeModel
+                {
+                    Id = todoNodeId,
+                    ParentId = session.Agent.Id.Value,
+                    Name = "TODO-план",
+                    Kind = NodeKind.Todo,
+                    TodoForced = forced,
+                    FlowIn = string.Join(",", links
+                        .Where(l => l.ToAgentId == todoNodeId)
+                        .Select(l => $"{l.FromAgentId}:{l.LastAt.ToUnixTimeMilliseconds()}")),
+                });
+            }
+        }
+
         // Нода закреплённых файлов — привязана к директору (или корню).
         var directorId = Supervisor.DirectorId?.Value
             ?? nodes.FirstOrDefault()?.Id;
@@ -1413,9 +1471,38 @@
 
     private void ToggleTodo(string agentId)
     {
+        // T-5: если TODO показывается нодой на канвасе (настройка «окно») —
+        // кнопка переключает ноду, а не панель. Панель осталась для режима
+        // «панель» и для страниц, где ноды нет (Agents.razor, чат).
+        if (TodoStyle == "canvas")
+        {
+            ToggleTodoNode(agentId);
+            return;
+        }
+
         var ui = Ui(agentId);
         ui.TodoOpen = !ui.TodoOpen;
         ui.MenuOpen = false;
+    }
+
+    /// <summary>
+    /// T-5: открыть/закрыть ноду TODO-плана агента на канвасе. Нода живёт,
+    /// пока у агента есть план ИЛИ она открыта вручную (TodoForced) — иначе
+    /// пустая нода висела бы вечно.
+    /// </summary>
+    private void ToggleTodoNode(string agentId)
+    {
+        if (_todoNodesOpendown.Contains(agentId))
+        {
+            _todoNodesOpendown.Remove(agentId);
+        }
+        else
+        {
+            _todoNodesOpendown.Add(agentId);
+        }
+
+        Rebuild();
+        StateHasChanged();
     }
 
     /// <summary>Бейдж пункта меню «TODO-план»: « 2/5» (пусто — плана нет).</summary>

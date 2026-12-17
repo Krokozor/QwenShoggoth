@@ -30,8 +30,11 @@
                     title="Удалить все пункты (todo.json будет удалён)">очистить</button>
         }
         <span class="toolbar-spacer"></span>
-        <button class="btn btn-icon" @onclick="OnClose"
-                title="Скрыть панель TODO">×</button>
+        @if (ShowClose)
+        {
+            <button class="btn btn-icon" @onclick="OnClose"
+                    title="Скрыть панель TODO">×</button>
+        }
     </div>
     @if (todo is not { Items.Count: > 0 })
     {
@@ -82,6 +85,12 @@
 
     /// <summary>Запрос на закрытие панели (кнопка «×» в шапке).</summary>
     [Parameter] public EventCallback OnClose { get; set; }
+
+    /// <summary>
+    /// Скрыть кнопку «×» в шапке: для ноды TODO на канвасе (T-5) закрывать
+    /// нечем — нода живёт, пока у агента есть план или она открыта вручную.
+    /// </summary>
+    [Parameter] public bool ShowClose { get; set; } = true;
 
     private string newTodoText = "";
 

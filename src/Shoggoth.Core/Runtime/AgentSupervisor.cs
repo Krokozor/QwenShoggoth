@@ -1740,6 +1740,13 @@ public sealed class AgentSupervisor
                                 // Щупальце «агент↔браузер»: запрос в браузер —
                                 // нисходящий импульс (агент → browser-{агент}).
                                 RecordBrowserToolFlow(id, toolCall.Name, started: true);
+                                // Щупальце «агент↔TODO» (T-5): todo_write —
+                                // нисходящий импульс на ноду плана (агент →
+                                // todo-{агент}); workspace.js даёт вспышку.
+                                if (toolCall.Name == ToolNames.TodoWrite)
+                                {
+                                    Links.Record(id.Value, $"todo-{id.Value}", DateTimeOffset.UtcNow);
+                                }
                                 break;
                             case ToolCallFinishedEvent finished:
                                 // Ответ из браузера — восходящий импульс

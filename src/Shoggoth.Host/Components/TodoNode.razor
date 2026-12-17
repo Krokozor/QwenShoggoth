@@ -1,0 +1,51 @@
+@implements IDisposable
+
+@* 📓 Нода TODO-плана агента на канвасе «Пространства» (T-5): «тентакль с
+   записной книжкой» — состояние, которым агент обменивается с директором.
+   Рендер списка — общий AgentTodoPanel (та же логика, что у панели над
+   чатом: галочки, «в работе», inline-правка, добавление). Оболочка — общий
+   WorkspaceNode (атрибуты, заголовок, ручка ресайза); data-parent → ребро
+   агент→TODO рисует workspace.js, пульс при свежем flow-in — тот же механизм,
+   что у ноды браузера. Показ — если у агента есть план ИЛИ нода открыта
+   вручную (бейдж «☑ TODO» в шапке ноды агента). *@
+@using Shoggoth.Core.Todo
+
+<WorkspaceNode NodeId="@NodeId"
+               ParentId="@ParentId"
+               FlowIn="@FlowIn"
+               AutoX="@AutoX"
+               AutoY="@AutoY"
+               CssClass="ws-node ws-node-todo">
+    <Header>
+        <span class="ws-node-title">📓 TODO-план</span>
+        @if (Todo is { Items.Count: > 0 })
+        {
+            <small class="muted">@Todo.DoneCount/@Todo.Items.Count</small>
+        }
+    </Header>
+    <Body>
+        <AgentTodoPanel AgentId="@AgentId" ShowClose="false" />
+    </Body>
+</WorkspaceNode>
+
+@code {
+    [Parameter] public required string NodeId { get; init; }
+    [Parameter] public string? ParentId { get; init; }
+
+    /// <summary>Id агента-владельца плана (для AgentTodoPanel).</summary>
+    [Parameter] public required string AgentId { get; init; }
+
+    /// <summary>Рёбра-потоки в эту ноду (агент→todo при todo_write). Формат
+    /// "fromId:epochMs,...", свежесть/пульс считает workspace.js.</summary>
+    [Parameter] public string? FlowIn { get; init; }
+
+    [Parameter] public double AutoX { get; init; }
+    [Parameter] public double AutoY { get; init; }
+
+    [Inject] private ProjectRegistry Projects { get; set; } = default!;
+
+    private TodoList? Todo =>
+        Projects.Active?.Todos.Get(new AgentId(AgentId));
+
+    public void Dispose() { }
+}

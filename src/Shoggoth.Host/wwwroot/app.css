@@ -4521,6 +4521,43 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     --ws-node-min-h: 120px;
 }
 
+/* ── Нода TODO-плана (T-5): «тентакль с записной книжкой» ───────────────── */
+/* Свиток-пергамент: тёплый янтарный акцент, узкая колонка списка целей. */
+.ws-node-todo {
+    width: 320px;
+    height: auto;
+    min-width: 0;
+    min-height: 0;
+    border-color: var(--warn);
+    --ws-node-min-w: 240px;
+    --ws-node-min-h: 120px;
+}
+
+.ws-node-todo .todo-panel {
+    border: none;
+    background: transparent;
+    padding: 4px 2px;
+}
+
+.ws-node-todo .todo-list {
+    max-height: 260px;
+    overflow-y: auto;
+}
+
+/* Щупальце-хвост: свечение по левому краю — «нода держится за агента». */
+.ws-node-todo::before {
+    content: "";
+    position: absolute;
+    left: -3px;
+    top: 12%;
+    bottom: 12%;
+    width: 3px;
+    border-radius: 3px;
+    background: linear-gradient(180deg, transparent, var(--warn), transparent);
+    opacity: 0.7;
+    pointer-events: none;
+}
+
 /* Живой хвост лога: моноширинный, фикс-высота, скролл. */
 .ws-process-tail {
     margin: 0;
