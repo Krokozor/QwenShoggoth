@@ -3,6 +3,7 @@
 @inject LiveHub Hub
 @inject DetachedProcessManager Detached
 @inject SlotManager Slots
+@inject ToolbarConfig ToolbarConfig
 @inject ServerReferenceService ServerRefs
 @inject ConfigPaths Paths
 @inject MultimodalOptions Multimodal
@@ -56,6 +57,8 @@
 }
 else
 {
+    var widgets = ToolbarWidgetRegistry.Resolve(ToolbarWidgetRegistry.AgentsCard, ToolbarConfig)
+        .Where(w => w.Visible).ToLookup(w => w.Side);
     <div class="agent-grid">
         @foreach (var (session, depth) in Tree)
         {
@@ -86,51 +89,39 @@ else
                                 aria-label="Скопировать id агента"
                                 @onclick="() => CopyAgentIdAsync(id)">@id</button>
                     </span>
-                    <span class="badge state-@session.Agent.State">@session.Agent.State</span>
-                    @if (session.LastError is not null)
+                    @{ RenderFragment? Widget(ResolvedWidget widget) => widget.Descriptor.Id switch
                     {
-                        <span class="badge badge-down" title="@session.LastError">⚠ ошибка</span>
-                    }
-                    @if (Supervisor.EffectiveServerPreference(session) is { Count: > 0 } pref
-                          && session.LastServerId is { } last && last != pref[0])
-                    {
-                        <span class="badge badge-down"
+                        "state" => @<span class="badge state-@session.Agent.State">@session.Agent.State</span>,
+                        "error" when session.LastError is not null => @<span class="badge badge-down" title="@session.LastError">⚠ ошибка</span>,
+                        "head-offline" when Supervisor.EffectiveServerPreference(session) is { Count: > 0 } pref
+                            && session.LastServerId is { } last && last != pref[0] => @<span class="badge badge-down"
                               title="Голова списка серверов (@pref[0]) лёг/выключена — ходы уходят на @last. Пока сервер не восстановится, чат работает на следующем доступном.">
                             голова списка оффлайн: @last
-                        </span>
-                    }
-                    @if (session.Agent.CurrentTaskId is { } task)
-                    {
-                        <span class="badge" title="текущая задача">задача @task</span>
-                    }
+                        </span>,
+                        "task" when session.Agent.CurrentTaskId is { } task => @<span class="badge" title="текущая задача">задача @task</span>,
                     @* TOOL_SHELVES: активные полки инструментов — бейдж в шапке
                        карточки; тумблеры — в меню «⋮» («Полки»). *@
-                    @if (session.ActiveShelves.Count > 0)
-                    {
-                        <span class="badge badge-agent"
+                        "shelves" when session.ActiveShelves.Count > 0 => @<span class="badge badge-agent"
                               title="Активные полки инструментов: их тулзы рекламируются агенту. Переключение — меню «⋮» → Полки.">
                             📚 @ShelfBadge(session)
-                        </span>
-                    }
+                        </span>,
                     @* TODO-план агента (AGENT_TODO.md): pill-бейдж — счётчик
                        выполненных + текущий пункт «в работе» (видимость
                        мультиагентки: чем занят воркер, не открывая чат). *@
-                    @if (Todos.Get(session.Agent.Id) is { Items.Count: > 0 } agentTodo)
-                    {
-                        <span class="badge"
+                        "todo" when Todos.Get(session.Agent.Id) is { Items.Count: > 0 } agentTodo => @<span class="badge"
                               title="TODO-план агента (todo.json): выполнено/всего. Правка — ⋮ → TODO-план или в чате агента.">
                             ☑ @agentTodo.DoneCount/@agentTodo.Items.Count@(agentTodo.Current is { } currentTodo
                                 ? $" · {Truncate(currentTodo.Content, 40)}"
                                 : "")
-                        </span>
-                    }
-                    @if (session.Inbox.Count > 0)
-                    {
-                        <span class="badge badge-agent"
+                        </span>,
+                        "inbox" when session.Inbox.Count > 0 => @<span class="badge badge-agent"
                               title="Сообщения в inbox — вольются в разговор при ближайшей возможности: во время хода — после инструментов, до следующего вызова модели; в простое — на ближайшем ходе агента">
                             inbox: @session.Inbox.Count
-                        </span>
-                    }
+                        </span>,
+                        "menu" => Menu(widget.Side == ToolbarSide.Left),
+                        _ => null
+                    }; }
+                    @foreach (var widget in widgets[ToolbarSide.Left]) { @Widget(widget) }
                     @if (session.Compacting)
                     {
                         <span class="badge badge-agent"
@@ -214,13 +205,13 @@ else
                     @* Меню «⋮» — операции над чатом и панелями (паритет с меню
                        ноды /workspace): настройки, копирование/сохранение, память,
                        TODO, компакция, файлы, процессы, события, убить. *@
-                    <div class="popup-group">
+                    @{ RenderFragment Menu(bool left) => @<div class="popup-group" style="@(left && ui.MenuOpen ? "position:static;anchor-name:--agent-menu" : null)">
                         <button class="btn btn-icon" aria-label="Операции над агентом"
                                 title="Операции над агентом: настройки, копирование, сохранение, панели, компакция, убить"
                                 @onclick="() => ToggleMenu(id)">⋮</button>
                         @if (ui.MenuOpen)
                         {
-                            <div class="popup-menu">
+                            <div class="popup-menu" style="@(left ? "position-anchor:--agent-menu;inset:auto 4px;justify-self:anchor-center;margin-top:4px" : null)">
                                 <button @onclick="() => OpenNodeSettings(session)"
                                         title="Переименовать, системный промпт, лок, родитель, приоритет слотов">
                                     ⚙ Настройки ноды
@@ -271,7 +262,8 @@ else
                                         title="Убить агента: остановить ход, убрать сессию. Worktree удаляется, ветки и работа в git сохраняются.">🗑 Убить агента</button>
                             </div>
                         }
-                    </div>
+                    </div>; }
+                    @foreach (var widget in widgets[ToolbarSide.Right]) { @Widget(widget) }
                     <button class="btn btn-icon" aria-label="@(isPinned ? "Открепить агента" : "Закрепить агента сверху")"
                             title="@(isPinned ? "открепить" : "закрепить сверху")"
                             @onclick="() => TogglePin(id)">@(isPinned ? "📌" : "📍")</button>
