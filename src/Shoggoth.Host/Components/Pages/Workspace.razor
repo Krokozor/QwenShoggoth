@@ -968,6 +968,7 @@
         _browserHub = Services.GetService<IBrowserHub>();
         Hub.Changed += OnChanged;
         Hub.CanvasChanged += OnStreamChanged;
+        Slots.EnabledChanged += OnEnabledChanged;
         Rebuild();
     }
 
@@ -1086,6 +1087,8 @@
             // залипание скролла — best-effort
         }
     }
+
+    private void OnEnabledChanged() => InvokeAsync(StateHasChanged);
 
     private void OnChanged() => InvokeAsync(() =>
     {
@@ -2603,5 +2606,6 @@
         _selfRef?.Dispose();
         Hub.Changed -= OnChanged;
         Hub.CanvasChanged -= OnStreamChanged;
+        Slots.EnabledChanged -= OnEnabledChanged;
     }
 }

@@ -42,13 +42,14 @@
         }
         @foreach (var view in snapshot)
         {
+            var enabled = view.Endpoint.Enabled;
             var stale = view.Endpoint.ExactRouting && devices is null;
             var model = view.Endpoint.GatewayManaged
                 ? Gateway.Status.Models.FirstOrDefault(m => m.Id == view.Endpoint.Id) : null;
             <div class="slot-row">
                 <div class="slot-row-head">
-                    <span class="sysdock-dot @(view.Endpoint.Enabled && !stale ? (view.State == EndpointState.Up ? "ok" : "down") : "off")"
-                          title="@(stale ? "Нет свежего снимка шлюза" : view.Endpoint.Enabled
+                    <span class="sysdock-dot @(enabled && !stale ? (view.State == EndpointState.Up ? "ok" : "down") : "off")"
+                          title="@(stale ? "Нет свежего снимка шлюза" : enabled
                               ? (view.State == EndpointState.Up
                                   ? "Сервер доступен"
                                   : "Сервер лежит (пассивное здоровье, DESIGN.md §5.2)")
@@ -57,7 +58,7 @@
                     {
                         <code class="slot-row-id">@view.Endpoint.Id</code>
                     }
-                    @if (!view.Endpoint.Enabled)
+                    @if (!enabled)
                     {
                         <span class="badge badge-down"
                               title="Сервер выключен вручную: не участвует в маршрутизации. Включить — кнопкой питания справа (или в настройках, вкладка «Серверы»).">
@@ -74,10 +75,10 @@
                         @(view.Endpoint.ExactRouting ? "аренд " : "")@view.Active/@view.Capacity
                     </span>
                     <button class="slot-row-toggle"
-                            title="@(view.Endpoint.Enabled
+                            title="@(enabled
                                 ? $"Выключить сервер {view.Endpoint.Id}: перестанет выбираться автоматически и для пиннинга; агенты, запиненные на него, уйдут на доступные серверы (конфиг сохраняется — включите обратно одной кнопкой)"
                                 : $"Включить сервер {view.Endpoint.Id}: вернётся в маршрутизацию, пины на него снова заработают")"
-                            @onclick="() => ToggleServerEnabled(view.Endpoint.Id)">
+                            @onclick="() => ToggleServerEnabled(view.Endpoint.Id, !enabled)">
                         <svg class="power-icon" aria-hidden="true"><use href="#i-power" /></svg>
                     </button>
                 </div>
@@ -174,7 +175,7 @@
     /// на него мягко фолбэкаются). Персист в servers.json — как в настройках и
     /// в дропдауне сервера ноды workspace.
     /// </summary>
-    private void ToggleServerEnabled(string serverId)
+    private void ToggleServerEnabled(string serverId, bool enabled)
     {
         var endpoint = Slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
         if (endpoint is null)
@@ -182,7 +183,7 @@
             return;
         }
 
-        Slots.SetEnabled(serverId, !endpoint.Enabled);
+        Slots.SetEnabled(serverId, enabled);
         ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
     }
 
@@ -202,6 +203,7 @@
     {
         Hub.Changed += OnChanged;
         Gateway.Changed += OnChanged;
+        Slots.EnabledChanged += OnChanged;
         StartTick();
     }
 
@@ -245,6 +247,7 @@
     {
         Hub.Changed -= OnChanged;
         Gateway.Changed -= OnChanged;
+        Slots.EnabledChanged -= OnChanged;
         StopTick();
     }
 }

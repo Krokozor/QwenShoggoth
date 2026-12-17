@@ -1,4 +1,5 @@
 @page "/dashboard"
+@implements IDisposable
 @inject ProjectRegistry Projects
 @inject SlotManager Slots
 @inject IServiceProvider Services
@@ -19,6 +20,10 @@
     // BROWSER.md волна 4: статистика браузеров (null — фича выключена).
     private Shoggoth.Core.Browser.IBrowserHub? BrowserHub
         => Services.GetService<Shoggoth.Core.Browser.IBrowserHub>();
+
+    protected override void OnInitialized() => Slots.EnabledChanged += OnEnabledChanged;
+    private void OnEnabledChanged() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Slots.EnabledChanged -= OnEnabledChanged;
 }
 
 <h1>Дашборд</h1>

@@ -51,7 +51,7 @@
                               title="Перетащить — изменить приоритет">⠿</span>
                         @if (ShowStatus)
                         {
-                            <span class="ws-slot-dot @(DotClass(endpoint))"></span>
+                            <span class="ws-slot-dot @(DotClass(endpoint.Id, endpoint.Enabled))"></span>
                         }
                         <span class="server-picker-name">@ServerDisplay.Label(endpoint, Slots.ModelProfiles.Find(endpoint))</span>
                         @* «Забыть» (✕) — только для выключенных серверов: у рабочего сервера
@@ -87,7 +87,7 @@
                          @onclick="() => AddAsync(endpoint.Id)" title="Добавить в список">
                         @if (ShowStatus)
                         {
-                            <span class="ws-slot-dot @(DotClass(endpoint))"></span>
+                            <span class="ws-slot-dot @(DotClass(endpoint.Id, endpoint.Enabled))"></span>
                         }
                         <span class="server-picker-name">@ServerDisplay.Label(endpoint, Slots.ModelProfiles.Find(endpoint))</span>
                     </div>
@@ -114,21 +114,22 @@ else
             @foreach (var endpoint in Endpoints)
             {
                 var isSelected = Selected.Contains(endpoint.Id);
+                var enabled = endpoint.Enabled;
                 var rowClass = "server-picker-item"
                     + (isSelected ? " sel" : "")
-                    + (endpoint.Enabled ? "" : " off");
+                    + (enabled ? "" : " off");
                 if (Mode == ServerPickerMode.Single)
                 {
                     <div class="@rowClass">
                         <button type="button" class="server-picker-pick"
-                                disabled="@(!AllowDisabled && !endpoint.Enabled)"
+                                disabled="@(!AllowDisabled && !enabled)"
                                 @onclick="() => SelectSingleAsync(endpoint.Id)"
-                                title="@(endpoint.Enabled
+                                title="@(enabled
                                     ? $"Выбрать сервер {endpoint.Id}"
                                     : $"Сервер {endpoint.Id} выключен — включите его, чтобы выбрать")">
                             @if (ShowStatus)
                             {
-                                <span class="ws-slot-dot @(DotClass(endpoint))"></span>
+                                <span class="ws-slot-dot @(DotClass(endpoint.Id, enabled))"></span>
                             }
                             <span class="server-picker-name">@ServerDisplay.Label(endpoint, Slots.ModelProfiles.Find(endpoint))</span>
                             @if (isSelected)
@@ -139,11 +140,11 @@ else
                         @if (ShowPowerToggle)
                         {
                             <button type="button" class="server-picker-power"
-                                    aria-label="@(endpoint.Enabled ? "Выключить сервер" : "Включить сервер")"
-                                    title="@(endpoint.Enabled
+                                    aria-label="@(enabled ? "Выключить сервер" : "Включить сервер")"
+                                    title="@(enabled
                                         ? $"Выключить сервер {endpoint.Id}: перестанет выбираться автоматически и для пиннинга"
                                         : $"Включить сервер {endpoint.Id}: вернётся в маршрутизацию")"
-                                    @onclick="() => OnToggleEnabled.InvokeAsync(endpoint.Id)">
+                                    @onclick="() => OnToggleEnabled.InvokeAsync((endpoint.Id, !enabled))">
                                 <svg class="power-icon" aria-hidden="true"><use href="#i-power" /></svg>
                             </button>
                         }
@@ -153,11 +154,11 @@ else
                 {
                     <label class="@rowClass">
                         <input type="checkbox" checked="@isSelected"
-                               disabled="@(!AllowDisabled && !endpoint.Enabled)"
+                               disabled="@(!AllowDisabled && !enabled)"
                                @onchange="() => ToggleAsync(endpoint.Id)" />
                         @if (ShowStatus)
                         {
-                            <span class="ws-slot-dot @(DotClass(endpoint))"></span>
+                            <span class="ws-slot-dot @(DotClass(endpoint.Id, enabled))"></span>
                         }
                         <span class="server-picker-name">@ServerDisplay.Label(endpoint, Slots.ModelProfiles.Find(endpoint))</span>
                     </label>
@@ -213,8 +214,8 @@ else
     /// <summary>Нажали «забыть» на сироте — приходит её Id.</summary>
     [Parameter] public EventCallback<string> OnForget { get; set; }
 
-    /// <summary>Нажали кнопку питания на сервере — приходит его Id.</summary>
-    [Parameter] public EventCallback<string> OnToggleEnabled { get; set; }
+    /// <summary>Кнопка питания передаёт Id сервера и выбранное состояние.</summary>
+    [Parameter] public EventCallback<(string Id, bool Enabled)> OnToggleEnabled { get; set; }
 
     // ── Ordered: drag-and-drop реордер (server-picker-sort.js) ──────────
 
@@ -277,8 +278,8 @@ else
         return OnSelectionChanged.InvokeAsync(next);
     }
 
-    private string DotClass(ServerEndpoint e) =>
-        !e.Enabled ? "off" : Slots.GetState(e.Id) == EndpointState.Up ? "ok" : "err";
+    private string DotClass(string id, bool enabled) =>
+        !enabled ? "off" : Slots.GetState(id) == EndpointState.Up ? "ok" : "err";
 
     /// <summary>«Авто»: сбросить выбор (Single — снять пин, Multi/Ordered — очистить список).</summary>
     private Task SelectAutoAsync() => OnSelectionChanged.InvokeAsync(Array.Empty<string>());

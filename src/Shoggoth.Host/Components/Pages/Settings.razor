@@ -120,6 +120,7 @@
                          .OrderByDescending(e => e.Priority)
                          .ThenBy(e => e.Id, StringComparer.Ordinal))
             {
+                var enabled = endpoint.Enabled;
                 <tr>
                     <td><code title="@endpoint.Id">@ServerDisplay.Name(endpoint, Slots.ModelProfiles.Find(endpoint))</code></td>
                     <td>@endpoint.BaseUrl</td>
@@ -157,7 +158,7 @@
                         }
                     </td>
                     <td>
-                        @if (!endpoint.Enabled)
+                        @if (!enabled)
                         {
                             <span class="badge badge-down"
                                   title="Сервер выключен вручную (SERVER_TOGGLE): не выбирается ни в авто-режиме, ни для пиннинга; агенты с пином на него ушли на доступные серверы.">
@@ -182,9 +183,9 @@
                             <button class="btn btn-icon" title="Ping: проверить доступность сервера"
                                     @onclick="() => PingAsync(endpoint)">ping</button>
                             <button class="btn btn-icon"
-                                    title="@(endpoint.Enabled ? "Выключить сервер: маршрутизация его не выберет" : "Включить сервер")"
-                                    @onclick="() => ToggleServerEnabled(endpoint.Id)">
-                                @(endpoint.Enabled ? "выкл" : "вкл")
+                                    title="@(enabled ? "Выключить сервер: маршрутизация его не выберет" : "Включить сервер")"
+                                    @onclick="() => ToggleServerEnabled(endpoint.Id, !enabled)">
+                                @(enabled ? "выкл" : "вкл")
                             </button>
                             <button class="btn btn-icon" title="Правка: URL, модель, слоты, приоритет, зрение, лимиты, семплер"
                                     @onclick="() => StartEditServer(endpoint)">править</button>
@@ -1733,7 +1734,7 @@ else if (Tab == TabUi)
     /// не выбирается ни в авто-режиме, ни для пиннинга; пины на него мягко
     /// фолбэкаются. Конфиг сохраняется — «быстро выключить» вместо удаления.
     /// </summary>
-    private void ToggleServerEnabled(string id)
+    private void ToggleServerEnabled(string id, bool turningOn)
     {
         var endpoint = Slots.Endpoints.FirstOrDefault(e => e.Id == id);
         if (endpoint is null)
@@ -1741,12 +1742,9 @@ else if (Tab == TabUi)
             return;
         }
 
-        var turningOn = !endpoint.Enabled;
         Slots.SetEnabled(id, turningOn);
         ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
-        status = turningOn
-            ? $"Сервер '{id}' включён — снова участвует в маршрутизации."
-            : $"Сервер '{id}' выключен — перестанет выбираться авто-режимом и пином; агенты с пином на него уйдут на доступные серверы.";
+        status = $"Настройка маршрутизации для сервера '{id}' сохранена.";
     }
 
     // ── MCP (волна 3: config/mcp.json + менеджер серверов) ─────────────────
@@ -2554,6 +2552,7 @@ else if (Tab == TabUi)
         Gateway.Changed += OnRoutingChanged;
         Routing.Changed += OnRoutingChanged;
         Slots.QueueChanged += OnRoutingChanged;
+        Slots.EnabledChanged += OnRoutingChanged;
     }
 
     // ── Пространство: стиль рёбер + виджеты хедера (TOOLBAR_WIDGETS) ─────────
@@ -3089,6 +3088,7 @@ else if (Tab == TabUi)
         Gateway.Changed -= OnRoutingChanged;
         Routing.Changed -= OnRoutingChanged;
         Slots.QueueChanged -= OnRoutingChanged;
+        Slots.EnabledChanged -= OnRoutingChanged;
         _bgPersistTimer?.Dispose();
     }
 

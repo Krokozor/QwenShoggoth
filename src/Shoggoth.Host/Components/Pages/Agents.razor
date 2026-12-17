@@ -561,6 +561,7 @@ else
     {
         spawnProfile = Supervisor.ProfileIds.FirstOrDefault() ?? "";
         Hub.Changed += OnChanged;
+        Slots.EnabledChanged += OnChanged;
         Hub.StreamChanged += OnStreamChanged;
     }
 
@@ -1010,15 +1011,15 @@ else
     /// <summary>«Забыть» сироту в селекторе: сервер вычищается из всех списков и пинов.</summary>
     private void ForgetServer(string serverId) => ServerRefs.Forget(serverId);
 
-    private void ToggleServerEnabled(string serverId)
+    private void ToggleServerEnabled((string Id, bool Enabled) command)
     {
-        var endpoint = Slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
+        var endpoint = Slots.Endpoints.FirstOrDefault(e => e.Id == command.Id);
         if (endpoint is null)
         {
             return;
         }
 
-        Slots.SetEnabled(serverId, !endpoint.Enabled);
+        Slots.SetEnabled(command.Id, command.Enabled);
         ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
     }
 
@@ -1552,6 +1553,7 @@ else
     public void Dispose()
     {
         Hub.Changed -= OnChanged;
+        Slots.EnabledChanged -= OnChanged;
         Hub.StreamChanged -= OnStreamChanged;
         _selfRef?.Dispose();
     }

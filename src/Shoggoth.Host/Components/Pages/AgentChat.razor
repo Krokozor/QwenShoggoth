@@ -663,6 +663,7 @@ else
 
         Hub.Changed += OnChanged;
         Hub.StreamChanged += OnStreamChanged;
+        Slots.EnabledChanged += OnEnabledChanged;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -1141,6 +1142,7 @@ else
             s.Agent.Id.Value.Equals(AgentId, StringComparison.OrdinalIgnoreCase));
 
     private void OnChanged() => _ = InvokeAsync(RefreshAsync);
+    private void OnEnabledChanged() => InvokeAsync(StateHasChanged);
 
     private void OnStreamChanged(AgentId agentId)
     {
@@ -1548,6 +1550,7 @@ else
     {
         Hub.Changed -= OnChanged;
         Hub.StreamChanged -= OnStreamChanged;
+        Slots.EnabledChanged -= OnEnabledChanged;
         _selfRef?.Dispose();
 
         // Драфт: сохрани при уходе со страницы (fire-and-forget — Dispose

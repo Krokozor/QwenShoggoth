@@ -53,9 +53,17 @@ public class ServerToggleTests : IDisposable
     public void SetEnabled_ReEnabled_UsedAgain()
     {
         var manager = CreateRoutingManager();
+        List<bool> observed = [];
+        manager.EnabledChanged += () => throw new InvalidOperationException();
+        manager.EnabledChanged += () => observed.Add(manager.Endpoints.Single(e => e.Id == "high").Enabled);
         manager.SetEnabled("high", false);
+        Assert.Equal([false], observed);
+        Assert.True(manager.SetEnabled("high", false));
+        Assert.False(manager.SetEnabled("nope", true));
         manager.SetEnabled("high", true);
+        Assert.True(manager.SetEnabled("high", true));
 
+        Assert.Equal([false, true], observed);
         Assert.Equal("high", manager.ResolveEndpoint(null).Id);
     }
 
