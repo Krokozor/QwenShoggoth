@@ -677,6 +677,20 @@ builder.Services.AddHostedService<ProjectWakeService>();
 builder.Services.AddHostedService<DetachedProcessWatcher>();
 builder.Services.AddHostedService<BrowserWatcherService>();
 
+// Warmup gateway-эндпоинтов (баг «именованный сервер не резолвится»):
+// GatewayDiscovery добавляет endpoint'ы шлюза АСИНХРОННО (первый поллинг ~5с
+// после старта). В это окно spawn с serverPreference=[gw-*] падает в
+// ValidateServerPreference («не найден в конфигурации»), а agents/state.json
+// переживает рестарт — и мёртвый пин висит в профиле вечно. При старте
+// дожидаемся первого снапшота capacity и сразу пересинхронизируем пины всех
+// сохранённых агентов: пин, которого нет среди живых эндпоинтов, сбрасывается
+// в авто (с событием в журнал), вместо тихой смерти при каждом ходе.
+builder.Services.AddHostedService(sp => new GatewayWarmupService(
+    sp.GetRequiredService<SlotManager>(),
+    sp.GetRequiredService<GatewayDiscovery>(),
+    sp.GetRequiredService<ProjectRegistry>(),
+    sp.GetRequiredService<ILogger<GatewayWarmupService>>()));
+
 var app = builder.Build();
 
 // BROWSER.md §4.3: остановка браузера на shutdown — закрыть вкладки, остановить

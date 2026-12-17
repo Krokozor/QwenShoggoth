@@ -38,6 +38,8 @@ public sealed class GatewayDiscovery : BackgroundService
     private int _failures;
     private readonly object _state;
     private readonly SemaphoreSlim _refresh = new(0, 1);
+    /// <summary>Таск первого успешного снапшота (T-16): ждёт GatewayWarmupService.</summary>
+    private readonly TaskCompletionSource<bool> _firstSnapshot = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private sealed record Poll(List<GatewayModel> Models, DateTimeOffset Started,
         bool Compatibility, GatewayDevice[]? Devices, string? Error = null);
 
@@ -209,6 +211,7 @@ public sealed class GatewayDiscovery : BackgroundService
                     if (version != _routing.Version || !_routing.GatewayEnabled || poll.Compatibility != _routing.Compatibility)
                         return;
                     if (!Apply(source, poll)) return;
+                    _firstSnapshot?.TrySetResult(true);
                 }
             }
             catch (Exception ex) when (!ct.IsCancellationRequested && ex is
@@ -241,6 +244,12 @@ public sealed class GatewayDiscovery : BackgroundService
             !field.TryGetInt32(out int n) || n < min || n > max) throw new InvalidDataException("Неверная ёмкость");
         return n;
     }
+
+    /// <summary>
+    /// Ждать первый успешный снапшот шлюза (T-16): endpoint'ы появляются
+    /// только после него, до этого пины gw-* не зарезолвятся.
+    /// </summary>
+    public Task WaitForFirstSnapshotAsync(CancellationToken ct = default) => _firstSnapshot.Task.WaitAsync(ct);
 
     // Large, optional diagnostics must not delay the periodic capacity updates.
     public async Task<string> GetServersAsync(CancellationToken ct = default)
