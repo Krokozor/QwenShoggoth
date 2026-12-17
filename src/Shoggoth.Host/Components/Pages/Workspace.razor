@@ -16,8 +16,7 @@
 @code {
     // PROJECTS (волна 2, PROJECTS.md): граф рабочего пространства — per-project
     // (чаты, файлы, пины).
-    private ProjectContainer Proj => Projects.Active
-        ?? throw new InvalidOperationException("Проект не выбран");
+    [CascadingParameter] private ProjectContainer Proj { get; set; } = default!;
 
     private AgentSupervisor Supervisor => Proj.Supervisor;
 
@@ -1041,6 +1040,7 @@
 
     private void OnChanged() => InvokeAsync(() =>
     {
+        if (_disposed || Projects.Active != Proj) return;
         Rebuild();
         StateHasChanged();
     });

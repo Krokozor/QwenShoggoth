@@ -77,7 +77,7 @@ async function check() {
   await new Promise(resolve => { socket.onopen = resolve })
   const beta = await api('/api/projects', {name:'Project Beta'})
   assert.equal((await api('/api/board', {title:'Beta-title', description:'Beta-description'})).id, 'T-1')
-  await api('/api/projects', {name:'Project Alpha'})
+  const alpha = await api('/api/projects', {name:'Project Alpha'})
   assert.equal((await api('/api/board', {title:'Alpha-title', description:'Alpha-description'})).id, 'T-1')
   await send('Page.navigate', {url: origin + '/tasks/T-1'})
   const editTitle = "document.querySelector('.form-grid label input:not([type])')?.value"
@@ -100,6 +100,35 @@ async function check() {
   assert.equal(after.title, 'Beta-title', 'A draft from Alpha overwrote Beta')
   assert.equal(after.description, 'Beta-description')
   assert.equal(draft, 'Beta-title', 'The form did not switch projects')
+
+  const worker = await api('/api/agents', {name:'Worker', profileId:'worker', persistent:true})
+  await send('Page.navigate', {url: origin + '/workspace'})
+  const ready = "document.querySelector('.ws-world')?.style.transform"
+  await until(() => run(ready), 'Beta workspace')
+  const layout = `Object.fromEntries([...document.querySelectorAll('.ws-node[data-agent-id]')]
+    .map(n => [n.dataset.agentId, [n.offsetLeft, n.offsetTop]]))`
+  const positions = await run(layout)
+  for (const project of [alpha, beta]) {
+    // Даже краткий рендер чужого агента до замены канвы запускает раскладку в старом проекте.
+    await run(`(() => {
+      const world = window.oldWorld = document.querySelector('.ws-world')
+      const ids = () => [...world.querySelectorAll('.ws-node[data-agent-id]')].map(n => n.dataset.agentId)
+      const original = new Set(ids())
+      window.foreignIds = []
+      new MutationObserver(() => {
+        for (const id of ids()) if (!original.has(id)) window.foreignIds.push(id)
+      }).observe(world, {childList:true, subtree:true, attributes:true, attributeFilter:['data-agent-id']})
+    })()`)
+    await api('/api/projects/' + project.id + '/switch', {})
+    await until(() => run(`!window.oldWorld.isConnected && ${ready} &&
+      document.querySelector('.project-name')?.textContent === ${JSON.stringify(project.name)}`), project.name)
+    assert.deepEqual(await run('window.foreignIds'), [], 'Foreign agent rendered on the previous canvas')
+    const agents = await api('/api/agents')
+    assert.deepEqual(Object.keys(await run(layout)).filter(id => id !== '__files').sort(), agents.map(a => a.id).sort())
+  }
+  assert.deepEqual(await run(layout), positions, 'Beta node positions changed after switching back')
+  await api('/api/agents/' + worker.id + '/kill', {})
+  await until(async () => !(await run(layout))[worker.id], 'Worker removed from Beta workspace')
 }
 
 check().catch(error => {
