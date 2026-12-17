@@ -1910,7 +1910,11 @@
         || session.Compacting
         || session.ActiveShelves.Count > 0
         || Detached.List(session.Agent.Id).Count > 0
-        || agentTodo is { Items.Count: > 0 };
+        // Счётчики токенов и TODO показываем ВСЕГДА (заметка владельца
+        // 2026-12-18): раньше ряд «мигал» — появлялся только когда был
+        // ещё какой-то бейдж (inbox/полки/процессы/TODO).
+        || agentTodo is { Items.Count: > 0 }
+        || true;
 
     // — Пиннинг сервера на чат (CHAT_SLOTS, волна 2) —
 
