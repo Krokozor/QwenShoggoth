@@ -10,10 +10,14 @@ const dll = path.resolve(process.argv[2])
 const chromePath = process.env.CHROME_BIN || path.join(process.env.LOCALAPPDATA,
   'ms-playwright/chromium_headless_shell-1223/chrome-headless-shell-win64/chrome-headless-shell.exe')
 assert(fs.existsSync(dll) && fs.existsSync(chromePath))
+const widgets = []
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qs-ui-check-'))
 const dataDir = path.join(root, 'data')
+widgets.push({surface:'workspace-node', id:'state', side:'right', visible:true, order:1},
+             {surface:'workspace-node', id:'menu', side:'left', visible:true, order:1})
 const configDir = path.join(root, 'config')
 fs.mkdirSync(configDir)
+fs.writeFileSync(path.join(configDir, 'toolbar.json'), JSON.stringify({widgets}))
 const host = spawn('dotnet', [dll, '--urls', 'http://127.0.0.1:0', '--Shoggoth:RepoRoot', root,
   '--Shoggoth:DataDirectory', dataDir, '--Shoggoth:ConfigDirectory', configDir,
   '--Shoggoth:ServerUrl', 'http://127.0.0.1:1/v1'],
@@ -109,6 +113,17 @@ async function check() {
   }
   await new Promise(resolve => { socket.onopen = resolve })
   const beta = await api('/api/projects', {name:'Project Beta'})
+  await send('Page.navigate', {url: origin + '/workspace'})
+  const agentHeader = "document.querySelector('.ws-node[data-agent-id]:not(.ws-node-files) .ws-node-header')"
+  await until(() => run(`${agentHeader} && document.querySelector('.ws-world')?.style.transform`), 'interactive workspace')
+  const sides = await run(`[...${agentHeader}.querySelectorAll('.popup-group, .badge[class*="state-"]')]
+    .map(e => [e.matches('.popup-group') ? 'menu' : 'state', e.closest('.ws-header-actions') ? 'right' : 'left'])`)
+  assert.deepEqual(sides, [['menu','left'], ['state','right']])
+  assert.equal(await run(`${agentHeader}.closest('.ws-node').querySelector('.ws-node-footer button.btn-danger')?.disabled`), true)
+  await run(`${agentHeader}.querySelector('[aria-label="Операции над нодой"]').click()`)
+  await until(() => run(`!!${agentHeader}.querySelector('.popup-menu')`), 'node menu')
+  assert.ok(await run(`${agentHeader}.querySelector('.popup-menu').getBoundingClientRect().left >=
+    document.querySelector('.ws-canvas').getBoundingClientRect().left`), 'Menu clipped by the canvas')
   assert.equal((await api('/api/board', {title:'Beta-title', description:'Beta-description'})).id, 'T-1')
   const alpha = await api('/api/projects', {name:'Project Alpha'})
   assert.equal((await api('/api/board', {title:'Alpha-title', description:'Alpha-description'})).id, 'T-1')

@@ -168,15 +168,12 @@
                             @node.Name
                             <small class="muted">@node.Id</small>
                         </span>
-                        @* TOOLBAR_WIDGETS: виджеты левой стороны в порядке из
-                           config/toolbar.json (дефолты реестра = прежнее
-                           поведение). Идентичность ноды (👤/🔒/имя) — не
-                           виджет, рисуется выше. *@
-                        @foreach (var widget in HeaderWidgets(ToolbarSide.Left))
-                        {
-                            switch (widget.Descriptor.Id)
+                        @{
+                            RenderFragment Widgets(ToolbarSide side) => @<text>
+                            @foreach (var widget in HeaderWidgets(side))
                             {
-                                case "attention":
+                                switch (widget.Descriptor.Id)
+                                {
                                     @* USER_ATTENTION: колокольчик выбора пресета
                                        оповещений этого агента (🔕 = выключено,
                                        🔔 = пресет назначен). Меню и состояние
@@ -184,36 +181,25 @@
                                        localStorage браузера); кнопка отрисована
                                        Razor-ом — Blazor не сотрёт её при
                                        ре-рендере хедера. *@
-                                    <button class="ws-attention-pick"
-                                            title="Оповещения этого агента: выбрать пресет">🔕</button>
-                                    break;
-                                case "state":
-                                    <span class="badge state-@node.State">@node.State</span>
-                                    break;
-                                case "slot":
+                                    case "attention":
+                                        <button class="ws-attention-pick"
+                                                title="Оповещения этого агента: выбрать пресет">🔕</button>
+                                        break;
+                                    case "state":
+                                        <span class="badge state-@node.State">@node.State</span>
+                                        break;
                                     @* CHAT_SLOTS: чип серверного слота — «где
                                        этот агент трудится сейчас». Живая аренда
                                        (агент держит слот) — пульс; пин — точка
                                        Up/Down. Нет пина и аренды — чипа нет. *@
-                                    @if (wait is null && SlotChip(node) is { } chip)
-                                    {
-                                        <span class="badge ws-slot-chip" title="@chip.Title">
-                                            <span class="ws-slot-dot @chip.DotClass"></span>🖥 @ServerLabel(chip.ServerId) @chip.Slot
-                                        </span>
-                                    }
-                                    break;
-                            }
-                        }
-                        <div class="ws-header-actions">
-                            @* TOOLBAR_WIDGETS: виджеты правой стороны в
-                               сконфигурированном порядке (config/toolbar.json).
-                               USER_ATTENTION: маркер «агент закончил и дал
-                               финальный ответ» ЖИВЁТ НАД НОДОЙ (см. начало
-                               <Body>) — мелкая кнопка в хедере была неудобной. *@
-                            @foreach (var widget in HeaderWidgets(ToolbarSide.Right))
-                            {
-                                switch (widget.Descriptor.Id)
-                                {
+                                    case "slot":
+                                        @if (wait is null && SlotChip(node) is { } chip)
+                                        {
+                                            <span class="badge ws-slot-chip" title="@chip.Title">
+                                                <span class="ws-slot-dot @chip.DotClass"></span>🖥 @ServerLabel(chip.ServerId) @chip.Slot
+                                            </span>
+                                        }
+                                        break;
                                     case "browser":
                                         @if (_browserHub is not null)
                                         {
@@ -231,7 +217,7 @@
                                                     @onclick="() => ToggleMenu(node.Id)">⋮</button>
                                             @if (ui.MenuOpen)
                                             {
-                                                <div class="popup-menu">
+                                                <div class="popup-menu" style="@(side == ToolbarSide.Left ? "left:0;right:auto" : null)">
                                                     <button @onclick="() => OpenNodeSettings(node)"
                                                             title="Переименовать, системный промпт, лок, родитель, приоритет слотов">
                                                         ⚙ Настройки ноды
@@ -299,6 +285,11 @@
                                         break;
                                 }
                             }
+                            </text>;
+                        }
+                        <div class="toolbar" style="margin-bottom:0">@Widgets(ToolbarSide.Left)</div>
+                        <div class="ws-header-actions">
+                            @Widgets(ToolbarSide.Right)
                         </div>
                     </Header>
                     <Body>
