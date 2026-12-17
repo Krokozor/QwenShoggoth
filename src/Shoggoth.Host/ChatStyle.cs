@@ -59,6 +59,12 @@ public static partial class ChatStyle
         return string.IsNullOrWhiteSpace(from) || from == Actors.Human ? "user" : from;
     }
 
+    /// <summary>Приоритеты могли измениться после последнего выбора сервера.</summary>
+    public static (string Text, string Title)? ServerChoice(IReadOnlyList<string>? preference, string? lastServerId) =>
+        preference is [var first, ..] && lastServerId is not null && lastServerId != first
+            ? ($"Последний выбор — {lastServerId}", $"Сейчас первым в списке стоит {first}.")
+            : null;
+
     /// <summary>
     /// Подпись assistant-сообщения: «{тип} · {модель}@{слот}». Тип — id
     /// профиля (director/worker/…). Модель пуста (D-10, одномодельный

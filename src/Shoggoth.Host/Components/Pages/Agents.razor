@@ -91,13 +91,9 @@ else
                     {
                         <span class="badge badge-down" title="@session.LastError">⚠ ошибка</span>
                     }
-                    @if (Supervisor.EffectiveServerPreference(session) is { Count: > 0 } pref
-                          && session.LastServerId is { } last && last != pref[0])
+                    @if (ChatStyle.ServerChoice(Supervisor.EffectiveServerPreference(session), session.LastServerId) is { } choice)
                     {
-                        <span class="badge badge-down"
-                              title="Голова списка серверов (@pref[0]) лёг/выключена — ходы уходят на @last. Пока сервер не восстановится, чат работает на следующем доступном.">
-                            голова списка оффлайн: @last
-                        </span>
+                        <span class="badge" title="@choice.Title">@choice.Text</span>
                     }
                     @if (session.Agent.CurrentTaskId is { } task)
                     {
