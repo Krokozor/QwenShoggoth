@@ -99,6 +99,10 @@
 else
 {
     <div class="server-picker">
+        @if (Mode == ServerPickerMode.Single && Selected.Count > 1)
+        {
+            <small class="muted" style="margin: 2px 12px">Выбор сервера заменит список приоритетов ноды.</small>
+        }
         @if (AllowAuto)
         {
             <button type="button" class="server-picker-item server-picker-auto @(IsAutoActive ? "sel" : "")"
@@ -113,7 +117,7 @@ else
         <div class="server-picker-list @(IsAutoActive && AllowAuto ? "dimmed" : "")">
             @foreach (var endpoint in Endpoints)
             {
-                var isSelected = Selected.Contains(endpoint.Id);
+                var isSelected = IsSelected(endpoint.Id);
                 var rowClass = "server-picker-item"
                     + (isSelected ? " sel" : "")
                     + (endpoint.Enabled ? "" : " off");
@@ -189,7 +193,7 @@ else
     /// <summary>Текущие серверы, доступные для выбора.</summary>
     [Parameter] public IReadOnlyList<ServerEndpoint> Endpoints { get; set; } = [];
 
-    /// <summary>Выбранные Id (Single: 0..1; Multi/Ordered: 0..n; включая «сирот»).</summary>
+    /// <summary>Текущий список Id. В Single выбор одного сервера заменяет весь список.</summary>
     [Parameter] public IReadOnlyList<string> Selected { get; set; } = [];
 
     /// <summary>Режим селектора (см. <see cref="ServerPickerMode"/>).</summary>
@@ -283,9 +287,12 @@ else
     /// <summary>«Авто»: сбросить выбор (Single — снять пин, Multi/Ordered — очистить список).</summary>
     private Task SelectAutoAsync() => OnSelectionChanged.InvokeAsync(Array.Empty<string>());
 
+    private bool IsSelected(string id) =>
+        (Mode != ServerPickerMode.Single || Selected.Count == 1) && Selected.Contains(id);
+
     /// <summary>Single: выбрать сервер (повторный клик не снимает пин — для этого есть «авто»).</summary>
     private Task SelectSingleAsync(string id) =>
-        Selected.Contains(id) ? Task.CompletedTask : OnSelectionChanged.InvokeAsync(new[] { id });
+        IsSelected(id) ? Task.CompletedTask : OnSelectionChanged.InvokeAsync(new[] { id });
 
     /// <summary>Multi: переключить сервер в выборе.</summary>
     private Task ToggleAsync(string id)

@@ -201,6 +201,48 @@ async function check() {
   assert.deepEqual(await nodeBox(), moved, 'Workspace geometry after reopening')
   await send('Emulation.clearDeviceMetricsOverride')
 
+  const click = async selector => {
+    await until(() => run(`!!window.uiPrefs?._handler && !!document.querySelector('${selector}')`), selector)
+    await run(`document.querySelector('${selector}').click()`)
+  }
+  await send('Page.navigate', {url: origin + '/settings'})
+  await click('.import-details summary')
+  await run(`const input = document.querySelector('.import-details textarea')
+    input.value = '[{"id":"B","baseUrl":"http://127.0.0.1:1/v1"}]'
+    input.dispatchEvent(new Event('change', {bubbles:true}))`)
+  await click('.import-details .btn-primary')
+  await until(() => run(`!!document.querySelector('code[title="B"]')`), 'servers imported')
+  const marks = `[...document.querySelectorAll('.server-menu .server-picker-mark')].map(e => e.closest('button').title)`
+  const pickB = '.server-picker-pick[title="Выбрать сервер B"]'
+  for (const view of ['.agent-head', '.toolbar']) {
+    await send('Page.navigate', {url: origin + '/agents'})
+    await click('[aria-label="Операции над агентом"]')
+    await click('.agent-head [title^="Переименовать"]')
+    await click('.modal .field input[type="checkbox"]')
+    await click('.server-picker-available-row')
+    await click('.server-picker-available-row:only-child')
+    await click('.modal:has([data-server-id="default"] + [data-server-id="B"]) .modal-actions .btn-primary')
+    await until(() => run("!document.querySelector('.modal')"), 'saved server list')
+    if (view === '.toolbar') await click('.agent-head .agent-name a')
+    await click(view + ' .ws-server-pin-btn')
+    await until(() => run("!!document.querySelector('.server-menu')"), 'server picker')
+    assert.deepEqual(await run(marks), [], view)
+    assert.match(await run("document.querySelector('.server-menu').innerText"), /Выбор сервера заменит список приоритетов ноды/)
+    await click(pickB)
+    await until(() => run("!document.querySelector('.server-menu')"), 'quick pick closed')
+    await click('.ws-server-pin-btn')
+    await until(() => run("!!document.querySelector('.server-menu')"), 'reopen server picker')
+    assert.deepEqual(await run(marks), ['Выбрать сервер B'], view)
+    await click(pickB)
+    await click('.server-picker-auto')
+    await until(() => run("!document.querySelector('.server-menu')"), 'reset')
+  }
+  const project = (await api('/api/projects')).find(p => p.active)
+  const log = fs.readFileSync(path.join(dataDir, 'projects', project.id, 'board', 'events.jsonl'), 'utf8')
+  const pins = log.trim().split('\n').map(JSON.parse).filter(e => e.Type === 'agent.server_pinned')
+  const changes = [['default', 'B'], ['B'], null]
+  assert.deepEqual(pins.map(e => JSON.parse(e.PayloadJson).serverPreference), [...changes, ...changes])
+
   await send('Page.navigate', {url: origin + '/tasks/T-1'})
   const editTitle = "document.querySelector('.form-grid label input:not([type])')?.value"
   await until(async () => await run(editTitle) === 'Alpha-title', 'Alpha form')
