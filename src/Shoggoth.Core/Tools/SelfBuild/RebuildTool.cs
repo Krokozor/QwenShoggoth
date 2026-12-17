@@ -40,7 +40,10 @@ public sealed class RebuildTool : ITool
         ToolContext context,
         CancellationToken cancellationToken = default)
     {
-        var result = await _rebuild.RebuildAsync(cancellationToken);
+        // Свой ход не считается «работой» в квоте тишины: директор, вызывающий
+        // rebuild_harness, — единственный активный агент, и без исключения он
+        // вечно блокировал бы самосборку (логическая ошибка, инцидент 2026-12-17).
+        var result = await _rebuild.RebuildAsync(cancellationToken, context.AgentId);
         if (!result.Success)
         {
             return $"Error: {result.Message}";
@@ -56,7 +59,7 @@ public sealed class RebuildTool : ITool
         // ребилда, пока шли publish+test, могло прийти сообщение. Перед выходом
         // перепроверяем: не тихо — не выходим, новая версия поднимется при
         // следующем удобном рестарте (pointer уже переключён).
-        var quota = _rebuild.CheckQuietQuota();
+        var quota = _rebuild.CheckQuietQuota(context.AgentId);
         if (!quota.Ok)
         {
             return $"Харнесс пересобран ({result.VersionId}), но рестарт отложен: {quota.Reason}. " +
