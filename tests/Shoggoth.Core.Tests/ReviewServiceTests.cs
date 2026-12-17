@@ -154,6 +154,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         return (restored, restored.Assignee!.Value, report);
     }
 
+    [Trait("Category", "Slow")]
     [Fact, Trait("Priority", "P0")]
     public async Task MergeChecked_LostDeleteReplyDoesNotLeaveTheCardLocked()
     {
@@ -175,6 +176,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         Assert.Single(_events.Read(), e => e.Type == DomainEventTypes.ReviewMergedManually);
     }
 
+    [Trait("Category", "Slow")]
     [Fact, Trait("Priority", "P1")]
     public async Task MergeChecked_LegacyJournalDoesNotRepeatAnExistingFinalEvent()
     {
@@ -197,6 +199,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         Assert.Single(_events.Read(), e => e.Type == DomainEventTypes.ReviewMergedManually);
     }
 
+    [Trait("Category", "Slow")]
     [Fact, Trait("Priority", "P0")]
     public async Task MergeChecked_UnfinishedPublicationPreventsAnotherCardAdvancingTheBase()
     {
@@ -256,6 +259,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         Name = "main", Path = _repo, MergeCheckCommand = command, MergeCheckTimeoutSeconds = timeout,
     });
 
+    [Trait("Category", "Slow")]
     [Fact, Trait("Priority", "P0")]
     public async Task MergeChecked_UnfinishedPublicationProtectsOnlyItsCardUntilRecovery()
     {
@@ -273,6 +277,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         Assert.Equal("Правка", Rename(card)!.Title);
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeCheck_TitleEditInvalidatesTheReviewedRevision()
     {
@@ -286,6 +291,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         Assert.False(await _review.IsCurrentAsync(check));
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_AppliesExactlyTheTreeWithoutRerunningTheCommand()
     {
@@ -319,6 +325,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         }
     }
 
+    [Trait("Category", "Slow")]
     [Theory]
     [InlineData("revision")]
     [InlineData("assignee")]
@@ -353,6 +360,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         await AssertRejectedAsync(card, check);
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_CancelledRetryCannotExposeOlderSuccess()
     {
@@ -363,6 +371,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         await AssertRejectedAsync(card, check);
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_RequiresTheIdShownEvenIfBothChecksPassed()
     {
@@ -375,6 +384,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         await AssertRejectedAsync(card, old);
     }
 
+    [Trait("Category", "Slow")]
     [Fact, Trait("Priority", "P0")]
     public async Task MergeChecked_CorruptLatestReportCannotExposeEarlierSuccess()
     {
@@ -391,6 +401,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         await AssertRejectedAsync(card, check);
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_FailedRetrySupersedesSuccessButAllowsManualMerge()
     {
@@ -403,6 +414,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         Assert.True((await _review.MergeManuallyAsync(card.Id, "human")).Success);
     }
 
+    [Trait("Category", "Slow")]
     [Theory]
     [InlineData("CheckId")]
     [InlineData("Revision")]
@@ -422,6 +434,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         await AssertRejectedAsync(card, check);
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_TwoCardsOnOneBaseOnlyOneCanAdvance()
     {
@@ -436,6 +449,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         Assert.Single(_events.Read(), e => e.Type == DomainEventTypes.ReviewMergeStarted);
     }
 
+    [Trait("Category", "Slow")]
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -451,6 +465,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         Assert.Equal(index, await ResolveAsync(":README.md"));
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_IgnoredFileInTheWaySurvives()
     {
@@ -483,6 +498,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         }
     }
 
+    [Trait("Category", "Slow")]
     [Theory, Trait("Priority", "P0")]
     [InlineData("check")]
     [InlineData("manual")]
@@ -532,6 +548,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         Assert.Single(_events.Read(), e => e.Type == DomainEventTypes.ReviewMergeStarted);
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_DoneWriteFailed_RecoversAfterRestartDespiteLateCommit()
     {
@@ -562,6 +579,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         Assert.Single(log.Read(), e => e.Type == DomainEventTypes.ReviewMergedManually);
     }
 
+    [Trait("Category", "Slow")]
     [Fact, Trait("Priority", "P0")]
     public async Task MergeChecked_RecoveryRejectsDifferentBaseCommitWithIdenticalTree()
     {
@@ -585,6 +603,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         Assert.DoesNotContain(_events.Read(), e => e.Type == DomainEventTypes.ReviewMergedManually);
     }
 
+    [Trait("Category", "Slow")]
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -615,6 +634,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         Assert.Empty((await _git.RunAsync(_repo, ["for-each-ref", "refs/shoggoth/checked/"])).Output);
     }
 
+    [Trait("Category", "Slow")]
     [Theory]
     [InlineData("local")]
     [InlineData("staged")]
@@ -647,6 +667,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         else Assert.True(await _review.CanCompleteCheckedAsync(check));
     }
 
+    [Trait("Category", "Slow")]
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -671,6 +692,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         await AssertRejectedAsync(card, check);
     }
 
+    [Trait("Category", "Slow")]
     [Theory]
     [InlineData("clean")]
     [InlineData("staged")]
@@ -726,6 +748,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         }
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_CompleteFinalJournalWhenCardAlreadyDone()
     {
@@ -768,6 +791,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         Assert.Single(_events.Read(), e => e.Type == DomainEventTypes.ReviewMergedManually);
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_RecoverySurvivesRotationWithoutEnablingStaleMerge()
     {
@@ -811,6 +835,7 @@ public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
         Assert.False(await restarted.CanCompleteCheckedAsync(check));
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_IntentAndMatchingHeadAloneCannotProvePublication()
     {
