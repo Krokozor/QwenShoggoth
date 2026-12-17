@@ -968,6 +968,12 @@ textarea { resize: vertical; min-height: 60px; }
     flex-direction: column-reverse;
 }
 
+/* 84px под кнопку со счётчиком «100» и зазор. По вертикали оставляем
+   12px от края, до 36px на кнопку и 8px до содержимого. */
+.notif-top + h1 { margin-inline-start: 84px; }
+.content:has(> .notif-top + :not(h1, .ws-layout)) { padding-top: 56px; }
+.content:has(> .notif-bottom):not(:has(.ws-layout)) { padding-bottom: 56px; }
+
 .notif-toggle {
     display: inline-flex;
     align-items: center;
@@ -2330,6 +2336,7 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
        ВОССТАНОВЛЕНИЯ (rail-hidden) остаётся — иначе релс, скрытый на
        десктопе, на мобильном нечем вернуть. */
     .ws-layout .ws-rail-wrap { width: 100%; }
+    .notif-top + .ws-layout .ws-rail-wrap { padding-inline-start: 84px; }
     .ws-layout .ws-rail { width: 100%; min-width: 0; max-width: none; }
     .ws-layout .ws-rail-scroll { max-height: 36dvh; }
     .ws-layout .ws-rail-wrap:not(.rail-hidden) .ws-rail-tab { display: none; }

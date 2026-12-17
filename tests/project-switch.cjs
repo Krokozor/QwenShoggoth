@@ -100,6 +100,33 @@ async function check() {
   assert.equal(after.title, 'Beta-title', 'A draft from Alpha overwrote Beta')
   assert.equal(after.description, 'Beta-description')
   assert.equal(draft, 'Beta-title', 'The form did not switch projects')
+
+  const {overlap, hitsTitle} = await run(`(() => {
+    const title = document.querySelector('main h1')
+    const bell = document.querySelector('.notif-toggle[aria-expanded="false"]').getBoundingClientRect()
+    const range = document.createRange()
+    range.selectNodeContents(title.firstChild)
+    const text = range.getBoundingClientRect()
+    const overlap = text.left < bell.right && bell.left < text.right &&
+      text.top < bell.bottom && bell.top < text.bottom
+    range.setEnd(title.firstChild, 1)
+    const first = range.getBoundingClientRect()
+    const target = document.elementFromPoint(first.x + first.width / 2, first.y + first.height / 2)
+    return {overlap, hitsTitle: title.contains(target)}
+  })()`)
+  assert.equal(overlap, false, 'The notification button overlaps the task title')
+  assert.equal(hitsTitle, true, 'Clicking the first letter misses the task title')
+
+  // На узком экране панель виджетов переезжает в верхний левый угол.
+  await send('Emulation.setDeviceMetricsOverride', {width: 768, height: 940, deviceScaleFactor: 1, mobile: false})
+  await run("localStorage.setItem('shoggoth.rail.v1', JSON.stringify({Hidden: true}))")
+  await run("Blazor.navigateTo('/workspace')")
+  await until(() => run("!!document.querySelector('.rail-hidden .ws-rail-tab')"), 'Hidden rail')
+  assert(await run(`(() => {
+    const tab = document.querySelector('.rail-hidden .ws-rail-tab')
+    const r = tab.getBoundingClientRect()
+    return tab.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+  })()`), 'Clicking the restore button misses the hidden rail')
 }
 
 check().catch(error => {
