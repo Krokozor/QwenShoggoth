@@ -390,7 +390,7 @@ else
             }
         </div>
     }
-    <div class="chat-input">
+    <div class="chat-input" @key="session.Agent.Id">
         @* MULTIMODAL (волна 2 + слияние кнопок 2026-12-17): 📎 — единая кнопка
            вложений ЛЮБОГО типа (мультивыбор). Картинки-whitelist при отправке
            уходят multimodal-частью запроса, прочее — анонсом <attachment path>
@@ -428,7 +428,7 @@ else
            тулбаре, отдельно от кнопок отправки. *@
         <button class="btn btn-primary" @onclick="Send" disabled="@SendDisabled"
                 title="@SendTitle">
-            Отправить
+            @(uploads > 0 ? "Загрузка…" : "Отправить")
         </button>
         <button class="btn btn-continue" @onclick="ContinueAsync" disabled="@(!CanContinue)"
                 title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход.">
@@ -513,6 +513,7 @@ else
 
     // MULTIMODAL (волна 2): прикреплённые (ещё не отправленные) картинки.
     private readonly List<ChatAttachment> pendingAttachments = [];
+    private int uploads;
 
     // MULTIMODAL: Ctrl+V — файл/картинка из буфера в вложения. Перехватывает JS
     // (chatPaste.attach в scroll.js): Blazor-события не несут буфер обмена,
@@ -630,7 +631,7 @@ else
     private static readonly TimeSpan DraftSaveInterval = TimeSpan.FromSeconds(2);
     private DateTime _lastDraftSave = DateTime.MinValue;
 
-    private string DraftKey => "shoggoth.chat.draft." + AgentId;
+    private string DraftKey => "shoggoth.chat.draft." + AgentId.ToLowerInvariant();
 
     // Метка времени ошибки хода для статусной строки (« (12:33)»).
     private string ErrorTimeSuffix =>
@@ -642,9 +643,9 @@ else
     // Waiting отправку разрешает (ход ещё не идёт). Выход из поглощения —
     // отмена хода (CancelTurn). Бэкенд-очередь (волна 1) для агент-агент
     // сообщений не трогается.
-    private bool SendDisabled => session is { Running: true };
+    private bool SendDisabled => uploads > 0 || session is { Running: true };
 
-    private string SendTitle => SendDisabled
+    private string SendTitle => uploads > 0 ? "Загружаются вложения…" : SendDisabled
         ? "Агент генерирует — отправка заблокирована на время хода. Черновик сохранится; дождитесь конца хода или отмените его."
         : "Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе.";
 
@@ -701,7 +702,7 @@ else
         try
         {
             var saved = await JS.InvokeAsync<string?>("getItem", DraftKey);
-            if (!string.IsNullOrEmpty(saved))
+            if (_lastDraftSave == DateTime.MinValue && !string.IsNullOrEmpty(saved))
             {
                 draft = saved;
                 _autoGrowPending = true;
@@ -1160,7 +1161,9 @@ else
         {
             // Перерешаем сессию: если агента убили — страница покажет «не найден»,
             // а не мёртвый stale-образ.
+            var previous = session;
             session = FindSession();
+            if (session != previous) uploads = 0;
             if (!TargetCurrent()) _target = null;
             if (session is not null)
             {
@@ -1259,10 +1262,14 @@ else
             }
         }
 
+        var owner = session;
+        OnUploadState(AgentId, true, null);
         foreach (var file in files)
         {
             await AddBrowserFileAsync(file);
+            if (session != owner) return;
         }
+        OnUploadState(AgentId, false, null);
     }
 
     /// <summary>Подсказка лимита мультивыбора для title 📎 (-1 = без лимита).</summary>
@@ -1277,6 +1284,7 @@ else
     /// </summary>
     private async Task AddBrowserFileAsync(IBrowserFile file)
     {
+        var owner = session;
         if (file.Size > Multimodal.MaxUploadBytes)
         {
             statusText = $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ): {file.Name}";
@@ -1287,6 +1295,7 @@ else
         {
             await using var ms = new MemoryStream();
             await file.OpenReadStream(Multimodal.MaxUploadBytes).CopyToAsync(ms);
+            if (session != owner) return;
             TryAddAttachment(file.Name, file.ContentType, ms.ToArray());
         }
         catch (Exception ex)
@@ -1318,7 +1327,6 @@ else
         {
             pendingAttachments.Add(ChatAttachments.NewAttachment(
                 Store, session.Agent.Id.Value, fileName, mime, bytes));
-            statusText = "";
             return true;
         }
         catch (Exception ex)
@@ -1329,6 +1337,14 @@ else
     }
 
     private void RemoveAttachment(ChatAttachment att) => pendingAttachments.Remove(att);
+
+    [JSInvokable]
+    public void OnUploadState(string agentId, bool started, string? error)
+    {
+        if (uploads == 0 || error is not null) statusText = error ?? "";
+        uploads += started ? 1 : -1;
+        StateHasChanged();
+    }
 
     /// <summary>
     /// MULTIMODAL: Ctrl+V — привязать paste-обработчик (chatPaste.attach,
@@ -1377,7 +1393,6 @@ else
 
         pendingAttachments.Add(ChatAttachments.NewAttachmentFromSaved(
             fileName, mime, path, size));
-        statusText = "";
         StateHasChanged();
     }
 
@@ -1392,7 +1407,7 @@ else
     {
         // UI-поглощение ввода (DIRECTOR_PROTOCOL, волна 5): на генерации
         // (Running) отправка гасится — кнопка disabled, Enter не срабатывает.
-        if (session is { Running: true })
+        if (SendDisabled)
         {
             return;
         }
@@ -1526,7 +1541,7 @@ else
     private void OnKeyDown(KeyboardEventArgs e)
     {
         // Enter — отправить; Shift+Enter — перенос строки (textarea многострочный).
-        if (e.Key == "Enter" && !e.ShiftKey)
+        if (e.Key == "Enter" && !e.ShiftKey && !e.Repeat)
         {
             _ = Send();
         }
@@ -1540,6 +1555,7 @@ else
 
         // Драфт: сохрани при уходе со страницы (fire-and-forget — Dispose
         // синхронный; IJSRuntime живёт дольше компонента).
+        if (_lastDraftSave == DateTime.MinValue) return;
         try
         {
             _ = string.IsNullOrWhiteSpace(draft)

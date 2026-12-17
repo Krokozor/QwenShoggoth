@@ -694,7 +694,7 @@
                                    остановки хода жила в хедере ноды, перенесена в
                                    композер —disabled вне Running. *@
                                 <button class="btn btn-primary" title="Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе."
-                                        @onclick="() => SendAsync(node.Id)">➤</button>
+                                        disabled="@(ui.Uploads > 0)" @onclick="() => SendAsync(node.Id)">@(ui.Uploads > 0 ? "…" : "➤")</button>
                                 <button class="btn btn-continue" title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход."
                                         disabled="@(!CanContinue(node))"
                                         @onclick="() => ContinueAsync(node)">▶</button>
@@ -851,6 +851,7 @@
     /// </summary>
     private sealed class NodeUi
     {
+        public int Uploads;
         public bool MenuOpen;
         public bool MemoryOpen;
         public bool TodoOpen;
@@ -1996,7 +1997,7 @@
     private async Task OnDraftKeyDown(string agentId, KeyboardEventArgs e)
     {
         // Enter — отправить; Shift+Enter — перенос строки (textarea многострочный).
-        if (e.Key == "Enter" && !e.ShiftKey)
+        if (e.Key == "Enter" && !e.ShiftKey && !e.Repeat)
         {
             await SendAsync(agentId);
         }
@@ -2042,10 +2043,12 @@
             }
         }
 
+        OnUploadState(agentId, true, null);
         foreach (var file in files)
         {
             await AddBrowserFileAsync(agentId, file);
         }
+        OnUploadState(agentId, false, null);
     }
 
     /// <summary>
@@ -2075,7 +2078,6 @@
             }
 
             list.Add(ChatAttachments.NewAttachment(Store, agentId, file.Name, file.ContentType, bytes));
-            ui.StatusText = "";
         }
         catch (Exception ex)
         {
@@ -2112,13 +2114,21 @@
             }
 
             list.Add(ChatAttachments.NewAttachmentFromSaved(fileName, mime, path, size));
-            ui.StatusText = "";
         }
         catch (Exception ex)
         {
             ui.StatusText = $"Не удалось прикрепить: {ex.Message}";
         }
 
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public void OnUploadState(string agentId, bool started, string? error)
+    {
+        var ui = Ui(agentId);
+        if (ui.Uploads == 0 || error is not null) ui.StatusText = error ?? "";
+        ui.Uploads += started ? 1 : -1;
         StateHasChanged();
     }
 
@@ -2134,6 +2144,7 @@
 
     private async Task SendAsync(string agentId)
     {
+        if (Ui(agentId).Uploads > 0) return;
         _drafts.TryGetValue(agentId, out var text);
 
         // MULTIMODAL (волна 2, паритет с чатом агента): отправить можно и без

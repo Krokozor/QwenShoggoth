@@ -434,7 +434,7 @@ else
                                       placeholder="Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)" />
                             <button class="btn btn-primary" title="Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе."
                                     aria-label="Отправить сообщение агенту"
-                                    @onclick="() => Send(session)">➤</button>
+                                    disabled="@(ui.Uploads > 0)" @onclick="() => Send(session)">@(ui.Uploads > 0 ? "…" : "➤")</button>
                             <button class="btn btn-continue" title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход."
                                     aria-label="Продолжить генерацию"
                                     disabled="@(!CanContinue(session))"
@@ -510,6 +510,7 @@ else
     /// <summary>UI-состояние карточки агента (меню, панели, статус) — по id.</summary>
     private sealed class AgentUi
     {
+        public int Uploads;
         public bool MenuOpen;
         public bool ServerMenuOpen;
         public bool TodoOpen;
@@ -1223,10 +1224,12 @@ else
             }
         }
 
+        OnUploadState(agentId, true, null);
         foreach (var file in files)
         {
             await AddBrowserFileAsync(agentId, file);
         }
+        OnUploadState(agentId, false, null);
     }
 
     /// <summary>
@@ -1258,7 +1261,6 @@ else
             }
 
             list.Add(ChatAttachments.NewAttachment(Store, agentId, file.Name, file.ContentType, bytes));
-            ui.StatusText = "";
         }
         catch (Exception ex)
         {
@@ -1295,13 +1297,21 @@ else
             }
 
             list.Add(ChatAttachments.NewAttachmentFromSaved(fileName, mime, path, size));
-            ui.StatusText = "";
         }
         catch (Exception ex)
         {
             ui.StatusText = $"Не удалось прикрепить: {ex.Message}";
         }
 
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public void OnUploadState(string agentId, bool started, string? error)
+    {
+        var ui = Ui(agentId);
+        if (ui.Uploads == 0 || error is not null) ui.StatusText = error ?? "";
+        ui.Uploads += started ? 1 : -1;
         StateHasChanged();
     }
 
@@ -1320,7 +1330,7 @@ else
     private void OnSendKey(KeyboardEventArgs e, AgentSession session)
     {
         // Enter — отправить; Shift+Enter — перенос строки (textarea многострочный).
-        if (e.Key == "Enter" && !e.ShiftKey)
+        if (e.Key == "Enter" && !e.ShiftKey && !e.Repeat)
         {
             Send(session);
         }
@@ -1329,6 +1339,7 @@ else
     private void Send(AgentSession session)
     {
         var key = session.Agent.Id.Value;
+        if (Ui(key).Uploads > 0) return;
         drafts.TryGetValue(key, out var text);
 
         // MULTIMODAL: отправить можно и без текста, если есть вложения.

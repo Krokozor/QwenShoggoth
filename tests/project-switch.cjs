@@ -64,6 +64,34 @@ async function run(expression) {
   return response.result.value
 }
 
+async function checkAgentChat() {
+  await api('/api/projects', {name:'Project Chat'})
+  const {id:a} = await api('/api/agents', {profileId:'worker', name:'Agent A', persistent:true})
+  const {id:b} = await api('/api/agents', {profileId:'worker', name:'Agent B', persistent:true})
+  const input = "document.querySelector('textarea[data-paste-agent]')"
+  const saved = id => run(`localStorage.getItem('shoggoth.chat.draft.${id}')`)
+  async function switchChat(id, draft) {
+    await run(`window.Blazor.navigateTo('/agents/${id}/chat')`)
+    await until(() => run(`${input}?.dataset.pasteAgent === '${id}' && ${input}.value === '${draft}'`), draft + ' in chat ' + id)
+  }
+  await send('Page.navigate', {url: origin + '/agents/' + a + '/chat'})
+  await until(() => run(`${input}?.dataset.pasteAgent === '${a}' && !!${input}.__chatPasteRef`), 'Agent A ready')
+  await run(`localStorage.setItem('shoggoth.chat.draft.${b}', 'draft-B')`)
+  await run(`{
+    ${input}.value = 'draft-A'
+    ${input}.dispatchEvent(new Event('input', {bubbles:true}))
+    const clipboardData = new DataTransfer()
+    clipboardData.items.add(new File(['A'], 'a.txt', {type:'text/plain'}))
+    ${input}.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true}))
+  }`)
+  const chip = "document.querySelector('.chat-attachments-pending .attach-chip')"
+  await until(() => run(chip + "?.textContent.includes('a.txt')"), 'Agent A attachment')
+  await switchChat(b, 'draft-B')
+  assert.equal(await run('!!' + chip), false)
+  await switchChat(a, 'draft-A')
+  assert.deepEqual([await saved(a), await saved(b)], ['draft-A', 'draft-B'])
+}
+
 async function api(url, body) {
   const res = await fetch(origin + url, body === undefined ? {} : {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
@@ -119,6 +147,7 @@ async function check() {
     else resolve(msg.result)
   }
   await new Promise(resolve => { socket.onopen = resolve })
+  await checkAgentChat()
   const beta = await api('/api/projects', {name:'Project Beta'})
   await send('Page.navigate', {url: origin + '/workspace'})
   const agentHeader = "document.querySelector('.ws-node[data-agent-id]:not(.ws-node-files) .ws-node-header')"
@@ -278,6 +307,47 @@ async function check() {
     assert.deepEqual(Object.keys(await run(layout)).filter(id => id !== '__files' && !id.startsWith('todo-')).sort(), agents.map(a => a.id).sort())
   }
   assert.deepEqual(await run(layout), positions, 'Beta node positions changed after switching back')
+
+  const node = `document.querySelector('.ws-node[data-agent-id="${worker.id}"]')`
+  const input = `${node}.querySelector('textarea[data-paste-agent]')`
+  const disabled = `${node}.querySelector('.ws-node-footer .btn-primary').disabled`
+  const chips = `${node}.querySelectorAll('.attach-chip').length`
+  const enter = () => run(`${input}.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}))`)
+  await run(`{
+    // Задерживаем ответ HTTP и чтение файла через скрепку независимо.
+    const original = window.fetch
+    window.fetch = async (...args) => {
+      const response = await original(...args)
+      if (!response.url.endsWith('/attachments')) return response
+      window.fetch = original
+      return new Promise(resolve => window.finishUpload = () => resolve(response))
+    }
+    ${input}.value = 'draft'
+    ${input}.dispatchEvent(new Event('input', {bubbles:true}))
+    const clipboardData = new DataTransfer()
+    clipboardData.items.add(new File(['content'], 'file.txt', {type:'text/plain'}))
+    ${input}.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true}))
+    const read = Blob.prototype.arrayBuffer
+    Blob.prototype.arrayBuffer = async function () {
+      Blob.prototype.arrayBuffer = read
+      await new Promise(resolve => window.finishPick = resolve)
+      return read.call(this)
+    }
+    const picker = ${node}.querySelector('.ws-node-footer input[type=file]')
+    picker.files = clipboardData.files
+    picker.dispatchEvent(new Event('change', {bubbles:true}))
+  }`)
+  await until(() => run('!!window.finishUpload && !!window.finishPick'), 'Both uploads started')
+  await enter()
+  await run('window.finishUpload()')
+  await until(() => run(`${chips} === 1`), 'Pasted file')
+  assert(await run(disabled), 'Send enabled during file selection')
+  await enter()
+  await run('window.finishPick()')
+  await until(() => run(`!${disabled} && ${chips} === 2`), 'Attachments ready')
+  assert.equal(await run(`${input}.value`), 'draft', 'Enter sent the draft before the file was ready')
+  await enter()
+  await until(() => run(`${input}.value === '' && ${chips} === 0`), 'Explicit send')
   await api('/api/agents/' + worker.id + '/kill', {})
   await until(async () => !(await run(layout))[worker.id], 'Worker removed from Beta workspace')
 
