@@ -76,17 +76,11 @@
     }
 </div>
 
-@if (dropError is not null)
-{
-    <p class="error" role="alert">@dropError</p>
-}
-
 @{
     // D-12 (волна 4): одно чтение доски на рендер и группировка по колонкам.
     // Раньше Board.List(status) вызывался дважды на колонку — 10 чтений
     // tasks.json за рендер (рендер — на каждое событие Changed).
-    var board = Board;
-    var allCards = board.List();
+    var allCards = Board.List();
     var readiness = TaskDependencies.Evaluate(allCards);
     var byStatus = allCards.Where(card => !readyOnly || readiness[card.Id].Ready)
         .GroupBy(card => card.Status)
@@ -124,7 +118,7 @@ else
                 var isExpanded = expanded.ContainsKey(card.Id);
                 var job = isExpanded ? LatestBeautifyJob(card.Id) : null;
                 <div class="card @(isExpanded ? "card-expanded" : "")" draggable="true"
-                     @ondragstart="() => dragging = new KanbanService.CardDrag(board, card)"
+                     @ondragstart="() => dragging = card"
                      @ondragend="() => dragging = null">
                     <div class="card-title">
                         <a href=@($"/tasks/{card.Id}")>@card.Title</a>
@@ -287,8 +281,7 @@ else
         TaskStatus.Blocked,
     ];
 
-    private KanbanService.CardDrag? dragging;
-    private string? dropError;
+    private TaskCard? dragging;
     private bool showNewForm;
     private bool readyOnly;
     private string newTitle = "";
@@ -426,27 +419,21 @@ else
         showNewForm = false;
     }
 
-    private async Task DropCard(TaskStatus status)
+    private void DropCard(TaskStatus status)
     {
-        if (dragging is not { } drag) return;
-        dragging = null;
-        dropError = null;
-        if (drag.From == status) return;
+        if (ReferenceEquals(Projects.Active, Proj) && dragging is { } card && card.Status != status)
+        {
+            try
+            {
+                Board.Move(card.Id, status, "human");
+            }
+            catch (InvalidOperationException)
+            {
+                // Недопустимый переход (волна 2, P3-16): карточка остаётся на месте.
+            }
+        }
 
-        try
-        {
-            var project = Proj;
-            if (await project.Review.DropCardAsync(drag, status, () => ReferenceEquals(Projects.Active, project)) is null)
-                dropError = "Карточка или проект изменились. Проверьте доску и повторите перетаскивание.";
-        }
-        catch (InvalidOperationException ex)
-        {
-            dropError = ex.Message;
-        }
-        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
-        {
-            dropError = "Не удалось сохранить перенос. Проверьте доску и повторите попытку.";
-        }
+        dragging = null;
     }
 
     // ── Развёрнутые карточки: версии описания + бьютифай ──────────────────

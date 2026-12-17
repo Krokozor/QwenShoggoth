@@ -18,19 +18,11 @@ public sealed partial class KanbanService
     private readonly object _gate = new();
     private int _taskCounter;
     private readonly Dictionary<string, MergeReservation> _merging = new();
-    // Только для отмены ручного Done → Blocked. После перезапуска либо любой
-    // новой ревизии восстановить право на отмену из истории нельзя.
-    private readonly Dictionary<string, long> _blockedFromDone = new();
 
     // Блокировку доски не держим во время Git. На этот период запрещаем
     // только изменения конкретной карточки и разрешаем завершение владельцу.
     internal sealed class MergeReservation(KanbanService board, string id) : IDisposable
     {
-        // Если Git уже обновлён, до очистки журнала сохраняем запрет записи
-        // даже после выхода из операции. У маркера нет внешнего владельца.
-        internal bool IsRecoveryMarker { get; init; }
-        internal bool KeepForRecovery { get; set; }
-
         public void Complete(string actor, string reason) =>
             board.MoveCore(id, TaskStatus.Done, actor, reason, this);
 
@@ -38,35 +30,24 @@ public sealed partial class KanbanService
         {
             lock (board._gate)
             {
-                if (board._merging.GetValueOrDefault(id) != this) return;
-                board._merging.Remove(id);
-                if (KeepForRecovery) board.ProtectPublication(id);
+                if (board._merging.GetValueOrDefault(id) == this)
+                    board._merging.Remove(id);
             }
         }
     }
 
-    internal void ProtectPublication(string id)
-    {
-        lock (_gate)
-            _merging.TryAdd(id, new MergeReservation(this, id) { IsRecoveryMarker = true });
-    }
-
-    internal MergeReservation? TryReserveMerge(TaskCard expected, bool recovery = false)
+    internal MergeReservation? TryReserveMerge(TaskCard expected)
     {
         lock (_gate)
         {
             var current = Find(expected.Id);
-            if (current is null || current.Status != expected.Status || current.Revision != expected.Revision
+            if (current is not { Status: TaskStatus.Review } || current.Revision != expected.Revision
                 || current.Assignee != expected.Assignee || current.MergePolicy != expected.MergePolicy
-                || current.Repo != expected.Repo)
-                return null;
-            if (current.Status != TaskStatus.Review && !(recovery && current.Status == TaskStatus.Done))
-                return null;
-            if (_merging.TryGetValue(expected.Id, out var existing) && !(recovery && existing.IsRecoveryMarker))
+                || current.Repo != expected.Repo || _merging.ContainsKey(expected.Id))
                 return null;
 
-            var reservation = new MergeReservation(this, expected.Id) { KeepForRecovery = recovery };
-            _merging[expected.Id] = reservation;
+            var reservation = new MergeReservation(this, expected.Id);
+            _merging.Add(expected.Id, reservation);
             return reservation;
         }
     }
@@ -187,47 +168,13 @@ public sealed partial class KanbanService
     public TaskCard? Move(string taskId, TaskStatus status, string actor, string? reason = null) =>
         MoveCore(taskId, status, actor, reason, null);
 
-    /// <summary>Перетаскивание в UI привязано к доске и ревизии на момент захвата.</summary>
-    public sealed class CardDrag(KanbanService source, TaskCard card)
-    {
-        private readonly string _id = card.Id;
-        private readonly long _revision = card.Revision;
-        public string Id => _id;
-        public TaskStatus From { get; } = card.Status;
-
-        public TaskCard? Drop(KanbanService target, TaskStatus status) =>
-            ReferenceEquals(source, target)
-                ? source.MoveCore(_id, status, Actors.Human, null, null, _revision, boardDrop: true)
-                : null;
-    }
-
     internal bool ReturnForChanges(TaskCard card, string actor, string reason) =>
         MoveCore(card.Id, TaskStatus.InProgress, actor, reason, null, card.Revision) is not null;
 
-    private string? ValidateMove(TaskCard card, TaskStatus target, string? reason, bool boardDrop)
-    {
-        if (IsTransitionAllowed(card.Status, target)) return reason;
-
-        if (boardDrop && target == TaskStatus.Done)
-        {
-            if (card.Status == TaskStatus.Blocked
-                && _blockedFromDone.TryGetValue(card.Id, out var revision) && revision == card.Revision)
-                return "Отмена ручной блокировки готовой задачи";
-
-            throw new InvalidOperationException(
-                $"Чтобы перенести {card.Id} в «Готово», сначала проверьте задачу в «Ревью».");
-        }
-
-        throw new InvalidOperationException(
-            $"Недопустимый переход задачи: {card.Status} → {target} " +
-            "(Done достижим только из Review, DESIGN §15)");
-    }
-
     private TaskCard? MoveCore(string taskId, TaskStatus status, string actor, string? reason,
-        MergeReservation? owner, long? expectedRevision = null, bool boardDrop = false)
+        MergeReservation? owner, long? expectedRevision = null)
     {
         TaskCard? card;
-        Exception? journalError = null;
         lock (_gate)
         {
             var found = FindForWrite(taskId, owner);
@@ -237,17 +184,18 @@ public sealed partial class KanbanService
             }
 
             var from = found.Status;
-            reason = ValidateMove(found, status, reason, boardDrop);
+            if (!IsTransitionAllowed(from, status))
+            {
+                throw new InvalidOperationException(
+                    $"Недопустимый переход задачи: {from} → {status} " +
+                    "(Done достижим только из Review, DESIGN §15)");
+            }
 
             found.Status = status;
             found.Revision++;
             found.UpdatedAt = DateTimeOffset.UtcNow;
             _board.Save(found);
-            if (boardDrop && from == TaskStatus.Done && status == TaskStatus.Blocked)
-                _blockedFromDone[taskId] = found.Revision;
-            else
-                _blockedFromDone.Remove(taskId);
-            var change = new DomainEvent
+            _events.Append(new DomainEvent
             {
                 Type = DomainEventTypes.TaskStatusChanged,
                 PayloadJson = JsonSerializer.Serialize(
@@ -260,21 +208,10 @@ public sealed partial class KanbanService
                     },
                     DomainJson.Options),
                 Actor = actor,
-            };
-            try
-            {
-                _events.Append(change);
-            }
-            catch (Exception ex) when (boardDrop)
-            {
-                // Перенос уже сохранён. При отказе журнала UI должен увидеть
-                // новую ревизию и сохранить возможность отмены блокировки.
-                journalError = ex;
-            }
+            });
             card = found;
         }
 
-        if (journalError is not null) OnEventError(journalError);
         SafeEvents.Invoke(Changed, OnEventError); // D-8: вне лока
         return card;
     }
@@ -446,7 +383,6 @@ public sealed partial class KanbanService
             }
 
             _board.Delete(taskId);
-            _blockedFromDone.Remove(taskId);
             _events.Append(new DomainEvent
             {
                 Type = DomainEventTypes.TaskDeleted,
