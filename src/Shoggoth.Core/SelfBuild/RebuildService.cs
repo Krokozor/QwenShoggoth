@@ -1,3 +1,4 @@
+using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Runtime;
 
@@ -70,7 +71,9 @@ public sealed class RebuildService
         Directory.CreateDirectory(RunDir);
     }
 
-    public async Task<RebuildResult> RebuildAsync(CancellationToken cancellationToken = default)
+    public async Task<RebuildResult> RebuildAsync(
+        CancellationToken cancellationToken = default,
+        AgentId? callerAgentId = null)
     {
         // Один ребилд за раз: параллельные publish/test/pointer-переключения
         // (агентский rebuild_harness + лаунчер/UI) перепутали бы версии.
@@ -81,7 +84,7 @@ public sealed class RebuildService
 
         try
         {
-            var result = await RebuildCoreAsync(cancellationToken);
+            var result = await RebuildCoreAsync(cancellationToken, callerAgentId);
 
             // Гигиена не зависит от исхода: неудачные сборки тоже оставляют каталоги.
             PruneOldArtifacts();
@@ -95,9 +98,10 @@ public sealed class RebuildService
 
     /// <summary>
     /// Источник проверки квоты тишины (PROJECTS.md, мультипроектность): если
-    /// задан — квота проверяется по ВСЕМ проектам (ребилд рестартит весь хост,
-    /// а не один проект); иначе откат на supervisor/kanban (один проект);
-    /// оба пусты — ручной ребилд (квота не применяется).
+    /// задан — квота проверяется по возвращённым проектам (обычно один —
+    /// АКТИВНЫЙ: «цифровой коммунизм», чужие воркспейсы не блокируют ребилд);
+    /// иначе откат на supervisor/kanban (один проект); оба пусты — ручной
+    /// ребилд (квота не применяется).
     /// </summary>
     public Func<IReadOnlyList<(AgentSupervisor Supervisor, KanbanService Kanban)>>? QuotaSource { get; set; }
 
@@ -107,15 +111,15 @@ public sealed class RebuildService
     /// (publish+test) — за это время могло прийти сообщение и стартовать ход.
     /// Для ручного ребилда (источник не задан) квота не применяется.
     /// </summary>
-    public GateResult CheckQuietQuota() => CheckQuota();
+    public GateResult CheckQuietQuota(AgentId? callerAgentId = null) => CheckQuota(callerAgentId);
 
-    private GateResult CheckQuota()
+    private GateResult CheckQuota(AgentId? callerAgentId = null)
     {
         if (QuotaSource is { } source)
         {
             foreach (var (supervisor, kanban) in source())
             {
-                var gate = RebuildGate.Check(supervisor, kanban);
+                var gate = RebuildGate.Check(supervisor, kanban, callerAgentId);
                 if (!gate.Ok)
                 {
                     return gate;
@@ -126,17 +130,19 @@ public sealed class RebuildService
         }
 
         return _supervisor is not null && _kanban is not null
-            ? RebuildGate.Check(_supervisor, _kanban)
+            ? RebuildGate.Check(_supervisor, _kanban, callerAgentId)
             : new GateResult(true, "ручной ребилд — квота не применяется");
     }
 
-    private async Task<RebuildResult> RebuildCoreAsync(CancellationToken cancellationToken)
+    private async Task<RebuildResult> RebuildCoreAsync(
+        CancellationToken cancellationToken,
+        AgentId? callerAgentId = null)
     {
         // 1. Квота тишины (§17.1) — только для агентского ребилда
         // (QuotaSource задан — по всем проектам; иначе supervisor/kanban).
         if (QuotaSource is not null || (_supervisor is not null && _kanban is not null))
         {
-            var gate = CheckQuota();
+            var gate = CheckQuota(callerAgentId);
             if (!gate.Ok)
             {
                 Journal("-", BuildStatus.FailedGate);

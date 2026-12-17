@@ -187,11 +187,14 @@ public sealed class AgentLimits
     /// </summary>
     public int MaxEmptyRerolls { get; set; } = 2;
 
-    public double Temperature { get; set; } = 0.2;
+    // Цепочка семплера: оверрайд агента → профиль → сервер → дефолт
+    // (SamplingDefaults, карточка Qwen4). null здесь = «уровень не задаёт
+    // значение» — значение берётся со следующего уровня цепочки.
+    public double? Temperature { get; set; }
 
     public int MaxTokens { get; set; } = 4096;
 
-    // ── Семплер (null = не отправлять серверу, дефолт сервера) ────────────
+    // ── Семплер (null = не задано на уровне профиля) ──────────────────────
 
     public double? TopP { get; set; }
 
@@ -212,9 +215,45 @@ public sealed class AgentLimits
     /// <summary>Включить/выключить размышления модели (enable_thinking).</summary>
     public bool? EnableThinking { get; set; }
 
-    /// <summary>Сохранять размышления в контексте следующих ходов (preserve_thinking).</summary>
-    public bool? PreserveThinking { get; set; }
+    /// <summary>
+    /// Сохранять блоки размышлений в истории разговора (preserve_thinking).
+    /// Дефолт true — размышления копятся между ходами (карточка Qwen4); опция
+    /// оставлена на случай, если какому-то профилю нужен выключенный preserve.
+    /// </summary>
+    public bool? PreserveThinking { get; set; } = true;
 
     /// <summary>Усилие размышления: low/medium/high (reasoning_effort).</summary>
     public string? ReasoningEffort { get; set; }
+}
+
+/// <summary>
+/// Горячий оверрайд параметров семплера сессии (тулза set_agent_sampling):
+/// Director/менеджер правит temperature/top_p/… «залупившегося» агента без
+/// рестарта. Null-поле = «взять значение из профиля» (AgentLimits).
+/// Персистится в state.json (паттерн ReasoningEffortOverride), действует
+/// со следующего хода. Валидация диапазонов — <see cref="Slots.ModelProfile.Validate"/>.
+/// </summary>
+public sealed class AgentSamplingOverride
+{
+    public double? Temperature { get; set; }
+
+    public double? TopP { get; set; }
+
+    public int? TopK { get; set; }
+
+    public double? PresencePenalty { get; set; }
+
+    public double? FrequencyPenalty { get; set; }
+
+    public double? RepetitionPenalty { get; set; }
+
+    public int? Seed { get; set; }
+
+    public int? MaxTokens { get; set; }
+
+    /// <summary>Есть ли хоть один заданный параметр (иначе оверрайд пуст — сбрасываем).</summary>
+    public bool HasAny =>
+        Temperature is not null || TopP is not null || TopK is not null
+        || PresencePenalty is not null || FrequencyPenalty is not null
+        || RepetitionPenalty is not null || Seed is not null || MaxTokens is not null;
 }

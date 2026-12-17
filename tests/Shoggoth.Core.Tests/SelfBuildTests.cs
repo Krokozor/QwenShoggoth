@@ -404,6 +404,50 @@ public class RebuildGateTests : IDisposable
     }
 
     [Fact]
+    public void CallerAgent_Running_StillOk()
+    {
+        // Логическая ошибка (инцидент 2026-12-17): директор, вызывающий
+        // rebuild_harness, — сам Running; без исключения он вечно блокировал
+        // бы квоту тишины («последний активный агент не может пересобрать»).
+        var id = _supervisor.Spawn("worker", "Worker-1");
+        _supervisor.GetSession(id).Agent.State = AgentState.Running;
+
+        var result = RebuildGate.Check(_supervisor, _kanban, id);
+
+        Assert.True(result.Ok);
+    }
+
+    [Fact]
+    public void CallerAgent_WithPendingInbox_StillOk()
+    {
+        // Тот же принцип для inbox'а: нерозобранные сообщения САМОГО инициатора
+        // не должны блокировать ребилд (он-же их и разберёт после рестарта).
+        var id = _supervisor.Spawn("worker", "Worker-1");
+        _supervisor.Send(id, "Срочно!");
+
+        var result = RebuildGate.Check(_supervisor, _kanban, id);
+
+        Assert.True(result.Ok);
+    }
+
+    [Fact]
+    public void OtherAgent_Running_CallerExclusionDoesNotHelp()
+    {
+        // Исключение действует ТОЛЬКО на инициатора: чужой Running-агент
+        // по-прежнему блокирует квоту.
+        var caller = _supervisor.Spawn("worker", "Caller");
+        var other = _supervisor.Spawn("worker", "Other");
+        _supervisor.GetSession(caller).Agent.State = AgentState.Running;
+        _supervisor.GetSession(other).Agent.State = AgentState.Running;
+
+        var result = RebuildGate.Check(_supervisor, _kanban, caller);
+
+        Assert.False(result.Ok);
+        Assert.Contains("Other", result.Reason);
+        Assert.DoesNotContain("Caller", result.Reason);
+    }
+
+    [Fact]
     public void InProgressTask_Rejected()
     {
         var card = _kanban.Create("Задача");

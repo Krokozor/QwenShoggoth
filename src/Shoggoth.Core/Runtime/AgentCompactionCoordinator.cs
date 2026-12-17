@@ -136,9 +136,9 @@ public sealed class AgentCompactionCoordinator
     /// когда свободного контекста не хватает на генерацию (MaxTokens профиля)
     /// плюс резерв на служебные вызовы (суммаризация/слияние слоёв).
     ///
-    /// Окно — ContextLimit endpoint'а (servers.json; реальный n_ctx сервера —
-    /// его нет в OpenAI-совместимом API, конфиг владельца честнее фиксированной
-    /// константы). Точный размер следующего промпта — серверный /tokenize
+    /// Окно — min(настроенное «контекст для автосжатия», реальный n_ctx сервера
+    /// через /props, IContextProber); без зонда — ContextLimit endpoint'а
+    /// (servers.json). Точный размер следующего промпта — серверный /tokenize
     /// (ITokenCounter); без счётчика — chars/4 (для кириллицы занижает —
     /// страховку несёт overflow-retry: 400 → принудительная компакция).
     /// Окно неизвестно (ContextLimit=0 / endpoint не разрешён) — прежний
@@ -153,7 +153,7 @@ public sealed class AgentCompactionCoordinator
     {
         var imageTokens = _multimodal?.ImageTokenEstimate ?? MultimodalOptions.DefaultImageTokenEstimate;
         var profile = endpoint is null ? null : _modelProfiles?.Find(endpoint);
-        var context = endpoint is null ? 0 : profile?.ContextFor(endpoint) ?? endpoint.ContextLimit;
+        var context = await ResolveContextWindowAsync(endpoint, client, cancellationToken);
         if (endpoint is null || context <= 0)
         {
             return ContextCompactor.EstimateTokens(snapshot, imageTokens)
@@ -163,6 +163,36 @@ public sealed class AgentCompactionCoordinator
         var used = await EstimatePromptTokensAsync(snapshot, client, imageTokens, cancellationToken);
         var output = profile?.OutputFor(endpoint, session.Profile.Limits.MaxTokens) ?? session.Profile.Limits.MaxTokens;
         return context - used < output + _compaction!.ReserveTokens;
+    }
+
+    /// <summary>
+    /// Окно бюджет-гварда (QP EffectiveContextSize): min(настроенное, реальный
+    /// n_ctx сервера). Настроенное = ModelProfile.ContextFor(endpoint) ??
+    /// endpoint.ContextLimit («контекст для автосжатия»); реальное — /props
+    /// клиента (IContextProber, кэш 10 минут). Без зонда/props — настроенное.
+    /// </summary>
+    private async Task<int> ResolveContextWindowAsync(
+        ServerEndpoint? endpoint,
+        ILlmClient? client,
+        CancellationToken cancellationToken)
+    {
+        if (endpoint is null)
+        {
+            return 0;
+        }
+
+        var configured = _modelProfiles?.Find(endpoint) is { } profile
+            ? profile.ContextFor(endpoint)
+            : endpoint.ContextLimit;
+        var actual = client is IContextProber prober
+            ? await prober.ProbeContextTokensAsync(cancellationToken)
+            : null;
+        if (configured <= 0)
+        {
+            return actual ?? 0;
+        }
+
+        return actual is null ? configured : Math.Min(configured, actual.Value);
     }
 
     /// <summary>
@@ -294,6 +324,28 @@ public sealed class AgentCompactionCoordinator
         session.CompactionPreview = "";
         _onCompactionChanged(session.Agent.Id);
 
+        // Окно и точные веса границы (QP): /tokenize-счётчик распределяет точный
+        // размер следующего промпта по сообщениям (якоря — Usage assistant'ов);
+        // без счётчика — null, компактор падает на chars/4.
+        ServerEndpoint? endpoint = null;
+        ILlmClient? client = null;
+        try
+        {
+            (endpoint, client) = ResolveForCompaction(session, turnClient);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ServerListUnavailableException)
+        {
+            // нет доступных endpoint'ов — компакция без окна/весов (деградация).
+        }
+
+        var snapshot = session.ConversationSnapshot().ToList();
+        var imageTokens = _multimodal?.ImageTokenEstimate ?? MultimodalOptions.DefaultImageTokenEstimate;
+        var exact = client is null
+            ? 0
+            : await EstimatePromptTokensAsync(snapshot, client, imageTokens, cancellationToken);
+        var weights = client is null ? null : MessageTokenWeights.Compute(snapshot, exact);
+        var window = await ResolveContextWindowAsync(endpoint, client, cancellationToken);
+
         // Превью стрима (паттерн QP CompactionPreview): сводка сегмента печатается
         // в UI по мере генерации; троттлинг, чтобы не топить circuit.
         var lastRaise = DateTime.MinValue;
@@ -318,7 +370,7 @@ public sealed class AgentCompactionCoordinator
         {
             var layers = _store.LoadLayers(agentId) ?? new AgentLayers();
             var result = await _compactor.CompactAsync(
-                session.ConversationSnapshot().ToList(),
+                snapshot,
                 layers,
                 session.Profile.SystemPrompt,
                 (prompt, ct) =>
@@ -336,6 +388,8 @@ public sealed class AgentCompactionCoordinator
                 },
                 _compaction,
                 full,
+                window,
+                weights,
                 cancellationToken);
             if (result is null)
             {

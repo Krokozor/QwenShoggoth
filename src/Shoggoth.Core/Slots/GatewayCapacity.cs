@@ -47,8 +47,9 @@ public sealed record TurnRequirements(int Prompt, int Output, bool Tools, bool I
 
     internal static TurnRequirements Actual(LlmRequest request, TurnRequirements? turn) =>
         From(request.Messages, request.Tools, request.MaxTokens, request.ReasoningEffort,
-            request.ChatTemplateKwargs?.GetValueOrDefault("enable_thinking") is true ||
-            request.ChatTemplateKwargs?.GetValueOrDefault("preserve_thinking") is true,
+            // preserve_thinking намеренно не считается thinking-флагом: preserve
+            // дефолтен (true) и не означает, что ход размышляет (capability-чек).
+            request.ChatTemplateKwargs?.GetValueOrDefault("enable_thinking") is true,
             request.IsCompaction ? 0 : turn?.Reserve ?? 0,
             imageEstimate: turn?.ImageEstimate ?? MultimodalOptions.DefaultImageTokenEstimate);
 

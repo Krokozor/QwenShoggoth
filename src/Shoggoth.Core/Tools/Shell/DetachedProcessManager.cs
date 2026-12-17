@@ -116,6 +116,15 @@ public sealed class DetachedProcessManager
     public Action<string>? OnError { get; set; }
 
     /// <summary>
+    /// Новый detach-процесс заспавнен (Host wires: визуальная связь агент→процесс
+    /// в графе /workspace — ребро-поток «агент запустил эту консоль»). Вызывается
+    /// ВНЕ лока Track (как OnExit), поэтому обработчик не может заблокировать
+    /// трекинг. Ошибка колбэка глушится внутри Track — визуализация не роняет
+    /// учёт процессов.
+    /// </summary>
+    public Action<AgentId, int, string>? OnSpawn { get; set; }
+
+    /// <summary>
     /// Путь к processes.json агента (Host wires через IAgentStore.ResolveAgentPath).
     /// Null — персист выключен (тесты/прямой запуск): трекинг только в памяти.
     /// </summary>
@@ -159,6 +168,17 @@ public sealed class DetachedProcessManager
 
             PruneLocked(records);
             PersistLocked(agentId);
+        }
+
+        // OnSpawn — вне лока (как OnExit): Host вешает визуальную связь
+        // агент→процесс. Ошибка колбэка не должна ронять трекинг.
+        try
+        {
+            OnSpawn?.Invoke(agentId, pid, command);
+        }
+        catch
+        {
+            // Визуализация не критична — глушим.
         }
     }
 

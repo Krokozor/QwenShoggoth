@@ -23,8 +23,12 @@ public sealed class CompactionOptions
     /// </summary>
     public int ReserveTokens { get; set; } = 1000;
 
-    /// <summary>Доля хвоста разговора, остающегося дословно.</summary>
-    public double KeepRatio { get; set; } = 0.3;
+    /// <summary>
+    /// Доля хвоста разговора, остающегося дословно. Применяется к ОБЪЁМУ (токены),
+    /// а не к числу сообщений (QP-семантика): keepBudget = total * KeepRatio.
+    /// Дефолт как в QP — 0.5.
+    /// </summary>
+    public double KeepRatio { get; set; } = 0.5;
 
     /// <summary>Минимум сообщений (без system) для попытки компакции.</summary>
     public int MinMessagesToCompact { get; set; } = 6;
@@ -141,22 +145,84 @@ public sealed class ContextCompactor
 
     /// <summary>
     /// Граница компакции: индекс первого сообщения, остающегося дословно.
-    /// D-13 (волна 4): НЕ предполагаем, что conversation[0] — system: профиль
-    /// без SystemPrompt легально начинает разговор с пользовательского хода,
-    /// и первое сообщение не должно молча теряться. Возвращает conversation.Count,
-    /// если сжимать нечего.
+    /// QP-семантика: keepRatio применяется к ОБЪЁМУ (сумма оценок токенов
+    /// сообщений), а не к числу сообщений; хвост набирается с конца, пока не
+    /// выбран keepBudget; хвост ограничен 70% окна модели, иначе следующая
+    /// генерация не влезет. messageTokens — точные токены сообщений
+    /// (MessageTokenWeights); null — оценка chars/4. D-13 (волна 4): НЕ
+    /// предполагаем, что conversation[0] — system. Возвращает
+    /// conversation.Count, если сжимать нечего.
     /// </summary>
-    public static int FindBoundary(List<ChatMessage> conversation, CompactionOptions options)
+    public static int FindBoundary(
+        List<ChatMessage> conversation,
+        CompactionOptions options,
+        int windowSize = 0,
+        int[]? messageTokens = null)
     {
-        var total = conversation.Count - HeadSize(conversation);
+        var head = HeadSize(conversation);
+        var total = conversation.Count - head;
         if (total < options.MinMessagesToCompact)
         {
             return conversation.Count;
         }
 
-        var keep = Math.Max(1, (int)Math.Round(total * options.KeepRatio));
-        keep = Math.Min(keep, total);
-        return AlignToGroupStart(conversation, conversation.Count - keep);
+        var estimates = new int[conversation.Count];
+        var sum = 0;
+        for (var i = 0; i < conversation.Count; i++)
+        {
+            estimates[i] = messageTokens is not null && i < messageTokens.Length
+                ? messageTokens[i]
+                : EstimateChars(conversation[i]) / 4;
+            sum += estimates[i];
+        }
+
+        var keepBudget = (int)(sum * options.KeepRatio);
+        if (windowSize > 0)
+        {
+            keepBudget = Math.Min(keepBudget, (int)(windowSize * 0.7));
+        }
+
+        var boundary = conversation.Count;
+        var tail = 0;
+        for (var i = conversation.Count - 1; i >= head; i--)
+        {
+            // Пост-проверка: сообщение, которое ВЫВЕДЁТ хвост за бюджет, не
+            // включаем (иначе одна гигантская tool-выдача съест весь бюджет и
+            // граница схлопнется в голову). Исключение — пустой хвост: одно
+            // сообщение в хвосте лучше, чем ничего.
+            if (tail > 0 && tail + estimates[i] > keepBudget)
+            {
+                break;
+            }
+
+            tail += estimates[i];
+            boundary = i;
+        }
+
+        // Хвост не может НАЧИНАТЬСЯ с tool-сообщения (tool-результат без своего
+        // вызова — шаблон отрендерит битый чат): сдвигаем границу назад, чтобы
+        // цепочка assistant(tool_calls) → tool[ → tool...] ушла в хвост ЦЕЛИКОМ.
+        while (boundary > head && boundary < conversation.Count && conversation[boundary].Role == ChatRole.Tool)
+        {
+            boundary--;
+        }
+
+        return boundary > head && boundary < conversation.Count ? boundary : conversation.Count;
+    }
+
+    /// <summary>
+    /// Символов в сообщении (content + tool-вызовы + шаблонные маркеры ~8).
+    /// Reasoning НЕ входит: в запрос модели он не уходит (см. EstimateTokens).
+    /// </summary>
+    public static int EstimateChars(ChatMessage message)
+    {
+        var chars = message.Content.Length;
+        foreach (var call in message.ToolCalls)
+        {
+            chars += call.Name.Length + call.ArgumentsJson.Length;
+        }
+
+        return chars + 8;
     }
 
     /// <summary>
@@ -165,22 +231,6 @@ public sealed class ContextCompactor
     /// </summary>
     private static int HeadSize(List<ChatMessage> conversation) =>
         conversation.Count > 0 && conversation[0].Role == ChatRole.System ? 1 : 0;
-
-    /// <summary>
-    /// Граница не режет группу «assistant(tool_calls) → tool-ответы»: хвост не
-    /// может начинаться с tool-сообщения — сервер отклонит запрос, где tool-ответ
-    /// идёт без предшествующего вызова. Сдвигаем вперёд до первого не-tool
-    /// сообщения (оставшаяся часть группы уходит в сводку — она её включает).
-    /// </summary>
-    private static int AlignToGroupStart(List<ChatMessage> conversation, int boundary)
-    {
-        while (boundary < conversation.Count && conversation[boundary].Role == ChatRole.Tool)
-        {
-            boundary++;
-        }
-
-        return boundary;
-    }
 
     /// <summary>
     /// Текст для серверного счётчика (/tokenize): содержимое сообщений так,
@@ -252,6 +302,8 @@ public sealed class ContextCompactor
         Func<string, CancellationToken, Task<string>> complete,
         CompactionOptions? options = null,
         bool full = false,
+        int windowSize = 0,
+        int[]? messageTokens = null,
         CancellationToken cancellationToken = default)
     {
         options ??= new CompactionOptions();
@@ -269,7 +321,7 @@ public sealed class ContextCompactor
         }
         else
         {
-            boundary = FindBoundary(conversation, options);
+            boundary = FindBoundary(conversation, options, windowSize, messageTokens);
             if (boundary >= conversation.Count)
             {
                 return null;

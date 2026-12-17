@@ -85,8 +85,9 @@ public class ContextCompactorTests
         };
         var options = new CompactionOptions { MinMessagesToCompact = 2, KeepRatio = 0.3 };
 
-        // head=0, total=5, keep=round(1.5)=2 → boundary = 5 - 2 = 3
-        Assert.Equal(3, ContextCompactor.FindBoundary(conversation, options));
+        // Объёмная граница (QP): sum=10, budget=3; хвост набирается с конца,
+        // сообщение, выводящее хвост за бюджет, не включается → 1 сообщение.
+        Assert.Equal(4, ContextCompactor.FindBoundary(conversation, options));
     }
 
     [Fact]
@@ -120,11 +121,11 @@ public class ContextCompactorTests
         Assert.NotNull(result);
         // Первое сообщение не потеряно: попало в сегмент сводки
         Assert.Contains("Первое сообщение", summarizePrompt);
-        // Хвост сохранён дословно (keep = round(6 * 0.3) = 2 → boundary = 4)
-        Assert.Equal(3, result!.Conversation.Count); // system + 2 хвостовых
+        // Объёмный хвост: budget=6, последнее сообщение (3) влезает, следующее
+        // (4) — вывело бы за бюджет → boundary=5, хвост = 1 сообщение.
+        Assert.Equal(2, result!.Conversation.Count); // system + 1 хвостовой
         Assert.Equal(ChatRole.System, result.Conversation[0].Role);
-        Assert.Equal("Сообщение 5", result.Conversation[1].Content);
-        Assert.Equal("Ответ 6", result.Conversation[2].Content);
+        Assert.Equal("Ответ 6", result.Conversation[1].Content);
     }
 
     [Fact]
@@ -133,8 +134,9 @@ public class ContextCompactorTests
         var conversation = SystemConversation(10); // system + 9
         var options = new CompactionOptions { MinMessagesToCompact = 2, KeepRatio = 0.3 };
 
-        // keep = round(9 * 0.3) = 3 → boundary = 10 - 3 = 7
-        Assert.Equal(7, ContextCompactor.FindBoundary(conversation, options));
+        // Объёмная граница: sum=43, budget=12; хвост = 2 сообщения (5+4≤12),
+        // третье (4) вывело бы за бюджет → boundary = 8.
+        Assert.Equal(8, ContextCompactor.FindBoundary(conversation, options));
     }
 
     [Fact]

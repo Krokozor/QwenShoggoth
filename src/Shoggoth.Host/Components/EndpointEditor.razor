@@ -109,56 +109,14 @@
         </label>
     </div>
 
-    <h3>Семплер</h3>
-    <p class="muted">Заполненные поля заменяют настройки агента со следующего запроса. Для рассуждения приоритет имеет ручной выбор в чате.</p>
-    <div class="form-grid">
-        <label title="Температура сэмплинга: 0 — детерминированно, выше — разнообразнее.">
-            Температура
-            <input type="number" step="any" @bind="draft.Temperature" min="0" max="2" placeholder="Из профиля агента" />
-        </label>
-        <label title="Nucleus-сэмплинг: доля вероятностной массы (0–1). Пусто — решает сервер.">
-            Top P
-            <input type="number" step="any" @bind="draft.TopP" min="0" max="1" />
-        </label>
-        <label title="Учитывать только top-K токенов по вероятности. Пусто — решает сервер.">
-            Top K
-            <input type="number" @bind="draft.TopK" min="0" />
-        </label>
-        <label title="Минимальная вероятность относительно топ-токена (0–1). Пусто — решает сервер.">
-            Min P
-            <input type="number" step="any" @bind="draft.MinP" min="0" max="1" />
-        </label>
-        <label title="Интенсивность размышлений для reasoning-моделей. Пусто — выкл (серверный дефолт).">
-            Рассуждение
-            <select @bind="draft.ReasoningEffort">
-                <option value="">Из профиля агента</option>
-                @foreach (var effort in new[] { "none", "minimal", "low", "medium", "high", "xhigh" })
-                {
-                    <option value="@effort">@effort</option>
-                }
-            </select>
-        </label>
-    </div>
-
-    <h3>Штрафы и seed</h3>
-    <div class="form-grid">
-        <label title="Штраф за уже упомянутые в ответе токены: поощряет уход от повторов. Пусто — дефолт сервера.">
-            Presence penalty
-            <input type="number" step="any" @bind="draft.PresencePenalty" min="-2" max="2" />
-        </label>
-        <label title="Штраф, пропорциональный числу повторений токена: гасит тавтологию. Пусто — дефолт сервера.">
-            Frequency penalty
-            <input type="number" step="any" @bind="draft.FrequencyPenalty" min="-2" max="2" />
-        </label>
-        <label title="Штраф за повторение токенов, уже встречающихся в контексте (llama.cpp repetition_penalty). Пусто — дефолт сервера.">
-            Repetition penalty
-            <input type="number" step="any" @bind="draft.RepetitionPenalty" />
-        </label>
-        <label title="Зерно генератора: при одном и том же seed ответы воспроизводимы. Пусто — случайный seed.">
-            Seed
-            <input type="number" @bind="draft.Seed" />
-        </label>
-    </div>
+    <h3>Семплер сервера</h3>
+    <p class="muted">
+        Пустое поле = авто: значение наследуется с профиля агента (или дефолта сервера).
+        Заполненное поле заменяет настройки профиля со следующего запроса.
+    </p>
+    <SamplerChain Levels="SamplerChain.Level.Server"
+                  Server="draft"
+                  OnServerChanged="m => draft = m" />
 
     <div class="toolbar">
         <button class="btn btn-primary" @onclick="Save">

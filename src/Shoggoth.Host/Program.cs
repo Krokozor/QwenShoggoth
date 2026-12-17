@@ -339,8 +339,8 @@ builder.Services.AddSingleton(sp => new DetachedProcessManager(sp.GetRequiredSer
 builder.Services.AddSingleton<DiskFileBrowser>();
 
 // Самосборка — уровень хоста (PROJECTS.md: глобальная). Квота тишины —
-// по ВСЕМ проектам (QuotaSource проставляется на бутстрапе): ребилд
-// рестартит весь хост, а не один проект.
+// по АКТИВНОМУ проекту (см. QuotaSource ниже): «цифровой коммунизм» —
+// одна задача параллелится через Шоггота, чужие воркспейсы не блокируют.
 builder.Services.AddSingleton(sp => new RebuildService(
     repoRoot, runDir,
     sp.GetRequiredService<IProcessRunner>()));
@@ -891,9 +891,17 @@ _ = Task.Run(async () =>
     }
 });
 
-// Квота тишины ребилда — по ВСЕМ проектам (ребилд рестартит весь хост).
+// Квота тишины ребилда — по АКТИВНОМУ проекту (решение владельца
+// 2026-12-17, «цифровой коммунизм»): одна задача параллелится через
+// Шоггота, а не несколько работ сразу; что происходит в других
+// воркспейсах — нас не интересует (у каждого свой директор). Раньше
+// квота проверялась по ВСЕМ проектам, и брошенные in_progress-карточки
+// в чужом проекте вечно блокировали ребилд активного.
 app.Services.GetRequiredService<RebuildService>().QuotaSource = () =>
-    projects.Containers.Select(c => (c.Supervisor, c.Kanban)).ToList();
+{
+    var active = projects.Active;
+    return active is null ? [] : [(active.Supervisor, active.Kanban)];
+};
 
 // Выход detach/PTY-процесса → уведомление агенту (inbox + wake). Батч: все
 // выходы одного цикла поллинга — одно сообщение на агента. Мёртвому агенту
@@ -974,6 +982,24 @@ foreach (var container in projects.Containers)
         detachedManager.LoadAgent(session.Agent.Id);
     }
 }
+
+// Визуальная связь агент→процесс (WORKSPACE_AESTHETICS): спавн detach-процесса
+// пишет ребро-поток «агент запустил эту консоль» — нода процесса пульсирует как
+// таргетированное событие (по образцу браузер-нод). Вешаем ПОСЛЕ перерегистрации
+// переживших рестарт, чтобы восстановление не давало всплеск пульсов при старте.
+detachedManager.OnSpawn = (agentId, pid, command) =>
+{
+    try
+    {
+        var container = projects.FindByAgent(agentId);
+        container?.Supervisor.Links.Record(
+            agentId.Value, $"proc-{agentId.Value}-{pid}", DateTimeOffset.UtcNow);
+    }
+    catch
+    {
+        // Визуализация не критична — не роняем трекинг процессов.
+    }
+};
 
 app.MapGet("/health", () => Results.Ok(new
 {

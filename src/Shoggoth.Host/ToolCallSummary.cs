@@ -37,6 +37,7 @@ public static class ToolCallSummary
         [ToolNames.AgentStatus] = ["agent"],
         [ToolNames.ReadAgent] = ["agent"],
         [ToolNames.SetSlotPriority] = ["agent"],
+        [ToolNames.SetAgentSampling] = ["agent"],
         [ToolNames.PinFile] = ["path"],
         [ToolNames.UnpinFile] = ["path"],
         [ToolNames.GitDiff] = ["target"],

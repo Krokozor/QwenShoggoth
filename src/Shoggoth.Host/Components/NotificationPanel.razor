@@ -1,12 +1,13 @@
-@implements IDisposable
+@implements IAsyncDisposable
 @using Shoggoth.Core.Notifications
 @inject NotificationService Notifications
 @inject IJSRuntime JS
 
-@* NOTIFICATIONS (волна 1): кнопка-переключатель + панель уведомлений в сайдбаре.
-   Позиция (top/bottom) — UiPrefs.NotificationsPosition; максимум отображаемых —
-   UiPrefs.NotificationsMax. Подписка на Changed: продюсеры постят из фоновых
-   потоков, InvokeAsync маршалит в circuit (паттерн LiveHub). *@
+@* NOTIFICATIONS (волна 1): кнопка-переключатель + панель уведомлений —
+   плавающий оверлей у левого края контент-области. Позиция (top/bottom) —
+   UiPrefs.NotificationsPosition; максимум отображаемых — UiPrefs.NotificationsMax.
+   Подписка на Changed: продюсеры постят из фоновых потоков, InvokeAsync
+   маршалит в circuit (паттерн LiveHub). *@
 <div class="notif-wrap @(Position == "bottom" ? "notif-bottom" : "notif-top")">
     <button type="button" class="notif-toggle" @onclick="Toggle"
             aria-expanded="@(_open ? "true" : "false")" aria-label="Уведомления" title="Уведомления">
@@ -63,6 +64,7 @@
     private bool _open;
     private int _max = 10;
     private string _position = "top";
+    private DotNetObjectReference<NotificationPanel>? _selfRef;
 
     private string Position => _position == "bottom" ? "bottom" : "top";
 
@@ -91,21 +93,27 @@
         if (firstRender)
         {
             await LoadPrefsAsync();
+            try
+            {
+                _selfRef = DotNetObjectReference.Create(this);
+                await JS.InvokeVoidAsync("uiPrefs.subscribe", _selfRef);
+            }
+            catch
+            {
+                // scroll.js не загрузился — обновление по Toggle() остаётся.
+            }
+
             StateHasChanged();
         }
     }
 
-    /// <summary>Читает UiPrefs из localStorage (максимум/позиция). При первом
-    /// рендере и при каждом открытии/закрытии панели — настройка, изменённая
-    /// в «Настройках → Интерфейс», применяется без перезагрузки страницы.</summary>
+    /// <summary>Читает UiPrefs из localStorage (максимум/позиция).</summary>
     private async Task LoadPrefsAsync()
     {
         try
         {
             var json = await JS.InvokeAsync<string?>("getItem", UiPrefs.StorageKey);
-            var prefs = UiPrefs.Parse(json);
-            _max = Math.Clamp(prefs.NotificationsMax, 3, 50);
-            _position = prefs.NotificationsPosition == "bottom" ? "bottom" : "top";
+            ApplyPrefs(json);
         }
         catch
         {
@@ -113,9 +121,26 @@
         }
     }
 
+    private void ApplyPrefs(string? json)
+    {
+        var prefs = UiPrefs.Parse(json);
+        _max = Math.Clamp(prefs.NotificationsMax, 3, 50);
+        _position = prefs.NotificationsPosition == "bottom" ? "bottom" : "top";
+    }
+
+    /// <summary>Настройки «Интерфейс» сменились в этом же окне/соседней вкладке —
+    /// применяем максимум/позицию сразу, без перезагрузки и без клика по колоколу.</summary>
+    [JSInvokable]
+    public void OnUiPrefsChanged(string? json) => _ = InvokeAsync(() =>
+    {
+        ApplyPrefs(json);
+        StateHasChanged();
+    });
+
     private async Task Toggle()
     {
         _open = !_open;
+        // Фолбэк, если подписка uiPrefs.subscribe недоступна.
         await LoadPrefsAsync();
     }
 
@@ -137,5 +162,18 @@
         return sanitized is null ? "" : $"background:{sanitized};";
     }
 
-    public void Dispose() => Notifications.Changed -= OnChanged;
+    public async ValueTask DisposeAsync()
+    {
+        Notifications.Changed -= OnChanged;
+        try
+        {
+            await JS.InvokeVoidAsync("uiPrefs.unsubscribe");
+        }
+        catch
+        {
+            // circuit уже закрыт / JS недоступен — отписка не критична.
+        }
+
+        _selfRef?.Dispose();
+    }
 }

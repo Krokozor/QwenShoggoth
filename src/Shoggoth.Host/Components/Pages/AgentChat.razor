@@ -92,13 +92,6 @@ else
                 процессы: @detachedCount
             </a>
         }
-        @if (session.Agent.State == AgentState.Running)
-        {
-            <button class="btn btn-danger" @onclick="CancelTurn"
-                    title="Остановить текущий ход агента. Частичный вывод будет сохранён в историю разговора.">
-                отменить ход
-            </button>
-        }
 
         @* CHAT_SLOTS + SERVER_PREFERENCE: приоритеты серверов этого чата —
            быстрый контроль (выбор одного = оверрайд, авто = наследовать
@@ -120,6 +113,28 @@ else
                                   OnSelectionChanged="OnServerPreferenceChanged"
                                   AllowDisabled="false"
                                   OnForget="ForgetServer" />
+                </div>
+            }
+        </div>
+
+        @* Цепочка семплера этого чата: оверрайд уровня агента (горячий, со
+           следующего хода); профиль/сервер — read-only, цепочка видна в одном
+           месте (SamplerChain, тот же вид что в настройках профиля/сервера). *@
+        <div class="popup-group">
+            <button type="button" class="btn btn-xs"
+                    title="Цепочка семплера: агент → профиль → сервер → дефолт. Здесь правится оверрайд уровня агента."
+                    @onclick="() => samplerMenuOpen = !samplerMenuOpen">
+                ⚙ Семплер
+            </button>
+            @if (samplerMenuOpen)
+            {
+                <div class="popup-overlay" @onclick="() => samplerMenuOpen = false"></div>
+                <div class="popup-menu sampler-menu">
+                    <SamplerChain Levels="SamplerChain.Level.Agent"
+                                  Agent="session.SamplingOverride"
+                                  Profile="session.Profile.Limits"
+                                  Server="ChatChainServer()"
+                                  OnAgentChanged="OnSamplingOverrideChanged" />
                 </div>
             }
         </div>
@@ -241,22 +256,29 @@ else
                     }
                 </div>
             }
-            <MessageView Message="message"
-                         Conversation="conversation"
-                         Session="session"
-                         Editing="@(editingId == message.Id)"
-                         EditContent="@editContent"
-                         EditReasoning="@editReasoning"
-                         CanEditHistory="@(session is { } es && !es.Running && !es.Compacting)"
-                         ShowSignatures="ShowSignatures"
-                         HideToolMessages="@(hideToolMessages && _target?.Id != message.Id && _target?.AssistantId != message.Id)"
-                         OnEditReasoningInput="OnEditReasoningInput"
-                         OnEditContentInput="OnEditContentInput"
-                         OnSaveEdit="SaveEdit"
-                         OnCancelEdit="CancelEdit"
-                         OnStartEdit="StartEdit"
-                         OnRollback="Rollback"
-                         OnReroll="Reroll" />
+            @* Анимация появления — ТОЛЬКО на новых сообщениях (T-4): класс
+               вешается на обёртку при первом рендере нового id и снимается
+               через 300 мс. Иначе CSS-анимация проигрывалась бы на каждом
+              MessageView при каждой перерисовке (тики стрима, Hub-события) —
+               весь чат мигал при каждом новом сообщении (инцидент 2026-12-17). *@
+            <div class="@(_seenMessageIds.Add(message.Id) ? "msg-enter" : "")">
+                <MessageView Message="message"
+                             Conversation="conversation"
+                             Session="session"
+                             Editing="@(editingId == message.Id)"
+                             EditContent="@editContent"
+                             EditReasoning="@editReasoning"
+                             CanEditHistory="@(session is { } es && !es.Running && !es.Compacting)"
+                             ShowSignatures="ShowSignatures"
+                             HideToolMessages="@(hideToolMessages && _target?.Id != message.Id && _target?.AssistantId != message.Id)"
+                             OnEditReasoningInput="OnEditReasoningInput"
+                             OnEditContentInput="OnEditContentInput"
+                             OnSaveEdit="SaveEdit"
+                             OnCancelEdit="CancelEdit"
+                             OnStartEdit="StartEdit"
+                             OnRollback="Rollback"
+                             OnReroll="Reroll" />
+            </div>
         }
 
         @* Живой стрим текущего хода: размышления + печатающийся ответ. *@
@@ -347,7 +369,9 @@ else
         </div>
     }
 
-    @* MULTIMODAL (волна 2): чипы прикреплённых (ещё не отправленных) картинок. *@
+    @* MULTIMODAL (волна 2) + волна 5: чипы прикреплённых (ещё не отправленных)
+       картинок и файлов любого типа. Картинки-whitelist — с миниатюрой
+       (превью через /api/agents/{id}/data). *@
     @if (pendingAttachments.Count > 0)
     {
         <div class="chat-attachments-pending" style="display:flex;flex-wrap:wrap;gap:6px;margin:4px 0;">
@@ -355,6 +379,12 @@ else
             {
                 <span class="attach-chip"
                       style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:1px solid var(--border,#ccc);border-radius:6px;font-size:12px;">
+                    @if (att.Mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        <img class="attach-thumb"
+                             src="/api/agents/@Uri.EscapeDataString(AgentId)/data?path=@Uri.EscapeDataString(att.Path)"
+                             alt="@att.Caption" title="@att.Caption" />
+                    }
                     <span>@(att.Caption ?? att.Path)</span>
                     <button type="button" title="Убрать вложение"
                             style="border:none;background:none;cursor:pointer;color:inherit;padding:0;"
@@ -364,11 +394,14 @@ else
         </div>
     }
     <div class="chat-input">
-        <label class="btn btn-attach" title="@($"Прикрепить картинку ({AllowedMimeHint})")"
+        @* MULTIMODAL (волна 2 + слияние кнопок 2026-12-17): 📎 — единая кнопка
+           вложений ЛЮБОГО типа (мультивыбор). Картинки-whitelist при отправке
+           уходят multimodal-частью запроса, прочее — анонсом <attachment path>
+           в тексте (ChatAttachments.PrepareSend) — сервер различает сам. *@
+        <label class="btn btn-attach" title="@($"Прикрепить файл(ы): картинки ({AllowedMimeHint}) уходят модели как изображение, прочее агент читает сам (до {ChatAttachments.MaxFilesPerPick} за раз)")"
                style="display:inline-flex;align-items:center;cursor:pointer;margin-right:4px;">
             📎
-            <InputFile OnChange="OnAttachmentSelected"
-                       accept="@string.Join(',', Multimodal.AllowedMimeTypes)" style="display:none;" />
+            <InputFile OnChange="OnFileSelected" multiple style="display:none;" />
         </label>
         <select class="effort-select" value="@(session.ReasoningEffortOverride ?? "")"
                 @onchange="OnEffortChanged"
@@ -390,16 +423,24 @@ else
         <button type="button" class="btn btn-tools @(hideToolMessages ? "active" : "")"
                 @onclick="ToggleHideTools" title="@HideToolsTitle"
                 aria-pressed="@hideToolMessages">🔧</button>
-        <textarea data-autogrow rows="1" @ref="_pasteInput" value="@draft" @oninput="OnDraftInput" @onkeydown="OnKeyDown"
+        <textarea data-autogrow rows="1" data-paste-agent="@session.Agent.Id.Value" @ref="_pasteInput" value="@draft" @oninput="OnDraftInput" @onkeydown="OnKeyDown"
                   placeholder="Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)"
-                  title="Сообщение агенту. Enter — отправить; Shift+Enter — перенос строки; Ctrl+V — картинка из буфера в вложения; черновик переживает перезагрузку страницы." />
+                  title="Сообщение агенту. Enter — отправить; Shift+Enter — перенос строки; Ctrl+V — файл/картинка из буфера в вложения; черновик переживает перезагрузку страницы." />
+        @* Управление активностью чата — в одном месте (паттерн QP ChatView.xaml:
+           нижний тулбар [Отправить][▶][⏹]): раньше «отменить ход» жил в верхнем
+           тулбаре, отдельно от кнопок отправки. *@
+        <button class="btn btn-primary" @onclick="Send" disabled="@SendDisabled"
+                title="@SendTitle">
+            Отправить
+        </button>
         <button class="btn btn-continue" @onclick="ContinueAsync" disabled="@(!CanContinue)"
                 title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход.">
             ▶
         </button>
-        <button class="btn btn-primary" @onclick="Send" disabled="@SendDisabled"
-                title="@SendTitle">
-            Отправить
+        <button class="btn btn-danger" @onclick="CancelTurn"
+                disabled="@(session.Agent.State != AgentState.Running)"
+                title="Остановить текущий ход агента. Частичный вывод будет сохранён в историю разговора.">
+            ⏹
         </button>
     </div>
 
@@ -476,9 +517,9 @@ else
     // MULTIMODAL (волна 2): прикреплённые (ещё не отправленные) картинки.
     private readonly List<ChatAttachment> pendingAttachments = [];
 
-    // MULTIMODAL: Ctrl+V — картинка из буфера в вложения. Перехватывает JS
+    // MULTIMODAL: Ctrl+V — файл/картинка из буфера в вложения. Перехватывает JS
     // (chatPaste.attach в scroll.js): Blazor-события не несут буфер обмена,
-    // картинка приходит base64-ом в OnPastedImage ([JSInvokable]).
+    // файл приходит base64-ом в OnPastedFile ([JSInvokable]).
     private ElementReference _pasteInput;
     private DotNetObjectReference<AgentChat>? _selfRef;
     private ElementReference _pasteAttachedTo;
@@ -495,6 +536,28 @@ else
     private bool filesOpen;
     private bool eventsOpen;
     private bool serverMenuOpen;
+    private bool samplerMenuOpen;
+
+    /// <summary>Профиль сервера для цепочки семплера: голова эффективного приоритета.</summary>
+    private ModelProfile? ChatChainServer()
+    {
+        if (session is null) return null;
+        var pref = Supervisor.EffectiveServerPreference(session);
+        if (pref is null) return null;
+        foreach (var id in pref)
+        {
+            var ep = Slots.Endpoints.FirstOrDefault(e => e.Id == id);
+            if (ep is not null) return Slots.ModelProfiles.Find(ep);
+        }
+        return null;
+    }
+
+    private Task OnSamplingOverrideChanged(AgentSamplingOverride? o)
+    {
+        if (session is null) return Task.CompletedTask;
+        Supervisor.SetSamplingOverride(session.Agent.Id, o);
+        return Task.CompletedTask;
+    }
     private bool turnsOpen;
 
     // Замок скролла чата (scroll.js): 🔒 — чат перемещается вниз на каждом
@@ -512,6 +575,14 @@ else
     // чат двигать не должны). -1 — ещё не инициализирована (первый рендер).
     /// </summary>
     private int _lastMessageCount = -1;
+
+    /// <summary>
+    /// Id сообщений, уже отрисованных хотя бы раз (T-4): анимация появления
+    /// (<c>msg-enter</c>) вешается только на НОВЫЕ — иначе CSS-анимация
+    /// проигрывалась бы на каждом MessageView при каждой перерисовке (тики
+    /// стрима, Hub-события) и весь чат мигал при новом сообщении.
+    /// </summary>
+    private readonly HashSet<int> _seenMessageIds = [];
 
     // Память агента (слои L1/L2/L3) и компакция контекста.
     private bool memoryOpen;
@@ -1156,28 +1227,49 @@ else
     }
 
     /// <summary>
-    /// MULTIMODAL (волна 2): прикрепить картинку через 📎. Валидация (MIME /
-    /// размер) — та же, что у upload-эндпоинта; байты кладём в uploads/ через
-    /// Store.SaveUpload (Blazor Server — прямой вызов стора, без HTTP). Файл
-    /// попадает в модель только после «Отправить» (как ChatAttachment-ссылка).
+    /// 📎 — единая кнопка вложений ЛЮБОГО типа (мультивыбор, паттерн QP
+    /// AttachFiles): картинки-whitelist при отправке уходят multimodal-частью
+    /// запроса, прочее — анонсом &lt;attachment&gt; при отправке
+    /// (ChatAttachments.PrepareSend). Невалидные по размеру отсеивает
+    /// <see cref="AddBrowserFileAsync"/>; MIME на стороне клиента не фильтруем —
+    /// сервер (upload-эндпоинт/PrepareSend) всё равно своё.
     /// </summary>
-    private async Task OnAttachmentSelected(InputFileChangeEventArgs e)
+    private async Task OnFileSelected(InputFileChangeEventArgs e)
     {
         if (session is null)
         {
             return;
         }
 
-        var file = e.File;
-        if (!Multimodal.AllowedMimeTypes.Contains(file.ContentType, StringComparer.OrdinalIgnoreCase))
+        IReadOnlyList<IBrowserFile> files;
+        try
         {
-            statusText = $"Неподдерживаемый тип: {file.ContentType}";
+            files = e.GetMultipleFiles(MaxAttachedFiles);
+        }
+        catch (InvalidOperationException)
+        {
+            statusText = $"Слишком много файлов за раз (лимит {MaxAttachedFiles})";
             return;
         }
 
+        foreach (var file in files)
+        {
+            await AddBrowserFileAsync(file);
+        }
+    }
+
+    /// <summary>Лимит файлов за один выбор через 📄 (защита от «выделить всё»).</summary>
+    private const int MaxAttachedFiles = 20;
+
+    /// <summary>
+    /// Прочитать выбранный файл и положить в вложения (общий путь 📄/Ctrl+V;
+    /// 📎 фильтрует MIME до вызова). Ошибки — в statusText, ход не роняем.
+    /// </summary>
+    private async Task AddBrowserFileAsync(IBrowserFile file)
+    {
         if (file.Size > Multimodal.MaxUploadBytes)
         {
-            statusText = $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ)";
+            statusText = $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ): {file.Name}";
             return;
         }
 
@@ -1185,20 +1277,44 @@ else
         {
             await using var ms = new MemoryStream();
             await file.OpenReadStream(Multimodal.MaxUploadBytes).CopyToAsync(ms);
-            var bytes = ms.ToArray();
-            var path = Store.SaveUpload(session.Agent.Id.Value, file.Name, bytes);
-            pendingAttachments.Add(new ChatAttachment
-            {
-                Path = path,
-                Mime = file.ContentType,
-                SizeBytes = bytes.Length,
-                Caption = file.Name,
-            });
+            TryAddAttachment(file.Name, file.ContentType, ms.ToArray());
+        }
+        catch (Exception ex)
+        {
+            statusText = $"Не удалось прикрепить {file.Name}: {ex.Message}";
+        }
+    }
+
+    /// <summary>
+    /// Положить байты в uploads/ и добавить чип неотправленных вложений
+    /// (общее ядро — <see cref="ChatAttachments.NewAttachment"/>: имя/MIME-
+    /// фолбэки там же). Картинка (whitelist) при отправке уйдёт multimodal-
+    /// частью запроса; прочее — анонсом &lt;attachment path&gt; в тексте.
+    /// </summary>
+    private bool TryAddAttachment(string fileName, string mime, byte[] bytes)
+    {
+        if (session is null)
+        {
+            return false;
+        }
+
+        if (bytes.LongLength > Multimodal.MaxUploadBytes)
+        {
+            statusText = $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ)";
+            return false;
+        }
+
+        try
+        {
+            pendingAttachments.Add(ChatAttachments.NewAttachment(
+                Store, session.Agent.Id.Value, fileName, mime, bytes));
             statusText = "";
+            return true;
         }
         catch (Exception ex)
         {
             statusText = $"Не удалось прикрепить: {ex.Message}";
+            return false;
         }
     }
 
@@ -1207,7 +1323,7 @@ else
     /// <summary>
     /// MULTIMODAL: Ctrl+V — привязать paste-обработчик (chatPaste.attach,
     /// scroll.js) к полю ввода. Blazor-события не несут буфер обмена, поэтому
-    /// картинку перехватывает JS и шлёт base64 в OnPastedImage. Привязка
+    /// файл перехватывает JS и шлёт base64 в OnPastedFile. Привязка
     /// идемпотентна: на том же элементе (ElementReference равен) — no-op;
     /// пересозданный элемент вешается заново.
     /// </summary>
@@ -1233,69 +1349,25 @@ else
     }
 
     /// <summary>
-    /// MULTIMODAL: Ctrl+V — картинка из буфера обмена (base64 от chatPaste).
-    /// Валидация (MIME/размер) — та же, что у 📎; байты в uploads/ через
-    /// Store.SaveUpload. В модель файл попадает только после «Отправить»
-    /// (как ChatAttachment-ссылка). Вызывается из JS — на sync-контексте
-    /// цепи, перерисовка явная (паттерн RailPanel.OnRailReorder).
+    /// MULTIMODAL: Ctrl+V — файл/картинка из буфера обмена. Байты уже сохранены
+    /// сервером (JS грузит их multipart-запросом в uploads/, фикс падения на
+    /// больших скриншотах: base64 через SignalR ронял цикл) — сюда приходят
+    /// только метаданные. Картинка (whitelist) станет multimodal-вложением;
+    /// прочее — анонсируемым файлом (&lt;attachment&gt; при отправке, агент
+    /// читает read_file'ом). Вызывается из JS, перерисовка явная
+    /// (паттерн RailPanel.OnRailReorder).
     /// </summary>
     [JSInvokable]
-    public void OnPastedImage(string base64, string mime, string fileName)
+    public void OnUploadedFile(string path, string mime, long size, string fileName)
     {
         if (session is null)
         {
             return;
         }
 
-        if (!Multimodal.AllowedMimeTypes.Contains(mime, StringComparer.OrdinalIgnoreCase))
-        {
-            statusText = $"Неподдерживаемый тип: {mime}";
-            StateHasChanged();
-            return;
-        }
-
-        byte[] bytes;
-        try
-        {
-            bytes = Convert.FromBase64String(base64);
-        }
-        catch (FormatException)
-        {
-            statusText = "Не удалось прочитать картинку из буфера";
-            StateHasChanged();
-            return;
-        }
-
-        if (bytes.LongLength > Multimodal.MaxUploadBytes)
-        {
-            statusText = $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ)";
-            StateHasChanged();
-            return;
-        }
-
-        try
-        {
-            // Имя из буфера часто «image.png» или пустое — для чипа и
-            // uploads/ генерируем своё, если расширения нет.
-            var name = string.IsNullOrWhiteSpace(fileName)
-                       || Path.GetExtension(fileName).Length == 0
-                ? $"paste-{DateTime.Now:yyyyMMdd-HHmmssfff}.{ExtensionForMime(mime)}"
-                : fileName;
-            var path = Store.SaveUpload(session.Agent.Id.Value, name, bytes);
-            pendingAttachments.Add(new ChatAttachment
-            {
-                Path = path,
-                Mime = mime,
-                SizeBytes = bytes.Length,
-                Caption = name,
-            });
-            statusText = "";
-        }
-        catch (Exception ex)
-        {
-            statusText = $"Не удалось прикрепить: {ex.Message}";
-        }
-
+        pendingAttachments.Add(ChatAttachments.NewAttachmentFromSaved(
+            Store, session.Agent.Id.Value, fileName, mime, path, size));
+        statusText = "";
         StateHasChanged();
     }
 
@@ -1304,9 +1376,6 @@ else
     // валидацией загрузок.
     private string AllowedMimeHint => string.Join(
         '/', Multimodal.AllowedMimeTypes.Select(m => m.Contains('/') ? m[(m.IndexOf('/') + 1)..] : m));
-
-    private static string ExtensionForMime(string mime) =>
-        ImageMimes.ExtensionFor(mime).TrimStart('.');
 
     private async Task Send()
     {
@@ -1331,11 +1400,18 @@ else
         }
 
         // Вложения уходят в inbox ссылками (path/mime/size), не base64.
+        // Картинки-whitelist — multimodal-частью запроса; файлы прочего типа
+        // — анонсом <attachment path> в ТЕКСТЕ (ChatAttachments, паттерн QP
+        // SendNowAsync: агент читает read_file'ом, MessageView рендерит
+        // только картинки).
+        var (text, images) = ChatAttachments.PrepareSend(
+            draft, pendingAttachments, Store, session.Agent.Id.Value, Multimodal);
+
         Supervisor.Send(
             session.Agent.Id,
-            draft,
+            text,
             "human",
-            attachments: pendingAttachments.Count > 0 ? [.. pendingAttachments] : null);
+            attachments: images.Count > 0 ? images : null);
         draft = "";
         pendingAttachments.Clear();
         _lastDraftSave = DateTime.UtcNow;

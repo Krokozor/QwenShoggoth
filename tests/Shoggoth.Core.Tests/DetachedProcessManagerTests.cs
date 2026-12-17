@@ -119,6 +119,60 @@ public class DetachedProcessManagerTests : IDisposable
     }
 
     [Fact]
+    public void Track_FiresOnSpawn_WithAgentPidAndCommand()
+    {
+        var agent = AgentId.New();
+        var manager = NewManager();
+        var spawns = new List<(AgentId Agent, int Pid, string Command)>();
+        manager.OnSpawn = (a, pid, cmd) => spawns.Add((a, pid, cmd));
+
+        var process = Start("ping -n 5 127.0.0.1");
+        manager.Track(agent, process.Id, "ping spawn", "log.txt", process);
+
+        var spawn = Assert.Single(spawns);
+        Assert.Equal(agent, spawn.Agent);
+        Assert.Equal(process.Id, spawn.Pid);
+        Assert.Equal("ping spawn", spawn.Command);
+    }
+
+    [Fact]
+    public void Track_OnSpawnThrows_RecordStillTracked()
+    {
+        var agent = AgentId.New();
+        var manager = NewManager();
+        manager.OnSpawn = (_, _, _) => throw new InvalidOperationException("визуализация упала");
+
+        var process = Start("ping -n 5 127.0.0.1");
+        manager.Track(agent, process.Id, "ping", "log.txt", process);
+
+        // Колбэк упал — трекинг не должен это заметить.
+        var record = Assert.Single(ReadRecords(agent));
+        Assert.True(record.Alive);
+        Assert.Single(manager.List(agent));
+    }
+
+    [Fact]
+    public void LoadAgent_DoesNotFireOnSpawn()
+    {
+        var agent = AgentId.New();
+        var process = Start("ping -n 6 127.0.0.1");
+        var pid = process.Id;
+
+        var manager1 = NewManager();
+        manager1.Track(agent, pid, "ping survivor", "log.txt", process);
+
+        // «Рестарт хоста»: новый менеджер с хуком OnSpawn — перерегистрация
+        // переживших процесс не должна пульсировать (процесс заспавнен давно,
+        // а не «вот только что»).
+        var manager2 = NewManager();
+        var spawns = 0;
+        manager2.OnSpawn = (_, _, _) => spawns++;
+        manager2.LoadAgent(agent);
+
+        Assert.Equal(0, spawns);
+    }
+
+    [Fact]
     public async Task LoadAgent_ReTracksSurvivor_ExitNotifiedAfterRestart()
     {
         var agent = AgentId.New();

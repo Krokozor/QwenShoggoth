@@ -64,6 +64,13 @@ public sealed class AgentStateRecord
     public string? ReasoningEffortOverride { get; set; }
 
     /// <summary>
+    /// Горячий оверрайд параметров семплера (set_agent_sampling): null-поля —
+    /// значения профиля. Null — оверрайда нет. Write-through в state.json
+    /// (паттерн <see cref="ReasoningEffortOverride"/>), переживает рестарт.
+    /// </summary>
+    public Agents.AgentSamplingOverride? SamplingOverride { get; set; }
+
+    /// <summary>
     /// Тогл «кому уходит конечный ответ» (DIRECTOR_PROTOCOL, волна 2): true —
     /// на юзер-ходах финальный текст остаётся в чате (юзер — принимающий),
     /// false (default) — уходит спавнеру. Write-through в state.json.
@@ -196,6 +203,13 @@ public interface IAgentStore
     /// portable history.jsonl + единый resolver.
     /// </summary>
     string SaveUpload(string agentId, string fileName, byte[] content);
+
+    /// <summary>
+    /// Путь вложения по data-root-относительному пути (тот, что вернул
+    /// SaveUpload) — абсолютный на диске. Нужен стриминговым загрузкам,
+    /// которые сохраняют файл вне byte[] (большие вложения из буфера).
+    /// </summary>
+    string ResolveUploadPath(string agentId, string dataRelativePath);
 
     /// <summary>
     /// Прочитать байты файла под data-root (путь ОТНОСИТЕЛЬНО data-root, напр.

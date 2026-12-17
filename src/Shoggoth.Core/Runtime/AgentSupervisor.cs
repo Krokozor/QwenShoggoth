@@ -131,6 +131,13 @@ public sealed class AgentSession
     public string? ReasoningEffortOverride { get; set; }
 
     /// <summary>
+    /// Горячий оверрайд параметров семплера (set_agent_sampling): null-поля —
+    /// значения профиля. Null — оверрайда нет. Персистится в state.json,
+    /// действует со следующего хода (как <see cref="ReasoningEffortOverride"/>).
+    /// </summary>
+    public AgentSamplingOverride? SamplingOverride { get; set; }
+
+    /// <summary>
     /// Активные полки (TOOL_SHELVES): имена групп, тулзы которых рекламируются
     /// агенту в этом ходу. Инициализируются из profile.DefaultShelves при спавне;
     /// персистятся в state.json (write-through). Мутации — только через
@@ -1660,7 +1667,10 @@ public sealed class AgentSupervisor
                 ? 0
                 : ContextCompactor.EstimateCompactedPrompt(conversation, _compaction, imageEstimate);
             var requirements = TurnRequirements.From(conversation, advertised, limits.MaxTokens,
-                limits.ReasoningEffort, limits.EnableThinking == true || limits.PreserveThinking == true,
+                // preserve_thinking НЕ учитывается в capability-чекe: preserve —
+                // про историю, а не про то, будет ли ход размышлять (иначе
+                // дефолт true отсекать бы серверы без объявления Reasoning).
+                limits.ReasoningEffort, limits.EnableThinking == true,
                 _compaction?.ReserveTokens ?? 0, gatewayCatalog, imageEstimate)
                 with { SessionEffort = session.ReasoningEffortOverride, CompactedPrompt = compactedPrompt };
             // «Список исчерпан» (SERVER_PREFERENCE) — ретраится политикой: агент ЖДЁТ
@@ -1730,6 +1740,13 @@ public sealed class AgentSupervisor
                                 // Щупальце «агент↔браузер»: запрос в браузер —
                                 // нисходящий импульс (агент → browser-{агент}).
                                 RecordBrowserToolFlow(id, toolCall.Name, started: true);
+                                // Щупальце «агент↔TODO» (T-5): todo_write —
+                                // нисходящий импульс на ноду плана (агент →
+                                // todo-{агент}); workspace.js даёт вспышку.
+                                if (toolCall.Name == ToolNames.TodoWrite)
+                                {
+                                    Links.Record(id.Value, $"todo-{id.Value}", DateTimeOffset.UtcNow);
+                                }
                                 break;
                             case ToolCallFinishedEvent finished:
                                 // Ответ из браузера — восходящий импульс
@@ -2757,6 +2774,7 @@ public sealed class AgentSupervisor
                 Conversation = conversation,
                 HistoryPersistedCount = persistedCount,
                 ReasoningEffortOverride = record.ReasoningEffortOverride,
+                SamplingOverride = record.SamplingOverride,
                 FinalAnswerToUser = record.FinalAnswerToUser,
                 // TOOL_SHELVES: восстановление полок; неизвестные имена отбрасываются.
                 ActiveShelves = ShelfCatalog.Normalize(record.ActiveShelves),
@@ -3095,6 +3113,25 @@ public sealed class AgentSupervisor
     }
 
     /// <summary>
+    /// Горячая замена оверрайда параметров семплера (set_agent_sampling).
+    /// Null — сбросить все оверрайды (вернуться к профилю). Write-through
+    /// в state.json; действует со следующего хода (снапшот в BuildLoopRequest).
+    /// Возвращает false, если агент не найден.
+    /// </summary>
+    public bool SetSamplingOverride(AgentId id, AgentSamplingOverride? sampling)
+    {
+        if (!_sessions.TryGetValue(id, out var session))
+        {
+            return false;
+        }
+
+        session.SamplingOverride = sampling is { HasAny: true } ? sampling : null;
+        _store?.SaveState(ToRecord(session));
+        SafeEvents.Invoke(SessionsChanged, OnEventError);
+        return true;
+    }
+
+    /// <summary>
     /// Приоритеты серверов ноды (горячо, SERVER_PREFERENCE): null — наследовать
     /// профиль; список — оверрайд (порядок = приоритет; пусто — «авто» на уровне
     /// ноды). Валидация: каждый Id должен быть в конфигурации и включён.
@@ -3379,15 +3416,17 @@ public sealed class AgentSupervisor
             MaxIterations = ResolveMaxTurns(_hostOptions),
             MaxToolCalls = ResolveMaxToolCalls(_toolLimits),
             MaxEmptyRerolls = session.Profile.Limits.MaxEmptyRerolls,
-            Temperature = session.Profile.Limits.Temperature,
-            MaxTokens = session.Profile.Limits.MaxTokens,
-            TopP = session.Profile.Limits.TopP,
-            TopK = session.Profile.Limits.TopK,
-            PresencePenalty = session.Profile.Limits.PresencePenalty,
-            FrequencyPenalty = session.Profile.Limits.FrequencyPenalty,
-            RepetitionPenalty = session.Profile.Limits.RepetitionPenalty,
+            // Горячий оверрайд семплера (set_agent_sampling) приоритетнее
+            // профиля — по каждому параметру отдельно (null = значение профиля).
+            Temperature = session.SamplingOverride?.Temperature ?? session.Profile.Limits.Temperature,
+            MaxTokens = session.SamplingOverride?.MaxTokens ?? session.Profile.Limits.MaxTokens,
+            TopP = session.SamplingOverride?.TopP ?? session.Profile.Limits.TopP,
+            TopK = session.SamplingOverride?.TopK ?? session.Profile.Limits.TopK,
+            PresencePenalty = session.SamplingOverride?.PresencePenalty ?? session.Profile.Limits.PresencePenalty,
+            FrequencyPenalty = session.SamplingOverride?.FrequencyPenalty ?? session.Profile.Limits.FrequencyPenalty,
+            RepetitionPenalty = session.SamplingOverride?.RepetitionPenalty ?? session.Profile.Limits.RepetitionPenalty,
             MinP = session.Profile.Limits.MinP,
-            Seed = session.Profile.Limits.Seed,
+            Seed = session.SamplingOverride?.Seed ?? session.Profile.Limits.Seed,
             // Оверрайд сессии (комбо у ввода) приоритетнее профиля.
             ReasoningEffort = session.ReasoningEffortOverride ?? session.Profile.Limits.ReasoningEffort,
             EnableThinking = session.Profile.Limits.EnableThinking,

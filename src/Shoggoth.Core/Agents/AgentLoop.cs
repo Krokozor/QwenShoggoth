@@ -714,10 +714,19 @@ public sealed class AgentLoop
             kwargs["enable_thinking"] = enable;
         }
 
-        if (request.PreserveThinking is { } preserve)
+        // preserve_thinking: дефолт true (карточка Qwen4 — размышления копятся
+        // в истории между ходами); опция профиля позволяет выключить.
+        kwargs ??= [];
+        kwargs["preserve_thinking"] = request.PreserveThinking ?? true;
+
+        // Qwen4 (карточка HF): reasoning_effort читается шаблоном из
+        // chat_template_kwargs (llama.cpp верхний уровень не подхватывает);
+        // верхний уровень payload'а уходит параллельно — для vLLM/OpenAI-
+        // совместимых серверов. Одно и то же значение — конфликта нет.
+        if (request.ReasoningEffort is { Length: > 0 } effort)
         {
             kwargs ??= [];
-            kwargs["preserve_thinking"] = preserve;
+            kwargs["reasoning_effort"] = effort;
         }
 
         return kwargs;

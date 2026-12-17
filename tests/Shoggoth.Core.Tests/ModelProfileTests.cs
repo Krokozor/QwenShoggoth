@@ -83,7 +83,10 @@ public sealed class ModelProfileTests : IDisposable
         var first = llm.Requests[0];
         Assert.Equal("same", first.Model);
         Assert.Equal(8192, first.MaxTokens);
-        Assert.Equal(0, first.Temperature);
+        // Цепочка «агент → профиль → сервер»: температура задана на уровне
+        // запроса (агент/профиль), серверный профиль её НЕ перебивает;
+        // TopK в запросе не задан — берётся с сервера.
+        Assert.Equal(0.7, first.Temperature);
         Assert.Equal(30, first.TopK);
         Assert.Equal(0.9, first.TopP);
         Assert.Null(llm.Requests[1].TopK);
