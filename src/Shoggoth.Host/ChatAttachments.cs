@@ -18,9 +18,6 @@ namespace Shoggoth.Host;
 /// </summary>
 public static class ChatAttachments
 {
-    /// <summary>Лимит файлов за один выбор через 📄 (защита от «выделить всё»).</summary>
-    public const int MaxFilesPerPick = 20;
-
     /// <summary>Сохранить байты в uploads/ агента → чип неотправленных вложений.</summary>
     public static ChatAttachment NewAttachment(
         IAgentStore store,
@@ -41,16 +38,14 @@ public static class ChatAttachments
     }
 
     /// <summary>
-    /// Чип вложения из уже сохранённого файла (стриминговые загрузки мимо
-    /// byte[]: большие скриншоты из буфера). Имя/MIME-фолбэки — как у
+    /// Чип вложения из уже сохранённого файла (HTTP-загрузка мимо byte[]:
+    /// большие скриншоты из буфера). Имя/MIME-фолбэки — как у
     /// <see cref="NewAttachment"/>; путь — data-root-относительный (тот, что
-    /// вернул SaveUpload), ResolveUploadPath отдаёт абсолютный для стрима.
+    /// вернул SaveUpload).
     /// </summary>
     public static ChatAttachment NewAttachmentFromSaved(
-        IAgentStore store,
-        string agentId,
         string fileName,
-        string mime,
+        string? mime,
         string dataRelativePath,
         long sizeBytes)
     {
@@ -107,10 +102,11 @@ public static class ChatAttachments
     }
 
     /// <summary>Имя вложения, когда источник имени не дал (Ctrl+V без имени).</summary>
-    private static string FallbackName(string mime)
+    private static string FallbackName(string? mime)
     {
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmssfff");
-        return mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
+        // mime может не дойти (null из multipart-ответа) — не падаем.
+        return mime is not null && mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
             ? $"paste-{stamp}{ImageMimes.ExtensionFor(mime, "")}"
             : $"file-{stamp}";
     }

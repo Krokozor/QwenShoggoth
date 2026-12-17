@@ -31,12 +31,21 @@ public sealed class MultimodalOptions
 
     public int ImageTokenEstimate { get; set; } = DefaultImageTokenEstimate;
 
+    /// <summary>
+    /// Максимум файлов за один выбор через 📎 (защита от «выделить всё»).
+    /// Кап контекста/UX: -1 = без лимита (ответственность на юзере — можно
+    /// навалить сотни файлов). 0 и значения &lt; -1 — мусор (ручная правка)
+    /// → дефолт. Та же развилка, что у MaxToolCallsPerTurn/MaxImagesPerCall.
+    /// </summary>
+    public int MaxFilesPerPick { get; set; } = 20;
+
     /// <summary>Нелегитимные значения (правки руками) → дефолты класса.</summary>
     public void Sanitize()
     {
         var defaults = new MultimodalOptions();
         if (MaxUploadBytes <= 0) { MaxUploadBytes = defaults.MaxUploadBytes; }
         if (ImageTokenEstimate <= 0) { ImageTokenEstimate = defaults.ImageTokenEstimate; }
+        if (MaxFilesPerPick is 0 or < -1) { MaxFilesPerPick = defaults.MaxFilesPerPick; }
         if (AllowedMimeTypes is null || AllowedMimeTypes.Count == 0)
         {
             AllowedMimeTypes = defaults.AllowedMimeTypes;

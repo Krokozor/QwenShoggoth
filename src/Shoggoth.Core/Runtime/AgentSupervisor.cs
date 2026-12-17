@@ -1667,7 +1667,7 @@ public sealed class AgentSupervisor
                 ? 0
                 : ContextCompactor.EstimateCompactedPrompt(conversation, _compaction, imageEstimate);
             var requirements = TurnRequirements.From(conversation, advertised, limits.MaxTokens,
-                // preserve_thinking НЕ учитывается в capability-чекe: preserve —
+                // preserve_thinking НЕ учитывается в capability-чек: preserve —
                 // про историю, а не про то, будет ли ход размышлять (иначе
                 // дефолт true отсекать бы серверы без объявления Reasoning).
                 limits.ReasoningEffort, limits.EnableThinking == true,

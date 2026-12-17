@@ -410,21 +410,16 @@ else
                         }
 
                         <div class="agent-send">
-                            <label class="btn btn-attach" title="Прикрепить картинку (png/jpeg/gif/webp)"
-                                   aria-label="Прикрепить картинку"
+                            @* MULTIMODAL (волна 2 + слияние кнопок 2026-12-17):
+                               📎 — единая кнопка вложений ЛЮБОГО типа (мультивыбор).
+                               Картинки-whitelist при отправке уходят multimodal-частью
+                               запроса, прочее — анонсом <attachment path> в тексте
+                               (ChatAttachments.PrepareSend) — сервер различает сам,
+                               две кнопки (📎 картинка / 📄 файл) были избыточны. *@
+                            <label class="btn btn-attach" title="Прикрепить файл(ы): картинки (png/jpeg/gif/webp) уходят модель как изображение, прочее агент читает сам (@AttachLimitHint)"
+                                   aria-label="Прикрепить файл(ы)"
                                    style="display:inline-flex;align-items:center;cursor:pointer;">
                                 📎
-                                <InputFile OnChange="e => OnAttachmentSelected(id, e)"
-                                           accept="image/png,image/jpeg,image/gif,image/webp"
-                                           style="display:none;" />
-                            </label>
-                            @* Файлы ЛЮБОГО типа (MULTIMODAL волна 5, паттерн QP
-                               AttachFiles): не-картинки уходят агенту анонсом
-                               <attachment path> в тексте — читает read_file'ом. *@
-                            <label class="btn btn-attach" title="Прикрепить файл любого типа (можно несколько; агент прочитает его сам)"
-                                   aria-label="Прикрепить файл"
-                                   style="display:inline-flex;align-items:center;cursor:pointer;">
-                                📄
                                 <InputFile OnChange="e => OnFileSelected(id, e)"
                                            multiple style="display:none;" />
                             </label>
@@ -548,7 +543,8 @@ else
     /// <summary>
     /// MULTIMODAL волна 5: Ctrl+V — page-level paste-обработчик (chatPaste.
     /// attachPage в scroll.js). Textarea композеров помечены data-paste-agent,
-    /// JS маршрутизирует файл нужному агенту через OnPastedFileForAgent.
+    /// JS грузит файл на сервер и маршрутизирует метаданные нужному агенту
+    /// через OnUploadedFileForAgent.
     /// </summary>
     private DotNetObjectReference<Agents>? _selfRef;
 
@@ -1203,40 +1199,39 @@ else
     private List<ChatAttachment> GetPendingAttachments(string agentId) =>
         _pendingAttachments.TryGetValue(agentId, out var list) ? list : [];
 
-    /// <summary>📎 — картинка (whitelist MIME). Сохранение — общий путь.</summary>
-    private async Task OnAttachmentSelected(string agentId, InputFileChangeEventArgs e)
-    {
-        var ui = Ui(agentId);
-        var file = e.File;
-
-        if (!Multimodal.AllowedMimeTypes.Contains(file.ContentType, StringComparer.OrdinalIgnoreCase))
-        {
-            ui.StatusText = $"Неподдерживаемый тип: {file.ContentType}";
-            StateHasChanged();
-            return;
-        }
-
-        await AddBrowserFileAsync(agentId, file);
-    }
-
     /// <summary>
-    /// 📄 — файлы ЛЮБОГО типа (мультивыбор, паттерн QP AttachFiles). MIME не
-    /// фильтруем: не-картинки уходят агенту анонсом &lt;attachment&gt; при
-    /// отправке (ChatAttachments.PrepareSend).
+    /// 📎 — файлы ЛЮБОГО типа (мультивыбор, паттерн QP AttachFiles; единая
+    /// кнопка слияние 2026-12-17). MIME не фильтруем: не-картинки уходят
+    /// агенту анонсом &lt;attachment&gt; при отправке
+    /// (ChatAttachments.PrepareSend).
     /// </summary>
+    /// <summary>Подсказка лимита мультивыбора для title 📎 (-1 = без лимита).</summary>
+    private string AttachLimitHint => Multimodal.MaxFilesPerPick < 0
+        ? "мультивыбор без лимита"
+        : $"мультивыбор до {Multimodal.MaxFilesPerPick} файлов";
+
     private async Task OnFileSelected(string agentId, InputFileChangeEventArgs e)
     {
+        var limit = Multimodal.MaxFilesPerPick;
         IReadOnlyList<IBrowserFile> files;
-        try
+        if (limit < 0)
         {
-            files = e.GetMultipleFiles(ChatAttachments.MaxFilesPerPick);
+            // -1 = без лимита: int.MaxValue никогда не сработает как «слишком много».
+            files = e.GetMultipleFiles(int.MaxValue);
         }
-        catch (InvalidOperationException)
+        else
         {
-            Ui(agentId).StatusText =
-                $"Слишком много файлов за раз (лимит {ChatAttachments.MaxFilesPerPick})";
-            StateHasChanged();
-            return;
+            try
+            {
+                files = e.GetMultipleFiles(limit);
+            }
+            catch (InvalidOperationException)
+            {
+                Ui(agentId).StatusText =
+                    $"Слишком много файлов за раз (лимит {limit})";
+                StateHasChanged();
+                return;
+            }
         }
 
         foreach (var file in files)
@@ -1247,8 +1242,9 @@ else
 
     /// <summary>
     /// Прочитать выбранный файл и положить в вложения ноды (общий путь
-    /// 📄/Ctrl+V; 📎 фильтрует MIME до вызова). Ошибки — в StatusText, рендер
-    /// явный (вызовы из обработчиков событий Blazor).
+    /// 📎/Ctrl+V; MIME не фильтруем — сервер различает multimodal/attachment
+    /// при отправке). Ошибки — в StatusText, рендер явный (вызовы из
+    /// обработчиков событий Blazor).
     /// </summary>
     private async Task AddBrowserFileAsync(string agentId, IBrowserFile file)
     {
@@ -1309,7 +1305,7 @@ else
                 _pendingAttachments[agentId] = list = [];
             }
 
-            list.Add(ChatAttachments.NewAttachmentFromSaved(Store, agentId, fileName, mime, path, size));
+            list.Add(ChatAttachments.NewAttachmentFromSaved(fileName, mime, path, size));
             ui.StatusText = "";
         }
         catch (Exception ex)

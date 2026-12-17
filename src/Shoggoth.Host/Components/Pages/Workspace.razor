@@ -678,7 +678,7 @@
                                    запроса, прочее — анонсом <attachment path> в тексте
                                    (ChatAttachments.PrepareSend) — сервер различает сам,
                                    две кнопки (📎 картинка / 📄 файл) были избыточны. *@
-                                <label class="btn btn-attach" title="Прикрепить файл(ы): картинки (png/jpeg/gif/webp) уходят модель как изображение, прочее агент читает сам (mulrivбор до @ChatAttachments.MaxFilesPerPick файлов)"
+                                <label class="btn btn-attach" title="Прикрепить файл(ы): картинки (png/jpeg/gif/webp) уходят модель как изображение, прочее агент читает сам (@AttachLimitHint)"
                                        style="display:inline-flex;align-items:center;cursor:pointer;">
                                     📎
                                     <InputFile OnChange="e => OnFileSelected(node.Id, e)"
@@ -902,7 +902,8 @@
     /// <summary>
     /// MULTIMODAL волна 5: Ctrl+V — page-level paste-обработчик (chatPaste.
     /// attachPage в scroll.js). Textarea нод помечены data-paste-agent, JS
-    /// маршрутизирует файл нужному агенту через OnPastedFileForAgent.
+    /// грузит файл на сервер и маршрутизирует метаданные нужному агенту
+    /// через OnUploadedFileForAgent.
     /// </summary>
     private DotNetObjectReference<Workspace>? _selfRef;
 
@@ -1498,9 +1499,11 @@
 
     /// <summary>
     /// T-5: открыть/закрыть ноду TODO-плана агента на канвасе. Кнопка «☑ TODO»
-    /// в шапке ноды — тумблер: снимает скрытие («×») и помечает ноду открытой
-    /// (TodoForced), повторный клик — скрывает. Нода не рисуется, если юзер
-    /// её скрыл («×» в шапке ноды) — даже при наличии плана.
+    /// в шапке агента управляет флагом принудительного открытия (TodoForced):
+    /// нода рисуется, если у агента ЕСТЬ план ИЛИ она открыта вручную. Если юзер
+    /// скрыл ноду («×» в шапке ноды) — кнопка переоткрывает её. Без плана
+    /// кнопка работает как тумблер (открыть/закрыть); при наличии плана нода
+    /// видна, пока её не скрыли «×» (план сам по себе держит ноду открытой).
     /// </summary>
     private void ToggleTodoNode(string agentId)
     {
@@ -2031,19 +2034,33 @@
     /// запроса, прочее — анонсом &lt;attachment&gt; в тексте
     /// (ChatAttachments.PrepareSend); MIME-фильтр на стороне сервера.
     /// </summary>
+    /// <summary>Подсказка лимита мультивыбора для title 📎 (-1 = без лимита).</summary>
+    private string AttachLimitHint => Multimodal.MaxFilesPerPick < 0
+        ? "мультивыбор без лимита"
+        : $"мультивыбор до {Multimodal.MaxFilesPerPick} файлов";
+
     private async Task OnFileSelected(string agentId, InputFileChangeEventArgs e)
     {
+        var limit = Multimodal.MaxFilesPerPick;
         IReadOnlyList<IBrowserFile> files;
-        try
+        if (limit < 0)
         {
-            files = e.GetMultipleFiles(ChatAttachments.MaxFilesPerPick);
+            // -1 = без лимита: int.MaxValue никогда не сработает как «слишком много».
+            files = e.GetMultipleFiles(int.MaxValue);
         }
-        catch (InvalidOperationException)
+        else
         {
-            Ui(agentId).StatusText =
-                $"Слишком много файлов за раз (лимит {ChatAttachments.MaxFilesPerPick})";
-            StateHasChanged();
-            return;
+            try
+            {
+                files = e.GetMultipleFiles(limit);
+            }
+            catch (InvalidOperationException)
+            {
+                Ui(agentId).StatusText =
+                    $"Слишком много файлов за раз (лимит {limit})";
+                StateHasChanged();
+                return;
+            }
         }
 
         foreach (var file in files)
@@ -2115,7 +2132,7 @@
                 _pendingAttachments[agentId] = list = [];
             }
 
-            list.Add(ChatAttachments.NewAttachmentFromSaved(Store, agentId, fileName, mime, path, size));
+            list.Add(ChatAttachments.NewAttachmentFromSaved(fileName, mime, path, size));
             ui.StatusText = "";
         }
         catch (Exception ex)

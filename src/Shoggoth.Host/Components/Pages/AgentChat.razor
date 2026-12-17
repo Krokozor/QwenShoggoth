@@ -398,7 +398,7 @@ else
            вложений ЛЮБОГО типа (мультивыбор). Картинки-whitelist при отправке
            уходят multimodal-частью запроса, прочее — анонсом <attachment path>
            в тексте (ChatAttachments.PrepareSend) — сервер различает сам. *@
-        <label class="btn btn-attach" title="@($"Прикрепить файл(ы): картинки ({AllowedMimeHint}) уходят модели как изображение, прочее агент читает сам (до {ChatAttachments.MaxFilesPerPick} за раз)")"
+        <label class="btn btn-attach" title="@($"Прикрепить файл(ы): картинки ({AllowedMimeHint}) уходят модели как изображение, прочее агент читает сам ({AttachLimitHint})")"
                style="display:inline-flex;align-items:center;cursor:pointer;margin-right:4px;">
             📎
             <InputFile OnChange="OnFileSelected" multiple style="display:none;" />
@@ -519,7 +519,8 @@ else
 
     // MULTIMODAL: Ctrl+V — файл/картинка из буфера в вложения. Перехватывает JS
     // (chatPaste.attach в scroll.js): Blazor-события не несут буфер обмена,
-    // файл приходит base64-ом в OnPastedFile ([JSInvokable]).
+    // файл грузится на сервер HTTP-запросом, в OnUploadedFile ([JSInvokable])
+    // приходят метаданные (путь/MIME/размер/имя).
     private ElementReference _pasteInput;
     private DotNetObjectReference<AgentChat>? _selfRef;
     private ElementReference _pasteAttachedTo;
@@ -1241,15 +1242,24 @@ else
             return;
         }
 
+        var limit = Multimodal.MaxFilesPerPick;
         IReadOnlyList<IBrowserFile> files;
-        try
+        if (limit < 0)
         {
-            files = e.GetMultipleFiles(MaxAttachedFiles);
+            // -1 = без лимита: int.MaxValue никогда не сработает как «слишком много».
+            files = e.GetMultipleFiles(int.MaxValue);
         }
-        catch (InvalidOperationException)
+        else
         {
-            statusText = $"Слишком много файлов за раз (лимит {MaxAttachedFiles})";
-            return;
+            try
+            {
+                files = e.GetMultipleFiles(limit);
+            }
+            catch (InvalidOperationException)
+            {
+                statusText = $"Слишком много файлов за раз (лимит {limit})";
+                return;
+            }
         }
 
         foreach (var file in files)
@@ -1258,12 +1268,15 @@ else
         }
     }
 
-    /// <summary>Лимит файлов за один выбор через 📄 (защита от «выделить всё»).</summary>
-    private const int MaxAttachedFiles = 20;
+    /// <summary>Подсказка лимита мультивыбора для title 📎 (-1 = без лимита).</summary>
+    private string AttachLimitHint => Multimodal.MaxFilesPerPick < 0
+        ? "без лимита"
+        : $"до {Multimodal.MaxFilesPerPick} за раз";
 
     /// <summary>
-    /// Прочитать выбранный файл и положить в вложения (общий путь 📄/Ctrl+V;
-    /// 📎 фильтрует MIME до вызова). Ошибки — в statusText, ход не роняем.
+    /// Прочитать выбранный файл и положить в вложения (общий путь 📎/Ctrl+V;
+    /// MIME не фильтруем — сервер различает multimodal/attachment при отправке).
+    /// Ошибки — в statusText, ход не роняем.
     /// </summary>
     private async Task AddBrowserFileAsync(IBrowserFile file)
     {
@@ -1323,9 +1336,9 @@ else
     /// <summary>
     /// MULTIMODAL: Ctrl+V — привязать paste-обработчик (chatPaste.attach,
     /// scroll.js) к полю ввода. Blazor-события не несут буфер обмена, поэтому
-    /// файл перехватывает JS и шлёт base64 в OnPastedFile. Привязка
-    /// идемпотентна: на том же элементе (ElementReference равен) — no-op;
-    /// пересозданный элемент вешается заново.
+    /// файл перехватывает JS, грузит его на сервер и зовёт OnUploadedFile
+    /// (метаданные). Привязка идемпотентна: на том же элементе
+    /// (ElementReference равен) — no-op; пересозданный элемент вешается заново.
     /// </summary>
     private async Task AttachPasteAsync()
     {
@@ -1366,14 +1379,15 @@ else
         }
 
         pendingAttachments.Add(ChatAttachments.NewAttachmentFromSaved(
-            Store, session.Agent.Id.Value, fileName, mime, path, size));
+            fileName, mime, path, size));
         statusText = "";
         StateHasChanged();
     }
 
     // Подсказка «png/jpeg/gif/webp» в title — из whitelist конфига
-    // (Multimodal.AllowedMimeTypes), чтобы UI не расходился с серверной
-    // валидацией загрузок.
+    // (Multimodal.AllowedMimeTypes), чтобы UI не расходился с серверным
+    // разделением при отправке: whitelist-MIME → image-часть запроса,
+    // прочее → <attachment> в тексте (ChatAttachments.PrepareSend).
     private string AllowedMimeHint => string.Join(
         '/', Multimodal.AllowedMimeTypes.Select(m => m.Contains('/') ? m[(m.IndexOf('/') + 1)..] : m));
 

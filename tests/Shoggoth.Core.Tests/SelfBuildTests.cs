@@ -894,8 +894,14 @@ public class RebuildServiceTests : IDisposable
         // D-9 (волна 4): тулза без hook'а больше не убивает процесс
         // Environment.Exit'ом — она поднимает запрос рестарта (хост
         // останавливается штатно и выходит с кодом 42).
-        var raised = 0;
-        void Handler() => raised++;
+        //
+        // ВАЖНО (фикс 2026-12-17): запрос рестарта ОТЛОЖЕН (Task.Delay(100)
+        // в RebuildTool — дать AgentLoop записать tool-result), поэтому
+        // ждём его через TCS, а не проверяем сразу после ExecuteAsync.
+        // Отписываемся только ПОСЛЕ срабатывания: Request() без подписчиков
+        // делает Environment.Exit(42) — это убило бы хост тест-рана.
+        var raised = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Handler() => raised.TrySetResult();
         RestartRequest.Requested += Handler;
         try
         {
@@ -904,12 +910,18 @@ public class RebuildServiceTests : IDisposable
 
             Assert.Contains("пересобран", result);
             Assert.Contains("рестарт", result);
-            Assert.Equal(1, raised);
+            await raised.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.True(File.Exists(Path.Combine(_runDir, RestartRequest.MarkerFileName)));
         }
         finally
         {
-            RestartRequest.Requested -= Handler;
+            if (raised.Task.IsCompleted)
+            {
+                RestartRequest.Requested -= Handler;
+            }
+            // Не сработало — подписку НЕ снимаем: отложенный Request() без
+            // подписчиков убил бы процесс (Environment.Exit(42)). Handler
+            // идемпотентен (TrySetResult), оставленная подписка безвредна.
         }
     }
 

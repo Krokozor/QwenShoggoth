@@ -205,13 +205,6 @@ public interface IAgentStore
     string SaveUpload(string agentId, string fileName, byte[] content);
 
     /// <summary>
-    /// Путь вложения по data-root-относительному пути (тот, что вернул
-    /// SaveUpload) — абсолютный на диске. Нужен стриминговым загрузкам,
-    /// которые сохраняют файл вне byte[] (большие вложения из буфера).
-    /// </summary>
-    string ResolveUploadPath(string agentId, string dataRelativePath);
-
-    /// <summary>
     /// Прочитать байты файла под data-root (путь ОТНОСИТЕЛЬНО data-root, напр.
     /// agents/&lt;id&gt;/uploads/&lt;file&gt;). Null — файла нет. Песочница:
     /// JsonFileStore.Resolve отсекает traversal вне корня. Используется data-

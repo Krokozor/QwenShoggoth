@@ -2848,6 +2848,9 @@
                 + Math.random() * (BURST_SPREAD_MAX - BURST_SPREAD_MIN);
         }
         const bubbles = state.bgBubbles;
+        // Спрайт пузырьков — один на кадр (кэш по цвету внутри), не на каждый
+        // пузырёк: как у пыли (sprite выше).
+        const bubbleSprite = ensureBubbleSprite(colors.dust);
         for (let i = bubbles.length - 1; i >= 0; i--) {
             const b = bubbles[i];
             b.age += dt;
@@ -2872,7 +2875,6 @@
             ctx.globalAlpha = b.alpha * bfade;
             const br = Math.max(0.5, b.r * scale);
             // Пузырьки рисуются отдельным спрайтом с бликом (не dust).
-            const bubbleSprite = ensureBubbleSprite(colors.dust);
             ctx.drawImage(bubbleSprite, bx - br, by - br, br * 2, br * 2);
             // Биолюминесценция: пузырёк проплывает сквозь чужой ореол — на
             // секунду вспыхивает его цветом и гаснет (принимает свет).

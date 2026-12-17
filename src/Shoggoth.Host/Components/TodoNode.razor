@@ -1,5 +1,3 @@
-@implements IDisposable
-
 @* 📓 Нода TODO-плана агента на канвасе «Пространства» (T-5): «тентакль с
    записной книжкой» — состояние, которым агент обменивается с директором.
    Рендер списка — общий AgentTodoPanel (та же логика, что у панели над
@@ -50,6 +48,4 @@
 
     private TodoList? Todo =>
         Projects.Active?.Todos.Get(new AgentId(AgentId));
-
-    public void Dispose() { }
 }

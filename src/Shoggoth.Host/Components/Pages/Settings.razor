@@ -776,6 +776,10 @@ else if (Tab == TabTools)
                     Токенов на картинку (компакция)
                     <input type="number" class="@InvalidClass(IsPositiveLimit(FormMultimodalImageTokens))" @bind="FormMultimodalImageTokens" />
                 </label>
+                <label title="Максимум файлов за один выбор через 📎 (защита от «выделить всё»). Кап UX/контекста: -1 = без лимита (ответственность на юзере — можно навалить сотни файлов).">
+                    Файлов за выбор 📎 (-1 = без лимита)
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(FormMultimodalMaxFiles))" @bind="FormMultimodalMaxFiles" />
+                </label>
                 <label title="Whitelist MIME-типов вложений и load_image. Скоуп — только картинки; прочее отклоняется. Пусто — дефолтный whitelist.">
                     Whitelist MIME (через запятую)
                     <input @bind="FormMultimodalMimes" />
@@ -2517,6 +2521,7 @@ else if (Tab == TabUi)
     private int FormBrowserWaitMaxMs;
     private int FormMultimodalUploadMb;
     private int FormMultimodalImageTokens;
+    private int FormMultimodalMaxFiles;
     private string FormMultimodalMimes = "";
     private bool FormAutoCapEnabled;
     private int FormAutoCapThresholdKb;
@@ -3658,6 +3663,7 @@ else if (Tab == TabUi)
         // Memory-страховка: Sanitize гарантирует положительное — делить можно смело.
         FormMultimodalUploadMb = (int)(Limits.Multimodal.MaxUploadBytes / (1024 * 1024));
         FormMultimodalImageTokens = Limits.Multimodal.ImageTokenEstimate;
+        FormMultimodalMaxFiles = Limits.Multimodal.MaxFilesPerPick;
         FormMultimodalMimes = string.Join(", ", Limits.Multimodal.AllowedMimeTypes);
         FormAutoCapEnabled = Limits.AutoCap.Enabled;
         FormAutoCapThresholdKb = Limits.AutoCap.ThresholdChars / 1024;
@@ -3679,6 +3685,7 @@ else if (Tab == TabUi)
             || FormLoadMaxImages is 0 or < -1 || FormPtyReadDefaultKb is 0 or < -1
             || FormBrowserExtractDefault is 0 or < -1 || FormBrowserExtractMax is 0 or < -1
             || FormBrowserWaitMaxMs is 0 or < -1
+            || FormMultimodalMaxFiles is 0 or < -1
             || FormReadMaxFileMb <= 0 || FormGrepMaxFileMb <= 0 || FormGrepMatchTimeout <= 0
             || FormWebFetchMaxRedirects <= 0 || FormWebFetchMaxUrlLength <= 0
             || FormShellMaxDetachedRecords <= 0
@@ -3744,6 +3751,7 @@ else if (Tab == TabUi)
         Limits.Browser.WaitMaxTimeoutMs = FormBrowserWaitMaxMs;
         Limits.Multimodal.MaxUploadBytes = FormMultimodalUploadMb * 1024L * 1024L;
         Limits.Multimodal.ImageTokenEstimate = FormMultimodalImageTokens;
+        Limits.Multimodal.MaxFilesPerPick = FormMultimodalMaxFiles;
         Limits.Multimodal.AllowedMimeTypes = ParseToolList(FormMultimodalMimes);
         // Пустой whitelist/мусор → дефолты («просрать лимиты невозможно»):
         // синглтон в памяти не должен остаться с пустым списком до рестарта.
