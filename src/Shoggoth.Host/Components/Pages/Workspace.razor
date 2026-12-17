@@ -407,6 +407,7 @@
                                                  EditReasoning="@ui.EditReasoning"
                                                  CanEditHistory="CanEditHistory(node)"
                                                  ShowSignatures="ShowSignatures"
+                                                 HideToolMessages="HideWorkspaceTools"
                                                  OnEditReasoningInput="e => OnEditReasoningInput(node.Id, e)"
                                                  OnEditContentInput="e => OnEditContentInput(node.Id, e)"
                                                  OnSaveEdit="() => SaveEdit(node)"
@@ -944,6 +945,12 @@
     private bool ShowSignatures = true;
 
     /// <summary>
+    /// Скрывать tool-вызовы/результаты в логе ноды (UiPrefs.HideToolMessages).
+    /// Раньше/workspace всегда показывал полный ход; теперь — по_prefs.
+    /// </summary>
+    private bool HideWorkspaceTools;
+
+    /// <summary>
     /// Стиль отображения TODO (UiPrefs.TodoStyle): «canvas» — нода на канвасе
     /// (дефолт), «panel» — панель над нодой (историческое поведение).
     /// </summary>
@@ -1026,6 +1033,7 @@
                 var prefs = UiPrefs.Parse(prefsJson);
                 ShowSignatures = prefs.ShowSignatures;
                 TodoStyle = prefs.TodoStyle == "panel" ? "panel" : "canvas";
+                HideWorkspaceTools = prefs.HideToolMessages; // вынос hide-tools и в workspace
 
                 loadedPrefs = true;
             }
