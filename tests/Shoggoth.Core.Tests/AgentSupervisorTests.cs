@@ -359,21 +359,6 @@ public class AgentSupervisorTests : IDisposable
     }
 
     [Fact]
-    public async Task TurnFailure_DelegateSuppressed_NoSpawnerPush()
-    {
-        // delegate_task (suppressFinalTextRouting): ошибка уже вернулась
-        // директору результатом тула — двойной пуш в inbox не нужен.
-        var directorId = _supervisor.Spawn("director", "Dir");
-        var workerId = _supervisor.Spawn("worker", "Worker-1", spawnedBy: directorId);
-
-        var outcome = await _supervisor.RunTurnAsync(
-            workerId, suppressFinalTextRouting: true);
-
-        Assert.NotNull(outcome.Error);
-        Assert.Empty(_supervisor.GetSession(directorId).Inbox);
-    }
-
-    [Fact]
     public async Task TurnFailure_NoSpawner_StaysSilent()
     {
         // Спавнера нет (директор на бутстрапе) — уведомление некуда, бейдж

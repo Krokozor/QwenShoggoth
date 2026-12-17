@@ -12,8 +12,7 @@ namespace Shoggoth.Core.Tests;
 
 /// <summary>
 /// Протокольные тулзы директора↔подчинённые (паттерн QwenPlayground):
-/// agent_status (диагностика), read_agent (чтение истории),
-/// delegate_task (синхронное делегирование с отчётом).
+/// agent_status (диагностика), read_agent (чтение истории).
 /// </summary>
 public class ProtocolToolsTests : IDisposable
 {
@@ -44,87 +43,6 @@ public class ProtocolToolsTests : IDisposable
             Name = "Worker",
             SystemPrompt = "Ты — исполнитель.",
         });
-    }
-
-    [Fact]
-    public async Task DelegateTask_SpawnRunAndReturnReport()
-    {
-        _llm.EnqueueText("Готово: всё сделано");
-        var tool = new DelegateTaskTool(_supervisor);
-        var context = new ToolContext { AgentId = AgentId.New() };
-
-        var result = await tool.ExecuteAsync(
-            """{"task":"сделай X","profile":"worker","name":"Del-1"}""", context);
-
-        Assert.Contains("Del-1", result);
-        Assert.Contains("Готово: всё сделано", result);
-        Assert.Contains("Отчёт", result);
-
-        // One-shot агент умирает после отчёта (волна 2, P3-15): сессии не
-        // копятся с каждой делегацией. История остаётся на диске (её пишет
-        // ход), состояние — Dead.
-        Assert.Empty(_supervisor.Sessions);
-    }
-
-    [Fact]
-    public async Task DelegateTask_SuppressesInboxPushToCaller()
-    {
-        // Синхронное делегирование: чистовой текст делегированного воркера НЕ
-        // пушится в inbox вызывающего (приоритет — результат тула).
-        // DIRECTOR_PROTOCOL, волна 1. Вызывающий — директор: воркер не может
-        // спавнить (иерархия ролей, DESIGN §4.6).
-        _supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "director",
-            Name = "Director",
-            SystemPrompt = "Ты — директор.",
-        });
-        var callerId = _supervisor.Spawn("director", "Dir");
-        _llm.EnqueueText("отчёт от делегата");
-        var tool = new DelegateTaskTool(_supervisor);
-        var context = new ToolContext { AgentId = callerId };
-
-        var result = await tool.ExecuteAsync(
-            """{"task":"сделай X","profile":"worker","name":"Del-1"}""", context);
-
-        Assert.Contains("отчёт от делегата", result);
-        Assert.Empty(_supervisor.GetSession(callerId).Inbox);
-    }
-
-    [Fact]
-    public async Task DelegateTask_MissingTask_IsError()
-    {
-        var tool = new DelegateTaskTool(_supervisor);
-        var context = new ToolContext { AgentId = AgentId.New() };
-
-        var result = await tool.ExecuteAsync("""{}""", context);
-
-        Assert.StartsWith("Error:", result);
-        Assert.Empty(_supervisor.Sessions);
-    }
-
-    [Fact]
-    public async Task DelegateTask_UnknownProfile_IsError()
-    {
-        var tool = new DelegateTaskTool(_supervisor);
-        var context = new ToolContext { AgentId = AgentId.New() };
-
-        var result = await tool.ExecuteAsync(
-            """{"task":"что-нибудь","profile":"nope"}""", context);
-
-        Assert.Contains("Error:", result);
-    }
-
-    [Fact]
-    public async Task DelegateTask_LlmFailure_ReportsError()
-    {
-        // Пустая очередь скриптов → StreamAsync кидает → ход завершается ошибкой.
-        var tool = new DelegateTaskTool(_supervisor);
-        var context = new ToolContext { AgentId = AgentId.New() };
-
-        var result = await tool.ExecuteAsync("""{"task":"упди","profile":"worker"}""", context);
-
-        Assert.Contains("ошибкой", result);
     }
 
     [Fact]

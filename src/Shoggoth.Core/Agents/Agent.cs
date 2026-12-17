@@ -12,7 +12,7 @@ public enum AgentState
 /// <summary>
 /// Экземпляр агента: профиль + жизненный цикл. Persistent-агенты живут между
 /// задачами и имеют историю; one-shot умирают после делегированного хода
-/// (delegate_task убивает их в finally; DESIGN.md §4.2).
+/// (убиваются вместе с сессией; DESIGN.md §4.2).
 /// </summary>
 public sealed class Agent
 {

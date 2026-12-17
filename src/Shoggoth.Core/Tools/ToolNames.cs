@@ -44,7 +44,6 @@ public static class ToolNames
     public const string SetWorkDir = "set_workdir";
     public const string AgentStatus = "agent_status";
     public const string ReadAgent = "read_agent";
-    public const string DelegateTask = "delegate_task";
     public const string PinFile = "pin_file";
     public const string UnpinFile = "unpin_file";
 

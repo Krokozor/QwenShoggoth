@@ -164,7 +164,7 @@ public sealed class AgentSession
 
     /// <summary>
     /// Последний отчёт: чистовой финальный текст хода (ставит RouteFinalText,
-    /// DIRECTOR_PROTOCOL §2). Читается delegate_task как отчёт делегата.
+    /// DIRECTOR_PROTOCOL §2). Читается agent_status/read_agent как отчёт агента.
     /// </summary>
     public string? LastReport { get; set; }
 
@@ -1541,8 +1541,7 @@ public sealed class AgentSupervisor
     /// </summary>
     public async Task<TurnOutcome> RunTurnAsync(
         AgentId id,
-        CancellationToken cancellationToken = default,
-        bool suppressFinalTextRouting = false)
+        CancellationToken cancellationToken = default)
     {
         var session = GetSession(id);
 
@@ -1563,7 +1562,7 @@ public sealed class AgentSupervisor
 
         try
         {
-            return await RunClaimedTurnAsync(session, cancellationToken, suppressFinalTextRouting);
+            return await RunClaimedTurnAsync(session, cancellationToken);
         }
         finally
         {
@@ -1576,7 +1575,7 @@ public sealed class AgentSupervisor
     }
 
     private async Task<TurnOutcome> RunClaimedTurnAsync(
-        AgentSession session, CancellationToken cancellationToken, bool suppressFinalTextRouting)
+        AgentSession session, CancellationToken cancellationToken)
     {
         var id = session.Agent.Id;
         var stopwatch = Stopwatch.StartNew();
@@ -1809,10 +1808,7 @@ public sealed class AgentSupervisor
                 {
                     // Серверная ошибка (5xx) или насыщенный endpoint (слот-таймаут) —
                     // пауза и ожидание восстановления, повтор цикла (DIRECTOR_PROTOCOL,
-                    // волна 4; политика — issue #48). delegate_task синхронный: пауза
-                    // воркера растягивает ожидание директора — приемлемо. По исчерпании
-                    // бюджета фильтр не сматчится — исключение уйдёт во внешний catch
-                    // (outcome.Error).
+                    // волна 4; политика — issue #48).
                     var serverRetries = migrator.Retries.NextAttempt();
                     session.SetWaitingForSlot(true);
                     SafeEvents.Invoke(SessionsChanged, OnEventError);
@@ -1855,11 +1851,10 @@ public sealed class AgentSupervisor
 
             // Чистовой текст = отчёт начальству (DIRECTOR_PROTOCOL, волна 1):
             // маршрутизируем финальный текст спавнеру. Пустой текст не rout-ится
-            // (реролл — волна 4). Синхронное делегирование (delegate_task)
-            // подавляет только пуш — приоритет за результатом тула; LastReport +
-            // событие пишутся в любом случае. Волна 2: юзер-ход (весь батч human
-            // или пустой) + тогл «Юзер» — текст остаётся в чате; автономный ход
-            // (есть не-human источник) тогл игнорирует — всегда спавнеру.
+            // (реролл — волна 4); LastReport + событие пишутся в любом случае.
+            // Волна 2: юзер-ход (весь батч human или пустой) + тогл «Юзер» —
+            // текст остаётся в чате; автономный ход (есть не-human источник)
+            // тогл игнорирует — всегда спавнеру.
             if (outcome.Error is null
                 && !outcome.Canceled
                 && !string.IsNullOrWhiteSpace(outcome.FinalText))
@@ -1867,7 +1862,6 @@ public sealed class AgentSupervisor
                 var route = RouteFinalText(
                     session,
                     outcome.FinalText!,
-                    suppressFinalTextRouting,
                     isUserTurn: !hasNonHumanSource);
 
                 // SLOT_LIFETIME: слот держим ТОЛЬКО когда ответ ушёл человеку, а
@@ -1960,12 +1954,10 @@ public sealed class AgentSupervisor
             // только при Error==null, а спавнер просыпается лишь на inbox-
             // сообщения. Без этого мёртвый воркер вешает канбан: никто не
             // знает, что задача встала. Пропускаем: отмену/убийство (осознанное
-            // действие человека) и delegate_task (suppressFinalTextRouting —
-            // ошибка уже вернулась директору результатом тула).
+            // действие человека).
             if (outcome.Error is not null
                 && !outcome.Canceled
-                && !killed
-                && !suppressFinalTextRouting)
+                && !killed)
             {
                 NotifySpawnerOfFailure(session, outcome);
             }
@@ -2065,12 +2057,6 @@ public sealed class AgentSupervisor
         /// сирота / сам себе спавнер) → слот свободен: вышестоящего нет, держать нечего.
         /// </summary>
         DirectorChat,
-
-        /// <summary>
-        /// Пуш подавлен (синхронный delegate_task): отчёт ушёл результатом тула,
-        /// агент one-shot и будет убит → слот свободен.
-        /// </summary>
-        Suppressed,
     }
 
     /// <summary>
@@ -2119,8 +2105,6 @@ public sealed class AgentSupervisor
     /// текст остаётся в чате, пуша нет. LastReport + домен-событие пишутся
     /// всегда (list_agents/agent_status не слепнут). Реатач сироты (спавнер
     /// мёртв) делает Kill — к моменту этого вызова SpawnedBy уже обновлён.
-    /// <paramref name="suppressPush"/> — синхронное делегирование
-    /// (delegate_task): приоритет за результатом тула, в inbox не пушим.
     /// <paramref name="isUserTurn"/> — юзер-ход (весь батч human или пустой):
     /// тогда тогл «Юзер» оставляет текст в чате; автономный ход — всегда
     /// спавнеру (тогл игнорируется, DIRECTOR_PROTOCOL волна 2).
@@ -2130,7 +2114,6 @@ public sealed class AgentSupervisor
     private FinalTextRoute RouteFinalText(
         AgentSession session,
         string text,
-        bool suppressPush,
         bool isUserTurn)
     {
         session.LastReport = text;
@@ -2155,13 +2138,6 @@ public sealed class AgentSupervisor
         if (showSignal)
         {
             Attention?.Record(session.Agent.Id.Value, AttentionSignalKind.FinalReport, text, finalReport.Timestamp);
-        }
-
-        if (suppressPush)
-        {
-            // delegate_task: отчёт уходит результатом тула, пуша нет. Агент one-shot
-            // (убит сразу после хода) — слот не держим.
-            return FinalTextRoute.Suppressed;
         }
 
         // Тогл «кому уходит ответ» (DIRECTOR_PROTOCOL, волна 2): на юзер-ходе
@@ -2207,8 +2183,8 @@ public sealed class AgentSupervisor
         }
 
         // CHAT_STYLE_EDGES: отчёт наверх — связь «подчиненный → директор» для
-        // восходящего импульса щупальца в /workspace. Нисходящие (delegate_task /
-        // сообщение директору) уже пишутся в AgentInbox.Send.
+        // восходящего импульса щупальца в /workspace. Нисходящие (сообщение
+        // директору) уже пишутся в AgentInbox.Send.
         Links.Record(session.Agent.Id.Value, spawner.Value, DateTimeOffset.UtcNow);
 
         _inbox.EnqueueToAgent(
@@ -2534,7 +2510,7 @@ public sealed class AgentSupervisor
                 var outcome = await RunTurnAsync(id, cancellationToken);
                 if (outcome.Busy)
                 {
-                    // Агента занял прямой ход (DelegateTaskTool/Diagnostics): wake
+                    // Агента занял прямой ход (Diagnostics): wake
                     // не потерян — ждём и перепроверяем inbox. Иначе сообщение,
                     // пришедшее во время прямого хода, зависнет до следующего
                     // внешнего события (M-1). Гейт удерживается — конкурентный

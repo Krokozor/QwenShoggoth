@@ -28,7 +28,6 @@ public static class ToolCallSummary
         [ToolNames.EditFile] = ["path"],
         [ToolNames.Grep] = ["pattern"],
         [ToolNames.SpawnAgent] = ["name", "profile_id"],
-        [ToolNames.DelegateTask] = ["task"],
         [ToolNames.CreateTask] = ["title"],
         [ToolNames.MoveTask] = ["task_id", "status"],
         [ToolNames.AssignTask] = ["task_id", "agent"],

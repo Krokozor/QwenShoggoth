@@ -23,6 +23,6 @@ public static class DefaultProfiles
     /// <summary>Менеджер — координирует воркеров (средний уровень иерархии).</summary>
     public const string Manager = "manager";
 
-    /// <summary>Воркер — исполнитель по умолчанию (дефолт delegate_task/spawn).</summary>
+    /// <summary>Воркер — исполнитель по умолчанию (дефолт spawn_agent).</summary>
     public const string Worker = "worker";
 }

@@ -44,7 +44,6 @@ public static class ManagementTools
         registry.Register(new SetWorkDirTool(supervisor));
         registry.Register(new AgentStatusTool(supervisor));
         registry.Register(new ReadAgentTool(supervisor));
-        registry.Register(new DelegateTaskTool(supervisor));
         registry.Register(new PinFileTool(pinnedFiles, supervisor));
         registry.Register(new UnpinFileTool(pinnedFiles, supervisor));
     }
@@ -1016,108 +1015,6 @@ public sealed class ReadAgentTool : ITool
 
     private static string Truncate(string text, int max) =>
         text.Length <= max ? text : text[..max] + "…";
-}
-
-/// <summary>
-/// Синхронное делегирование задачи новому агенту (паттерн spawn_subagent из
-/// QwenPlayground, DESIGN §4.2): спавн агента → задача в inbox → ход до
-/// терминала → отчёт как ответ тула; ход директора блокируется до отчёта
-/// делегата, не втягивая работу в свой контекст. Позиция по таймаутам: у
-/// делегированного хода нет отдельного дедлайна — его ограничивают
-/// MaxIterations профиля, idle-таймаут LLM-стрима (120с молчания —
-/// OpenAiLlmClient) и отмена, распространяющаяся от токена директора
-/// (отмена хода директора отменяет и ход делегата). «Медленный, но живой»
-/// стрим может держать директора долго — осознанно: делегированная работа
-/// не ограничена по времени.
-/// </summary>
-public sealed class DelegateTaskTool : ITool
-{
-    private readonly AgentSupervisor _supervisor;
-
-    public DelegateTaskTool(AgentSupervisor supervisor) => _supervisor = supervisor;
-
-    public ToolDefinition Definition { get; } = new()
-    {
-        Name = ToolNames.DelegateTask,
-        Description = "Synchronously delegate a task to a new agent: spawn by profile, " +
-                      "run until the report, return the report as the result. For work that " +
-                      "should not be pulled into your own context (research, file work). " +
-                      "The task is formulated fully - the agent cannot see your context.",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"task":{"type":"string","description":"Full task formulation: goal, context, constraints, what counts as the result"},"profile":{"type":"string","description":"Agent profile (default worker)"},"name":{"type":"string","description":"Agent name"},"slot_priority":{"type":"integer","description":"Server slot priority"}},"required":["task"]}""",
-    };
-
-    public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
-    {
-        using var document = ToolArguments.Parse(argumentsJson);
-        var task = ToolArguments.GetString(document, "task");
-        if (string.IsNullOrWhiteSpace(task))
-        {
-            return "Error: обязателен task — полная формулировка задачи";
-        }
-
-        var profile = ToolArguments.GetString(document, "profile") ?? DefaultProfiles.Worker;
-        var name = ToolArguments.GetString(document, "name")
-            ?? $"del-{DateTime.UtcNow:HHmmss}-{Guid.NewGuid().ToString("N")[..4]}";
-        var slotPriority = ToolArguments.GetInt(document, "slot_priority");
-
-        AgentId id;
-        try
-        {
-            id = _supervisor.Spawn(profile, name, slotPriority: slotPriority, spawnedBy: context.AgentId);
-        }
-        catch (InvalidOperationException ex)
-        {
-            return $"Error: {ex.Message}";
-        }
-
-        // W3-4: wake:false — ход исполняется напрямую сразу ниже. Иначе wake-цикл
-        // гонится с прямым ходом: проигравший гонку (Busy) убивает агента в
-        // finally посреди обработки делегированной задачи.
-        _supervisor.Send(id, task, context.Actor, wake: false);
-        TurnOutcome outcome;
-        string? report;
-        try
-        {
-            // Синхронное делегирование: приоритет — результат тула, в inbox
-            // директора не пушим (иначе двойная доставка). LastReport + событие
-            // пишутся в любом случае (см. RouteFinalText.suppressPush).
-            outcome = await _supervisor.RunTurnAsync(
-                id, cancellationToken, suppressFinalTextRouting: true);
-            // Отчёт читаем ДО убийства: после Kill сессия уже не найдётся.
-            report = _supervisor.FindSession(id)?.LastReport ?? outcome.FinalText;
-        }
-        finally
-        {
-            // One-shot агент умирает после отчёта (DESIGN §4.2, волна 2, P3-15):
-            // иначе сессии и каталоги data/agents/ копятся с каждой делегацией.
-            // История остаётся на диске.
-            await _supervisor.Kill(id);
-        }
-
-        if (outcome.Busy)
-        {
-            return "Error: агент unexpectedly занят (гонка спавна)";
-        }
-
-        var stats = $"Итераций: {outcome.Iterations}, тулзов: {outcome.ToolCalls}, " +
-                    $"время: {outcome.Duration.TotalSeconds:F1}с";
-
-        if (outcome.Error is not null)
-        {
-            return $"Агент {name} ({id.Value}) завершился с ошибкой: {outcome.Error}\n{stats}";
-        }
-
-        if (outcome.Canceled)
-        {
-            return $"Агент {name} ({id.Value}) отменён.\n{stats}";
-        }
-
-        return
-            $"Агент {name} ({id.Value}) завершил работу.\n\n" +
-            $"— Отчёт —\n{(string.IsNullOrWhiteSpace(report) ? "(пусто — см. чат агента)" : report)}\n\n" +
-            $"{stats}";
-    }
 }
 
 /// <summary>
