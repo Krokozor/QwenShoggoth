@@ -36,7 +36,7 @@ public sealed record LlmRequest
     [System.Text.Json.Serialization.JsonIgnore]
     internal Action<string, string, TimeSpan, TimeSpan>? ReportDispatch { get; init; }
 
-    public double Temperature { get; init; } = 0.2;
+    public double? Temperature { get; init; }
 
     public int MaxTokens { get; init; } = 4096;
 

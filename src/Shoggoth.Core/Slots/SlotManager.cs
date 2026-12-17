@@ -952,7 +952,7 @@ public sealed partial class SlotManager
     /// дефолт) сохраняет старое поведение: аренда на время одного стрима.
     /// </para>
     /// </summary>
-    internal sealed partial class SlotLeaseLlmClient : ILlmClient, ITokenCounter
+    internal sealed partial class SlotLeaseLlmClient : ILlmClient, ITokenCounter, IContextProber
     {
         private readonly ILlmClient _inner;
         private readonly string _serverId;
@@ -1002,6 +1002,12 @@ public sealed partial class SlotManager
         public Task<int?> CountTokensAsync(string text, CancellationToken cancellationToken = default) =>
             _manager.RouteAllows(_serverId) && _inner is ITokenCounter counter
                 ? counter.CountTokensAsync(text, cancellationToken)
+                : Task.FromResult<int?>(null);
+
+        /// <summary>Реальный n_ctx — прозрачно внутреннему клиенту (если умеет).</summary>
+        public Task<int?> ProbeContextTokensAsync(CancellationToken cancellationToken = default) =>
+            _manager.RouteAllows(_serverId) && _inner is IContextProber prober
+                ? prober.ProbeContextTokensAsync(cancellationToken)
                 : Task.FromResult<int?>(null);
 
         public async IAsyncEnumerable<LlmChunk> StreamAsync(

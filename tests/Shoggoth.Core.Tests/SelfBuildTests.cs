@@ -404,6 +404,50 @@ public class RebuildGateTests : IDisposable
     }
 
     [Fact]
+    public void CallerAgent_Running_StillOk()
+    {
+        // Логическая ошибка (инцидент 2026-12-17): директор, вызывающий
+        // rebuild_harness, — сам Running; без исключения он вечно блокировал
+        // бы квоту тишины («последний активный агент не может пересобрать»).
+        var id = _supervisor.Spawn("worker", "Worker-1");
+        _supervisor.GetSession(id).Agent.State = AgentState.Running;
+
+        var result = RebuildGate.Check(_supervisor, _kanban, id);
+
+        Assert.True(result.Ok);
+    }
+
+    [Fact]
+    public void CallerAgent_WithPendingInbox_StillOk()
+    {
+        // Тот же принцип для inbox'а: нерозобранные сообщения САМОГО инициатора
+        // не должны блокировать ребилд (он-же их и разберёт после рестарта).
+        var id = _supervisor.Spawn("worker", "Worker-1");
+        _supervisor.Send(id, "Срочно!");
+
+        var result = RebuildGate.Check(_supervisor, _kanban, id);
+
+        Assert.True(result.Ok);
+    }
+
+    [Fact]
+    public void OtherAgent_Running_CallerExclusionDoesNotHelp()
+    {
+        // Исключение действует ТОЛЬКО на инициатора: чужой Running-агент
+        // по-прежнему блокирует квоту.
+        var caller = _supervisor.Spawn("worker", "Caller");
+        var other = _supervisor.Spawn("worker", "Other");
+        _supervisor.GetSession(caller).Agent.State = AgentState.Running;
+        _supervisor.GetSession(other).Agent.State = AgentState.Running;
+
+        var result = RebuildGate.Check(_supervisor, _kanban, caller);
+
+        Assert.False(result.Ok);
+        Assert.Contains("Other", result.Reason);
+        Assert.DoesNotContain("Caller", result.Reason);
+    }
+
+    [Fact]
     public void InProgressTask_Rejected()
     {
         var card = _kanban.Create("Задача");
@@ -850,8 +894,14 @@ public class RebuildServiceTests : IDisposable
         // D-9 (волна 4): тулза без hook'а больше не убивает процесс
         // Environment.Exit'ом — она поднимает запрос рестарта (хост
         // останавливается штатно и выходит с кодом 42).
-        var raised = 0;
-        void Handler() => raised++;
+        //
+        // ВАЖНО (фикс 2026-12-17): запрос рестарта ОТЛОЖЕН (Task.Delay(100)
+        // в RebuildTool — дать AgentLoop записать tool-result), поэтому
+        // ждём его через TCS, а не проверяем сразу после ExecuteAsync.
+        // Отписываемся только ПОСЛЕ срабатывания: Request() без подписчиков
+        // делает Environment.Exit(42) — это убило бы хост тест-рана.
+        var raised = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Handler() => raised.TrySetResult();
         RestartRequest.Requested += Handler;
         try
         {
@@ -860,12 +910,18 @@ public class RebuildServiceTests : IDisposable
 
             Assert.Contains("пересобран", result);
             Assert.Contains("рестарт", result);
-            Assert.Equal(1, raised);
+            await raised.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.True(File.Exists(Path.Combine(_runDir, RestartRequest.MarkerFileName)));
         }
         finally
         {
-            RestartRequest.Requested -= Handler;
+            if (raised.Task.IsCompleted)
+            {
+                RestartRequest.Requested -= Handler;
+            }
+            // Не сработало — подписку НЕ снимаем: отложенный Request() без
+            // подписчиков убил бы процесс (Environment.Exit(42)). Handler
+            // идемпотентен (TrySetResult), оставленная подписка безвредна.
         }
     }
 

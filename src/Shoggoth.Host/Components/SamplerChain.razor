@@ -1,0 +1,415 @@
+@using System.Globalization
+@*
+    SamplerChain — редактор цепочки семплера «агент → профиль → сервер → дефолт».
+
+    Один вид везде (настройки ноды, поповер чата, профиль, сервер): одна колонка
+    «значение» для редактируемого уровня (пустое поле = авто/наследование) +
+    строка-саммари «что реально уйдёт и с какого уровня». Чужие уровни не рисуются
+    полями — только саммари и подсказка внизу.
+
+    Визуальный язык — семья ServerPicker: строки, кнопка «авто», приглушение
+    неактивных ячеек. Ячейка-источник подсвечена акцентом.
+*@
+
+<div class="sampler-chain">
+    <div class="sampler-head">
+        <span class="sampler-name">Параметр</span>
+        <span class="sampler-cell">Значение</span>
+        <span class="sampler-auto-spacer"></span>
+    </div>
+    @foreach (var row in Rows)
+    {
+        if (!RowEditable(row))
+        {
+            continue;
+        }
+
+        var (eff, src) = Effective(row);
+        <div class="sampler-row">
+            <span class="sampler-name" title="@SamplerHelp.RowTooltip(row.Key, src, eff)">@row.Label</span>
+            @if (CanEdit(Level.Agent) && row.AgentOk)
+            {
+                @AgentCell(row)
+            }
+            @if (CanEdit(Level.Profile))
+            {
+                @ProfileCell(row)
+            }
+            @if (CanEdit(Level.Server))
+            {
+                @ServerCell(row)
+            }
+            <button class="btn btn-icon sampler-auto" title="Авто: очистить поле — значение наследуется с уровня ниже"
+                    @onclick="() => Auto(row)">авто</button>
+        </div>
+    }
+    <div class="sampler-summary muted">@SummaryText</div>
+    <div class="sampler-hint muted">@SamplerHelp.ScreenHint(CanEdit(Level.Agent), CanEdit(Level.Profile), CanEdit(Level.Server))</div>
+</div>
+
+@code {
+    /// <summary>Какие уровни цепочки редактирует текущая страница.</summary>
+    [Flags]
+    public enum Level
+    {
+        Agent = 1,
+        Profile = 2,
+        Server = 4,
+    }
+
+    private enum RowKind { Number, Effort, Tri }
+
+    // Описания полей живут в SamplerHelp.Descriptions (единый источник тултипов).
+    private sealed record RowDef(string Key, string Label, RowKind Kind, string Step, bool AgentOk);
+
+    private static readonly string[] Efforts = ["none", "minimal", "low", "medium", "high", "xhigh"];
+
+    private static readonly RowDef[] Rows =
+    [
+        new("temperature", "Температура", RowKind.Number, "0.1", true),
+        new("top_p", "Top P", RowKind.Number, "0.05", true),
+        new("top_k", "Top K", RowKind.Number, "1", true),
+        new("min_p", "Min P", RowKind.Number, "0.05", false),
+        new("presence_penalty", "Presence penalty", RowKind.Number, "0.1", true),
+        new("frequency_penalty", "Frequency penalty", RowKind.Number, "0.1", true),
+        new("repetition_penalty", "Repetition penalty", RowKind.Number, "0.1", true),
+        new("seed", "Seed", RowKind.Number, "1", true),
+        new("effort", "Reasoning effort", RowKind.Effort, "", false),
+        new("enable_thinking", "Thinking", RowKind.Tri, "", false),
+        new("preserve_thinking", "Preserve thinking", RowKind.Tri, "", false),
+    ];
+
+    /// <summary>Оверрайд агента (сессия); null — оверрайдов нет.</summary>
+    [Parameter] public AgentSamplingOverride? Agent { get; set; }
+
+    /// <summary>
+    /// Профиль агента (AgentLimits). null — уровень профиля отсутствует (например,
+    /// редактор сервера): саммари не приписывает значение профилю, чтобы не рисовать
+    /// фантомный источник там, где профиля нет.
+    /// </summary>
+    [Parameter] public AgentLimits? Profile { get; set; }
+
+    /// <summary>Профиль сервера (ModelProfile); null — нет.</summary>
+    [Parameter] public ModelProfile? Server { get; set; }
+
+    [Parameter] public Level Levels { get; set; } = Level.Agent;
+
+    [Parameter] public EventCallback<AgentSamplingOverride?> OnAgentChanged { get; set; }
+    [Parameter] public EventCallback<AgentLimits> OnProfileChanged { get; set; }
+    [Parameter] public EventCallback<ModelProfile?> OnServerChanged { get; set; }
+
+    private bool CanEdit(Level level) => Levels.HasFlag(level);
+
+    private bool AgentCellDisabled(RowDef r) => !CanEdit(Level.Agent) || !r.AgentOk;
+    private bool ProfileCellDisabled => !CanEdit(Level.Profile);
+    private bool ServerCellDisabled => !CanEdit(Level.Server);
+
+    /// <summary>Скрывает строки, у которых нет редактируемого уровня.</summary>
+    private bool RowEditable(RowDef r) => r.Kind switch
+    {
+        RowKind.Tri => CanEdit(Level.Profile),
+        RowKind.Effort => CanEdit(Level.Profile) || CanEdit(Level.Server),
+        _ => (CanEdit(Level.Agent) && r.AgentOk) || CanEdit(Level.Profile) || CanEdit(Level.Server),
+    };
+
+    private string Placeholder => "авто";
+
+    // ── Ячейки уровней ─────────────────────────────────────────────────────
+
+    private RenderFragment AgentCell(RowDef r)
+    {
+        if (r.Kind != RowKind.Number)
+        {
+            return @<span class="sampler-na" title="Агент-уровень не поддерживает этот параметр">—</span>;
+        }
+
+        return @<input class="sampler-input @SrcClass(r, Level.Agent)" type="number" step="@r.Step"
+                       value="@GetAgent(r)" disabled="@AgentCellDisabled(r)" placeholder="@Placeholder"
+                       title="Оверрайд агента (пусто = из профиля)"
+                       @onchange="e => SetAgent(r, e.Value?.ToString())" />;
+    }
+
+    private RenderFragment ProfileCell(RowDef r)
+    {
+        if (r.Kind == RowKind.Effort)
+        {
+            return @<select class="sampler-input @SrcClass(r, Level.Profile)" disabled="@ProfileCellDisabled"
+                            value="@GetProfile(r)" @onchange="e => SetProfile(r, e.Value?.ToString())">
+                <option value="">—</option>
+                @foreach (var effort in Efforts)
+                {
+                    <option value="@effort">@effort</option>
+                }
+            </select>;
+        }
+
+        if (r.Kind == RowKind.Tri)
+        {
+            return @<select class="sampler-input @SrcClass(r, Level.Profile)" disabled="@ProfileCellDisabled"
+                            value="@GetProfile(r)" @onchange="e => SetProfile(r, e.Value?.ToString())">
+                <option value="">— сервер —</option>
+                <option value="true">вкл</option>
+                <option value="false">выкл</option>
+            </select>;
+        }
+
+        return @<input class="sampler-input @SrcClass(r, Level.Profile)" type="number" step="@r.Step"
+                       value="@GetProfile(r)" disabled="@ProfileCellDisabled" placeholder="@Placeholder"
+                       title="Значение профиля агента (пусто = сервер/дефолт)"
+                       @onchange="e => SetProfile(r, e.Value?.ToString())" />;
+    }
+
+    private RenderFragment ServerCell(RowDef r)
+    {
+        if (r.Kind == RowKind.Effort)
+        {
+            return @<select class="sampler-input @SrcClass(r, Level.Server)" disabled="@ServerCellDisabled"
+                            value="@GetServer(r)" @onchange="e => SetServer(r, e.Value?.ToString())">
+                <option value="">—</option>
+                @foreach (var effort in Efforts)
+                {
+                    <option value="@effort">@effort</option>
+                }
+            </select>;
+        }
+
+        return @<input class="sampler-input @SrcClass(r, Level.Server)" type="number" step="@r.Step"
+                       value="@GetServer(r)" disabled="@ServerCellDisabled" placeholder="@Placeholder"
+                       title="Значение сервера (пусто = авто: профиль/дефолт)"
+                       @onchange="e => SetServer(r, e.Value?.ToString())" />;
+    }
+
+    // ── Значения ───────────────────────────────────────────────────────────
+
+    private string? GetAgent(RowDef r) => r.Key switch
+    {
+        "temperature" => Fmt(Agent?.Temperature),
+        "top_p" => Fmt(Agent?.TopP),
+        "top_k" => Fmt(Agent?.TopK),
+        "presence_penalty" => Fmt(Agent?.PresencePenalty),
+        "frequency_penalty" => Fmt(Agent?.FrequencyPenalty),
+        "repetition_penalty" => Fmt(Agent?.RepetitionPenalty),
+        "seed" => Fmt(Agent?.Seed),
+        _ => null,
+    };
+
+    private string? GetProfile(RowDef r) => r.Key switch
+    {
+        "temperature" => Fmt(Profile?.Temperature),
+        "top_p" => Fmt(Profile?.TopP),
+        "top_k" => Fmt(Profile?.TopK),
+        "min_p" => Fmt(Profile?.MinP),
+        "presence_penalty" => Fmt(Profile?.PresencePenalty),
+        "frequency_penalty" => Fmt(Profile?.FrequencyPenalty),
+        "repetition_penalty" => Fmt(Profile?.RepetitionPenalty),
+        "seed" => Fmt(Profile?.Seed),
+        "effort" => Profile?.ReasoningEffort,
+        "enable_thinking" => Tri(Profile?.EnableThinking),
+        "preserve_thinking" => Tri(Profile?.PreserveThinking),
+        _ => null,
+    };
+
+    private string? GetServer(RowDef r) => r.Key switch
+    {
+        "temperature" => Fmt(Server?.Temperature),
+        "top_p" => Fmt(Server?.TopP),
+        "top_k" => Fmt(Server?.TopK),
+        "min_p" => Fmt(Server?.MinP),
+        "presence_penalty" => Fmt(Server?.PresencePenalty),
+        "frequency_penalty" => Fmt(Server?.FrequencyPenalty),
+        "repetition_penalty" => Fmt(Server?.RepetitionPenalty),
+        "seed" => Fmt(Server?.Seed),
+        "effort" => Server?.ReasoningEffort,
+        _ => null,
+    };
+
+    /// <summary>Эффективное значение и уровень-источник (та же логика, что в резолвере бэкенда).</summary>
+    private (string Value, string Source) Effective(RowDef r)
+    {
+        var a = GetAgent(r);
+        var p = GetProfile(r);
+        var s = GetServer(r);
+        if (a is not null) return (a, "agent");
+        if (p is not null) return (p, "profile");
+        if (s is not null) return (s, "server");
+        return (DefaultFor(r), "default");
+    }
+
+    /// <summary>Саммари цепочки для Single-вида: перечисляет только параметры,
+    /// которые заданы выше дефолта (иначе — «цепочка пуста»).</summary>
+    private string SummaryText
+    {
+        get
+        {
+            var set = Rows
+                .Select(r => (Row: r, Eff: Effective(r)))
+                .Where(x => x.Eff.Source != "default")
+                .ToList();
+            if (set.Count == 0)
+            {
+                return "Цепочка пуста — все параметры по дефолту.";
+            }
+
+            return "Эффективно: " + string.Join(" · ", set.Select(x =>
+                $"{x.Row.Label} {x.Eff.Value} ({SourceTitle(x.Eff.Source)})"));
+        }
+    }
+
+    private static string DefaultFor(RowDef r) => r.Key switch
+    {
+        "temperature" => "1.0",
+        "top_p" => "0.95",
+        "top_k" => "20",
+        "min_p" => "0",
+        "presence_penalty" => "0",
+        "frequency_penalty" => "—",
+        "repetition_penalty" => "1",
+        "seed" => "—",
+        "effort" => "—",
+        "enable_thinking" => "сервер",
+        "preserve_thinking" => "вкл",
+        _ => "—",
+    };
+
+    private static string SourceTitle(string src) => src switch
+    {
+        "agent" => "оверрайд агента",
+        "profile" => "профиль агента",
+        "server" => "профиль сервера",
+        _ => "дефолт",
+    };
+
+    private string SrcClass(RowDef r, Level level)
+    {
+        var (_, src) = Effective(r);
+        var want = level switch
+        {
+            Level.Agent => "agent",
+            Level.Profile => "profile",
+            _ => "server",
+        };
+        return src == want ? "src" : "";
+    }
+
+    // ── Парсинг ────────────────────────────────────────────────────────────
+
+    private static double? D(string? s) =>
+        string.IsNullOrWhiteSpace(s) ? null :
+        double.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var i) ? i :
+        double.TryParse(s, NumberStyles.Any, CultureInfo.CurrentCulture, out var c) ? c : null;
+
+    private static int? I(string? s) =>
+        string.IsNullOrWhiteSpace(s) ? null :
+        int.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var i) ? i :
+        int.TryParse(s, NumberStyles.Any, CultureInfo.CurrentCulture, out var c) ? c : null;
+
+    private static bool? B(string? s) =>
+        s == "true" ? true : s == "false" ? false : null;
+
+    private static string? Fmt(double? v) => v?.ToString(CultureInfo.InvariantCulture);
+    private static string? Fmt(int? v) => v?.ToString(CultureInfo.InvariantCulture);
+    private static string? Tri(bool? v) => v is null ? null : v.Value ? "true" : "false";
+
+    // ── Сеттеры ────────────────────────────────────────────────────────────
+
+    private Task SetAgent(RowDef r, string? text)
+    {
+        var next = Agent is null ? new AgentSamplingOverride() : Clone(Agent);
+        switch (r.Key)
+        {
+            case "temperature": next.Temperature = D(text); break;
+            case "top_p": next.TopP = D(text); break;
+            case "top_k": next.TopK = I(text); break;
+            case "presence_penalty": next.PresencePenalty = D(text); break;
+            case "frequency_penalty": next.FrequencyPenalty = D(text); break;
+            case "repetition_penalty": next.RepetitionPenalty = D(text); break;
+            case "seed": next.Seed = I(text); break;
+        }
+        return OnAgentChanged.InvokeAsync(next.HasAny ? next : null);
+    }
+
+    private Task SetProfile(RowDef r, string? text)
+    {
+        // SetProfile достижим только при CanEdit(Profile), а такие вызыващики
+        // всегда передают Profile; ?? new() — страховка от null, а не рабочая ветка.
+        var next = Clone(Profile ?? new());
+        switch (r.Key)
+        {
+            case "temperature": next.Temperature = D(text); break;
+            case "top_p": next.TopP = D(text); break;
+            case "top_k": next.TopK = I(text); break;
+            case "min_p": next.MinP = D(text); break;
+            case "presence_penalty": next.PresencePenalty = D(text); break;
+            case "frequency_penalty": next.FrequencyPenalty = D(text); break;
+            case "repetition_penalty": next.RepetitionPenalty = D(text); break;
+            case "seed": next.Seed = I(text); break;
+            case "effort": next.ReasoningEffort = string.IsNullOrWhiteSpace(text) ? null : text; break;
+            case "enable_thinking": next.EnableThinking = B(text); break;
+            case "preserve_thinking": next.PreserveThinking = B(text); break;
+        }
+        return OnProfileChanged.InvokeAsync(next);
+    }
+
+    private Task SetServer(RowDef r, string? text)
+    {
+        var next = Server is null ? new ModelProfile() : Clone(Server);
+        switch (r.Key)
+        {
+            case "temperature": next.Temperature = D(text); break;
+            case "top_p": next.TopP = D(text); break;
+            case "top_k": next.TopK = I(text); break;
+            case "min_p": next.MinP = D(text); break;
+            case "presence_penalty": next.PresencePenalty = D(text); break;
+            case "frequency_penalty": next.FrequencyPenalty = D(text); break;
+            case "repetition_penalty": next.RepetitionPenalty = D(text); break;
+            case "seed": next.Seed = I(text); break;
+            case "effort": next.ReasoningEffort = string.IsNullOrWhiteSpace(text) ? null : text; break;
+        }
+        return OnServerChanged.InvokeAsync(next);
+    }
+
+    /// <summary>«Авто» в строке: гасит оверрайд параметра на всех редактируемых уровнях.</summary>
+    private Task Auto(RowDef r)
+    {
+        var tasks = new List<Task>();
+        if (CanEdit(Level.Agent) && r.AgentOk)
+            tasks.Add(SetAgent(r, null));
+        if (CanEdit(Level.Profile))
+            tasks.Add(SetProfile(r, null));
+        if (CanEdit(Level.Server))
+            tasks.Add(SetServer(r, null));
+        return Task.WhenAll(tasks);
+    }
+
+    private static AgentSamplingOverride Clone(AgentSamplingOverride s) => new()
+    {
+        Temperature = s.Temperature,
+        TopP = s.TopP,
+        TopK = s.TopK,
+        PresencePenalty = s.PresencePenalty,
+        FrequencyPenalty = s.FrequencyPenalty,
+        RepetitionPenalty = s.RepetitionPenalty,
+        Seed = s.Seed,
+        MaxTokens = s.MaxTokens,
+    };
+
+    private static AgentLimits Clone(AgentLimits l) => new()
+    {
+        StopOnToolFailure = l.StopOnToolFailure,
+        MaxEmptyRerolls = l.MaxEmptyRerolls,
+        Temperature = l.Temperature,
+        MaxTokens = l.MaxTokens,
+        TopP = l.TopP,
+        TopK = l.TopK,
+        PresencePenalty = l.PresencePenalty,
+        FrequencyPenalty = l.FrequencyPenalty,
+        RepetitionPenalty = l.RepetitionPenalty,
+        MinP = l.MinP,
+        Seed = l.Seed,
+        EnableThinking = l.EnableThinking,
+        PreserveThinking = l.PreserveThinking,
+        ReasoningEffort = l.ReasoningEffort,
+    };
+
+    private static ModelProfile Clone(ModelProfile p) => p with { };
+}

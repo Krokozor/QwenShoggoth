@@ -45,7 +45,8 @@
         {
             if (node.Kind == NodeKind.Files)
             {
-                <WorkspaceNode NodeId="@node.Id"
+                <WorkspaceNode @key="@node.Id"
+                               NodeId="@node.Id"
                                ParentId="@node.ParentId"
                                AutoX="@node.AutoX"
                                AutoY="@node.AutoY"
@@ -98,7 +99,8 @@
                 @* BROWSER.md §7.1: нода 🌐 рядом с агентом (появляется при
                    ленивом спавне вкладки). Превью + редкий ре-рендер — внутри
                    компонента; клик → оверлей (§7.2). *@
-                <BrowserNode NodeId="@node.Id"
+                <BrowserNode @key="@node.Id"
+                             NodeId="@node.Id"
                              ParentId="@node.ParentId"
                              AgentId="@node.ParentId"
                              FlowIn="@node.FlowIn"
@@ -107,12 +109,26 @@
                              OnOpen="() => OpenBrowserOverlay(node.ParentId)"
                              OnClose="() => CloseBrowserTab(node.ParentId)" />
             }
+            else if (node.Kind == NodeKind.Todo)
+            {
+                @* T-5: «тентакль с записной книжкой» — TODO-план агента как
+                   отдельная сущность на канвасе. Рендер — общий AgentTodoPanel. *@
+                <TodoNode @key="@node.Id"
+                          NodeId="@node.Id"
+                          ParentId="@node.ParentId"
+                          AgentId="@node.ParentId"
+                          FlowIn="@node.FlowIn"
+                          AutoX="@node.AutoX"
+                          AutoY="@node.AutoY"
+                          OnClose="() => HideTodoNode(node.ParentId ?? node.Id)" />
+            }
             else if (node.Kind == NodeKind.Process)
             {
                 @* 🖥 Летающая нода фонового процесса (shell detach / PTY):
                    «чем агент занят» — живой хвост лога + «Открыть» (оверлей
                    консоли с полным логом и убийством процесса). *@
-                <ProcessNode NodeId="@node.Id"
+                <ProcessNode @key="@node.Id"
+                             NodeId="@node.Id"
                              ParentId="@node.ParentId"
                              Command="@node.Command"
                              Pid="@node.Pid"
@@ -129,9 +145,10 @@
                 @* CHAT_STYLE_EDGES: цвет рамки ноды = цвет профиля (волна 3);
                    data-flow-in — рёбра-потоки «кто писал в эту ноду» (волна 4,
                    формат "fromId:epochMs,...", свежесть считает workspace.js). *@
-                <WorkspaceNode NodeId="@node.Id"
+                <WorkspaceNode @key="@node.Id" NodeId="@node.Id"
                                ParentId="@node.ParentId"
                                FlowIn="@node.FlowIn"
+                               State="@node.State"
                                AutoX="@node.AutoX"
                                AutoY="@node.AutoY"
                                CssClass="@(Collapsed.Contains(node.Id) ? "ws-node collapsed" : "ws-node")"
@@ -182,13 +199,6 @@
                                             <span class="badge ws-slot-chip" title="@chip.Title">
                                                 <span class="ws-slot-dot @chip.DotClass"></span>🖥 @ServerLabel(chip.ServerId) @chip.Slot
                                             </span>
-                                        }
-                                        break;
-                                    case "stop":
-                                        @if (node.Session is { Running: true })
-                                        {
-                                            <button class="btn btn-danger btn-xs" title="Остановить текущий ход агента. Частичный вывод будет сохранён в историю разговора."
-                                                    @onclick="() => CancelTurn(node.Id)">стоп</button>
                                         }
                                         break;
                                     case "browser":
@@ -621,13 +631,22 @@
                             }
 
                             @* MULTIMODAL (волна 2, паритет с чатом агента): чипы
-                               прикреплённых (ещё не отправленных) картинок ноды. *@
+                               прикреплённых (ещё не отправленных) картинок ноды.
+                               Картинки-whitelist — с миниатюрой (превью через
+                               /api/agents/{id}/data, эндпоинт отдаёт байты из
+                               uploads/); прочее — текстовый чип. *@
                             @if (GetPendingAttachments(node.Id).Count > 0)
                             {
                                 <div class="ws-attach-chips" @onclick:stopPropagation="true">
                                     @foreach (var att in GetPendingAttachments(node.Id))
                                     {
-                                        <span class="attach-chip">
+                                        <span class="attach-chip @(att.Mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ? "attach-chip-image" : "")">
+                                            @if (att.Mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+                                            {
+                                                <img class="attach-thumb"
+                                                     src="/api/agents/@Uri.EscapeDataString(node.Id)/data?path=@Uri.EscapeDataString(att.Path)"
+                                                     alt="@att.Caption" title="@att.Caption" />
+                                            }
                                             <span>@(att.Caption ?? att.Path)</span>
                                             <button type="button" title="Убрать вложение"
                                                     @onclick="() => RemoveAttachment(node.Id, att)">✕</button>
@@ -644,24 +663,15 @@
                                           @onkeydown="e => OnDraftKeyDown(node.Id, e)"
                                           rows="1"
                                           placeholder="Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)" />
-                                @* MULTIMODAL (волна 2, паритет с чатом агента): 📎 —
-                                   прикрепить картинку. Валидация (MIME/размер) — та
-                                   же, что у upload-эндпоинта; байты кладём в uploads/
-                                   через Store.SaveUpload. Файл попадает в модель
-                                   только после «Отправить». *@
-                                <label class="btn btn-attach" title="Прикрепить картинку (png/jpeg/gif/webp)"
+                                @* MULTIMODAL (волна 2 + слияние кнопок 2026-12-17):
+                                   📎 — единая кнопка вложений ЛЮБОГО типа (мультивыбор).
+                                   Картинки-whitelist при отправке уходят multimodal-частью
+                                   запроса, прочее — анонсом <attachment path> в тексте
+                                   (ChatAttachments.PrepareSend) — сервер различает сам,
+                                   две кнопки (📎 картинка / 📄 файл) были избыточны. *@
+                                <label class="btn btn-attach" title="Прикрепить файл(ы): картинки (png/jpeg/gif/webp) уходят модель как изображение, прочее агент читает сам (@AttachLimitHint)"
                                        style="display:inline-flex;align-items:center;cursor:pointer;">
                                     📎
-                                    <InputFile OnChange="e => OnAttachmentSelected(node.Id, e)"
-                                               accept="image/png,image/jpeg,image/gif,image/webp"
-                                               style="display:none;" />
-                                </label>
-                                @* Файлы ЛЮБОГО типа (MULTIMODAL волна 5, паттерн QP
-                                   AttachFiles): не-картинки уходят агенту анонсом
-                                   <attachment path> в тексте — читает read_file'ом. *@
-                                <label class="btn btn-attach" title="Прикрепить файл любого типа (можно несколько; агент прочитает его сам)"
-                                       style="display:inline-flex;align-items:center;cursor:pointer;">
-                                    📄
                                     <InputFile OnChange="e => OnFileSelected(node.Id, e)"
                                                multiple style="display:none;" />
                                 </label>
@@ -682,11 +692,18 @@
                                         <option value="user">Юзер</option>
                                     </select>
                                 }
+                                @* Управление активностью чата — в одном месте
+                                   (паттерн чата агента: [Отправить][▶][⏹]): кнопка
+                                   остановки хода жила в хедере ноды, перенесена в
+                                   композер —disabled вне Running. *@
+                                <button class="btn btn-primary" title="Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе."
+                                        @onclick="() => SendAsync(node.Id)">➤</button>
                                 <button class="btn btn-continue" title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход."
                                         disabled="@(!CanContinue(node))"
                                         @onclick="() => ContinueAsync(node)">▶</button>
-                                <button class="btn btn-primary" title="Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе."
-                                        @onclick="() => SendAsync(node.Id)">➤</button>
+                                <button class="btn btn-danger" title="Остановить текущий ход агента. Частичный вывод будет сохранён в историю разговора."
+                                        disabled="@(node.Session is not { Running: true })"
+                                        @onclick="() => CancelTurn(node.Id)">⏹</button>
                             </div>
 
                             @if (node.Session is { } statusSession
@@ -746,6 +763,9 @@
                    CurrentParentId="@SettingsNode?.Session?.Agent.SpawnedBy?.Value"
                    Parents="@ParentOptions()"
                    GenerationInProgress="@AnyAgentRunning()"
+                   SamplingOverride="@(SettingsNode?.Session?.SamplingOverride)"
+                   ProfileLimits="@(SettingsNode?.Session?.Profile.Limits)"
+                   OnSamplingChanged="OnNodeSamplingChanged"
                    OnSave="SaveNodeSettings"
                    OnClose="CloseNodeSettings" />
 
@@ -775,7 +795,7 @@
 }
 
 @code {
-    private enum NodeKind { Agent, Files, Browser, Process }
+    private enum NodeKind { Agent, Files, Browser, Process, Todo }
 
     private sealed class NodeModel
     {
@@ -819,6 +839,13 @@
         public int Pid { get; init; }
         public string Command { get; init; } = "";
         public string LogPath { get; init; } = "";
+
+        /// <summary>
+        /// TODO-план агента (NodeKind.Todo, T-5): «тентакль с записной
+        /// книжкой» — нода на канвасе с планом целей. Показ: есть план ИЛИ
+        /// открыта вручную (ToggleTodoNode).
+        /// </summary>
+        public bool TodoForced { get; init; }
     }
 
     /// <summary>
@@ -866,7 +893,8 @@
     /// <summary>
     /// MULTIMODAL волна 5: Ctrl+V — page-level paste-обработчик (chatPaste.
     /// attachPage в scroll.js). Textarea нод помечены data-paste-agent, JS
-    /// маршрутизирует файл нужному агенту через OnPastedFileForAgent.
+    /// грузит файл на сервер и маршрутизирует метаданные нужному агенту
+    /// через OnUploadedFileForAgent.
     /// </summary>
     private DotNetObjectReference<Workspace>? _selfRef;
 
@@ -880,6 +908,19 @@
     /// </summary>
     private bool _autoGrowPending;
     private ReaderOverlay.ReaderView? reader;
+    /// <summary>
+    /// Множество агентов, у которых нода TODO-плана открыта вручную (T-5):
+    /// переживает Rebuild (кэш нод пересобирается), пока агент жив.
+    /// </summary>
+    private readonly HashSet<string> _todoNodesOpendown = [];
+
+    /// <summary>
+    /// Агенты, у которых нода TODO-плана СКРЫТА кнопкой «×» (T-5): даже при
+    /// наличии плана нода не рисуется, пока юзер не нажмёт «☑ TODO»
+    /// (ToggleTodoNode — снимает скрытие и открывает).
+    /// </summary>
+    private readonly HashSet<string> _todoNodesHidden = [];
+
     private List<NodeModel> Nodes = [];
     private CanvasRefresh? _streamRefresh;
     private ProjectContainer? _streamProject;
@@ -906,6 +947,12 @@
     // UiPrefs — тот же ключ, что у страницы чата и Settings). Волна 4: стиль
     // рёбер графа (реестр в workspace.js, выбор переживает перезагрузку).
     private bool ShowSignatures = true;
+
+    /// <summary>
+    /// Стиль отображения TODO (UiPrefs.TodoStyle): «canvas» — нода на канвасе
+    /// (дефолт), «panel» — панель над нодой (историческое поведение).
+    /// </summary>
+    private string TodoStyle = "canvas";
 
     protected override void OnInitialized()
     {
@@ -982,6 +1029,7 @@
                 var prefsJson = await JS.InvokeAsync<string?>("getItem", UiPrefs.StorageKey);
                 var prefs = UiPrefs.Parse(prefsJson);
                 ShowSignatures = prefs.ShowSignatures;
+                TodoStyle = prefs.TodoStyle == "panel" ? "panel" : "canvas";
 
                 loadedPrefs = true;
             }
@@ -1272,6 +1320,35 @@
             }
         }
 
+        // Нода TODO-плана (T-5, «тентакль с записной книжкой»): отдельная
+        // сущность на канвасе рядом с агентом. Показ: у агента есть план
+        // ИЛИ юзер открыл ноду вручную (ToggleTodoNode → TodoForced).
+        // Закрытие («×» в шапке ноды): HiddenTodoNodes — юзер спрятал ноду;
+        // кнопка «☑ TODO» в шапке агента скрывает/показывает (переоткрытие).
+        // Ребро агент→todo рисует workspace.js по data-parent; flow-in
+        // (агент→todo при todo_write) даёт пульс-вспышку при изменении плана.
+        foreach (var session in Supervisor.Sessions)
+        {
+            var hasTodo = Todos.Get(session.Agent.Id) is { Items.Count: > 0 };
+            var forced = _todoNodesOpendown.Contains(session.Agent.Id.Value);
+            var hidden = _todoNodesHidden.Contains(session.Agent.Id.Value);
+            if ((hasTodo || forced) && !hidden)
+            {
+                var todoNodeId = $"todo-{session.Agent.Id.Value}";
+                nodes.Add(new NodeModel
+                {
+                    Id = todoNodeId,
+                    ParentId = session.Agent.Id.Value,
+                    Name = "TODO-план",
+                    Kind = NodeKind.Todo,
+                    TodoForced = forced,
+                    FlowIn = string.Join(",", links
+                        .Where(l => l.ToAgentId == todoNodeId)
+                        .Select(l => $"{l.FromAgentId}:{l.LastAt.ToUnixTimeMilliseconds()}")),
+                });
+            }
+        }
+
         // Нода закреплённых файлов — привязана к директору (или корню).
         var directorId = Supervisor.DirectorId?.Value
             ?? nodes.FirstOrDefault()?.Id;
@@ -1397,9 +1474,57 @@
 
     private void ToggleTodo(string agentId)
     {
+        // T-5: если TODO показывается нодой на канвасе (настройка «окно») —
+        // кнопка переключает ноду, а не панель. Панель осталась для режима
+        // «панель» и для страниц, где ноды нет (Agents.razor, чат).
+        if (TodoStyle == "canvas")
+        {
+            ToggleTodoNode(agentId);
+            return;
+        }
+
         var ui = Ui(agentId);
         ui.TodoOpen = !ui.TodoOpen;
         ui.MenuOpen = false;
+    }
+
+    /// <summary>
+    /// T-5: открыть/закрыть ноду TODO-плана агента на канвасе. Кнопка «☑ TODO»
+    /// в шапке агента управляет флагом принудительного открытия (TodoForced):
+    /// нода рисуется, если у агента ЕСТЬ план ИЛИ она открыта вручную. Если юзер
+    /// скрыл ноду («×» в шапке ноды) — кнопка переоткрывает её. Без плана
+    /// кнопка работает как тумблер (открыть/закрыть); при наличии плана нода
+    /// видна, пока её не скрыли «×» (план сам по себе держит ноду открытой).
+    /// </summary>
+    private void ToggleTodoNode(string agentId)
+    {
+        if (_todoNodesHidden.Contains(agentId))
+        {
+            // Скрыта кнопкой «×» — переоткрываем.
+            _todoNodesHidden.Remove(agentId);
+            _todoNodesOpendown.Add(agentId);
+        }
+        else if (_todoNodesOpendown.Contains(agentId))
+        {
+            _todoNodesOpendown.Remove(agentId);
+        }
+        else
+        {
+            _todoNodesOpendown.Add(agentId);
+        }
+
+        Rebuild();
+        StateHasChanged();
+    }
+
+    /// <summary>Т-5: скрыть ноду TODO («×» в шапке ноды). Открывается заново
+    /// кнопкой «☑ TODO» в шапке агента.</summary>
+    private void HideTodoNode(string agentId)
+    {
+        _todoNodesHidden.Add(agentId);
+        _todoNodesOpendown.Remove(agentId);
+        Rebuild();
+        StateHasChanged();
     }
 
     /// <summary>Бейдж пункта меню «TODO-план»: « 2/5» (пусто — плана нет).</summary>
@@ -1895,42 +2020,38 @@
         _pendingAttachments.TryGetValue(agentId, out var list) ? list : [];
 
     /// <summary>
-    /// 📎 — прикрепить картинку (та же валидация, что у upload-эндпоинта:
-    /// MIME-whitelist и размер). Сохранение — общий путь (ChatAttachments).
+    /// 📎 — единая кнопка вложений ЛЮБОГО типа (мультивыбор, паттерн QP
+    /// AttachFiles): картинки-whitelist при отправке уходят multimodal-частью
+    /// запроса, прочее — анонсом &lt;attachment&gt; в тексте
+    /// (ChatAttachments.PrepareSend); MIME-фильтр на стороне сервера.
     /// </summary>
-    private async Task OnAttachmentSelected(string agentId, InputFileChangeEventArgs e)
-    {
-        var ui = Ui(agentId);
-        var file = e.File;
+    /// <summary>Подсказка лимита мультивыбора для title 📎 (-1 = без лимита).</summary>
+    private string AttachLimitHint => Multimodal.MaxFilesPerPick < 0
+        ? "мультивыбор без лимита"
+        : $"мультивыбор до {Multimodal.MaxFilesPerPick} файлов";
 
-        if (!Multimodal.AllowedMimeTypes.Contains(file.ContentType, StringComparer.OrdinalIgnoreCase))
-        {
-            ui.StatusText = $"Неподдерживаемый тип: {file.ContentType}";
-            StateHasChanged();
-            return;
-        }
-
-        await AddBrowserFileAsync(agentId, file);
-    }
-
-    /// <summary>
-    /// 📄 — файлы ЛЮБОГО типа (мультивыбор, паттерн QP AttachFiles). MIME не
-    /// фильтруем: не-картинки уходят агенту анонсом &lt;attachment&gt; при
-    /// отправке (ChatAttachments.PrepareSend).
-    /// </summary>
     private async Task OnFileSelected(string agentId, InputFileChangeEventArgs e)
     {
+        var limit = Multimodal.MaxFilesPerPick;
         IReadOnlyList<IBrowserFile> files;
-        try
+        if (limit < 0)
         {
-            files = e.GetMultipleFiles(ChatAttachments.MaxFilesPerPick);
+            // -1 = без лимита: int.MaxValue никогда не сработает как «слишком много».
+            files = e.GetMultipleFiles(int.MaxValue);
         }
-        catch (InvalidOperationException)
+        else
         {
-            Ui(agentId).StatusText =
-                $"Слишком много файлов за раз (лимит {ChatAttachments.MaxFilesPerPick})";
-            StateHasChanged();
-            return;
+            try
+            {
+                files = e.GetMultipleFiles(limit);
+            }
+            catch (InvalidOperationException)
+            {
+                Ui(agentId).StatusText =
+                    $"Слишком много файлов за раз (лимит {limit})";
+                StateHasChanged();
+                return;
+            }
         }
 
         foreach (var file in files)
@@ -1941,7 +2062,7 @@
 
     /// <summary>
     /// Прочитать выбранный файл и положить в вложения ноды (общий путь
-    /// 📄/Ctrl+V; 📎 фильтрует MIME до вызова). Ошибки — в StatusText.
+    /// 📎/Ctrl+V). Ошибки — в StatusText.
     /// </summary>
     private async Task AddBrowserFileAsync(string agentId, IBrowserFile file)
     {
@@ -1979,33 +2100,21 @@
     /// <summary>
     /// MULTIMODAL волна 5: Ctrl+V — файл из буфера в композер конкретной ноды
     /// (page-level обработчик chatPaste: textarea помечена data-paste-agent,
-    /// JS маршрутизирует по атрибуту). Картинка-whitelist — multimodal-
-    /// вложение; прочее — анонсируемый файл (&lt;attachment&gt; при отправке).
+    /// JS маршрутизирует по атрибуту). Байты уже сохранены сервером (JS грузит
+    /// multipart-запросом в uploads/, фикс падения на больших скриншотах) —
+    /// сюда приходят метаданные. Картинка-whitelist — multimodal-вложение;
+    /// прочее — анонсируемый файл (&lt;attachment&gt; при отправке).
     /// Вызывается из JS — перерисовка явная.
     /// </summary>
     [JSInvokable]
-    public void OnPastedFileForAgent(string agentId, string base64, string mime, string fileName)
+    public void OnUploadedFileForAgent(
+        string agentId,
+        string path,
+        string mime,
+        long size,
+        string fileName)
     {
         var ui = Ui(agentId);
-
-        byte[] bytes;
-        try
-        {
-            bytes = Convert.FromBase64String(base64);
-        }
-        catch (FormatException)
-        {
-            ui.StatusText = "Не удалось прочитать файл из буфера";
-            StateHasChanged();
-            return;
-        }
-
-        if (bytes.LongLength > Multimodal.MaxUploadBytes)
-        {
-            ui.StatusText = $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ)";
-            StateHasChanged();
-            return;
-        }
 
         try
         {
@@ -2014,7 +2123,7 @@
                 _pendingAttachments[agentId] = list = [];
             }
 
-            list.Add(ChatAttachments.NewAttachment(Store, agentId, fileName, mime, bytes));
+            list.Add(ChatAttachments.NewAttachmentFromSaved(fileName, mime, path, size));
             ui.StatusText = "";
         }
         catch (Exception ex)
@@ -2183,6 +2292,13 @@
     }
 
     private void CloseNodeSettings() => _settingsAgentId = null;
+
+    /// <summary>Цепочка семплера в настройках ноды: оверрайд уровня агента (действует со следующего хода).</summary>
+    private void OnNodeSamplingChanged(AgentSamplingOverride? o)
+    {
+        if (SettingsNode?.Session is not { } s) return;
+        Supervisor.SetSamplingOverride(s.Agent.Id, o);
+    }
 
     /// <summary>
     /// Идёт ли генерация (ход хоть одного агента). Гейт «сборка команды до

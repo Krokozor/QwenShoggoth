@@ -96,6 +96,21 @@
                 </small>
             </div>
 
+            <div class="field">
+                <label>Семплер (цепочка: агент → профиль → сервер → дефолт)</label>
+                @if (ProfileLimits is not null)
+                {
+                    <SamplerChain Levels="SamplerChain.Level.Agent"
+                                  Agent="SamplingOverride"
+                                  Profile="ProfileLimits"
+                                  OnAgentChanged="OnSamplingChanged" />
+                }
+                <small class="muted">
+                    Оверрайд агента действует со следующего хода; профиль и сервер — read-only
+                    (правятся в настройках профиля/сервера).
+                </small>
+            </div>
+
             <label class="checkbox-row" style="display:flex;align-items:center;gap:8px;margin:10px 0;">
                 <input type="checkbox" @bind="_locked" style="width:auto;" />
                 <span>
@@ -136,6 +151,14 @@
     [Parameter] public string Role { get; set; } = "";
     [Parameter] public bool Locked { get; set; }
     [Parameter] public int SlotPriority { get; set; }
+
+    /// <summary>Оверрайд семплера ноды (null — оверрайдов нет); правится через SamplerChain.</summary>
+    [Parameter] public AgentSamplingOverride? SamplingOverride { get; set; }
+
+    /// <summary>Лимиты профиля ноды — read-only уровень цепочки.</summary>
+    [Parameter] public AgentLimits? ProfileLimits { get; set; }
+
+    [Parameter] public EventCallback<AgentSamplingOverride?> OnSamplingChanged { get; set; }
 
     /// <summary>Текущий оверрайд приоритетов серверов ноды (null — наследовать профиль).</summary>
     [Parameter] public IReadOnlyList<string>? ServerPreference { get; set; }

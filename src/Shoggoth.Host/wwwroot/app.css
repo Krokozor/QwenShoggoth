@@ -740,6 +740,26 @@ textarea { resize: vertical; min-height: 60px; }
     background: var(--panel-2);
 }
 
+/* Анимация появления НОВОГО сообщения (T-4): класс msg-enter вешает
+   AgentChat.razor только на сообщения, которых раньше не было в разговоре
+   (HashSet _seenMessageIds) — на существующих анимация не проигывается
+   (иначе чат мигал бы при каждой перерисовке). Семантика motion:
+   .motion-override — всегда; иначе только без prefers-reduced-motion. */
+html.motion-override .msg-enter {
+    animation: msg-in 220ms ease-out;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    html:not(.motion-override) .msg-enter {
+        animation: msg-in 220ms ease-out;
+    }
+}
+
+@keyframes msg-in {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: none; }
+}
+
 .chat-message.role-system { border-left-color: var(--muted); }
 .chat-message.role-user { border-left-color: var(--accent); }
 .chat-message.role-assistant { border-left-color: var(--ok); }
@@ -2103,6 +2123,56 @@ body.server-picker-reordering { cursor: grabbing; user-select: none; }
     line-height: 1.4;
 }
 
+/* Операции над сервером в строке таблицы (меню «⋮» убрано — усложняло
+   навигацию): ping / вкл-выкл / правка / удаление в один ряд. */
+.server-row-actions {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    justify-content: flex-end;
+}
+
+.server-row-actions .btn.danger { color: var(--err); }
+
+/* ── SamplerChain: единый редактор цепочки семплера (агент→профиль→сервер→
+   дефолт). Один вид везде: колонка «значение» для редактируемого уровня +
+   строка-саммари «что реально уйдёт и откуда». Семья ServerPicker: строки,
+   «авто», приглушение неактивных ячеек; ячейка-источник подсвечена акцентом. */
+.sampler-chain { display: flex; flex-direction: column; gap: 4px; }
+
+.sampler-head,
+.sampler-row {
+    display: grid;
+    grid-template-columns: 170px 1fr 56px;
+    gap: 6px;
+    align-items: center;
+}
+
+.sampler-head {
+    font-size: 11px;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+}
+
+.sampler-row .sampler-name { font-size: 12px; }
+
+.sampler-input { width: 100%; }
+.sampler-input:disabled { opacity: 0.45; }
+.sampler-input.src { border-color: var(--accent); }
+
+.sampler-na { color: var(--muted); text-align: center; }
+
+.sampler-auto { font-size: 11px; }
+
+.sampler-hint { font-size: 11px; margin-top: 6px; }
+
+/* Строка-саммари цепочки: что реально уйдёт и с какого уровня. */
+.sampler-summary { font-size: 11px; margin-top: 6px; line-height: 1.5; }
+
+/* Поповер «Семплер» (чат): редактор узкий — одна колонка значений. */
+.sampler-menu { width: min(420px, 92vw); max-height: 70vh; overflow: auto; }
+
 .agent-body { margin-top: 10px; }
 
 .agent-mini {
@@ -2238,21 +2308,25 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     margin-right: 6px;
 }
 
-/* D4: группы навигации. */
+/* D4: группы навигации. Заголовок группы — мелкий uppercase-лейбл без иконки
+   (раньше он сливался с кнопками навигации); группы разделены линией. */
 .nav-group { margin-bottom: var(--space-4); }
 
-.nav-group-title {
-    display: flex;
-    align-items: center;
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.8px;
-    color: var(--muted);
-    padding: var(--space-1) 10px;
-    margin-bottom: 2px;
+.nav-group + .nav-group {
+    margin-top: var(--space-3);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--border);
 }
 
-.nav-group-title .icon { margin-right: 6px; }
+.nav-group-title {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 1.2px;
+    color: color-mix(in srgb, var(--muted) 75%, transparent);
+    padding: 2px 10px 6px;
+    user-select: none;
+}
 
 .sidebar .nav-group a { display: flex; align-items: center; gap: 10px; }
 
@@ -2287,6 +2361,7 @@ h3 { font-size: 13px; margin: var(--space-3) 0 var(--space-2); }
     /* Репозитории в верхней панели неместятся — на /repos страница. */
     .repo-section { display: none; }
     .nav-group { margin-bottom: 0; display: flex; flex-wrap: wrap; gap: 2px; }
+    .nav-group + .nav-group { margin-top: 0; padding-top: 0; border-top: none; }
     .nav-group-title { display: none; }
     .stat-grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
     .form-grid { grid-template-columns: 1fr; }
@@ -2688,6 +2763,17 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     inset: 0;
     width: 100%;
     height: 100%;
+    pointer-events: none;
+}
+
+/* BIOLUMINESCENCE: в светлой теме блок биолюминесценции гаснет (фича только
+   для тёмной темы — при свете свечения не видно) + показывается приписка
+   «опция тёмной темы». Реактивно через data-theme на <html> (theme.js), без
+   ре-рендера Blazor. pointer-events гасит взаимодействие с неактивной фичей. */
+.ws-bio-note { display: none; }
+[data-theme="light"] .ws-bio-note { display: inline; }
+[data-theme="light"] .ws-bio-options {
+    opacity: 0.45;
     pointer-events: none;
 }
 
@@ -3232,6 +3318,21 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     padding: 0;
 }
 
+/* Миниатюра прикреплённой картинки (композер ноды и чата агента):
+   маленькое превью из uploads/ (/api/agents/{id}/data). */
+.attach-thumb {
+    width: 36px;
+    height: 36px;
+    object-fit: cover;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    flex-shrink: 0;
+}
+
+.attach-chip-image {
+    gap: 6px !important;
+}
+
 /* Общий оверлей-ридер (ReaderOverlay.razor): закреплённые файлы workspace
    и результаты тулз в чате — одна реализация (TOOL_VISIBILITY волна 1). */
 
@@ -3625,7 +3726,9 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
 }
 
 .ws-node-footer .btn { padding: 4px 8px; }
-.ws-node-footer .btn-continue { margin-left: auto; }
+/* Правая группа кнопок композера ([Отправить][▶][⏹]) прижата вправо:
+   auto-margin на первой кнопке группы (отправка). */
+.ws-node-footer .btn-primary { margin-left: auto; }
 
 /* ── CHAT_STYLE_EDGES: цвета профилей, настройки, рёбра графа ────────────── */
 
@@ -4431,6 +4534,47 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     --ws-node-min-h: 120px;
 }
 
+/* ── Нода TODO-плана (T-5): «тентакль с записной книжкой» ───────────────── */
+.ws-node-todo {
+    width: 320px;
+    height: auto;
+    min-width: 0;
+    min-height: 0;
+    border-color: var(--warn);
+    --ws-node-min-w: 240px;
+    --ws-node-min-h: 120px;
+}
+
+.ws-node-todo .todo-panel {
+    border: none;
+    background: transparent;
+    padding: 4px 2px;
+}
+
+.ws-node-todo .todo-list {
+    max-height: 260px;
+    overflow-y: auto;
+}
+
+/* Щупальце-хвост: свечение по левому краю — «нода держится за агента». */
+.ws-node-todo::before {
+    content: "";
+    position: absolute;
+    left: -3px;
+    top: 12%;
+    bottom: 12%;
+    width: 3px;
+    border-radius: 3px;
+    background: linear-gradient(180deg, transparent, var(--warn), transparent);
+    opacity: 0.7;
+    pointer-events: none;
+}
+
+/* Кнопка «×» (скрыть ноду) — прижата вправо в шапке. */
+.ws-todo-close {
+    margin-left: auto;
+}
+
 /* Живой хвост лога: моноширинный, фикс-высота, скролл. */
 .ws-process-tail {
     margin: 0;
@@ -4606,6 +4750,14 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
 }
 
 .agent-tokens { font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* Текущее использование контекста: «12,345 / 32,768» — мелким шрифтом,
+   табулярные цифры для alinhации. */
+.agent-context-tokens {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+}
 
 .token-meter {
     height: 4px;

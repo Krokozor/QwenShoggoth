@@ -4,10 +4,16 @@
    от которых зависит workspace.js (data-agent-id, data-auto-x/y, .ws-resize).
    Минимумы ресайза — CSS-переменные --ws-node-min-w/h: узел может переопределить
    их для себя (см. .ws-node-browser в app.css). *@
+@* BIOLUMINESCENCE: data-state — состояние агента (Idle/Running/Waiting/Dead);
+   по нему workspace.js решает, какие ноды «светятся» в пыли бездны. null —
+   атрибут не рендерится (не-агентские ноды). Комментарий держим ВНЕ тега:
+   Razor-комментарии внутри списка атрибутов не вырезаются и уезжают в DOM
+   как литеральные атрибуты (инцидент 2026-12-17). *@
 <div class="@CssClass"
      data-agent-id="@NodeId"
      data-parent="@ParentId"
      data-flow-in="@FlowIn"
+     data-state="@State"
      data-auto-x="@AutoX" data-auto-y="@AutoY"
      style="left:@(AutoX)px; top:@(AutoY)px;@(ExtraStyle)">
     <div class="ws-node-header" @onclick:stopPropagation="@StopHeaderClicks">
@@ -26,6 +32,13 @@
 
     /// <summary>Родительская нода (агент, породивший эту).</summary>
     [Parameter] public string? ParentId { get; set; }
+
+    /// <summary>
+    /// Состояние агента (BIOLUMINESCENCE): «Idle/Running/Waiting/Dead». Нода
+    /// светится в пыли бездны только когда Running. null — атрибут data-state не
+    /// рендерится (браузер-/процесс-/файл-ноды не светятся).
+    /// </summary>
+    [Parameter] public string? State { get; set; }
 
     /// <summary>
     /// Рёбра-потоки «кто писал в эту ноду» (CHAT_STYLE_EDGES волна 4):

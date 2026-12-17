@@ -1667,7 +1667,10 @@ public sealed class AgentSupervisor
                 ? 0
                 : ContextCompactor.EstimateCompactedPrompt(conversation, _compaction, imageEstimate);
             var requirements = TurnRequirements.From(conversation, advertised, limits.MaxTokens,
-                limits.ReasoningEffort, limits.EnableThinking == true || limits.PreserveThinking == true,
+                // preserve_thinking НЕ учитывается в capability-чек: preserve —
+                // про историю, а не про то, будет ли ход размышлять (иначе
+                // дефолт true отсекать бы серверы без объявления Reasoning).
+                limits.ReasoningEffort, limits.EnableThinking == true,
                 _compaction?.ReserveTokens ?? 0, gatewayCatalog, imageEstimate)
                 with { SessionEffort = session.ReasoningEffortOverride, CompactedPrompt = compactedPrompt };
             // «Список исчерпан» (SERVER_PREFERENCE) — ретраится политикой: агент ЖДЁТ
@@ -1737,6 +1740,13 @@ public sealed class AgentSupervisor
                                 // Щупальце «агент↔браузер»: запрос в браузер —
                                 // нисходящий импульс (агент → browser-{агент}).
                                 RecordBrowserToolFlow(id, toolCall.Name, started: true);
+                                // Щупальце «агент↔TODO» (T-5): todo_write —
+                                // нисходящий импульс на ноду плана (агент →
+                                // todo-{агент}); workspace.js даёт вспышку.
+                                if (toolCall.Name == ToolNames.TodoWrite)
+                                {
+                                    Links.Record(id.Value, $"todo-{id.Value}", DateTimeOffset.UtcNow);
+                                }
                                 break;
                             case ToolCallFinishedEvent finished:
                                 // Ответ из браузера — восходящий импульс
@@ -3416,7 +3426,7 @@ public sealed class AgentSupervisor
             FrequencyPenalty = session.SamplingOverride?.FrequencyPenalty ?? session.Profile.Limits.FrequencyPenalty,
             RepetitionPenalty = session.SamplingOverride?.RepetitionPenalty ?? session.Profile.Limits.RepetitionPenalty,
             MinP = session.Profile.Limits.MinP,
-            Seed = session.Profile.Limits.Seed,
+            Seed = session.SamplingOverride?.Seed ?? session.Profile.Limits.Seed,
             // Оверрайд сессии (комбо у ввода) приоритетнее профиля.
             ReasoningEffort = session.ReasoningEffortOverride ?? session.Profile.Limits.ReasoningEffort,
             EnableThinking = session.Profile.Limits.EnableThinking,

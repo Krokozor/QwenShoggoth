@@ -655,10 +655,13 @@ public static class Api
             return Results.Ok(new { ok = true });
         });
 
-        // MULTIMODAL (волна 2): загрузка вложения (картинки). Отдельный шаг от
-        // отправки сообщения: валидация MIME/размера, сохранение в uploads/
-        // (каталог проекта агента), ответ {path, mime, size, name} — path
-        // уходит в SendMessageRequest.
+        // MULTIMODAL (волна 2): загрузка вложения. Отдельный шаг от отправки
+        // сообщения: сохранение в uploads/ (каталог проекта агента), ответ
+        // {path, mime, size, name} — path уходит в SendMessageRequest.
+        // MIME здесь НЕ фильтруем: единая кнопка 📎 принимает любой тип, а
+        // multimodal/attachment разделение происходит при отправке
+        // (ChatAttachments.PrepareSend: картинки-whitelist → image-часть,
+        // прочее → <attachment path> в тексте). Ограничение — только размер.
         app.MapPost("/api/agents/{id}/attachments", async (
             string id,
             HttpRequest request,
@@ -684,11 +687,6 @@ public static class Api
             }
 
             var mime = file.ContentType;
-            if (!options.AllowedMimeTypes.Contains(mime, StringComparer.OrdinalIgnoreCase))
-            {
-                return Results.BadRequest(new { error = $"недопустимый MIME: {mime}" });
-            }
-
             if (file.Length > options.MaxUploadBytes)
             {
                 return Results.BadRequest(

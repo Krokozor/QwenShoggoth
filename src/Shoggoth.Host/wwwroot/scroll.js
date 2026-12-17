@@ -8,11 +8,54 @@
 // оно дёргало чат на любой патч DOM (тики стрима, resize, перерисовки) и
 // конфликтовало со скроллом пользователя. Теперь перемещение вниз — только
 // по факту нового сообщения, явным решением сервера.
+//
+// Докручивание (фикс «не до конца»): сервер дёргает scrollToBottom ДО того,
+// как Blazor вставит новый DOM-узел, а высота растёт ещё и от картинок/
+// подсветки кода — одного присваивания scrollTop не хватает. Поэтому после
+// вызова container держится у низа короткой rAF-петлёй (до 500 мс): пока
+// высота контента ещё меняется, низ догоняется. Ручное движение пользователя
+// (колесо/тач/клавиши) сразу отменяет докручивание — как и договаривались:
+// автоскролл только по факту нового сообщения, не вопреки пользователю.
 
 window.scrollToBottom = function (id) {
     const el = document.getElementById(id);
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
+
+    const settle = () => { el.scrollTop = el.scrollHeight; };
+    settle();
+
+    // Двойной rAF: первый кадр — Blazor ещё не вставил новый узел, второй —
+    // уже вставил; петля добивает низ, пока высота не стабилизируется.
+    let frames = 0;
+    let lastHeight = -1;
+    let cancelled = false;
+
+    const cancel = () => { cancelled = true; };
+    const opts = { passive: true, capture: true };
+    window.addEventListener('wheel', cancel, opts);
+    window.addEventListener('touchstart', cancel, opts);
+    window.addEventListener('keydown', cancel, opts);
+
+    const cleanup = () => {
+        window.removeEventListener('wheel', cancel, opts);
+        window.removeEventListener('touchstart', cancel, opts);
+        window.removeEventListener('keydown', cancel, opts);
+    };
+
+    const tick = () => {
+        if (cancelled) { cleanup(); return; }
+        if (++frames > 30) { cleanup(); return; } // ~500 мс при 60 fps
+        if (el.scrollHeight !== lastHeight) {
+            lastHeight = el.scrollHeight;
+            settle();
+        } else if (frames > 2) {
+            // Высота стабильна пару кадров — докрутили, отцепляемся.
+            cleanup();
+            return;
+        }
+        requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(() => requestAnimationFrame(tick));
 };
 
 // ── localStorage-хелперы ─────────────────────────────────────────────────────
@@ -135,24 +178,31 @@ window.downloadFile = function (filename, content) {
 // ── Вставка файлов из буфера в поле ввода чата (Ctrl+V) ───────────────────────
 //
 // Blazor-события не несут данные буфера обмена, поэтому paste перехватывается
-// здесь: ЛЮБОЙ файл (картинка, документ из проводника, скриншот) кодируется в
-// base64 и уходит на сервер. Картинка из whitelist станет multimodal-вложением,
-// прочее — анонсом <attachment> (агент читает read_file'ом). Валидация (размер)
-// и сохранение в uploads/ — на сервере. Текст/выделение не трогаем — обычная
-// вставка работает как обычно.
+// здесь: ЛЮБОЙ файл (картинка, документ из проводника, скриншот) грузится на
+// сервер HTTP-запросом (multipart → /api/agents/<id>/attachments). Картинка из
+// whitelist станет multimodal-вложением, прочее — анонсом <attachment> (агент
+// читает read_file'ом). Валидация (размер) и сохранение в uploads/ — на
+// сервере. Текст/выделение не трогаем — обычная вставка работает как обычно.
 //
 // Два режима привязки:
 // - пер-элементный: chatPaste.attach(el, ref) — страница чата агента
-//   (AgentChat.razor), один композер, ref → OnPastedFile(base64, mime, name);
+//   (AgentChat.razor), один композер, ref → OnUploadedFile(path, mime, size,
+//   name);
 // - page-level: chatPaste.attachPage(ref) + атрибут data-paste-agent="<id>"
 //   на textarea — страницы с несколькими композерами (Agents.razor,
-//   Workspace.razor): JS маршрутизирует по атрибуту → OnPastedFileForAgent(
-//   agentId, base64, mime, name). Атрибут живёт вместе с элементом —
+//   Workspace.razor): JS маршрутизирует по атрибуту → OnUploadedFileForAgent(
+//   agentId, path, mime, size, name). Атрибут живёт вместе с элементом —
 //   перерисовка списка нод/карточек привязку не ломает.
 //
 // Слушатель — делегированный (document), как autogrow/Enter выше: элемент
 // поля пересоздаётся при перерисовке страницы, ссылка на него не живуча.
 // Привязка (attach/attachPage) идемпотентна — страницы вызывают её после рендера.
+//
+// ТРАНСПОРТ (фикс падения на больших скриншотах): файл уходит HTTP-загрузкой
+// (fetch multipart → /api/agents/<id>/attachments, сервер пишет стримом), а не
+// base64-строкой через SignalR: мегабайтный PNG в одном WebSocket-сообщении
+// ронял цикл (лимит SignalR + ×4 объёма в JS-строках). Blazor получает только
+// метаданные (путь/MIME/размер/имя) — чип вложения создаётся из них.
 
 window.chatPaste = {
     _pageRef: null,
@@ -206,22 +256,42 @@ document.addEventListener('paste', async (e) => {
 
     for (const file of files) {
         try {
-            const bytes = new Uint8Array(await file.arrayBuffer());
-            let binary = '';
-            const chunk = 0x8000; // стек-безопасно для больших файлов
-            for (let i = 0; i < bytes.length; i += chunk) {
-                binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+            // Целевой агент: page-level — из атрибута textarea; пер-элементный —
+            // страница кладёт его в data-paste-agent при attach (AgentChat).
+            const target = agentId || el.dataset.pasteAgent;
+            if (!target) {
+                continue;
             }
-            const base64 = btoa(binary);
-            const mime = file.type || '';
-            const name = file.name || '';
+
+            const form = new FormData();
+            form.append('file', file, file.name || 'paste');
+            const response = await fetch(`/api/agents/${encodeURIComponent(target)}/attachments`, {
+                method: 'POST',
+                body: form,
+            });
+            if (!response.ok) {
+                // Лимит/агент — сервер вернул JSON {error}; показываем его.
+                let message = `HTTP ${response.status}`;
+                try {
+                    const body = await response.json();
+                    if (body && body.error) {
+                        message = body.error;
+                    }
+                } catch { /* не-JSON — оставляем статус */ }
+                throw new Error(message);
+            }
+
+            const info = await response.json();
             if (elementRef) {
-                await elementRef.invokeMethodAsync('OnPastedFile', base64, mime, name);
+                await elementRef.invokeMethodAsync(
+                    'OnUploadedFile', info.path, info.mime, info.size, info.name);
             } else {
-                await pageRef.invokeMethodAsync('OnPastedFileForAgent', agentId, base64, mime, name);
+                await pageRef.invokeMethodAsync(
+                    'OnUploadedFileForAgent', target, info.path, info.mime, info.size, info.name);
             }
-        } catch {
-            // сервер/компонент недоступны — best-effort
+        } catch (err) {
+            // Сервер/компонент недоступны — best-effort: статус покажет Blazor-страница.
+            console.error('chatPaste: не удалось загрузить файл в буфер вложений', err);
         }
     }
 });

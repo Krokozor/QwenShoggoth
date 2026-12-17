@@ -175,26 +175,21 @@
                         }
                     </td>
                     <td>
-                        @* UI-ревью 2026-12-16: четыре текстовые кнопки в ряд заменены
-                           меню «⋮» — понятно, что это действия над строкой; удаление —
-                           красным (destructive) внутри меню. *@
-                        <div class="popup-group">
-                            <button class="btn btn-icon" aria-label="Действия с сервером"
-                                    title="Действия: ping, вкл/выкл, правка, удаление"
-                                    @onclick="() => ToggleServerMenu(endpoint.Id)">⋮</button>
-                            @if (serverMenuOpen == endpoint.Id)
-                            {
-                                <div class="popup-overlay" @onclick="() => serverMenuOpen = null"></div>
-                                <div class="popup-menu">
-                                    <button @onclick="() => PingFromMenu(endpoint)">ping</button>
-                                    <button @onclick="() => ToggleServerFromMenu(endpoint.Id)">
-                                        @(endpoint.Enabled ? "выключить сервер" : "включить сервер")
-                                    </button>
-                                    <button @onclick="() => EditFromMenu(endpoint)">править</button>
-                                    <hr />
-                                    <button class="danger" @onclick="() => DeleteFromMenu(endpoint.Id)">🗑 удалить</button>
-                                </div>
-                            }
+                        @* UI-ревью 2026-12-16 → 2026-12-17: меню «⋮» убрано — субменю
+                           усложняют навигацию (и кнопка не кликалась); операции над
+                           сервером вынесены прямо в строку. *@
+                        <div class="server-row-actions">
+                            <button class="btn btn-icon" title="Ping: проверить доступность сервера"
+                                    @onclick="() => PingAsync(endpoint)">ping</button>
+                            <button class="btn btn-icon"
+                                    title="@(endpoint.Enabled ? "Выключить сервер: маршрутизация его не выберет" : "Включить сервер")"
+                                    @onclick="() => ToggleServerEnabled(endpoint.Id)">
+                                @(endpoint.Enabled ? "выкл" : "вкл")
+                            </button>
+                            <button class="btn btn-icon" title="Правка: URL, модель, слоты, приоритет, зрение, лимиты, семплер"
+                                    @onclick="() => StartEditServer(endpoint)">править</button>
+                            <button class="btn btn-icon danger" title="Удалить сервер и забыть его из всех списков"
+                                    @onclick="() => DeleteServer(endpoint.Id)">🗑</button>
                         </div>
                     </td>
                 </tr>
@@ -427,68 +422,20 @@ else if (Tab == TabProfiles)
                     <input type="checkbox" @bind="ProfileFormStopOnFailure" />
                     Остановить серию после ошибки edit_file, write_file или shell
                 </label>
-                <label title="Температура сэмплинга: 0 — детерминированно, выше — разнообразнее. 0.2 ≈ аккуратное редактирование.">
-                    Температура
-                    <input type="number" step="0.1" @bind="ProfileFormTemperature" />
-                </label>
                 <label title="Максимум токенов в ответе модели за один ход.">
                     Max tokens
                     <input type="number" @bind="ProfileFormMaxTokens" />
                 </label>
             </div>
-            <h3>Семплер (пусто = дефолт сервера)</h3>
-            <div class="form-grid">
-                <label title="Nucleus-сэмплинг: учитывать токены, покрывающие эту долю вероятностной массы (0–1). Пусто — не отправлять, решает сервер.">
-                    Top P
-                    <input type="number" step="0.05" @bind="ProfileFormTopP" />
-                </label>
-                <label title="Учитывать только top-K токенов по вероятности. Пусто — не отправлять, решает сервер.">
-                    Top K
-                    <input type="number" @bind="ProfileFormTopK" />
-                </label>
-                <label title="Штраф за уже упомянутые в ответе токены: поощряет уход от повторов. Пусто — дефолт сервера.">
-                    Presence penalty
-                    <input type="number" step="0.1" @bind="ProfileFormPresencePenalty" />
-                </label>
-                <label title="Штраф, пропорциональный числу повторений токена: гасит тавтологию. Пусто — дефолт сервера.">
-                    Frequency penalty
-                    <input type="number" step="0.1" @bind="ProfileFormFrequencyPenalty" />
-                </label>
-                <label title="Штраф за повторение токенов, уже встречающихся в контексте (llama.cpp repetition_penalty). Пусто — дефолт сервера.">
-                    Repetition penalty
-                    <input type="number" step="0.1" @bind="ProfileFormRepetitionPenalty" />
-                </label>
-                <label title="Минимальная вероятность относительно топ-токена (0–1): отсекает «мусорный хвост» сэмплинга. Пусто — дефолт сервера.">
-                    Min P
-                    <input type="number" step="0.05" @bind="ProfileFormMinP" />
-                </label>
-                <label title="Зерно генератора: при одном и том же seed ответы воспроизводимы. Пусто — случайный seed.">
-                    Seed
-                    <input type="number" @bind="ProfileFormSeed" />
-                </label>
-                <label title="Интенсивность размышлений для reasoning-моделей: low / medium / high. Пусто — выкл (серверный дефолт).">
-                    Reasoning effort (low/medium/high)
-                    <input @bind="ProfileFormReasoningEffort" placeholder="пусто = выкл" />
-                </label>
-            </div>
-            <div class="toolbar">
-                <label title="Разрешить модели режим размышлений (thinking). Пусто — параметр не отправляется, решает сервер.">
-                    Thinking
-                    <select @bind="ProfileFormEnableThinkingStr">
-                        <option value="">— серверный дефолт —</option>
-                        <option value="true">включить</option>
-                        <option value="false">выключить</option>
-                    </select>
-                </label>
-                <label title="Сохранять блоки размышлений модели в истории разговора. Пусто — параметр не отправляется, решает сервер.">
-                    Preserve thinking
-                    <select @bind="ProfileFormPreserveThinkingStr">
-                        <option value="">— серверный дефолт —</option>
-                        <option value="true">сохранять</option>
-                        <option value="false">не сохранять</option>
-                    </select>
-                </label>
-            </div>
+            <h3>Цепочка семплера (агент → профиль → сервер → дефолт)</h3>
+            <p class="muted">
+                Здесь редактируется уровень профиля; пустое поле = авто (наследование сервера/дефолта),
+                «авто» гасит значение. Строка-саммари под редактором показывает эффективное значение
+                и уровень-источник (агент → профиль → сервер → дефолт).
+            </p>
+            <SamplerChain Levels="SamplerChain.Level.Profile"
+                          Profile="ProfileFormLimits"
+                          OnProfileChanged="limits => ProfileFormLimits = limits" />
             <label class="field">
                 Системный промпт для новых агентов
                 <textarea rows="6" @bind="ProfileFormSystemPrompt" @bind:event="oninput"></textarea>
@@ -828,6 +775,10 @@ else if (Tab == TabTools)
                 <label title="Оценка токенов на одно вложение-картинку для компакции (ContextCompactor не знает реальный размер картинки в токенах).">
                     Токенов на картинку (компакция)
                     <input type="number" class="@InvalidClass(IsPositiveLimit(FormMultimodalImageTokens))" @bind="FormMultimodalImageTokens" />
+                </label>
+                <label title="Максимум файлов за один выбор через 📎 (защита от «выделить всё»). Кап UX/контекста: -1 = без лимита (ответственность на юзере — можно навалить сотни файлов).">
+                    Файлов за выбор 📎 (-1 = без лимита)
+                    <input type="number" class="@InvalidClass(IsUnlimitedCap(FormMultimodalMaxFiles))" @bind="FormMultimodalMaxFiles" />
                 </label>
                 <label title="Whitelist MIME-типов вложений и load_image. Скоуп — только картинки; прочее отклоняется. Пусто — дефолтный whitelist.">
                     Whitelist MIME (через запятую)
@@ -1215,6 +1166,13 @@ else if (Tab == TabUi)
             Действует только на /agents/{id}/chat: /workspace всегда показывает
             полный ход агента (tool-вызовы — часть истории ноды).
         </p>
+        <div class="setting-row" title="Как показывать TODO-план агента (todo.json). «Окно» — отдельная нода на канвасе «Пространства» (тентакль с записной книжкой): висит рядом с агентом, при todo_write вспыхивает. «Панель» — панель над чатом/в карточке (историческое поведение). Бейдж «☑ TODO» и пункт меню «⋮ → TODO-план» уважают настройку.">
+            <span class="setting-label">TODO-план агента</span>
+            <select @bind="_todoStyle" @bind:after="PersistUiPrefs">
+                <option value="canvas">окно на канвасе (нода «тентакль с записной книжкой»)</option>
+                <option value="panel">панель (историческое поведение)</option>
+            </select>
+        </div>
     </div>
 
     <div class="panel">
@@ -1274,17 +1232,56 @@ else if (Tab == TabUi)
             </div>
             @if (_bgStyle == "dust")
             {
+                @* Количество частиц — ручка производительности, переехала в
+                   панель «Производительность интерфейса» (см. ниже). Здесь
+                   остаются эстетические ручки пыли. *@
                 <div class="bg-option-row">
-                    <label title="Сколько частиц пыли всплывает на канве. Больше — гуще, но чуть тяжелее отрисовка.">
-                        Частиц: @_bgDustCount
-                        <input type="range" min="5" max="400" step="5"
-                               @bind="_bgDustCount" @bind:after="PersistBgAsync" />
-                    </label>
                     <label title="Сколько секунд живёт частица: появляется, всплывает и растворяется. Короче — больше движения, длиннее — спокойнее.">
                         Время жизни: @_bgDustLife с
                         <input type="range" min="3" max="120" step="1"
-                               @bind="_bgDustLife" @bind:after="PersistBgAsync" />
+                               @bind="_bgDustLife" @bind:after="ScheduleBgPersist" />
                     </label>
+                </div>
+                <label class="bg-option-row" title="Базовая пауза между редкими выбросами пузырьков из-под нижней кромки. Фактическая пауза ещё больше на 5–20 с (разброс), чтобы выбросы не были метрономными. Крайности ползунка — разумные пределы: 15–180 с.">
+                    Пауза выбросов пузырей: @_bgBubbleGap с
+                    <input type="range" min="15" max="180" step="5"
+                           @bind="_bgBubbleGap" @bind:after="ScheduleBgPersist" />
+                </label>
+                <div class="bio-block ws-bio-options">
+                    <div class="edge-style-title" style="margin-top:12px">
+                        Биолюминесценция
+                        <span class="ws-bio-note muted">— опция тёмной темы</span>
+                    </div>
+                    <p class="muted" style="margin:4px 0 8px">
+                        Вода вокруг работающих агентов мягко светится их цветом:
+                        пыль и пузырьки, проплывая сквозь свечение, принимают его
+                        цвет. Светит только работающий агент (<code>Running</code>).
+                    </p>
+                    <label class="checkbox-row" title="Включено — активные ноды (агенты в состоянии Running) излучают мягкий свет в пыли бездны; частицы и пузырьки сквозь него вспыхивают. Выключите для полностью статичной пыли.">
+                        <input type="checkbox" checked="@_bgBio" @onchange="OnBgBioChanged" />
+                        Свечение активных нод
+                    </label>
+                    <label class="checkbox-row" title="Включено — вокруг каждой активной ноды виден бледный дышащий ореол её цвета (еле заметно, скорее ощущается, чем виден). Выключите, если хотите только подсветку частиц без ореола вокруг ноды.">
+                        <input type="checkbox" checked="@_bgBioHalo" @onchange="OnBgBioHaloChanged" />
+                        Ореол вокруг ноды
+                    </label>
+                    <div class="bg-option-row">
+                        <label title="Из рамки агента — свечение берёт акцентный цвет ноды (рамка = цвет профиля). Свой цвет — единый цвет свечения для всех нод.">
+                            Цвет свечения
+                            <select @bind="_bgBioColorMode" @bind:after="PersistBgAsync">
+                                <option value="accent">из рамки агента</option>
+                                <option value="custom">свой цвет</option>
+                            </select>
+                        </label>
+                        @if (_bgBioColorMode == "custom")
+                        {
+                            <label title="Единый цвет свечения активных нод (вместо цвета их рамок).">
+                                Свой цвет
+                                <input type="color" value="@_bgBioColor"
+                                       @onchange="OnBgBioColorChanged" />
+                            </label>
+                        }
+                    </div>
                 </div>
             }
             @if (_bgStyle == "grid")
@@ -1313,6 +1310,26 @@ else if (Tab == TabUi)
             Анимации: ноды и рёбра
         </label>
         <ToolbarConstructor Surface="@ToolbarWidgetRegistry.WorkspaceNode" />
+    </div>
+
+    <div class="panel">
+        <h2>Производительность интерфейса</h2>
+        <p class="muted">
+            Ручки, снижающие нагрузку на отрисовку /workspace. Чуть менее
+            плавно — заметно дешевле (актуально, когда машина занята под LLM).
+            Личные для этого браузера (localStorage).
+        </p>
+        <div class="bg-option-row">
+            <label title="Сколько частиц пыли всплывает на канве. Больше — гуще, но тяжелее отрисовка. Влияет только на стиль фона «пыль бездны» (см. Пространство → Фон канвы).">
+                Частиц пыли: @_bgDustCount
+                <input type="range" min="5" max="400" step="5"
+                       @bind="_bgDustCount" @bind:after="ScheduleBgPersist" />
+            </label>
+        </div>
+        <label class="checkbox-row" title="Щупальца графа (/workspace, стиль рёбер «живое щупальце») качаются с частотой кадров. Включено — физика ограничена ~30 fps: движение то же, а цена кадра вдвое ниже. Выключите, если нужна максимальная плавность и ресурсы есть.">
+            <input type="checkbox" checked="@_squirmEco" @onchange="OnSquirmEcoChanged" />
+            Экономный режим щупалец (~30 fps)
+        </label>
     </div>
 
     <div class="panel">
@@ -1587,38 +1604,6 @@ else if (Tab == TabUi)
     {
         EditorEndpoint = endpoint;
         EditorOpen = true;
-    }
-
-    // ── Меню «⋮» строки сервера (UI-ревью 2026-12-16) ─────────────────────
-
-    /// <summary>Id сервера с открытым меню «⋮» (одно меню за раз).</summary>
-    private string? serverMenuOpen;
-
-    private void ToggleServerMenu(string id) =>
-        serverMenuOpen = serverMenuOpen == id ? null : id;
-
-    private async Task PingFromMenu(ServerEndpoint endpoint)
-    {
-        serverMenuOpen = null;
-        await PingAsync(endpoint);
-    }
-
-    private void ToggleServerFromMenu(string id)
-    {
-        serverMenuOpen = null;
-        ToggleServerEnabled(id);
-    }
-
-    private void EditFromMenu(ServerEndpoint endpoint)
-    {
-        serverMenuOpen = null;
-        StartEditServer(endpoint);
-    }
-
-    private void DeleteFromMenu(string id)
-    {
-        serverMenuOpen = null;
-        DeleteServer(id);
     }
 
     private void StartAddServer()
@@ -2080,18 +2065,8 @@ else if (Tab == TabUi)
     private string ProfileFormColor = "";
     private int ProfileFormMaxEmptyRerolls = 2;
     private bool ProfileFormStopOnFailure;
-    private double ProfileFormTemperature = 0.2;
     private int ProfileFormMaxTokens = 4096;
-    private double? ProfileFormTopP;
-    private int? ProfileFormTopK;
-    private double? ProfileFormPresencePenalty;
-    private double? ProfileFormFrequencyPenalty;
-    private double? ProfileFormRepetitionPenalty;
-    private double? ProfileFormMinP;
-    private int? ProfileFormSeed;
-    private string ProfileFormReasoningEffort = "";
-    private string ProfileFormEnableThinkingStr = "";
-    private string ProfileFormPreserveThinkingStr = "";
+    private AgentLimits ProfileFormLimits = new();
 
     private void StartNewProfile()
     {
@@ -2113,18 +2088,8 @@ else if (Tab == TabUi)
         ProfileFormColor = "";
         ProfileFormMaxEmptyRerolls = 2;
         ProfileFormStopOnFailure = false;
-        ProfileFormTemperature = 0.2;
         ProfileFormMaxTokens = 4096;
-        ProfileFormTopP = null;
-        ProfileFormTopK = null;
-        ProfileFormPresencePenalty = null;
-        ProfileFormFrequencyPenalty = null;
-        ProfileFormRepetitionPenalty = null;
-        ProfileFormMinP = null;
-        ProfileFormSeed = null;
-        ProfileFormReasoningEffort = "";
-        ProfileFormEnableThinkingStr = "";
-        ProfileFormPreserveThinkingStr = "";
+        ProfileFormLimits = new AgentLimits();
     }
 
     private void StartEditProfile(AgentProfile profile)
@@ -2170,22 +2135,8 @@ else if (Tab == TabUi)
         ProfileFormColor = profile.Color ?? "";
         ProfileFormMaxEmptyRerolls = profile.Limits.MaxEmptyRerolls;
         ProfileFormStopOnFailure = profile.Limits.StopOnToolFailure;
-        ProfileFormTemperature = profile.Limits.Temperature;
         ProfileFormMaxTokens = profile.Limits.MaxTokens;
-        ProfileFormTopP = profile.Limits.TopP;
-        ProfileFormTopK = profile.Limits.TopK;
-        ProfileFormPresencePenalty = profile.Limits.PresencePenalty;
-        ProfileFormFrequencyPenalty = profile.Limits.FrequencyPenalty;
-        ProfileFormRepetitionPenalty = profile.Limits.RepetitionPenalty;
-        ProfileFormMinP = profile.Limits.MinP;
-        ProfileFormSeed = profile.Limits.Seed;
-        ProfileFormReasoningEffort = profile.Limits.ReasoningEffort ?? "";
-        ProfileFormEnableThinkingStr = profile.Limits.EnableThinking is null
-            ? ""
-            : profile.Limits.EnableThinking.Value ? "true" : "false";
-        ProfileFormPreserveThinkingStr = profile.Limits.PreserveThinking is null
-            ? ""
-            : profile.Limits.PreserveThinking.Value ? "true" : "false";
+        ProfileFormLimits = CloneLimits(profile.Limits);
     }
 
     private void CancelProfileEdit()
@@ -2264,20 +2215,19 @@ else if (Tab == TabUi)
                 // Валидация выше: -1 («без лимита») или положительное.
                 MaxEmptyRerolls = ProfileFormMaxEmptyRerolls,
                 StopOnToolFailure = ProfileFormStopOnFailure,
-                Temperature = ProfileFormTemperature,
                 MaxTokens = Math.Max(1, ProfileFormMaxTokens),
-                TopP = ProfileFormTopP,
-                TopK = ProfileFormTopK,
-                PresencePenalty = ProfileFormPresencePenalty,
-                FrequencyPenalty = ProfileFormFrequencyPenalty,
-                RepetitionPenalty = ProfileFormRepetitionPenalty,
-                MinP = ProfileFormMinP,
-                Seed = ProfileFormSeed,
-                ReasoningEffort = string.IsNullOrWhiteSpace(ProfileFormReasoningEffort)
-                    ? null
-                    : ProfileFormReasoningEffort.Trim(),
-                EnableThinking = ParseTriState(ProfileFormEnableThinkingStr),
-                PreserveThinking = ParseTriState(ProfileFormPreserveThinkingStr),
+                // Цепочка семплера редактируется SamplerChain-ом (ProfileFormLimits).
+                Temperature = ProfileFormLimits.Temperature,
+                TopP = ProfileFormLimits.TopP,
+                TopK = ProfileFormLimits.TopK,
+                PresencePenalty = ProfileFormLimits.PresencePenalty,
+                FrequencyPenalty = ProfileFormLimits.FrequencyPenalty,
+                RepetitionPenalty = ProfileFormLimits.RepetitionPenalty,
+                MinP = ProfileFormLimits.MinP,
+                Seed = ProfileFormLimits.Seed,
+                ReasoningEffort = ProfileFormLimits.ReasoningEffort,
+                EnableThinking = ProfileFormLimits.EnableThinking,
+                PreserveThinking = ProfileFormLimits.PreserveThinking,
             },
         };
 
@@ -2399,12 +2349,23 @@ else if (Tab == TabUi)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-    /// <summary>Трёхпозиционный select: пусто = null (дефолт сервера).</summary>
-    private static bool? ParseTriState(string value) => value switch
+    /// <summary>Копия лимитов профиля в форму (редактируем снимок, не живой профиль).</summary>
+    private static AgentLimits CloneLimits(AgentLimits l) => new()
     {
-        "true" => true,
-        "false" => false,
-        _ => null,
+        StopOnToolFailure = l.StopOnToolFailure,
+        MaxEmptyRerolls = l.MaxEmptyRerolls,
+        Temperature = l.Temperature,
+        MaxTokens = l.MaxTokens,
+        TopP = l.TopP,
+        TopK = l.TopK,
+        PresencePenalty = l.PresencePenalty,
+        FrequencyPenalty = l.FrequencyPenalty,
+        RepetitionPenalty = l.RepetitionPenalty,
+        MinP = l.MinP,
+        Seed = l.Seed,
+        EnableThinking = l.EnableThinking,
+        PreserveThinking = l.PreserveThinking,
+        ReasoningEffort = l.ReasoningEffort,
     };
 
     /// <summary>Роль спавна: пусто = null (вывод из Id профиля), иначе enum.</summary>
@@ -2560,6 +2521,7 @@ else if (Tab == TabUi)
     private int FormBrowserWaitMaxMs;
     private int FormMultimodalUploadMb;
     private int FormMultimodalImageTokens;
+    private int FormMultimodalMaxFiles;
     private string FormMultimodalMimes = "";
     private bool FormAutoCapEnabled;
     private int FormAutoCapThresholdKb;
@@ -2585,6 +2547,7 @@ else if (Tab == TabUi)
         _ = LoadEdgeStyleAsync();
         _ = LoadSpawnStyleAsync();
         _ = LoadAnimAsync();
+        _ = LoadSquirmEcoAsync();
         _ = LoadBgAsync();
         _ = LoadSepAsync();
         // Живой индикатор «!» на вкладке «Серверы»: слоты и гейтвей меняются в фоне.
@@ -2798,6 +2761,44 @@ else if (Tab == TabUi)
         }
     }
 
+    // ── Производительность интерфейса: экономный режим щупалец ──────────────
+    // Кап ~30 fps физики squirm (Настройки → Производительность интерфейса).
+    // По умолчанию выключен (плавные 60 fps); включённый — вдвое дешевле на
+    // слабых машинах. Хранится в localStorage (workspace.js: SQUIRM_ECO_KEY).
+
+    private bool _squirmEco;
+
+    private async Task LoadSquirmEcoAsync()
+    {
+        try
+        {
+            // workspace.getSquirmEcoSaved читает localStorage напрямую: eval
+            // заблокирован CSP, а state.squirmEco наполняется лишь после
+            // workspace.init (на канве).
+            var saved = await JS.InvokeAsync<string?>("workspace.getSquirmEcoSaved");
+            if (saved is not null) _squirmEco = saved == "1";
+        }
+        catch
+        {
+            // workspace.js не загружен или localStorage недоступен — дефолт.
+        }
+    }
+
+    private async Task OnSquirmEcoChanged(Microsoft.AspNetCore.Components.ChangeEventArgs e)
+    {
+        _squirmEco = e.Value is true;
+        try
+        {
+            // workspace.setSquirmEco: пишет localStorage + обновляет state
+            // (no-op без канвы, безопасно и на странице настроек).
+            await JS.InvokeVoidAsync("workspace.setSquirmEco", _squirmEco);
+        }
+        catch
+        {
+            // workspace.js не загружен — применится при следующем открытии канвы.
+        }
+    }
+
     // ── Пространство: фон канвы (реестр в workspace.js: BG_STYLES) ──────────
 
     private string _bgStyle = "dust";
@@ -2805,6 +2806,12 @@ else if (Tab == TabUi)
     private int _bgDustCount = 150;
     private int _bgDustLife = 20;
     private bool _bgGridMajor = true;
+    // BIOLUMINESCENCE: свечение активных нод в пыли бездны (только тёмная тема).
+    private bool _bgBio = true;
+    private bool _bgBioHalo = true;
+    private string _bgBioColorMode = "accent"; // 'accent' | 'custom'
+    private string _bgBioColor = "#67e8f9";
+    private int _bgBubbleGap = 60;             // пауза выбросов пузырей, сек
 
     /// <summary>Пресеты фона канвы для пикера (реестр в workspace.js: BG_STYLES).</summary>
     private static readonly (string Value, string Label, string Title)[] BgStyleOptions =
@@ -2907,6 +2914,32 @@ else if (Tab == TabUi)
                 _bgGridMajor = gridMajor.ValueKind ==
                     System.Text.Json.JsonValueKind.True;
             }
+            // BIOLUMINESCENCE: те же поля с проверкой типа (битое — игнор).
+            if (doc.RootElement.TryGetProperty("bio", out var bio))
+            {
+                _bgBio = bio.ValueKind == System.Text.Json.JsonValueKind.True;
+            }
+            if (doc.RootElement.TryGetProperty("bioHalo", out var bioHalo))
+            {
+                _bgBioHalo = bioHalo.ValueKind == System.Text.Json.JsonValueKind.True;
+            }
+            if (doc.RootElement.TryGetProperty("bioColorMode", out var bioColorMode) &&
+                bioColorMode.ValueKind == System.Text.Json.JsonValueKind.String)
+            {
+                var bcm = bioColorMode.GetString();
+                if (bcm is "accent" or "custom") _bgBioColorMode = bcm;
+            }
+            if (doc.RootElement.TryGetProperty("bioColor", out var bioColor) &&
+                bioColor.ValueKind == System.Text.Json.JsonValueKind.String)
+            {
+                var bc = bioColor.GetString();
+                if (bc != null && bc.Length == 7 && bc[0] == '#') _bgBioColor = bc;
+            }
+            if (doc.RootElement.TryGetProperty("bubbleGap", out var bubbleGap) &&
+                bubbleGap.TryGetInt32(out var bubbleGapValue))
+            {
+                _bgBubbleGap = Math.Clamp(bubbleGapValue, 15, 180);
+            }
         }
         catch
         {
@@ -2932,6 +2965,26 @@ else if (Tab == TabUi)
         await PersistBgAsync();
     }
 
+    // BIOLUMINESCENCE: тумблеры/цвет/пауза выбросов — та же схема (persist → setBg).
+    private async Task OnBgBioChanged(Microsoft.AspNetCore.Components.ChangeEventArgs e)
+    {
+        _bgBio = e.Value is true;
+        await PersistBgAsync();
+    }
+
+    private async Task OnBgBioHaloChanged(Microsoft.AspNetCore.Components.ChangeEventArgs e)
+    {
+        _bgBioHalo = e.Value is true;
+        await PersistBgAsync();
+    }
+
+    private async Task OnBgBioColorChanged(ChangeEventArgs e)
+    {
+        var v = e.Value?.ToString();
+        if (v != null && v.Length == 7 && v[0] == '#') _bgBioColor = v;
+        await PersistBgAsync();
+    }
+
     private async Task PersistBgAsync()
     {
         try
@@ -2946,6 +2999,11 @@ else if (Tab == TabUi)
                 dustCount = _bgDustCount,
                 dustLife = _bgDustLife,
                 gridMajor = _bgGridMajor,
+                bio = _bgBio,
+                bioHalo = _bgBioHalo,
+                bioColorMode = _bgBioColorMode,
+                bioColor = _bgBioColor,
+                bubbleGap = _bgBubbleGap,
             });
         }
         catch
@@ -2953,6 +3011,27 @@ else if (Tab == TabUi)
             // workspace.js не загружен — фон применится при следующем
             // открытии канвы.
         }
+    }
+
+    // Перетаскивание слайдера даёт непрерывные change-события: без дебаунса
+    // каждое = JS-interop + localStorage + workspace.setBg. Применяем, когда
+    // юзер перестал двигать (300 мс); число в лейбле обновляется сразу (@bind).
+    private System.Threading.Timer? _bgPersistTimer;
+
+    private void ScheduleBgPersist()
+    {
+        _bgPersistTimer?.Dispose();
+        _bgPersistTimer = new System.Threading.Timer(
+            _ =>
+            {
+                // Тикер мог дожить до удаления страницы: InvokeAsync на удалённом
+                // компоненте — ObjectDisposedException, а необработанное исключение
+                // в колбэке таймера роняет пул-поток. Сохранение косметики не
+                // критично — гасим (Dispose выше не дождётся запущенный колбэк).
+                try { _ = InvokeAsync(PersistBgAsync); }
+                catch (ObjectDisposedException) { }
+            },
+            null, 300, System.Threading.Timeout.Infinite);
     }
 
     // ── Пространство: расталкивание нод (separation) ────────────────────────
@@ -3010,6 +3089,7 @@ else if (Tab == TabUi)
         Gateway.Changed -= OnRoutingChanged;
         Routing.Changed -= OnRoutingChanged;
         Slots.QueueChanged -= OnRoutingChanged;
+        _bgPersistTimer?.Dispose();
     }
 
     // ── Интерфейс (CHAT_STYLE_EDGES волна 3) ──────────────────────────────
@@ -3045,6 +3125,10 @@ else if (Tab == TabUi)
     // и attention.js, и этот чекбокс).
     private int _notificationsMax = 10;
     private string _notificationsPosition = "top";
+
+    // Стиль отображения TODO-плана агента (T-5): «canvas» — нода на канвасе
+    // (дефолт), «panel» — панель (историческое поведение). UiPrefs.TodoStyle.
+    private string _todoStyle = "canvas";
     private bool _attentionSounds = true;
     private const string AttentionMuteKey = "shoggoth.attention-mute-v1";
 
@@ -3346,6 +3430,7 @@ else if (Tab == TabUi)
             _attentionStickerSize = Math.Clamp(prefs.AttentionStickerSize, 24, 160);
             _notificationsMax = Math.Clamp(prefs.NotificationsMax, 3, 50);
             _notificationsPosition = prefs.NotificationsPosition == "bottom" ? "bottom" : "top";
+            _todoStyle = prefs.TodoStyle == "panel" ? "panel" : "canvas";
 
             // Звук внимания: хранится инверсией (mute=true → звук выкл).
             // attention.js читает ключ через JSON.parse: сырое true/false →
@@ -3396,6 +3481,7 @@ else if (Tab == TabUi)
                     AttentionStickerSize = _attentionStickerSize,
                     NotificationsMax = _notificationsMax,
                     NotificationsPosition = _notificationsPosition,
+                    TodoStyle = _todoStyle,
                 }));
             status = "Настройка сохранена (этот браузер).";
         }
@@ -3577,6 +3663,7 @@ else if (Tab == TabUi)
         // Memory-страховка: Sanitize гарантирует положительное — делить можно смело.
         FormMultimodalUploadMb = (int)(Limits.Multimodal.MaxUploadBytes / (1024 * 1024));
         FormMultimodalImageTokens = Limits.Multimodal.ImageTokenEstimate;
+        FormMultimodalMaxFiles = Limits.Multimodal.MaxFilesPerPick;
         FormMultimodalMimes = string.Join(", ", Limits.Multimodal.AllowedMimeTypes);
         FormAutoCapEnabled = Limits.AutoCap.Enabled;
         FormAutoCapThresholdKb = Limits.AutoCap.ThresholdChars / 1024;
@@ -3598,6 +3685,7 @@ else if (Tab == TabUi)
             || FormLoadMaxImages is 0 or < -1 || FormPtyReadDefaultKb is 0 or < -1
             || FormBrowserExtractDefault is 0 or < -1 || FormBrowserExtractMax is 0 or < -1
             || FormBrowserWaitMaxMs is 0 or < -1
+            || FormMultimodalMaxFiles is 0 or < -1
             || FormReadMaxFileMb <= 0 || FormGrepMaxFileMb <= 0 || FormGrepMatchTimeout <= 0
             || FormWebFetchMaxRedirects <= 0 || FormWebFetchMaxUrlLength <= 0
             || FormShellMaxDetachedRecords <= 0
@@ -3663,6 +3751,7 @@ else if (Tab == TabUi)
         Limits.Browser.WaitMaxTimeoutMs = FormBrowserWaitMaxMs;
         Limits.Multimodal.MaxUploadBytes = FormMultimodalUploadMb * 1024L * 1024L;
         Limits.Multimodal.ImageTokenEstimate = FormMultimodalImageTokens;
+        Limits.Multimodal.MaxFilesPerPick = FormMultimodalMaxFiles;
         Limits.Multimodal.AllowedMimeTypes = ParseToolList(FormMultimodalMimes);
         // Пустой whitelist/мусор → дефолты («просрать лимиты невозможно»):
         // синглтон в памяти не должен остаться с пустым списком до рестарта.

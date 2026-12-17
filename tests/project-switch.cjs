@@ -86,6 +86,7 @@ async function check() {
   const sides = await run(`[...${agentHeader}.querySelectorAll('.popup-group, .badge[class*="state-"]')]
     .map(e => [e.matches('.popup-group') ? 'menu' : 'state', e.closest('.ws-header-actions') ? 'right' : 'left'])`)
   assert.deepEqual(sides, [['menu','left'], ['state','right']])
+  assert.equal(await run(`${agentHeader}.closest('.ws-node').querySelector('.ws-node-footer button.btn-danger')?.disabled`), true)
   await run(`${agentHeader}.querySelector('[aria-label="Операции над нодой"]').click()`)
   await until(() => run(`!!${agentHeader}.querySelector('.popup-menu')`), 'node menu')
   assert.ok(await run(`${agentHeader}.querySelector('.popup-menu').getBoundingClientRect().left >=

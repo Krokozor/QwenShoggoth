@@ -17,10 +17,10 @@ public class ToolbarTests
     {
         var resolved = ToolbarWidgetRegistry.Resolve(ToolbarWidgetRegistry.WorkspaceNode, null);
 
-        Assert.Equal(8, resolved.Count);
+        Assert.Equal(7, resolved.Count);
         Assert.Equal(new[] { "attention", "state", "slot" },
             resolved.Where(w => w.Side == ToolbarSide.Left).Select(w => w.Descriptor.Id));
-        Assert.Equal(new[] { "stop", "browser", "menu", "collapse", "openchat" },
+        Assert.Equal(new[] { "browser", "menu", "collapse", "openchat" },
             resolved.Where(w => w.Side == ToolbarSide.Right).Select(w => w.Descriptor.Id));
         Assert.All(resolved, w => Assert.True(w.Visible));
     }
@@ -50,7 +50,7 @@ public class ToolbarTests
         Assert.Equal(new[] { "attention", "slot", "menu" },
             resolved.Where(w => w.Side == ToolbarSide.Left && w.Visible)
                 .Select(w => w.Descriptor.Id));
-        Assert.Equal(new[] { "stop", "collapse", "openchat", "state" },
+        Assert.Equal(new[] { "collapse", "openchat", "state" },
             resolved.Where(w => w.Side == ToolbarSide.Right && w.Visible)
                 .Select(w => w.Descriptor.Id));
         Assert.False(resolved.Single(w => w.Descriptor.Id == "browser").Visible);

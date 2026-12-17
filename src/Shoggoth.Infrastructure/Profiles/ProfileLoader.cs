@@ -114,7 +114,7 @@ public static class ProfileLoader
           "allowedTools": [],
           "deniedTools": [],
           "serverPreference": [],
-          "limits": { "temperature": 0.3, "maxTokens": 4096 }
+          "limits": { "maxTokens": 4096 }
         }
         """;
 
@@ -128,7 +128,7 @@ public static class ProfileLoader
           "allowedTools": [],
           "deniedTools": ["rebuild_harness"],
           "serverPreference": [],
-          "limits": { "temperature": 0.3, "maxTokens": 4096 }
+          "limits": { "maxTokens": 4096 }
         }
         """;
 
@@ -142,7 +142,7 @@ public static class ProfileLoader
           "allowedTools": [],
           "deniedTools": ["create_task", "list_tasks", "move_task", "assign_task", "spawn_agent", "kill_agent", "send_to_agent", "list_agents", "set_slot_priority", "set_agent_sampling", "agent_status", "read_agent", "delegate_task", "merge_branch", "review_task", "rebuild_harness"],
           "serverPreference": [],
-          "limits": { "temperature": 0.2, "maxTokens": 4096 }
+          "limits": { "maxTokens": 4096 }
         }
         """;
 }

@@ -127,7 +127,7 @@ public sealed class AgentLoopRequest
     /// </summary>
     public int MaxEmptyRerolls { get; init; } = 2;
 
-    public double Temperature { get; init; } = 0.2;
+    public double? Temperature { get; init; }
 
     public int MaxTokens { get; init; } = 4096;
 
