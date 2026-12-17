@@ -79,6 +79,40 @@ async function check() {
   assert.equal((await api('/api/board', {title:'Beta-title', description:'Beta-description'})).id, 'T-1')
   await api('/api/projects', {name:'Project Alpha'})
   assert.equal((await api('/api/board', {title:'Alpha-title', description:'Alpha-description'})).id, 'T-1')
+
+  async function openWorkspace(route) {
+    await send('Page.navigate', {url: origin + route})
+    await until(() => run(`location.pathname === '${route}' && document.querySelector('.ws-world')?.style.transform`), 'Workspace')
+  }
+  const rect = selector => run(`document.querySelector('${selector}').getBoundingClientRect().toJSON()`)
+  async function nodeBox() {
+    const {x, y, width, height} = await rect('.ws-node')
+    return {x, y, width, height}
+  }
+  async function drag(selector, dx, dy) {
+    const box = await rect(selector)
+    const x = box.x + box.width / 2
+    const y = box.y + 4 // Верхний отступ заголовка свободен от кнопок.
+    const mouse = (type, x, y, buttons) => send('Input.dispatchMouseEvent', {type, x, y, button:'left', buttons, clickCount:1})
+    await mouse('mousePressed', x, y, 1)
+    await mouse('mouseMoved', x + dx, y + dy, 1)
+    await mouse('mouseReleased', x + dx, y + dy, 0)
+  }
+
+  // Первая ручная правка узла — размер. Сохранённых координат ещё нет.
+  await send('Emulation.setDeviceMetricsOverride', {width:1440, height:1000, deviceScaleFactor:1, mobile:false})
+  await openWorkspace('/workspace')
+  const {x, y, width, height} = await nodeBox()
+  await drag('.ws-resize', 80, 20)
+  const resized = {x, y, width:width + 80, height:height + 20}
+  assert.deepEqual(await nodeBox(), resized)
+  await drag('.ws-node-header', 120, 16) // Оставляем зазор до узла закреплённых файлов.
+  const moved = {...resized, x:x + 120, y:y + 16}
+  assert.deepEqual(await nodeBox(), moved, 'First drag after resize')
+  await openWorkspace('/')
+  assert.deepEqual(await nodeBox(), moved, 'Workspace geometry after reopening')
+  await send('Emulation.clearDeviceMetricsOverride')
+
   await send('Page.navigate', {url: origin + '/tasks/T-1'})
   const editTitle = "document.querySelector('.form-grid label input:not([type])')?.value"
   await until(async () => await run(editTitle) === 'Alpha-title', 'Alpha form')
