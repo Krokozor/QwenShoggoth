@@ -256,22 +256,29 @@ else
                     }
                 </div>
             }
-            <MessageView Message="message"
-                         Conversation="conversation"
-                         Session="session"
-                         Editing="@(editingId == message.Id)"
-                         EditContent="@editContent"
-                         EditReasoning="@editReasoning"
-                         CanEditHistory="@(session is { } es && !es.Running && !es.Compacting)"
-                         ShowSignatures="ShowSignatures"
-                         HideToolMessages="@(hideToolMessages && _target?.Id != message.Id && _target?.AssistantId != message.Id)"
-                         OnEditReasoningInput="OnEditReasoningInput"
-                         OnEditContentInput="OnEditContentInput"
-                         OnSaveEdit="SaveEdit"
-                         OnCancelEdit="CancelEdit"
-                         OnStartEdit="StartEdit"
-                         OnRollback="Rollback"
-                         OnReroll="Reroll" />
+            @* Анимация появления — ТОЛЬКО на новых сообщениях (T-4): класс
+               вешается на обёртку при первом рендере нового id и снимается
+               через 300 мс. Иначе CSS-анимация проигрывалась бы на каждом
+              MessageView при каждой перерисовке (тики стрима, Hub-события) —
+               весь чат мигал при каждом новом сообщении (инцидент 2026-12-17). *@
+            <div class="@(_seenMessageIds.Add(message.Id) ? "msg-enter" : "")">
+                <MessageView Message="message"
+                             Conversation="conversation"
+                             Session="session"
+                             Editing="@(editingId == message.Id)"
+                             EditContent="@editContent"
+                             EditReasoning="@editReasoning"
+                             CanEditHistory="@(session is { } es && !es.Running && !es.Compacting)"
+                             ShowSignatures="ShowSignatures"
+                             HideToolMessages="@(hideToolMessages && _target?.Id != message.Id && _target?.AssistantId != message.Id)"
+                             OnEditReasoningInput="OnEditReasoningInput"
+                             OnEditContentInput="OnEditContentInput"
+                             OnSaveEdit="SaveEdit"
+                             OnCancelEdit="CancelEdit"
+                             OnStartEdit="StartEdit"
+                             OnRollback="Rollback"
+                             OnReroll="Reroll" />
+            </div>
         }
 
         @* Живой стрим текущего хода: размышления + печатающийся ответ. *@
@@ -572,6 +579,14 @@ else
     // чат двигать не должны). -1 — ещё не инициализирована (первый рендер).
     /// </summary>
     private int _lastMessageCount = -1;
+
+    /// <summary>
+    /// Id сообщений, уже отрисованных хотя бы раз (T-4): анимация появления
+    /// (<c>msg-enter</c>) вешается только на НОВЫЕ — иначе CSS-анимация
+    /// проигрывалась бы на каждом MessageView при каждой перерисовке (тики
+    /// стрима, Hub-события) и весь чат мигал при новом сообщении.
+    /// </summary>
+    private readonly HashSet<int> _seenMessageIds = [];
 
     // Память агента (слои L1/L2/L3) и компакция контекста.
     private bool memoryOpen;
