@@ -536,7 +536,9 @@ ProjectContainer Factory(
     // на хост (профиль общий), тулзы — per-project реестр.
     if (browserHub is not null)
     {
-        BrowserTools.RegisterAll(toolRegistry, browserHub, toolLimits);
+        // T-5 (владелец 2026-12-18): тулза настройки браузера агентом.
+        var configStore = new BrowserConfigStoreAdapter(browserFile);
+        BrowserTools.RegisterAll(toolRegistry, browserHub, toolLimits, configStore, browserFile);
     }
     ShellTools.RegisterAll(toolRegistry, toolLimits, shellService, detachedManager);
     if (OperatingSystem.IsWindows())

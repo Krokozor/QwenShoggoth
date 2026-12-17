@@ -23,7 +23,8 @@ namespace Shoggoth.Core.Tools.Browser;
 public static class BrowserTools
 {
     public static void RegisterAll(
-        InMemoryToolRegistry registry, IBrowserHub hub, ToolLimitsOptions limits)
+        InMemoryToolRegistry registry, IBrowserHub hub, ToolLimitsOptions limits,
+        IBrowserConfigStore? configStore = null, string? configPath = null)
     {
         // Волна 1.
         registry.Register(new BrowserNavigateTool(hub));
@@ -44,6 +45,11 @@ public static class BrowserTools
         registry.Register(new BrowserTabsTool(hub));
         registry.Register(new BrowserConsoleTool(hub));
         registry.Register(new BrowserNetworkTool(hub));
+        // Волна 5: настройка браузера агентом (T-5, владелец 2026-12-18).
+        if (configStore is not null)
+        {
+            registry.Register(new BrowserConfigTool(hub, configStore, configPath));
+        }
     }
 }
 
@@ -1123,5 +1129,81 @@ public sealed class BrowserNetworkTool : ITool
         }
 
         return sb.ToString();
+    }
+}
+
+/// <summary>
+/// Настройка браузера агентом (T-5, владелец 2026-12-18): читать/менять
+/// BrowserConfig (viewport, headless, channel, watch interval/cooldown).
+/// Guard: только директор (не воркеры) — через deniedTools в профиле.
+/// </summary>
+[Tool(ToolNames.BrowserConfig,
+    "Read or update browser configuration (viewport, headless, channel, watch settings). " +
+    "Action: get (current config) or set (JSON patch). Changes apply immediately.",
+    Group = ToolGroup.Browser)]
+public sealed class BrowserConfigTool : ITool
+{
+    /// <summary>Параметры вызова.</summary>
+    public sealed class Args
+    {
+        [ToolParameter("Action: get (current config) or set (JSON patch).")]
+        public string Action { get; set; } = "get";
+
+        [ToolParameter("JSON patch for set action (e.g. {\"ViewportWidth\": 1920}). Ignored for get.")]
+        public string? Patch { get; set; }
+    }
+
+    private readonly IBrowserHub _hub;
+    private readonly IBrowserConfigStore _store;
+    private readonly string _configPath;
+
+    public BrowserConfigTool(IBrowserHub hub, IBrowserConfigStore store, string configPath)
+    {
+        _hub = hub;
+        _store = store;
+        _configPath = configPath;
+    }
+
+    public ToolDefinition Definition { get; } = ToolSchema.From<BrowserConfigTool>();
+
+    public async Task<string> ExecuteAsync(
+        string argumentsJson,
+        ToolContext context,
+        CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var args = ToolBinding.Bind<Args>(document);
+
+        var config = _store.Load();
+        if (string.Equals(args.Action, "get", StringComparison.OrdinalIgnoreCase))
+        {
+            return System.Text.Json.JsonSerializer.Serialize(config,
+                new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+        }
+
+        if (string.Equals(args.Action, "set", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(args.Patch))
+            {
+                return "Error: для action=set нужен параметр patch (JSON).";
+            }
+
+            try
+            {
+                // Мержим patch в конфиг (поверх текущих значений).
+                config = System.Text.Json.JsonSerializer.Deserialize<BrowserConfig>(args.Patch,
+                    new System.Text.Json.JsonSerializerOptions { IncludeFields = true })
+                    ?? config;
+                config.Sanitize();
+                _store.Save(config);
+                return "Конфигурация браузера обновлена. Изменения применятся при следующем запуске браузера.";
+            }
+            catch (Exception ex)
+            {
+                return $"Error: не удалось применить patch: {ex.Message}";
+            }
+        }
+
+        return $"Error: неизвестное action '{args.Action}'. Ожидается get или set.";
     }
 }

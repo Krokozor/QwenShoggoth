@@ -90,6 +90,7 @@ public static class ToolNames
     public const string BrowserTabs = "browser_tabs";
     public const string BrowserConsole = "browser_console";
     public const string BrowserNetwork = "browser_network";
+    public const string BrowserConfig = "browser_config";
 
     // ── Терминальные (завершают ход, DESIGN.md §4.3) ─────────────────────────
     // report_done/ask_director удалены (DIRECTOR_PROTOCOL, волна 1): чистовой
