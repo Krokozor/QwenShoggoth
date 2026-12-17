@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text.Json;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
@@ -23,56 +24,141 @@ namespace Shoggoth.Core.Tests;
 /// Review flow: reject → возврат в работу + комментарии агенту;
 /// approve → цепочка мерджей агент→задача→base (или ожидание человека).
 /// </summary>
-public class ReviewServiceTests : IDisposable
+public class ReviewServiceTests(ReviewServiceTests.Snapshots snapshots)
+    : IClassFixture<ReviewServiceTests.Snapshots>, IDisposable
 {
-    private readonly string _root =
-        Path.Combine(Path.GetTempPath(), "shoggoth_review_" + Guid.NewGuid().ToString("N")[..8]);
-    private readonly GitService _git = new();
-    private readonly string _repo;
-    private readonly GitWorkspace _workspace;
-    private readonly FileEventLog _events;
-    private readonly KanbanService _kanban;
-    private readonly AgentSupervisor _supervisor;
-    private readonly ReviewService _review;
+    private static string NewRoot() =>
+        Path.Combine(Path.GetTempPath(), "shoggoth_review_" + Guid.NewGuid().ToString("N"));
 
-    public ReviewServiceTests()
+    private static string RepositoryPath(string root) => Path.Combine(root, "repo");
+
+    public sealed class Snapshots
     {
-        _repo = Path.Combine(_root, "repo");
-        Directory.CreateDirectory(_repo);
-        _git.RunAsync(_repo, ["init", "-b", "main"]).GetAwaiter().GetResult();
-        _git.RunAsync(_repo, ["config", "user.email", "test@shoggoth"]).GetAwaiter().GetResult();
-        _git.RunAsync(_repo, ["config", "user.name", "Shoggoth Test"]).GetAwaiter().GetResult();
-        File.WriteAllText(Path.Combine(_repo, "README.md"), "# test");
-        _git.RunAsync(_repo, ["add", "."]).GetAwaiter().GetResult();
-        _git.RunAsync(_repo, ["commit", "-m", "init"]).GetAwaiter().GetResult();
+        // Только снимок успешной проверки привязан к пути через ссылки worktree и CheckConfig.
+        // xUnit выполняет случаи класса последовательно.
+        internal string PassedRoot { get; } = NewRoot();
+        private byte[]? _initial;
+        private byte[]? _passed;
 
-        _workspace = new GitWorkspace(
+        internal void OpenRepository(GitService git, string root)
+        {
+            if (_initial is not null)
+            {
+                Restore(root, _initial);
+                return;
+            }
+
+            Assert.False(Directory.Exists(root));
+            var repo = RepositoryPath(root);
+            Directory.CreateDirectory(repo);
+            Run("init", "-b", "main");
+            Run("config", "user.email", "test@shoggoth");
+            Run("config", "user.name", "Shoggoth Test");
+            File.WriteAllText(Path.Combine(repo, "README.md"), "# test");
+            Run("add", ".");
+            Run("commit", "-m", "init");
+            _initial = Capture(root);
+
+            void Run(params string[] args)
+            {
+                var result = git.RunAsync(repo, args).GetAwaiter().GetResult();
+                Assert.True(result.Success, result.Combined);
+            }
+        }
+
+        internal void SavePassed() => _passed = Capture(PassedRoot);
+
+        internal bool TryRestorePassed()
+        {
+            if (_passed is null) return false;
+            Restore(PassedRoot, _passed);
+            return true;
+        }
+
+        private static byte[] Capture(string root)
+        {
+            using var stream = new MemoryStream();
+            ZipFile.CreateFromDirectory(root, stream, CompressionLevel.NoCompression, includeBaseDirectory: false);
+            return stream.ToArray();
+        }
+
+        private static void Restore(string root, byte[] snapshot)
+        {
+            Assert.False(Directory.Exists(root));
+            using var stream = new MemoryStream(snapshot, writable: false);
+            ZipFile.ExtractToDirectory(stream, root);
+        }
+    }
+
+    private string _root = NewRoot();
+    private string _repo => RepositoryPath(_root);
+    private readonly GitService _git = new();
+    private sealed record Services(GitWorkspace Workspace, FileEventLog Events, KanbanService Kanban,
+        AgentSupervisor Supervisor, ReviewService Review);
+    private Services? _services;
+    private Services Current => _services ??= OpenRepository();
+    private GitWorkspace _workspace => Current.Workspace;
+    private FileEventLog _events => Current.Events;
+    private KanbanService _kanban => Current.Kanban;
+    private AgentSupervisor _supervisor => Current.Supervisor;
+    private ReviewService _review => Current.Review;
+
+    private Services OpenRepository()
+    {
+        snapshots.OpenRepository(_git, _root);
+        return OpenServices();
+    }
+
+    private Services OpenServices()
+    {
+        var workspace = new GitWorkspace(
             _git, [new RepoConfig { Name = "main", Path = _repo }],
             Path.Combine(_root, "workspaces"));
 
         var store = new JsonFileStore(Path.Combine(_root, "data"));
-        _events = new FileEventLog(store);
-        _kanban = new KanbanService(new JsonTaskBoard(store), _events);
+        var events = new FileEventLog(store);
+        var kanban = new KanbanService(new JsonTaskBoard(store), events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => new ScriptedLlmClient());
-        _supervisor = new AgentSupervisor(
-            new InMemoryToolRegistry(), _events, _kanban, slots,
-            new FileAgentStore(store), gitWorkspace: _workspace);
-        _supervisor.RegisterProfile(new AgentProfile
+        var supervisor = new AgentSupervisor(
+            new InMemoryToolRegistry(), events, kanban, slots,
+            new FileAgentStore(store), gitWorkspace: workspace);
+        supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",
             Name = "Worker",
             SystemPrompt = "Ты — исполнитель.",
         });
-        _review = new ReviewService(_kanban, _workspace, _git, _supervisor, _events);
+        return new(workspace, events, kanban, supervisor, new ReviewService(kanban, workspace, _git, supervisor, events));
     }
 
+    private async Task<(TaskCard Card, AgentId Agent, MergeCheckResult Check)> PreparePassedAsync()
+    {
+        _root = snapshots.PassedRoot;
+        if (!snapshots.TryRestorePassed())
+        {
+            var (card, _) = await PrepareAsync();
+            await PassedAsync(card);
+            _events.Dispose();
+            snapshots.SavePassed();
+        }
+
+        _services = OpenServices();
+        ConfigureCheck("{results}");
+        Assert.Equal(1, _supervisor.RestoreSessions());
+        var restored = Assert.Single(_kanban.List());
+        var report = Assert.IsType<MergeCheckResult>(_review.LastMergeCheck(restored.Id));
+        AssertPassed(restored, report);
+        Assert.True(await _review.IsCurrentAsync(report));
+        return (restored, restored.Assignee!.Value, report);
+    }
+
+    [Trait("Category", "Slow")]
     [Fact, Trait("Priority", "P0")]
     public async Task MergeChecked_LostDeleteReplyDoesNotLeaveTheCardLocked()
     {
-        var (card, _) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, _, check) = await PreparePassedAsync();
         bool lost = false;
         var review = InterceptGit(args =>
         {
@@ -90,11 +176,11 @@ public class ReviewServiceTests : IDisposable
         Assert.Single(_events.Read(), e => e.Type == DomainEventTypes.ReviewMergedManually);
     }
 
+    [Trait("Category", "Slow")]
     [Fact, Trait("Priority", "P1")]
     public async Task MergeChecked_LegacyJournalDoesNotRepeatAnExistingFinalEvent()
     {
-        var (card, _) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, _, check) = await PreparePassedAsync();
         var interrupted = InterceptGit(args => args is ["update-ref", "--no-deref", "-d", _, _]
             ? new(false, -1, "", "cannot delete") : null);
         Assert.False((await interrupted.MergeCheckedAsync(card.Id, check.CheckId!)).Success);
@@ -113,6 +199,7 @@ public class ReviewServiceTests : IDisposable
         Assert.Single(_events.Read(), e => e.Type == DomainEventTypes.ReviewMergedManually);
     }
 
+    [Trait("Category", "Slow")]
     [Fact, Trait("Priority", "P0")]
     public async Task MergeChecked_UnfinishedPublicationPreventsAnotherCardAdvancingTheBase()
     {
@@ -172,11 +259,11 @@ public class ReviewServiceTests : IDisposable
         Name = "main", Path = _repo, MergeCheckCommand = command, MergeCheckTimeoutSeconds = timeout,
     });
 
+    [Trait("Category", "Slow")]
     [Fact, Trait("Priority", "P0")]
     public async Task MergeChecked_UnfinishedPublicationProtectsOnlyItsCardUntilRecovery()
     {
-        var (card, _) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, _, check) = await PreparePassedAsync();
         await FailDoneWriteAsync(card, check);
 
         TaskCard? Rename(TaskCard target) =>
@@ -190,6 +277,7 @@ public class ReviewServiceTests : IDisposable
         Assert.Equal("Правка", Rename(card)!.Title);
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeCheck_TitleEditInvalidatesTheReviewedRevision()
     {
@@ -203,6 +291,7 @@ public class ReviewServiceTests : IDisposable
         Assert.False(await _review.IsCurrentAsync(check));
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_AppliesExactlyTheTreeWithoutRerunningTheCommand()
     {
@@ -236,6 +325,7 @@ public class ReviewServiceTests : IDisposable
         }
     }
 
+    [Trait("Category", "Slow")]
     [Theory]
     [InlineData("revision")]
     [InlineData("assignee")]
@@ -246,8 +336,7 @@ public class ReviewServiceTests : IDisposable
     [InlineData("settings")]
     public async Task MergeChecked_RejectsMovedInputsWithoutChangingAnyBranch(string change)
     {
-        var (card, agent) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, agent, check) = await PreparePassedAsync();
         switch (change)
         {
             case "revision":
@@ -271,17 +360,18 @@ public class ReviewServiceTests : IDisposable
         await AssertRejectedAsync(card, check);
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_CancelledRetryCannotExposeOlderSuccess()
     {
-        var (card, _) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, _, check) = await PreparePassedAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             _review.CheckMergeAsync(card.Id, new TrxShell(cancel: true)));
         Assert.False(await _review.IsCurrentAsync(check));
         await AssertRejectedAsync(card, check);
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_RequiresTheIdShownEvenIfBothChecksPassed()
     {
@@ -294,11 +384,11 @@ public class ReviewServiceTests : IDisposable
         await AssertRejectedAsync(card, old);
     }
 
+    [Trait("Category", "Slow")]
     [Fact, Trait("Priority", "P0")]
     public async Task MergeChecked_CorruptLatestReportCannotExposeEarlierSuccess()
     {
-        var (card, _) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, _, check) = await PreparePassedAsync();
         Assert.True(await _review.IsCurrentAsync(check));
 
         _events.Append(new DomainEvent
@@ -311,11 +401,11 @@ public class ReviewServiceTests : IDisposable
         await AssertRejectedAsync(card, check);
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_FailedRetrySupersedesSuccessButAllowsManualMerge()
     {
-        var (card, _) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, _, check) = await PreparePassedAsync();
         var failed = await _review.CheckMergeAsync(card.Id, new TrxShell(exitCode: 1));
         Assert.Equal(MergeCheckStatus.Failed, failed.Status);
         Assert.False(await _review.IsCurrentAsync(check));
@@ -324,6 +414,7 @@ public class ReviewServiceTests : IDisposable
         Assert.True((await _review.MergeManuallyAsync(card.Id, "human")).Success);
     }
 
+    [Trait("Category", "Slow")]
     [Theory]
     [InlineData("CheckId")]
     [InlineData("Revision")]
@@ -331,8 +422,7 @@ public class ReviewServiceTests : IDisposable
     [InlineData("Tree")]
     public async Task MergeChecked_RequiresCompleteLatestRecordAndMatchingTree(string field)
     {
-        var (card, _) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, _, check) = await PreparePassedAsync();
         var payload = JsonSerializer.SerializeToNode(check, DomainJson.Options)!.AsObject();
         if (field == "Tree") payload[field] = await ResolveAsync("HEAD^{tree}");
         else Assert.True(payload.Remove(field));
@@ -344,6 +434,7 @@ public class ReviewServiceTests : IDisposable
         await AssertRejectedAsync(card, check);
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_TwoCardsOnOneBaseOnlyOneCanAdvance()
     {
@@ -358,13 +449,13 @@ public class ReviewServiceTests : IDisposable
         Assert.Single(_events.Read(), e => e.Type == DomainEventTypes.ReviewMergeStarted);
     }
 
+    [Trait("Category", "Slow")]
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task MergeChecked_PreservesLocalChanges(bool staged)
     {
-        var (card, _) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, _, check) = await PreparePassedAsync();
         var path = Path.Combine(_repo, "README.md");
         File.WriteAllText(path, "local");
         if (staged) Assert.True((await _git.RunAsync(_repo, ["add", "README.md"])).Success);
@@ -374,11 +465,11 @@ public class ReviewServiceTests : IDisposable
         Assert.Equal(index, await ResolveAsync(":README.md"));
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_IgnoredFileInTheWaySurvives()
     {
-        var (card, _) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, _, check) = await PreparePassedAsync();
         File.AppendAllText(Path.Combine(_repo, ".git", "info", "exclude"), "\nfeature.txt\n");
         var path = Path.Combine(_repo, "feature.txt");
         File.WriteAllText(path, "local");
@@ -407,6 +498,7 @@ public class ReviewServiceTests : IDisposable
         }
     }
 
+    [Trait("Category", "Slow")]
     [Theory, Trait("Priority", "P0")]
     [InlineData("check")]
     [InlineData("manual")]
@@ -415,8 +507,7 @@ public class ReviewServiceTests : IDisposable
     [InlineData("base")]
     public async Task MergeChecked_PendingPublicationRequiresRecovery(string action)
     {
-        var (card, agent) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, agent, check) = await PreparePassedAsync();
         await FailDoneWriteAsync(card, check);
         await CommitLateAsync(agent);
         var head = await ResolveAsync("HEAD");
@@ -457,11 +548,11 @@ public class ReviewServiceTests : IDisposable
         Assert.Single(_events.Read(), e => e.Type == DomainEventTypes.ReviewMergeStarted);
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_DoneWriteFailed_RecoversAfterRestartDespiteLateCommit()
     {
-        var (card, agent) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, agent, check) = await PreparePassedAsync();
         await FailDoneWriteAsync(card, check);
 
         var head = await ResolveAsync("HEAD");
@@ -488,11 +579,11 @@ public class ReviewServiceTests : IDisposable
         Assert.Single(log.Read(), e => e.Type == DomainEventTypes.ReviewMergedManually);
     }
 
+    [Trait("Category", "Slow")]
     [Fact, Trait("Priority", "P0")]
     public async Task MergeChecked_RecoveryRejectsDifferentBaseCommitWithIdenticalTree()
     {
-        var (card, _) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, _, check) = await PreparePassedAsync();
         await FailDoneWriteAsync(card, check);
         Assert.True(await _review.CanCompleteCheckedAsync(check));
         var published = await ResolveAsync("HEAD");
@@ -512,13 +603,13 @@ public class ReviewServiceTests : IDisposable
         Assert.DoesNotContain(_events.Read(), e => e.Type == DomainEventTypes.ReviewMergedManually);
     }
 
+    [Trait("Category", "Slow")]
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task MergeChecked_AtomicUpdateRejectsMovedSourceAtPublication(bool task)
     {
-        var (card, agent) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, agent, check) = await PreparePassedAsync();
         var name = task ? GitWorkspace.GetTaskBranch(card.Id) : GitWorkspace.GetAgentBranch(card.Id, agent.Value);
         var moved = task ? check.Inputs.Agent : check.Inputs.Base;
         bool intercepted = false;
@@ -543,14 +634,14 @@ public class ReviewServiceTests : IDisposable
         Assert.Empty((await _git.RunAsync(_repo, ["for-each-ref", "refs/shoggoth/checked/"])).Output);
     }
 
+    [Trait("Category", "Slow")]
     [Theory]
     [InlineData("local")]
     [InlineData("staged")]
     [InlineData("commit")]
     public async Task MergeChecked_ExternalWriterAtPublicationKeepsItsChanges(string change)
     {
-        var (card, _) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, _, check) = await PreparePassedAsync();
         var path = Path.Combine(_repo, "feature.txt");
         string? externalHead = null, externalIndex = null;
         var review = InterceptGit(args =>
@@ -576,13 +667,13 @@ public class ReviewServiceTests : IDisposable
         else Assert.True(await _review.CanCompleteCheckedAsync(check));
     }
 
+    [Trait("Category", "Slow")]
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task MergeChecked_EarlyInputFailureInvalidatesSuccess(bool cancel)
     {
-        var (card, _) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, _, check) = await PreparePassedAsync();
         var shell = new TrxShell();
         var review = InterceptGit(args =>
         {
@@ -601,6 +692,7 @@ public class ReviewServiceTests : IDisposable
         await AssertRejectedAsync(card, check);
     }
 
+    [Trait("Category", "Slow")]
     [Theory]
     [InlineData("clean")]
     [InlineData("staged")]
@@ -610,8 +702,7 @@ public class ReviewServiceTests : IDisposable
     [InlineData("branch")]
     public async Task MergeChecked_ResumeCheckoutOnlyFromCleanOriginalState(string state)
     {
-        var (card, agent) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, agent, check) = await PreparePassedAsync();
         var review = InterceptGit(args => args[0] == "read-tree" && !args.Contains("--dry-run")
             ? new(false, 1, "", "simulated checkout interruption") : null);
         var partial = await review.MergeCheckedAsync(card.Id, check.CheckId!);
@@ -657,11 +748,11 @@ public class ReviewServiceTests : IDisposable
         }
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_CompleteFinalJournalWhenCardAlreadyDone()
     {
-        var (card, _) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, _, check) = await PreparePassedAsync();
         var review = new ReviewService(_kanban, _workspace, _git, _supervisor, new FailFinalEvent(_events));
         Assert.False((await review.MergeCheckedAsync(card.Id, check.CheckId!)).Success);
         var done = _kanban.Find(card.Id)!;
@@ -700,11 +791,11 @@ public class ReviewServiceTests : IDisposable
         Assert.Single(_events.Read(), e => e.Type == DomainEventTypes.ReviewMergedManually);
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_RecoverySurvivesRotationWithoutEnablingStaleMerge()
     {
-        var (card, agent) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, agent, check) = await PreparePassedAsync();
         var review = InterceptGit(args => args[0] == "read-tree" && !args.Contains("--dry-run")
             ? new(false, 1, "", "interrupted") : null);
         Assert.False((await review.MergeCheckedAsync(card.Id, check.CheckId!)).Success);
@@ -744,11 +835,11 @@ public class ReviewServiceTests : IDisposable
         Assert.False(await restarted.CanCompleteCheckedAsync(check));
     }
 
+    [Trait("Category", "Slow")]
     [Fact]
     public async Task MergeChecked_IntentAndMatchingHeadAloneCannotProvePublication()
     {
-        var (card, _) = await PrepareAsync();
-        var check = await PassedAsync(card);
+        var (card, _, check) = await PreparePassedAsync();
         var review = InterceptGit(args => args[0] == "update-ref"
             ? new(false, 1, "", "transaction rejected") : null);
         Assert.False((await review.MergeCheckedAsync(card.Id, check.CheckId!)).Success);
@@ -809,10 +900,15 @@ public class ReviewServiceTests : IDisposable
     {
         ConfigureCheck("{results}");
         var check = await _review.CheckMergeAsync(card.Id, shell ?? new TrxShell());
+        AssertPassed(card, check);
+        return check;
+    }
+
+    private static void AssertPassed(TaskCard card, MergeCheckResult check)
+    {
         Assert.Equal(MergeCheckStatus.Passed, check.Status);
         Assert.True(check.CanMerge);
         Assert.Equal(card.Revision, check.Revision);
-        return check;
     }
 
     private async Task AssertRejectedAsync(TaskCard card, MergeCheckResult check)
@@ -1220,8 +1316,15 @@ public class ReviewServiceTests : IDisposable
 
     public void Dispose()
     {
-        try { Directory.Delete(_root, true); }
-        catch { /* уборка фикстуры — не критична */ }
+        _services?.Events.Dispose();
+        if (!Directory.Exists(_root)) return;
+        // Git for Windows создаёт объекты только для чтения.
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (var file in new DirectoryInfo(_root).EnumerateFiles("*", SearchOption.AllDirectories))
+                if (file.IsReadOnly) file.IsReadOnly = false;
+        }
+        Directory.Delete(_root, recursive: true);
     }
 }
 

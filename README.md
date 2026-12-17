@@ -257,12 +257,31 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Convert-ZipToGit.ps1 -
 
 ## Тесты
 
-1236 юнит-тестов (xunit), включая guard-тесты слоёв (домен не ссылается на
-infra/UI) и e2e-сценарии на скриптованном LLM без сети:
+Обычный `dotnet test`, CI и самосборка с включёнными тестами запускают
+набор без категории `Slow`. В нём остаются проверки слоёв, сценарии со
+скриптованным LLM, чтение TRX, допуск отчёта к слиянию и правила канбана.
 
 ```bash
-dotnet test
+# Обычный запуск
+dotnet test Shoggoth.slnx -c Release
+
+# Включая долгие сценарии
+dotnet test Shoggoth.slnx -c Release -p:IncludeSlowTests=true
+
+# Только долгие сценарии
+dotnet test tests/Shoggoth.Core.Tests -c Release --filter "Category=Slow"
 ```
+
+В `Slow` входят только интеграционные проверки из [PR #75](https://github.com/Krokozor/QwenShoggoth/pull/75)
+в `ReviewServiceTests`. Они проверяют [слияние](docs/merge-check.md) с реальным Git,
+включая совпадение дерева, изменение исходных веток при публикации,
+устаревание отчёта после правки заголовка и восстановление после сбоя.
+Ранее существовавшие проверки Git и регрессий остаются в обычном наборе.
+Используйте Windows для сценариев с cmd.
+
+Фильтр по умолчанию задаёт проект Core для `dotnet test` с VSTest.
+Явный `--filter` заменяет его, поэтому отдельный тест можно запустить по
+имени. В IDE при прямом запуске через адаптер набор может отличаться.
 
 ## Документация
 
