@@ -100,6 +100,24 @@ async function check() {
   assert.equal(after.title, 'Beta-title', 'A draft from Alpha overwrote Beta')
   assert.equal(after.description, 'Beta-description')
   assert.equal(draft, 'Beta-title', 'The form did not switch projects')
+
+  const agent = await api('/api/agents', {name:'Process test', profileId:'worker', persistent:true})
+  const detach = path.join(dataDir, 'projects', beta.id, 'agents', agent.id, 'detach')
+  fs.mkdirSync(detach, {recursive:true})
+  const child = spawn(process.execPath, ['-e', 'process.stdin.resume()'], {windowsHide:true})
+  const row = `[...document.querySelectorAll('.data-table tbody tr')].find(r => r.cells[0].innerText === '${child.pid}')`
+  try {
+    const record = {Pid:child.pid, Command:'node', StartedAt:new Date().toISOString(), Alive:true}
+    fs.writeFileSync(path.join(detach, 'processes.json'), JSON.stringify([record]))
+    await send('Page.navigate', {url: origin + '/processes'})
+    await until(() => run(`!!window.uiPrefs?._handler && /жив.*убить/s.test(${row}?.innerText)`), 'live process')
+  } finally {
+    child.stdin.end()
+  }
+  await until(() => run(`${row}?.innerText.includes('вышел')`), 'process exit without refresh')
+  assert.doesNotMatch(await run(`${row}.innerText`), /убить/)
+  await run("document.querySelector('.notif-toggle').click()")
+  await until(() => run(`document.querySelector('a.notif-text[href="/processes"]')?.innerText.includes('pid ${child.pid} ')`), 'exit link')
 }
 
 check().catch(error => {
