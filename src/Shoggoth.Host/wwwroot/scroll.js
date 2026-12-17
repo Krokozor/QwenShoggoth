@@ -8,11 +8,54 @@
 // оно дёргало чат на любой патч DOM (тики стрима, resize, перерисовки) и
 // конфликтовало со скроллом пользователя. Теперь перемещение вниз — только
 // по факту нового сообщения, явным решением сервера.
+//
+// Докручивание (фикс «не до конца»): сервер дёргает scrollToBottom ДО того,
+// как Blazor вставит новый DOM-узел, а высота растёт ещё и от картинок/
+// подсветки ко後 — одного присваивания scrollTop не хватает. Поэтому после
+// вызова container держится у низа короткой rAF-петлёй (до 500 мс): пока
+// высота контента ещё меняется, низ догоняется. Ручное движение пользователя
+// (колесо/тач/клавиши) сразу отменяет докручивание — как и договаривались:
+// автоскролл только по факту нового сообщения, не вопреки пользователю.
 
 window.scrollToBottom = function (id) {
     const el = document.getElementById(id);
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
+
+    const settle = () => { el.scrollTop = el.scrollHeight; };
+    settle();
+
+    // Двойной rAF: первый кадр — Blazor ещё не вставил новый узел, второй —
+    // уже вставил; петля добивает низ, пока высота не стабилизируется.
+    let frames = 0;
+    let lastHeight = -1;
+    let cancelled = false;
+
+    const cancel = () => { cancelled = true; };
+    const opts = { passive: true, capture: true };
+    window.addEventListener('wheel', cancel, opts);
+    window.addEventListener('touchstart', cancel, opts);
+    window.addEventListener('keydown', cancel, opts);
+
+    const cleanup = () => {
+        window.removeEventListener('wheel', cancel, opts);
+        window.removeEventListener('touchstart', cancel, opts);
+        window.removeEventListener('keydown', cancel, opts);
+    };
+
+    const tick = () => {
+        if (cancelled) { cleanup(); return; }
+        if (++frames > 30) { cleanup(); return; } // ~500 мс при 60 fps
+        if (el.scrollHeight !== lastHeight) {
+            lastHeight = el.scrollHeight;
+            settle();
+        } else if (frames > 2) {
+            // Высота стабильна пару кадров — докрутили, отцепляемся.
+            cleanup();
+            return;
+        }
+        requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(() => requestAnimationFrame(tick));
 };
 
 // ── localStorage-хелперы ─────────────────────────────────────────────────────

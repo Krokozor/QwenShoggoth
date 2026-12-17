@@ -740,6 +740,28 @@ textarea { resize: vertical; min-height: 60px; }
     background: var(--panel-2);
 }
 
+/* Эстетика появления: новое сообщение мягко въезжает снизу вместо
+   мгновенного спампа. Blazor diff не пересоздаёт существующие узлы,
+   поэтому анимация срабатывает только на реально новых (дочерние
+   элементы при ре-рендере её не наследуют). Семантика как у ws-node:
+   .motion-override на <html> (опция «игнорировать reduced-motion») —
+   анимация ВСЕГДА; иначе — только если система не просит
+   prefers-reduced-motion. */
+html.motion-override .chat-message {
+    animation: msg-in 220ms ease-out;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    html:not(.motion-override) .chat-message {
+        animation: msg-in 220ms ease-out;
+    }
+}
+
+@keyframes msg-in {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: none; }
+}
+
 .chat-message.role-system { border-left-color: var(--muted); }
 .chat-message.role-user { border-left-color: var(--accent); }
 .chat-message.role-assistant { border-left-color: var(--ok); }
