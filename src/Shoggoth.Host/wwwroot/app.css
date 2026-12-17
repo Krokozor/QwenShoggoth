@@ -4859,3 +4859,15 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     max-width: 100%;
 }
 
+/* ── Drag&drop файлов в композер: подсветка поля ───────────────────────────
+   scroll.js вешает класс на dragover (только когда тащат файлы) и снимает на
+   dragleave/drop/dragend. Пунктирный акцент — отличается от фокуса (сплошной
+   акцент). Селектор в конце файла: специфичность (0,1,1) при более поздней
+   позиции перебивает border всех трёх композеров (.chat-input, .agent-send,
+   .ws-node-footer). color-mix без поддержки браузером просто отбрасывается —
+   останется фон из правил композера. */
+textarea.paste-drop-hover {
+    border: 1px dashed var(--accent);
+    background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+}
+

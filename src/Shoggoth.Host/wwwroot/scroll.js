@@ -175,7 +175,7 @@ window.downloadFile = function (filename, content) {
     URL.revokeObjectURL(url);
 };
 
-// ── Вставка файлов из буфера в поле ввода чата (Ctrl+V) ───────────────────────
+// ── Вставка и перетаскивание файлов в поле ввода чата (Ctrl+V / drag&drop) ────
 //
 // Blazor-события не несут данные буфера обмена, поэтому paste перехватывается
 // здесь: ЛЮБОЙ файл (картинка, документ из проводника, скриншот) грузится на
@@ -183,6 +183,9 @@ window.downloadFile = function (filename, content) {
 // whitelist станет multimodal-вложением, прочее — анонсом <attachment> (агент
 // читает read_file'ом). Валидация (размер) и сохранение в uploads/ — на
 // сервере. Текст/выделение не трогаем — обычная вставка работает как обычно.
+//
+// Файлы, перетащенные в поле (drag&drop), идут тем же путём загрузки
+// (uploadFilesToComposer) — отдельный транспорт не нужен.
 //
 // Два режима привязки:
 // - пер-элементный: chatPaste.attach(el, ref) — страница чата агента
@@ -218,51 +221,43 @@ window.chatPaste = {
     },
 };
 
-document.addEventListener('paste', async (e) => {
-    const el = e.target;
-    if (!(el instanceof HTMLTextAreaElement)) {
-        return;
-    }
+// Мостик к глобальной доске уведомлений (NotificationService через
+// NotificationPanel): .NET-сторона регистрируется здесь, а JS постит подсказки,
+// не зная про страницы/компоненты. Не зарегистрирован — тихий no-op. Используется,
+// например, для подсказки «файл из буфера не читается» при вставке в чат.
+window.chatNotify = {
+    _ref: null,
+    register(ref) {
+        this._ref = ref;
+    },
+    unregister() {
+        this._ref = null;
+    },
+    notify(source, text, severity) {
+        if (this._ref) {
+            this._ref.invokeMethodAsync('Notify', source, text, severity)
+                .catch(() => { /* circuit мёртв — подсказка не критична */ });
+        }
+    },
+};
 
+// Общая загрузка файлов в буфер вложений — используется и Ctrl+V (paste), и
+// drag&drop. Разрешает целевого агента (data-paste-agent) и способ доставки
+// метаданных: пер-элементный ref (AgentChat → OnUploadedFile) либо page-level
+// (Agents/Workspace → OnUploadedFileForAgent). Сервер валидирует размер и
+// пишет файл в uploads/, сюда приходят только метаданные.
+async function uploadFilesToComposer(files, el) {
     const elementRef = el.__chatPasteRef;
-    const agentId = el.dataset.pasteAgent;
+    const target = el.dataset.pasteAgent;
     const pageRef = window.chatPaste._pageRef;
-    if (!elementRef && (agentId === undefined || !pageRef)) {
+    // Целевой агент нужен для URL загрузки; доставить метаданные — пер-элементным
+    // ref либо page-level. Нет цели или некуда доставить — загружать некуда.
+    if (!target || (!elementRef && !pageRef)) {
         return;
     }
-
-    const items = e.clipboardData ? e.clipboardData.items : null;
-    if (!items) {
-        return;
-    }
-
-    // Файлы из буфера: копия из проводника, скриншоты — всё приходит как file.
-    const files = [];
-    for (const item of items) {
-        if (item.kind !== 'file') {
-            continue;
-        }
-        const file = item.getAsFile();
-        if (file) {
-            files.push(file);
-        }
-    }
-    if (files.length === 0) {
-        return;
-    }
-
-    // Файлы — в вложения, не в текст: гасим дефолтную вставку.
-    e.preventDefault();
 
     for (const file of files) {
         try {
-            // Целевой агент: page-level — из атрибута textarea; пер-элементный —
-            // страница кладёт его в data-paste-agent при attach (AgentChat).
-            const target = agentId || el.dataset.pasteAgent;
-            if (!target) {
-                continue;
-            }
-
             const form = new FormData();
             form.append('file', file, file.name || 'paste');
             const response = await fetch(`/api/agents/${encodeURIComponent(target)}/attachments`, {
@@ -294,6 +289,115 @@ document.addEventListener('paste', async (e) => {
             console.error('chatPaste: не удалось загрузить файл в буфер вложений', err);
         }
     }
+}
+
+document.addEventListener('paste', async (e) => {
+    const el = e.target;
+    if (!(el instanceof HTMLTextAreaElement)) {
+        return;
+    }
+
+    const items = e.clipboardData ? e.clipboardData.items : null;
+    if (!items) {
+        return;
+    }
+
+    // Файлы из буфера: копия из проводника, скриншоты — всё приходит как file.
+    const files = [];
+    let sawFileItem = false;
+    for (const item of items) {
+        if (item.kind !== 'file') {
+            continue;
+        }
+        sawFileItem = true;
+        const file = item.getAsFile();
+        if (file) {
+            files.push(file);
+        }
+    }
+    if (files.length === 0) {
+        // Браузер сообщил о файле, но байты не отдал (буфер вернул ссылку, а не
+        // данные) — подсказка про кнопку 📄 через глобальную доску. Обычная
+        // вставка текста (file-item'ов нет) — не наш случай, молча выходим.
+        if (sawFileItem) {
+            window.chatNotify?.notify('Вложения',
+                'Браузер не отдал файл из буфера — прикрепите его кнопкой 📄.',
+                'warning');
+        }
+        return;
+    }
+
+    // Файлы — в вложения, не в текст: гасим дефолтную вставку.
+    e.preventDefault();
+    await uploadFilesToComposer(files, el);
+});
+
+// Drag&drop файлов в поле ввода — тот же путь загрузки, что и у Ctrl+V.
+// dragover обязан preventDefault'иться, иначе браузер не разрешит drop.
+// Реагируем только на привязанные композеры (есть ref или data-paste-agent),
+// чтобы не мешать перетаскиванию нод в Workspace.
+
+// Визуальная подсветка поля: класс вешаем на dragover (только когда тащат
+// ФАЙЛЫ), снимаем на dragleave/drop/dragend — куда бы перетаскивание ни
+// закончилось. Стиль — textarea.paste-drop-hover в app.css.
+let dropHoverEl = null;
+
+function setDropHover(el) {
+    if (dropHoverEl === el) {
+        return;
+    }
+    if (dropHoverEl) {
+        dropHoverEl.classList.remove('paste-drop-hover');
+    }
+    dropHoverEl = el;
+    if (dropHoverEl) {
+        dropHoverEl.classList.add('paste-drop-hover');
+    }
+}
+
+document.addEventListener('dragover', (e) => {
+    const el = e.target;
+    if (!(el instanceof HTMLTextAreaElement)) {
+        return;
+    }
+    if (!el.__chatPasteRef && !el.dataset.pasteAgent) {
+        return;
+    }
+    e.preventDefault();
+    if (e.dataTransfer) {
+        e.dataTransfer.dropEffect = 'copy';
+    }
+    // Подсвечиваем только файловый drag: types читаемы во время перетаскивания
+    // (getData — уже только на drop), Files там нет при drag текста/нод.
+    if (e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')) {
+        setDropHover(el);
+    }
+});
+
+document.addEventListener('dragleave', (e) => {
+    if (e.target === dropHoverEl) {
+        setDropHover(null);
+    }
+});
+
+// Перетаскивание закончилось где угодно (drop мимо поля, Escape, выход за
+// окно) — гасим подсветку. dragend всплывает до document.
+document.addEventListener('dragend', () => setDropHover(null));
+
+document.addEventListener('drop', async (e) => {
+    const el = e.target;
+    if (!(el instanceof HTMLTextAreaElement)) {
+        return;
+    }
+    if (!el.__chatPasteRef && !el.dataset.pasteAgent) {
+        return;
+    }
+    if (!e.dataTransfer || !e.dataTransfer.files || e.dataTransfer.files.length === 0) {
+        return;
+    }
+    e.preventDefault();
+    setDropHover(null);
+    await uploadFilesToComposer(Array.from(e.dataTransfer.files), el);
 });
 
 // ── Автовысота поля ввода сообщения ──────────────────────────────────────────

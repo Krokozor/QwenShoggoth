@@ -97,6 +97,10 @@
             {
                 _selfRef = DotNetObjectReference.Create(this);
                 await JS.InvokeVoidAsync("uiPrefs.subscribe", _selfRef);
+                // Мостик для JS (scroll.js → window.chatNotify): позволяет постить
+                // подсказки на доску из обработчика вставки в чат. Если scroll.js
+                // ещё не загрузился — подсказок просто не будет, не критично.
+                await JS.InvokeVoidAsync("chatNotify.register", _selfRef);
             }
             catch
             {
@@ -137,6 +141,21 @@
         StateHasChanged();
     });
 
+    /// <summary>Мостик из JS (scroll.js → window.chatNotify): постить нотификацию
+    /// на глобальную доску. Используется для подсказок о вложениях при вставке в
+    /// чат. <paramref name="severity"/>: "info"/"success"/"warning"/"error".</summary>
+    [JSInvokable]
+    public void Notify(string source, string text, string severity)
+        => Notifications.Post(source, ParseSeverity(severity), text);
+
+    private static NotificationSeverity ParseSeverity(string severity) => severity?.ToLowerInvariant() switch
+    {
+        "success" => NotificationSeverity.Success,
+        "warning" => NotificationSeverity.Warning,
+        "error" => NotificationSeverity.Error,
+        _ => NotificationSeverity.Info,
+    };
+
     private async Task Toggle()
     {
         _open = !_open;
@@ -168,6 +187,7 @@
         try
         {
             await JS.InvokeVoidAsync("uiPrefs.unsubscribe");
+            await JS.InvokeVoidAsync("chatNotify.unregister");
         }
         catch
         {
