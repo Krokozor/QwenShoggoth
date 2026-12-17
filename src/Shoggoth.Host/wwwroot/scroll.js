@@ -132,7 +132,7 @@ window.downloadFile = function (filename, content) {
     URL.revokeObjectURL(url);
 };
 
-// ── Вставка файлов из буфера в поле ввода чата (Ctrl+V) ───────────────────────
+// ── Вставка и перетаскивание файлов в поле ввода чата ────────────────────────
 // InputFile заменяет свой набор доступных файлов при каждом change. Блокируем
 // повтор синхронно, ещё до первого ответа Blazor. Новое значение data-chat-pick
 // приходит после чтения всей группы (или ошибки) в конкретном композере.
@@ -177,21 +177,45 @@ function guardChatPick(e) {
 document.addEventListener('click', guardChatPick, true);
 document.addEventListener('change', guardChatPick, true);
 
-document.addEventListener('paste', e => {
-    if (!(e.target instanceof HTMLTextAreaElement) || !e.clipboardData?.files.length) return;
+function receiveChatFiles(e) {
+    const data = e.clipboardData ?? e.dataTransfer;
+    if (!(e.target instanceof HTMLTextAreaElement) || !data) return;
     const picker = e.target.closest('[data-chat-composer]')?.querySelector('input[data-chat-pick]');
     if (!picker) return;
 
+    let files = data.files;
+    const items = Array.from(data.items ?? []).filter(item => item.kind === 'file');
+    const count = Math.max(files?.length ?? 0, items.length);
+    if (!count && !data.types?.includes('Files')) return;
     e.preventDefault();
+    if (e.type === 'dragover') return;
+    if (e.type === 'drop') e.stopPropagation();
     if (uploadBusy(picker)) return;
 
+    const unavailable = () => uploadNotice(picker, 'Не удалось прочитать файлы. Выберите их через 📄.');
     try {
-        picker.files = e.clipboardData.files;
+        if (!count || items.some(item => item.webkitGetAsEntry?.()?.isDirectory)) return unavailable();
+        if (files?.length !== count || files === picker.files) {
+            const transfer = new DataTransfer();
+            const source = files?.length === count ? files : items.map(item => item.getAsFile());
+            for (const file of source) {
+                if (!file) return unavailable();
+                transfer.items.add(file);
+            }
+            files = transfer.files;
+            if (files.length !== count) return unavailable();
+        }
+        picker.files = files;
+        if (picker.files !== files) return unavailable();
         picker.dispatchEvent(new Event('change', { bubbles: true }));
     } catch {
-        uploadNotice(picker, 'Не удалось прочитать файлы из буфера обмена. Выберите их через 📄.');
+        unavailable();
     }
-});
+}
+
+document.addEventListener('paste', receiveChatFiles);
+document.addEventListener('dragover', receiveChatFiles);
+document.addEventListener('drop', receiveChatFiles, true);
 
 // ── Автовысота поля ввода сообщения ──────────────────────────────────────────
 // textarea растит высоту по контенту (перенос строк вместо горизонтального

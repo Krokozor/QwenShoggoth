@@ -1,11 +1,11 @@
-// Опциональная проверка. Node 22+, playwright с установленным Chromium.
-// node tests/chat-paste.cjs <путь к опубликованной Shoggoth.Host.dll>
+// Опциональная проверка. Node 22+, Playwright с locator.drop и выбранным браузером.
+// node tests/chat-paste.cjs <путь к опубликованной Shoggoth.Host.dll> [chromium|firefox|webkit|chrome|msedge]
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { spawn } = require('node:child_process')
-const { chromium } = require('playwright')
+const { chromium, firefox, webkit } = require('playwright')
 
 const dll = path.resolve(process.argv[2])
 assert(fs.existsSync(dll))
@@ -26,7 +26,10 @@ async function run() {
     await new Promise(resolve => setTimeout(resolve, 100))
   const origin = log.match(/Now listening on: (http:\/\/127\.0\.0\.1:\d+)/)?.[1]
   assert(origin, log)
-  browser = await chromium.launch()
+  const engine = process.argv[3] || 'chromium'
+  browser = ['chrome', 'msedge'].includes(engine)
+    ? await chromium.launch({ channel: engine })
+    : await ({ chromium, firefox, webkit })[engine].launch()
   const ctx = await browser.newContext({ baseURL: origin })
   async function create(url, data) {
     const response = await ctx.request.post(url, { data })
@@ -49,18 +52,43 @@ async function run() {
     // Дождаться интерактивного рендера Blazor и сравнить с обычным выбором того же файла.
     const picker = view.locator('input[data-chat-pick][data-chat-ready]')
     await picker.waitFor({ state: 'attached' })
-    const name = route.split('/').pop() + '.txt'
+    const name = 'Отчёт 1 ' + route.split('/').pop() + '.txt'
     const buffer = Buffer.alloc(limit, 65)
     await picker.setInputFiles({ name, mimeType: 'text/plain', buffer })
     await chip.locator('button').click()
     await chip.waitFor({ state: 'detached' })
-    const paste = (name, size) => input.evaluate((el, { name, size }) => {
+    const paste = (name, size, mode = 'paste') => input.evaluate((el, { name, size, mode }) => {
       el.focus()
       const data = new DataTransfer()
       data.items.add(new File(['A'.repeat(size)], name, { type: 'text/plain' }))
-      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
-    }, { name, size })
+      // Firefox игнорирует clipboardData в конструкторе ClipboardEvent.
+      const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true })
+      const value = mode === 'items' ? { items: data.items, files: [] }
+        : mode === 'blocked' ? { types: ['Files'], files: [] } : data
+      Object.defineProperty(event, 'clipboardData', { value })
+      return !el.dispatchEvent(event)
+    }, { name, size, mode })
     await input.fill('Черновик')
+    assert(await input.evaluate(el => ['paste', 'drop'].every(type => {
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      const data = new DataTransfer()
+      data.setData('text/plain', 'Текст')
+      Object.defineProperty(event, type === 'paste' ? 'clipboardData' : 'dataTransfer', { value: data })
+      return el.dispatchEvent(event)
+    })))
+    assert(await paste(name, limit, 'blocked'))
+    await view.locator('[data-upload-notice]').filter({ hasText: 'Выберите их через 📄' }).waitFor({ state: 'visible' })
+    assert.equal(await chip.count(), 0)
+    for (const mode of ['items', 'drop']) {
+      const filename = mode + '-' + name
+      if (mode === 'drop') await input.drop({ files: { name: filename, mimeType: 'text/plain', buffer } })
+      else assert(await paste(filename, limit, mode))
+      await chip.waitFor({ state: 'attached' })
+      assert.equal(await page.locator('.attach-chip').count(), 1)
+      assert((await chip.innerText()).includes(filename))
+      await chip.locator('button').click()
+      await chip.waitFor({ state: 'detached' })
+    }
     await paste(name, limit)
     await chip.waitFor({ state: 'attached' })
     await paste('over-' + name, limit + 1)
@@ -70,8 +98,9 @@ async function run() {
     assert((await chip.innerText()).includes(name))
     const files = fs.readdirSync(path.join(root, 'data'), { recursive: true })
     assert(!files.some(p => p.endsWith('_over-' + name)))
-    const uploads = files.filter(p => p.endsWith('_' + name))
-    assert.equal(uploads.length, 2)
+    const uploads = files.filter(p => p.endsWith(name))
+    assert.equal(uploads.length, 4)
+    assert.equal(uploads.filter(p => p.endsWith('_' + name)).length, 2)
     for (const file of uploads) {
       assert(file.includes(path.join('agents', id, 'uploads')))
       assert(buffer.equals(fs.readFileSync(path.join(root, 'data', file))))
