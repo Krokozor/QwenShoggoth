@@ -96,8 +96,7 @@ public sealed class MigratingTurnClient : ILlmClient
     /// Если цель приоритетов сменилась (юзер поправил список в UI) ИЛИ текущий
     /// endpoint выпал из списка/выключен вручную (SERVER_TOGGLE) — мигрировать:
     /// взять новую аренду слота на целевом endpoint'е, освободить старую.
-    /// Гонка «список сменился между проверкой и арендой» не критична: аренда
-    /// берётся по тому же списку, что и проверка.
+    /// Пустой результат выбора посреди хода сохраняет текущую аренду.
     /// </summary>
     private SlotManager.TurnSlotLease MigrateIfNeeded()
     {
@@ -110,31 +109,16 @@ public sealed class MigratingTurnClient : ILlmClient
             return _lease;
         }
 
-        var desired = _slots.TryResolveFromPreference(preference);
-
-        // Ничего доступного нет — остаёмся на текущем: стрим сам сообщит отказ,
-        // супервайзер отработает ретрай хода (ServerListUnavailableException).
-        if (desired is null
-            || string.Equals(desired.Id, _lease.Endpoint.Id, StringComparison.Ordinal))
-        {
-            return _lease;
-        }
-
         var old = _lease;
         try
         {
-            _lease = _slots.AcquireTurnLeaseFromPreference(preference, _slotPriority, _agentId);
+            _lease = old.ForPreference(preference, _slotPriority, _agentId);
+            if (_lease == old) return old;
             _lease.SetRetryBudget(Retries);
         }
-        catch (InvalidOperationException)
+        catch (Exception ex) when (ex is InvalidOperationException or ServerListUnavailableException)
         {
-            // Endpoint удалён между выбором и арендой — остаёмся на старом.
-            return _lease;
-        }
-        catch (ServerListUnavailableException)
-        {
-            // Все серверы списка легли между выбором и арендой — остаёмся на
-            // старом: стрим сам сообщит отказ, ход не роняем ради гонки.
+            // Не удалось создать клиента для новой аренды — остаёмся на старой.
             return _lease;
         }
 

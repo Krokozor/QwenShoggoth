@@ -412,7 +412,8 @@ public sealed partial class SlotManager
     /// SelectExact не рефакторит. <paramref name="reason"/> — человекочитаемая причина
     /// (для диагностики/UI).
     /// </summary>
-    private CandidateVerdict EvaluateCandidate(ServerEndpoint endpoint, TurnRequirements? requirements, out string reason)
+    private CandidateVerdict EvaluateCandidate(ServerEndpoint endpoint, TurnRequirements? requirements,
+        SlotLeaseLlmClient? current, out string reason)
     {
         if (!IsAvailable(endpoint))
         {
@@ -423,7 +424,7 @@ public sealed partial class SlotManager
         if (!endpoint.ExactRouting)
         {
             // Прямой сервер: пула устройств нет — свободный слот есть Ready, занят — Busy.
-            if (HasFreeSlot(endpoint))
+            if (HasAdmission(endpoint, current))
             {
                 reason = "есть свободный слот";
                 return CandidateVerdict.Ready;
@@ -453,8 +454,9 @@ public sealed partial class SlotManager
         // Контекст: влезает ли полный ход БЕЗ сжатия?
         if (_capacity.Devices.Any(d => adjusted.Fits(d, endpoint, substitute: false)))
         {
-            // Влезает — есть ли свободное устройство + локальный допуск?
-            if (HasAdmission(endpoint) && FindDevice(endpoint, adjusted, substitute: false, preview: true) is not null)
+            // Свой допуск остаётся за ходом, физическое устройство между стримами освобождается.
+            if (HasAdmission(endpoint, current)
+                && FindDevice(endpoint, adjusted, substitute: false, preview: true, current) is not null)
             {
                 reason = "есть свободное совместимое устройство и локальный допуск";
                 return CandidateVerdict.Ready;
@@ -492,7 +494,11 @@ public sealed partial class SlotManager
         IReadOnlyList<string>? preference,
         TurnRequirements? requirements = null,
         CompactionStrategy strategy = CompactionStrategy.CompressOnFirstMatch,
-        bool skipBusy = false)
+        bool skipBusy = false) =>
+        SelectFromPreference(preference, requirements, strategy, skipBusy, current: null);
+
+    private ServerEndpoint? SelectFromPreference(IReadOnlyList<string>? preference, TurnRequirements? requirements,
+        CompactionStrategy strategy, bool skipBusy, SlotLeaseLlmClient? current)
     {
         lock (_gate)
         {
@@ -519,7 +525,7 @@ public sealed partial class SlotManager
                 .Where(e => position.ContainsKey(e.Id))
                 .OrderBy(e => position[e.Id])
                 .ThenBy(e => e.Id, StringComparer.Ordinal)
-                .Select(e => (Endpoint: e, Verdict: ApplySkipBusy(EvaluateCandidate(e, requirements, out _), skipBusy)))
+                .Select(e => (Endpoint: e, Verdict: ApplySkipBusy(EvaluateCandidate(e, requirements, current, out _), skipBusy)))
                 .ToArray();
 
             if (strategy == CompactionStrategy.FirstWithoutCompaction)
@@ -603,9 +609,20 @@ public sealed partial class SlotManager
         // Авто (явного списка нет) — полный device-routing #73: Baseline/SelectExact
         // с подменой внутри групп совместимости. Preference-режим — ниже.
         if (preference is null || preference.Count == 0)
-            return AcquireTurnLease(null, slotPriority, agentId, requirements);
+        {
+            var auto = AcquireTurnLease(null, slotPriority, agentId, requirements);
+            auto.Selection = (strategy, skipBusy);
+            return auto;
+        }
 
         var endpoint = ResolveEndpointFromPreference(preference, requirements, strategy, skipBusy);
+        return AcquirePreferredEndpoint(endpoint, slotPriority, agentId, requirements, (strategy, skipBusy));
+    }
+
+    private TurnSlotLease AcquirePreferredEndpoint(ServerEndpoint endpoint, int slotPriority, string? agentId,
+        TurnRequirements? requirements, (CompactionStrategy Strategy, bool SkipBusy) selection,
+        SlotLeaseLlmClient? current = null)
+    {
         lock (_gate)
         {
             if (!_gates.TryGetValue(endpoint.Id, out var gate))
@@ -616,7 +633,7 @@ public sealed partial class SlotManager
 
             Grant? preview = endpoint.ExactRouting
                 ? FindDevice(endpoint, requirements ?? new TurnRequirements(0, 0, false, false),
-                    substitute: false, preview: true)
+                    substitute: false, preview: true, current)
                 : null;
 
             var client = new SlotLeaseLlmClient(
@@ -628,7 +645,7 @@ public sealed partial class SlotManager
                 this,
                 holdSlot: true) { Substitute = false, Requirements = requirements };
             if (endpoint.ExactRouting) _starting.Add(client, preview?.Key);
-            return new TurnSlotLease(this, endpoint, client) { RequestedPin = endpoint.Id };
+            return new TurnSlotLease(this, endpoint, client) { RequestedPin = endpoint.Id, Selection = selection };
         }
     }
 
@@ -895,6 +912,37 @@ public sealed partial class SlotManager
 
         internal TurnRequirements? Requirements => _client.Requirements;
         internal string? RequestedPin { get; init; }
+        internal (CompactionStrategy Strategy, bool SkipBusy) Selection { get; set; }
+
+        internal TurnSlotLease ForPreference(IReadOnlyList<string> preference, int slotPriority, string? agentId)
+        {
+            lock (_owner._gate)
+            {
+                var target = _owner.SelectFromPreference(
+                    preference, Requirements, Selection.Strategy, Selection.SkipBusy, _client);
+                if (target is null) return this;
+                if (target != Endpoint)
+                    return _owner.AcquirePreferredEndpoint(target, slotPriority, agentId, Requirements, Selection, _client);
+
+                // При переходе из AUTO та же модель теперь выбрана явно.
+                _client.Substitute = false;
+                return this;
+            }
+        }
+
+        internal bool CanReuseForTurn(IReadOnlyList<string>? preference, TurnRequirements requirements,
+            CompactionStrategy strategy, bool skipBusy)
+        {
+            lock (_owner._gate)
+            {
+                if (preference is not null &&
+                    _owner.SelectFromPreference(preference, requirements, strategy, skipBusy, _client) != Endpoint)
+                    return false;
+                if (!CanReuse(requirements, preference is null ? null : ServerId)) return false;
+                Selection = (strategy, skipBusy);
+                return true;
+            }
+        }
 
         // На границе ходов проверяем новые условия и учитываем намерение до первой
         // генерации. Проверка не расходует half-open пробу и не удерживает устройство.
@@ -977,6 +1025,8 @@ public sealed partial class SlotManager
 
         /// <summary>Слот сейчас удерживается этим клиентом (для holdSlot-режима)?</summary>
         public bool IsSlotHeld => Volatile.Read(ref _slotHeld) == 1;
+
+        internal PriorityGate? HeldGate => IsSlotHeld ? _gate : null;
 
         public SlotLeaseLlmClient(
             ILlmClient inner,

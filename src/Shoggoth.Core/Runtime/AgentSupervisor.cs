@@ -2907,58 +2907,6 @@ public sealed class AgentSupervisor
     }
 
     /// <summary>
-    /// Аренда слота для хода (SLOT_LIFETIME): переиспользуем удерживаемую с прошлого
-    /// хода (если ход закончился ответом человеку и слот ещё тёплый), иначе берём
-    /// новую через <see cref="AcquireTurnLeaseForSession"/>. В обоих случаях
-    /// <see cref="AgentSession.HeldSlotLease"/> обнуляется — теперь владельцем
-    /// аренды является ход (освободит или удержит её в finally RunTurnAsync по
-    /// интенту финального ответа).
-    ///
-    /// Тёплая аренда переиспользуется ТОЛЬКО если пиннинг не уехал с её endpoint'а
-    /// (горячая смена через SetServerPreference / правка профиля): иначе переключение
-    /// сервера в чате не действовало бы и на следующий ход, пока старая аренда
-    /// тёплая. AUTO (null) переиспользует только действующий доступный
-    /// сервер. Пиннутый сервер лёг — сверяем с РЕЗУЛЬТАТОМ разрешения: тёплая
-    /// аренда на fallback-endpoint'е валидна, следующий ход всё равно разрешился
-    /// бы в тот же endpoint.
-    /// </summary>
-    private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(AgentSession session, TurnRequirements requirements)
-    {
-        var held = session.TakeHeldSlot();
-        if (held is { IsHeld: true })
-        {
-            var preference = EffectiveServerPreference(session);
-            if ((preference is null || IsOnPreference(held, preference))
-                && held.CanReuse(requirements, preference is { Count: > 0 } ? preference[0] : null))
-            {
-                return held;
-            }
-
-            held.Release();
-        }
-
-        return AcquireTurnLeaseForSession(session, requirements);
-    }
-
-    /// <summary>
-    /// Тёплая аренда стоит на endpoint'е, который разрешение текущего списка
-    /// приоритетов дало бы сейчас (голова списка либо следующий доступный,
-    /// если голова лёгла). Ничего доступного нет — best effort: держим тёплую
-    /// аренду.
-    /// </summary>
-    private bool IsOnPreference(SlotManager.TurnSlotLease held, IReadOnlyList<string> preference)
-    {
-        if (string.Equals(held.Endpoint.Id, preference[0], StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        var desired = _slots.TryResolveFromPreference(preference);
-        return desired is null
-            || string.Equals(desired.Id, held.Endpoint.Id, StringComparison.Ordinal);
-    }
-
-    /// <summary>
     /// Аренда хода с ретраем на «список исчерпан» (SERVER_PREFERENCE): если в
     /// явном списке приоритетов нет доступных серверов, агент ЖДЁТ с бэкоффом
     /// (политика ретраев, issue #48), а не падает на авто-выбор — юзер знает,
@@ -3002,7 +2950,7 @@ public sealed class AgentSupervisor
     /// и сервисных вызовов) возвращает <see cref="SlotManager.TurnSlotLease"/>: слот
     /// держится между итерациями хода и освобождается явно по интенту финального ответа.
     /// </summary>
-    private SlotManager.TurnSlotLease AcquireTurnLeaseForSession(AgentSession session, TurnRequirements requirements)
+    private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(AgentSession session, TurnRequirements requirements)
     {
         var preference = EffectiveServerPreference(session);
         // Настройки из HostOptions: стратегия сжатия + «пропускать занятые» (settings.json → UI).
@@ -3011,6 +2959,14 @@ public sealed class AgentSupervisor
                 ? SlotManager.CompactionStrategy.FirstWithoutCompaction
                 : SlotManager.CompactionStrategy.CompressOnFirstMatch;
         var skipBusy = _hostOptions?.SkipBusyServers ?? false;
+        // Тёплую аренду проверяем по тем же условиям нового хода, что и свежую.
+        var held = session.TakeHeldSlot();
+        if (held is { IsHeld: true })
+        {
+            if (held.CanReuseForTurn(preference, requirements, strategy, skipBusy)) return held;
+            held.Release();
+        }
+
         var lease = _slots.AcquireTurnLeaseFromPreference(
             preference, session.Agent.SlotPriority, session.Agent.Id.Value, requirements, strategy, skipBusy);
         try
