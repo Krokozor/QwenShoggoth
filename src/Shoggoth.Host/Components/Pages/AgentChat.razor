@@ -69,9 +69,6 @@ else
                 title="TODO-план агента (todo.json): рабочие цели, которые агент ведёт тулзой todo_write. Панель — ручной просмотр и правка; правки видит агент на ближайшем ходе.">
             ☑ TODO@(TodoBadge)
         </button>
-        <span class="badge" title="Накопленный расход токенов за сессию: prompt / completion">
-            @session.PromptTokens.ToString("N0") / @session.CompletionTokens.ToString("N0") ток.
-        </span>
         @* Счётчик сообщений разговора (заметка владельца 2026-12-18): на
            странице чата его не было — в /workspace он есть только в подписи
            «…показаны последние N». Always-on, без условия. *@

@@ -320,9 +320,6 @@
                                     {
                                         <span class="badge" title="@choice.Title">@choice.Text</span>
                                     }
-                                    <span class="badge" title="Накопленный расход токенов за сессию: prompt / completion">
-                                        @session.PromptTokens.ToString("N0") / @session.CompletionTokens.ToString("N0") ток.
-                                    </span>
                                     @if (session.Inbox.Count > 0)
                                     {
                                         <span class="badge badge-agent"
