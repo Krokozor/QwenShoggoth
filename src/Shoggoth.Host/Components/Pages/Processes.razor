@@ -1,4 +1,6 @@
 @page "/processes"
+@implements IDisposable
+@inject Shoggoth.Core.Notifications.NotificationService Notifications
 @inject ProjectRegistry Projects
 @inject DetachedProcessManager Detached
 
@@ -141,12 +143,31 @@
         IReadOnlyList<DetachedProcessRecord> Records);
 
     private IReadOnlyList<ProcessGroup> groups = [];
+    private ProjectContainer? subscribedProject;
     private DetachedProcessRecord? logRecord;
     private string? logContent;
     private string? logError;
     private string statusText = "";
 
-    protected override void OnInitialized() => Refresh();
+    protected override void OnInitialized()
+    {
+        subscribedProject = Proj;
+        Notifications.Changed += OnChanged;
+        Refresh();
+    }
+    public void Dispose()
+    {
+        Notifications.Changed -= OnChanged;
+        subscribedProject = null;
+    }
+
+    private void OnChanged() => InvokeAsync(() =>
+    {
+        if (subscribedProject is null || subscribedProject != Projects.Active || groups.Count == 0) return;
+        groups = groups.Select(g => g.Records.Any(r => r.Alive)
+            ? g with { Records = Detached.ListRecords(g.AgentId) } : g).ToList();
+        StateHasChanged();
+    });
 
     private void Refresh()
     {
