@@ -428,8 +428,8 @@ else
                             </select>
                             <textarea data-autogrow rows="1"
                                       data-paste-agent="@id"
-                                      value="@drafts.GetValueOrDefault(id, "")"
-                                      @oninput="e => OnDraftInput(id, e)"
+                                      @bind:get="@drafts.GetValueOrDefault(id, "")" @bind:event="oninput"
+                                      @bind:set="value => OnDraftInput(id, value)"
                                       @onkeydown="e => OnSendKey(e, session)"
                                       placeholder="Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)" />
                             <button class="btn btn-primary" title="Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе."
@@ -609,9 +609,8 @@ else
             try
             {
                 var saved = await JS.InvokeAsync<string?>("getItem", DraftKey(session.Agent.Id.Value));
-                if (!string.IsNullOrEmpty(saved))
+                if (!string.IsNullOrEmpty(saved) && drafts.TryAdd(session.Agent.Id.Value, saved))
                 {
-                    drafts[session.Agent.Id.Value] = saved;
                     loadedDraft = true;
                 }
             }
@@ -1147,9 +1146,9 @@ else
 
     private static readonly TimeSpan DraftSaveInterval = TimeSpan.FromSeconds(2);
 
-    private void OnDraftInput(string agentId, ChangeEventArgs e)
+    private void OnDraftInput(string agentId, string? value)
     {
-        drafts[agentId] = e.Value?.ToString() ?? "";
+        drafts[agentId] = value ?? "";
 
         var now = DateTime.UtcNow;
         if (now - _lastDraftSave < DraftSaveInterval)
