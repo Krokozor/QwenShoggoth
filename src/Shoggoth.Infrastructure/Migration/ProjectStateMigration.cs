@@ -46,16 +46,29 @@ public static class ProjectStateMigration
             return; // уже проектный layout, в корне ничего не осталось
         }
 
-        ReportSkippedEntries(fullData, log);
-
         // Голый workspaces/ не триггер миграции, когда проектный layout уже
         // есть: в новом layout workspaces/<projectId> — каталоги проектов, а
         // не legacy-каталоги задач (R03: удаление default не должно его
-        // воскрешать). Без layout workspaces/<task> — прежний формат, переносим.
+        // воскрешать).
         var workspacesOnly = legacy.Count == 1
             && Path.GetFileName(legacy[0]).Equals("workspaces", StringComparison.OrdinalIgnoreCase);
         var hasProjectLayout = Directory.Exists(Path.Combine(fullData, "projects"))
             || File.Exists(Path.Combine(fullData, "projects.json"));
+
+        // R03 + здоровый layout: переносить нечего — и отчёт о пропущенных
+        // печатать нечем. Иначе КАЖДЫЙ старт хоста спамит варнингами на все
+        // хостовые записи корня data (browser-profile, notifications.json, …),
+        // хотя миграция не делает ничего. Выходим ДО отчёта.
+        if (workspacesOnly && hasProjectLayout)
+        {
+            EnsureFreshDefaultProject(fullData);
+            EnsureCache(fullData);
+            return;
+        }
+
+        ReportSkippedEntries(fullData, log);
+
+        // Без layout workspaces/<task> — прежний формат, переносим.
         if (legacy.Count > 0 && (!workspacesOnly || !hasProjectLayout))
         {
             MoveLegacy(fullData, legacy, reposFile, log);

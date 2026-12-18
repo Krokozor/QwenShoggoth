@@ -452,4 +452,25 @@ public class ProjectMigrationTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(_dataDir, "projects", "default")));
         Assert.True(File.Exists(Path.Combine(_dataDir, "workspaces", "keep123", "T-1", "marker")));
     }
+
+    [Fact]
+    public void Migrate_BareWorkspacesHealthyLayout_NoSkipReportSpam()
+    {
+        // Репро лавины: workspaces/<projectId> — каталог НОВОГО layout (не legacy-
+        // каталог задачи), проектный layout здоров. Переносить нечего → отчёт о
+        // пропущенных НЕ печатается: иначе КАЖДЫЙ старт хоста спамил бы варнингами
+        // на хостовые записи корня data (browser-profile, …), хотя миграция ничего
+        // не делает. Варнинги до фикса сыпались на каждый старте.
+        Store().Save(new Project { Id = "p1", Name = "P1", NameSource = ProjectNameSource.User });
+        Directory.CreateDirectory(Path.Combine(_dataDir, "projects", "p1")); // гарантирует projects/ (hasProjectLayout)
+        Directory.CreateDirectory(Path.Combine(_dataDir, "workspaces", "p1", "T-1", "agent11111"));
+        Directory.CreateDirectory(Path.Combine(_dataDir, "browser-profile")); // хостовая запись корня data
+
+        var warnings = new List<string>();
+        ProjectStateMigration.Migrate(_dataDir, null, warnings.Add);
+
+        Assert.Empty(warnings); // отчёт о пропущенных не печатается (лавина убрана)
+        Assert.True(Directory.Exists(Path.Combine(_dataDir, "workspaces", "p1", "T-1", "agent11111"))); // ворктри цел
+        Assert.True(Directory.Exists(Path.Combine(_dataDir, "browser-profile"))); // хостовая запись на месте
+    }
 }
