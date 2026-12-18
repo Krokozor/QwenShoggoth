@@ -676,6 +676,38 @@ public sealed class AutoRoutingTests
     }
 
     [Fact]
+    public void PreferenceRespectsOwnerDevicePool()
+    {
+        var receiver = new Receiver { Reply = _ => Response(HttpStatusCode.OK, Done) };
+        var slots = new SlotManager([], e => new OpenAiLlmClient(e.BaseUrl, receiver, gateway: true));
+        GatewayDevice Dev(int id, string owner, bool vision) => Device(id, "a") with
+        {
+            Owner = owner,
+            ImageTransport = vision,
+            Models = new Dictionary<string, DeviceModel>
+            {
+                ["a"] = new DeviceModel(16384, Tools: true, Vision: vision, MaxOutput: 8192),
+            },
+        };
+        ServerEndpoint OwnerEndpoint(string id, string owner) => new()
+        {
+            Id = id, Model = "a", BaseUrl = $"https://gateway.invalid/p/{id}/v1",
+            GatewayManaged = true, ExactRouting = true, MaxParallel = 1, ContextLimit = 16384,
+            GatewayOwner = owner,
+        };
+        var imageReqs = TurnRequirements.From(
+            [new() { Role = ChatRole.User, Attachments = [new() { Path = "img", Mime = "image/png" }] }],
+            [], 512, null, false, imageEstimate: 4096);
+
+        // «a» — устройства владельца jev (БЕЗ зрения); «b» — устройства sos (со зрением).
+        // Запрос с картинкой: jev не обслужит ход (Skip), хотя у sos есть устройство
+        // со зрением — чужой пул устройств не помогает выбору endpoint'а.
+        slots.SyncGateway([(OwnerEndpoint("a", "jev"), 1), (OwnerEndpoint("b", "sos"), 1)],
+            Snapshot(Dev(1, "jev", vision: false), Dev(2, "sos", vision: true)));
+        Assert.Equal("b", slots.TryResolveFromPreference(["a", "b"], imageReqs)?.Id);
+    }
+
+    [Fact]
     public async Task FirstWithoutCompactionPrefersServerThatFitsWhole()
     {
         var receiver = new Receiver { Reply = _ => Response(HttpStatusCode.OK, Done) };

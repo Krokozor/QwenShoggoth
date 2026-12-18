@@ -9,13 +9,14 @@ using Shoggoth.Core.Slots;
 
 namespace Shoggoth.Host;
 
-public sealed record GatewayProvider(string? Owner, string Summary)
+public sealed record GatewayProvider(string? Owner, string Summary, string? Account = null)
 {
     public string Caption => string.Join(" · ", new[] { Owner, Summary }.Where(s => !string.IsNullOrEmpty(s)));
 }
 
 public sealed record GatewayModel(string Id, string Model, int Context, int Physical, int Free,
-    int QueueLimit, int QueueFree, int Queued, GatewayProvider[]? Providers = null)
+    int QueueLimit, int QueueFree, int Queued, GatewayProvider[]? Providers = null,
+    string? OwnerAccount = null)
 {
     public string[]? Servers => Providers?.Select(p => p.Summary).Where(s => s.Length > 0).Distinct().ToArray();
     public string Owners => string.Join(", ", (Providers ?? []).Select(p => p.Owner).OfType<string>().Distinct());
@@ -308,8 +309,65 @@ public sealed class GatewayDiscovery : BackgroundService
             protocol.ValueKind != JsonValueKind.Number || !protocol.TryGetInt32(out int version) || version != 1)
             return new(models, started, false, null,
                 "Адресная отправка недоступна. Обновите шлюз или включите режим совместимости.");
-        try { return new(models, started, false, GatewayDevices.Read(json.RootElement, models)); }
+        GatewayDevice[] devices;
+        try { devices = GatewayDevices.Read(json.RootElement, models); }
         catch (InvalidDataException ex) { return new(models, started, false, null, ex.Message); }
+        return new(SplitByOwner(models, devices), started, false, devices);
+    }
+
+    /// <summary>
+    /// Capacity агрегирует слоты по ID модели, но у владельцев одной модели разные
+    /// нюансы (зрение, окно контекста, скорость) — в адресном режиме разводим
+    /// строки и пины по владельцам: свой endpoint, слоты и профиль на каждого.
+    /// Модели без устройств и устройствам без владельца остаётся общий ID.
+    /// </summary>
+    private static List<GatewayModel> SplitByOwner(List<GatewayModel> models, GatewayDevice[] devices)
+    {
+        var slugs = OwnerSlugs(devices.Select(d => d.Owner));
+        var result = new List<GatewayModel>();
+        foreach (var m in models)
+        {
+            var own = devices.Where(d => d.Models.ContainsKey(m.Model)).ToArray();
+            if (own.Length == 0)
+            {
+                result.Add(m);
+                continue;
+            }
+            foreach (var group in own.GroupBy(d => d.Owner, StringComparer.Ordinal))
+            {
+                var id = group.Key is null ? m.Id : m.Id + "-" + slugs[group.Key!];
+                // Очередь у шлюза — на модель, не на владельца: наследуем целиком.
+                result.Add(new GatewayModel(id, m.Model,
+                    group.Max(d => d.Models[m.Model].Context), group.Count(),
+                    group.Count(d => d.Available), m.QueueLimit, m.QueueFree, m.Queued,
+                    m.Providers?.Where(p => p.Account == group.Key).ToArray(), group.Key));
+            }
+        }
+        return result;
+    }
+
+    /// <summary>Слаг владельца для ID endpoint'а; коллизии расходятся хэшем.</summary>
+    private static Dictionary<string, string> OwnerSlugs(IEnumerable<string?> owners)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var owner in owners.Where(o => o is not null).Select(o => o!).Distinct(StringComparer.Ordinal))
+        {
+            var slug = new string(owner.ToLowerInvariant()
+                .Select(c => char.IsAsciiLetterOrDigit(c) || c == '-' ? c : '-')
+                .Take(24).ToArray());
+            slug = string.Join('-', slug.Split('-', StringSplitOptions.RemoveEmptyEntries));
+            if (slug.Length == 0) slug = "o";
+            if (!used.Add(slug))
+            {
+                slug += "-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(owner)))[..6];
+                var n = 0;
+                while (!used.Add(slug + n)) n++;
+                slug += n.ToString();
+            }
+            result[owner] = slug;
+        }
+        return result;
     }
 
     // Подсказки для интерфейса не участвуют в проверке возможностей.
@@ -325,11 +383,11 @@ public sealed class GatewayDiscovery : BackgroundService
         {
             if (Field(slot, "model") is not { } primary) continue;
             // Older gateways do not report owners. Only an explicit null means an unlinked device.
+            // Валидация — та же GatewayDevices.Account, что и у группировки по владельцам.
             string? owner = null;
             if (slot.TryGetProperty("owner", out var account) && account.ValueKind == JsonValueKind.Null)
                 owner = "Без привязки";
-            else if (Field(slot, "owner") is { Length: >= 3 and <= 32 } name
-                && char.IsAsciiLetterOrDigit(name[0]) && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-'))
+            else if (GatewayDevices.Account(slot) is { } name)
                 owner = "@" + name;
 
             var engine = Field(slot, "engine") ?? Field(slot, "protocol");
@@ -338,7 +396,7 @@ public sealed class GatewayDiscovery : BackgroundService
             {
                 var summary = string.Join(" · ", new[] { engine, description, note }.Where(s => s != null));
                 if (owner == null && summary.Length == 0) return;
-                var provider = new GatewayProvider(owner, summary);
+                var provider = new GatewayProvider(owner, summary, GatewayDevices.Account(slot));
                 if (!result.TryGetValue(id, out var entries)) result[id] = entries = [];
                 if (entries.Count < 32 && !entries.Contains(provider)) entries.Add(provider);
             }
@@ -369,7 +427,10 @@ public sealed class GatewayDiscovery : BackgroundService
         var routes = new List<(ServerEndpoint, int)>();
         foreach (var m in poll.Models)
         {
-            var devices = poll.Devices?.Where(d => d.Models.ContainsKey(m.Model)).ToArray();
+            // Строка снимка уже разведена по владельцам (SplitByOwner) — берём
+            // только его устройства, иначе endpoint'ы владельцев слились бы обратно.
+            var devices = poll.Devices?
+                .Where(d => d.Models.ContainsKey(m.Model) && d.Owner == m.OwnerAccount).ToArray();
             if (devices?.Length == 0) continue;
             string encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(m.Model))
                 .TrimEnd('=').Replace('+', '-').Replace('/', '_');
@@ -378,6 +439,7 @@ public sealed class GatewayDiscovery : BackgroundService
                 GatewayManaged = true,
                 ExactRouting = !poll.Compatibility,
                 GatewayHints = m.Servers ?? [],
+                GatewayOwner = m.OwnerAccount,
                 Id = m.Id,
                 BaseUrl = $"{root}/p/{encoded}/v1",
                 Model = m.Model,

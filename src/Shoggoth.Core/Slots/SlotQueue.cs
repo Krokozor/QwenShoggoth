@@ -35,14 +35,18 @@ public sealed partial class SlotManager
             {
                 if (!Ready) return null;
                 var ownNeeds = WithActiveWindow(own);
+                // Соперники — устройства и ожидающие своего владельца: endpoint'ы
+                // других владельцев не делят с ним пул (адресный режим).
                 var compatible = _capacity!.Devices.Where(d =>
-                    ownNeeds.Fits(d, own.Endpoint, own.Substitute)).ToArray();
+                    d.Owner == own.Endpoint.GatewayOwner
+                    && ownNeeds.Fits(d, own.Endpoint, own.Substitute)).ToArray();
                 if (compatible.Length == 0) return null;
                 var ahead = ordered.TakeWhile(w => w != own)
                     .Count(w =>
                     {
                         var needs = WithActiveWindow(w);
-                        return compatible.Any(d => needs.Fits(d, w.Endpoint, w.Substitute));
+                        return w.Endpoint.GatewayOwner == own.Endpoint.GatewayOwner
+                            && compatible.Any(d => needs.Fits(d, w.Endpoint, w.Substitute));
                     });
                 return new(own.Endpoint.Id, false, ahead + 1);
             }

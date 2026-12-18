@@ -10,8 +10,13 @@ public sealed record GatewayCapacity(string Source, DateTimeOffset Started, Date
     internal bool Fresh => DateTimeOffset.UtcNow - Received < Lifetime;
 }
 
+/// <summary>
+/// Физический исполнитель в снимке шлюза. <paramref name="Owner"/> — аккаунт
+/// владельца слота (null — без привязки): endpoint'ы шлюза делятся по владельцам,
+/// и выбор исполнителя ограничивается устройствами своего владельца.
+/// </summary>
 public sealed record GatewayDevice(string Id, string Generation, bool Available,
-    bool ImageTransport, IReadOnlyDictionary<string, DeviceModel> Models);
+    bool ImageTransport, IReadOnlyDictionary<string, DeviceModel> Models, string? Owner = null);
 
 public sealed record DeviceModel(int Context, bool? Tools = null, bool? Vision = null,
     int? MaxOutput = null, bool? Reasoning = null, IReadOnlyList<string>? Efforts = null);

@@ -253,6 +253,22 @@ public sealed partial class SlotManager
     }
 
     /// <summary>
+    /// Приоритет gateway-эндпоинта: URL/ключ/слоты приходят из шлюза, а приоритет
+    /// («куда и что отправлять первым») — решение владельца. Сохраняется между
+    /// снимками шлюза вместе с endpoint'ом.
+    /// </summary>
+    public bool SetGatewayPriority(string id, int priority)
+    {
+        lock (_gate)
+        {
+            var endpoint = _endpoints.Find(e => e.Id == id);
+            if (endpoint is null || !endpoint.GatewayManaged) return false;
+            endpoint.Priority = priority;
+            return true;
+        }
+    }
+
+    /// <summary>
     /// Переименовать endpoint (правка Id в UI): объект заменяется с новым Id,
     /// здоровье и шлюз слотов переезжают под новый ключ — состояние (Down-счётчики,
     /// активные аренды шлюза) сохраняется. Возвращает false, если старый Id не
@@ -447,16 +463,20 @@ public sealed partial class SlotManager
         var profile = ModelProfiles.Find(endpoint) ?? new();
         var adjusted = (requirements ?? new TurnRequirements(0, 0, false, false)).ForProfile(endpoint, profile);
 
+        // Пул endpoint'а ограничен его владельцем (адресный режим): чужие устройства
+        // не могут обслужить ход, даже если модель и возможности совпадают.
+        var devices = DevicesOf(endpoint);
+
         // Жёсткие возможности: есть ли устройство с моделью + требованиями?
         // Если нет — Skip (не обслужит ход даже со сжатием).
-        if (!_capacity!.Devices.Any(d => adjusted.FitsCapabilities(d, endpoint, substitute: false)))
+        if (!devices.Any(d => adjusted.FitsCapabilities(d, endpoint, substitute: false)))
         {
             reason = "нет устройства с требуемой моделью/возможностями";
             return CandidateVerdict.Skip;
         }
 
         // Контекст: влезает ли полный ход БЕЗ сжатия?
-        if (_capacity.Devices.Any(d => adjusted.Fits(d, endpoint, substitute: false)))
+        if (devices.Any(d => adjusted.Fits(d, endpoint, substitute: false)))
         {
             // Свой допуск остаётся за ходом, физическое устройство между стримами освобождается.
             if (HasAdmission(endpoint, current)
@@ -473,7 +493,7 @@ public sealed partial class SlotManager
         if (adjusted.CompactedPrompt > 0)
         {
             var compacted = adjusted with { Prompt = adjusted.CompactedPrompt };
-            if (_capacity.Devices.Any(d => compacted.Fits(d, endpoint, substitute: false)))
+            if (devices.Any(d => compacted.Fits(d, endpoint, substitute: false)))
             {
                 reason = "полный ход не влезает, но сожмётся";
                 return CandidateVerdict.Compaction;
@@ -964,7 +984,7 @@ public sealed partial class SlotManager
                     var candidate = _owner.Candidate(baseline, Endpoint, pin,
                         requirements ?? new(0, 0, false, false));
                     if (candidate is null || !_owner.Ready ||
-                        !_owner._capacity!.Devices.Any(d => candidate.Fits(d, Endpoint, substitute))) return false;
+                        !_owner.DevicesOf(Endpoint).Any(d => candidate.Fits(d, Endpoint, substitute))) return false;
                     _client.Substitute = substitute;
                     _owner._starting[_client] = _owner.FindDevice(Endpoint, candidate, substitute, preview: true)?.Key;
                 }

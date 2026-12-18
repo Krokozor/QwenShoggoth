@@ -15,6 +15,14 @@ public sealed class ServerEndpoint
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<string> GatewayHints { get; set; } = [];
 
+    /// <summary>
+    /// Владелец слотов шлюза, к которому привязан endpoint (адресный режим;
+    /// null — без привязки). Выбор исполнителя ограничивается устройствами
+    /// этого владельца: у владельцев разные нюансы (зрение, окно, скорость).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? GatewayOwner { get; set; }
+
     internal bool GatewayOnline { get; set; } = true;
 
     /// <summary>Base URL вида http://host:8000/v1 (клиент добавляет chat/completions).</summary>

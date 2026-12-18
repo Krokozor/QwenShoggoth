@@ -22,6 +22,8 @@ public sealed partial class SlotManager
     private readonly Dictionary<SlotLeaseLlmClient, DeviceKey?> _starting = [];
     private readonly HashSet<DeviceKey> _running = [];
     private readonly Dictionary<DeviceKey, DateTimeOffset> _lastUse = [];
+    /// <summary>EWMA длительности успешного хода по устройству — первичный ключ выбора: сначала самые быстрые.</summary>
+    private readonly Dictionary<DeviceKey, double> _latency = [];
     private readonly List<Waiter> _pending = [];
     private GatewayCapacity? _capacity;
     private DateTimeOffset _requirePollAfter;
@@ -38,14 +40,31 @@ public sealed partial class SlotManager
         if (!Ready) return null;
         var source = _capacity!.Source;
         return _capacity.Devices
-            .Where(d => d.Available && needs.Fits(d, endpoint, substitute))
+            .Where(d => d.Available && d.Owner == endpoint.GatewayOwner
+                && needs.Fits(d, endpoint, substitute))
             .Select(d => new Grant(new DeviceKey(source, d.Id), d))
             .Where(g => !_running.Contains(g.Key) && (!preview ||
                 !_starting.Any(pair => pair.Key != current && pair.Value == g.Key)))
-            .OrderBy(g => g.Device.Models.Count)
+            .OrderBy(g => _latency.GetValueOrDefault(g.Key, double.PositiveInfinity))
+            .ThenBy(g => g.Device.Models.Count)
             .ThenBy(g => _lastUse.GetValueOrDefault(g.Key))
             .ThenBy(g => g.Key.Id, StringComparer.Ordinal)
             .FirstOrDefault();
+    }
+
+    /// <summary>Устройства endpoint'а: только свой владелец (null — без привязки).</summary>
+    private IEnumerable<GatewayDevice> DevicesOf(ServerEndpoint endpoint) =>
+        _capacity!.Devices.Where(d => d.Owner == endpoint.GatewayOwner);
+
+    /// <summary>Скоростной EWMA устройства; обновление после успешного хода.</summary>
+    private void ReportLatency(DeviceKey key, double milliseconds)
+    {
+        lock (_gate)
+        {
+            _latency[key] = _latency.TryGetValue(key, out var prev)
+                ? prev * 0.5 + milliseconds * 0.5
+                : milliseconds;
+        }
     }
 
     private TurnRequirements? Candidate(ServerEndpoint baseline, ServerEndpoint route, string? pin,
@@ -115,10 +134,11 @@ public sealed partial class SlotManager
     {
         // Пока запрос ждал, могли измениться профиль или окно модели в снимке шлюза.
         var needs = WithActiveWindow(wait);
-        if (!_capacity!.Devices.Any(d => needs.Fits(d, wait.Endpoint, wait.Substitute)))
+        var devices = DevicesOf(wait.Endpoint);
+        if (!devices.Any(d => needs.Fits(d, wait.Endpoint, wait.Substitute)))
         {
             var withoutHistory = needs with { Prompt = 0 };
-            wait.Ready.TrySetException(_capacity.Devices.Any(d =>
+            wait.Ready.TrySetException(devices.Any(d =>
                 withoutHistory.Fits(d, wait.Endpoint, wait.Substitute))
                 ? new GatewayContextException(wait.Endpoint.Model)
                 : new InvalidOperationException(
@@ -172,9 +192,12 @@ public sealed partial class SlotManager
         {
             wait.Token.ThrowIfCancellationRequested();
             var actual = WithActiveWindow(wait);
+            // Владелец устройства должен совпадать с владельцем endpoint'а: если слот
+            // переназначили другому владельцу, отправлять на него нельзя (изоляция пула).
             if (!Current(wait.Endpoint) || !Ready || _capacity!.Source != grant.Key.Source
-                || !_capacity.Devices.Any(d => d.Id == grant.Key.Id && d.Available
-                    && d.Generation == grant.Device.Generation && actual.Fits(d, wait.Endpoint, wait.Substitute)))
+                || !_capacity.Devices.Any(d => d.Id == grant.Key.Id && d.Owner == grant.Device.Owner
+                    && d.Available && d.Generation == grant.Device.Generation
+                    && actual.Fits(d, wait.Endpoint, wait.Substitute)))
                 throw new InvalidOperationException("Снимок слотов изменился до отправки.");
         }
     }
@@ -224,6 +247,8 @@ public sealed partial class SlotManager
                         throw Timeout(lastRejection);
                     }
 
+                    var grantedAt = Stopwatch.GetTimestamp();
+
                     SlotRejectedException? rejection = null;
                     try
                     {
@@ -268,6 +293,7 @@ public sealed partial class SlotManager
                             if (!moved)
                             {
                                 assignment.Complete();
+                                _manager.ReportLatency(grant.Key, Stopwatch.GetElapsedTime(grantedAt).TotalMilliseconds);
                                 _manager.ReportSuccess(_serverId);
                                 yield break;
                             }

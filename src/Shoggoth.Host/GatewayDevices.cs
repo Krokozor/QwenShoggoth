@@ -21,6 +21,7 @@ internal static class GatewayDevices
             var id = Hex(slot, "id", 12);
             if (!ids.Add(id)) throw Invalid();
             var free = Boolean(slot, "available") ?? throw Invalid();
+            var owner = Account(slot);
             var models = Models(slot);
             foreach (var (model, context) in models)
             {
@@ -41,11 +42,29 @@ internal static class GatewayDevices
                     || properties.ValueKind != JsonValueKind.Object) throw Invalid();
                 support[name] = Capabilities(properties, context);
             }
-            devices.Add(new GatewayDevice(id, generation, free, images, support));
+            devices.Add(new GatewayDevice(id, generation, free, images, support, owner));
         }
         foreach (var model in rows)
             if (counts.GetValueOrDefault(model.Model) != (model.Physical, model.Free)) throw Invalid();
         return devices.ToArray();
+    }
+
+    /// <summary>
+    /// Владелец слота (аккаунт без «@») для группировки endpoint'ов по владельцам.
+    /// Отсутствующее или невалидное значение — «без привязки» (null): старые
+    /// коннекторы и мусорные аккаунты не ломают снимок, а сливаются в общий пул.
+    /// Правила те же, что у подписи владельца в UI (<c>ServerSummaries</c>): иначе
+    /// endpoint получил бы собственный пул, а в панели владелец не подписывался бы.
+    /// </summary>
+    internal static string? Account(JsonElement slot)
+    {
+        if (!slot.TryGetProperty("owner", out var node) || node.ValueKind != JsonValueKind.String)
+            return null;
+        var text = node.GetString();
+        return text is { Length: >= 3 and <= 32 }
+            && char.IsAsciiLetterOrDigit(text[0])
+            && text.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-')
+            ? text : null;
     }
 
     private static Dictionary<string, int> Models(JsonElement slot)

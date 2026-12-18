@@ -69,13 +69,17 @@
     else
     {
         <p class="muted">
-            URL и ключ приходят из шлюза, слоты — из его снимка: настраивается только профиль
-            модели и параметры генерации.
+            URL и ключ приходят из шлюза, слоты — из его снимка: настраиваются профиль
+            модели, параметры генерации и приоритет.
         </p>
         <label class="field">Группа замен AUTO
             <input @bind="draft.SubstitutionGroup" maxlength="80" placeholder="Без замены модели" />
         </label>
         <p class="muted">Одинаковое имя разрешает замену в пределах этого шлюза. Очистите поле, чтобы сохранить модель.</p>
+        <label class="field" title="Приоритет выбора среди endpoint'ов шлюза: больше — раньше берут при нескольких доступных исполнителях. Слоты и возможности устройства (зрение, окно) проверяются по снимку шлюза.">
+            Приоритет (больше = выше)
+            <input type="number" @bind="FormPriority" />
+        </label>
     }
 
     <h3>Профиль для директора</h3>
@@ -199,6 +203,13 @@
             // ищется по нему — старый Endpoint.Id после RenameEndpoint уже не
             // существует, и правка профиля молча терялась бы.
             var effectiveId = Endpoint?.Id ?? FormId.Trim();
+            if (Endpoint is { GatewayManaged: true })
+            {
+                // Приоритет gateway-эндпоинта живёт вне профиля: шлюз его не отдаёт.
+                if (!Slots.SetGatewayPriority(effectiveId, FormPriority))
+                    throw new InvalidOperationException(
+                        $"Сервер '{effectiveId}' исчез из списка — приоритет не сохранён.");
+            }
             if (Endpoint is null or { GatewayManaged: false })
             {
                 if (string.IsNullOrWhiteSpace(FormId) || string.IsNullOrWhiteSpace(FormUrl))

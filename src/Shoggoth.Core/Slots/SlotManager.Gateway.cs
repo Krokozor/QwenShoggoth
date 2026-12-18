@@ -183,6 +183,7 @@ public sealed partial class SlotManager
                         existing.ContextLimit = next.ContextLimit;
                         existing.GatewayHints = next.GatewayHints;
                         existing.Vision = next.Vision;
+                        existing.GatewayOwner = next.GatewayOwner;
                         existing.GatewayOnline = true;
                     }
                 }
