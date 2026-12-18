@@ -342,9 +342,14 @@ builder.Services.AddSingleton<DiskFileBrowser>();
 // Самосборка — уровень хоста (PROJECTS.md: глобальная). Квота тишины —
 // по АКТИВНОМУ проекту (см. QuotaSource ниже): «цифровой коммунизм» —
 // одна задача параллелится через Шоггота, чужие воркспейсы не блокируют.
+// Roslyn pre-check (ROSLYN.md волна 2): диагностика домашнего солюшена
+// (InitializeHome ниже — фабрика ленивая, Shared резолвится после старта)
+// перед publish — флаг PreCheck в config/roslyn.json.
 builder.Services.AddSingleton(sp => new RebuildService(
     repoRoot, runDir,
-    sp.GetRequiredService<IProcessRunner>()));
+    sp.GetRequiredService<IProcessRunner>(),
+    roslynOptions: sp.GetRequiredService<RoslynOptions>(),
+    roslyn: RoslynService.Shared));
 
 // Roslyn-диагностика (ROSLYN.md): домашний инстанс = солюшен харнесса. repoRoot —
 // единый источник истины (конфиг Shoggoth:RepoRoot / FindRepoRoot). Ленивая загрузка:
@@ -539,13 +544,13 @@ ProjectContainer Factory(
     {
         // T-5 (владелец 2026-12-18): тулза настройки браузера агентом.
         var configStore = new BrowserConfigStoreAdapter(browserFile);
-        BrowserTools.RegisterAll(toolRegistry, browserHub, toolLimits, configStore, browserFile);
+        BrowserTools.RegisterAll(toolRegistry, browserHub, toolLimits, configStore);
     }
 
-    // ROSLYN.md волна 2: тулзы анализа C#-кода (полка ToolGroup.Roslyn).
-    // RoslynService инициализируется с домашним солюшеном (Shoggoth.slnx).
-    var roslynService = new RoslynService(Path.Combine(repoRoot, "Shoggoth.slnx"));
-    RoslynTools.RegisterAll(toolRegistry, roslynService, toolLimits);
+    // ROSLYN.md волны 2-3: тулзы анализа/рефакторинга C#-кода (полка
+    // ToolGroup.Roslyn). Цель — per-agent трек (внешние проекты/worktrees)
+    // либо домашний солюшен (InitializeHome выше, пиннутый инстанс).
+    RoslynTools.RegisterAll(toolRegistry, new RoslynToolTarget(RoslynService.Shared), toolLimits);
 
     ShellTools.RegisterAll(toolRegistry, toolLimits, shellService, detachedManager);
     if (OperatingSystem.IsWindows())
@@ -859,7 +864,7 @@ app.Logger.LogInformation("Восстановлено сессий агенто�
 projects.EnsureDirectors();
 
 // T-17: агент запросил rebuild посреди хода → продолжаем его работу после
-// подъёма новой версии. Маркер wrote RebuildTool перед рестартом; история
+// подъёма новой версии. Маркер записал RebuildTool перед рестартом; история
 // сессии переживает рестарт, continue-turn отправляет разговор as-is — модель
 // получает tool-result ребилда и продолжает с того же места (кнопка «продолжить»
 // без нового user-сообщения). Провал молчит: если сессии нет/Busy — пропуск.
@@ -867,8 +872,9 @@ var continueAgentRaw = RestartRequest.TakeContinueRequest(runDir);
 if (continueAgentRaw is { } continueRaw)
 {
     var continueId = new AgentId(continueRaw);
-    var continueContainer = projects.Containers
-        .FirstOrDefault(c => c.Supervisor.GetSession(continueId) is not null);
+    // FindByAgent (не GetSession в FirstOrDefault): GetSession бросает на
+    // отсутствующей сессии, а нам нужен тихий пропуск, если агента нет.
+    var continueContainer = projects.FindByAgent(continueId);
     if (continueContainer is not null)
     {
         app.Logger.LogInformation(

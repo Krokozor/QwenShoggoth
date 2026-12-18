@@ -1,14 +1,15 @@
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
+using Shoggoth.Core.Roslyn;
 using Shoggoth.Core.Runtime;
 
 namespace Shoggoth.Core.SelfBuild;
 
 /// <summary>
-/// Самосборка харнесса (DESIGN.md §17): квота тишины → снапшот → publish в
-/// run/<id> → тест-гейт → pointer → журнал. При провале pointer НЕ переключается
-/// (старая версия продолжает работать). Рестарт — забота вызывающего
-/// (RestartRequest + watchdog).
+/// Самосборка харнесса (DESIGN.md §17): квота тишины → Roslyn pre-check →
+/// снапшот → publish в run/<id> → тест-гейт → pointer → журнал. При провале
+/// pointer НЕ переключается (старая версия продолжает работать). Рестарт —
+/// забота вызывающего (RestartRequest + watchdog).
 /// </summary>
 public sealed class RebuildService
 {
@@ -16,6 +17,8 @@ public sealed class RebuildService
     private readonly IProcessRunner _runner;
     private readonly AgentSupervisor? _supervisor;
     private readonly KanbanService? _kanban;
+    private readonly RoslynOptions? _roslynOptions;
+    private readonly RoslynService? _roslyn;
     private readonly SnapshotCopier _snapshots = new();
     private readonly SemaphoreSlim _rebuildLock = new(1, 1);
 
@@ -54,19 +57,33 @@ public sealed class RebuildService
     /// null — ручной ребилд (лаунчер): человек решает, квота не проверяется.
     /// </param>
     /// <param name="keepVersions">Сколько версий/снапшотов хранить (старше — prune).</param>
+    /// <param name="roslynOptions">
+    /// Настройки Roslyn (config/roslyn.json): флаг <see cref="RoslynOptions.PreCheck"/>
+    /// включает pre-check перед publish (ROSLYN.md волна 2, DESIGN.md §17.3).
+    /// null/PreCheck=false — pre-check пропускается.
+    /// </param>
+    /// <param name="roslyn">
+    /// Домашний инстанс RoslynService (солюшен харнесса) — на нём гоняется
+    /// pre-check-диагностика. null — pre-check не запускается (даже при
+    /// PreCheck=true: диагностика не имеет права ронять самосборку).
+    /// </param>
     public RebuildService(
         string repoRoot,
         string runDir,
         IProcessRunner runner,
         AgentSupervisor? supervisor = null,
         KanbanService? kanban = null,
-        int keepVersions = 5)
+        int keepVersions = 5,
+        RoslynOptions? roslynOptions = null,
+        RoslynService? roslyn = null)
     {
         _repoRoot = Path.GetFullPath(repoRoot);
         RunDir = Path.GetFullPath(runDir);
         _runner = runner;
         _supervisor = supervisor;
         _kanban = kanban;
+        _roslynOptions = roslynOptions;
+        _roslyn = roslyn;
         KeepVersions = Math.Max(1, keepVersions);
         Directory.CreateDirectory(RunDir);
     }
@@ -151,11 +168,31 @@ public sealed class RebuildService
             }
         }
 
-        // 2. Версия: timestamp+hex (коллизия в одну секунду невозможна).
+        // 2. Roslyn pre-check (ROSLYN.md волна 2, DESIGN.md §17.3): диагностика
+        //    домашнего солюшена ДО дорогого publish — секунды на тёплом workspace
+        //    вместо минут dotnet publish, точные file:line вместо шума сборки.
+        //    Best-effort (принцип волны 1): таймаут/сбой диагностики НЕ блокируют
+        //    ребилд — publish сам является гейтом; блокируем только найденные
+        //    ошибки компиляции (иначе агент деплоил бы заведомо сломанную версию).
+        if (_roslynOptions is { Enabled: true, PreCheck: true } && _roslyn is not null)
+        {
+            Notify(new RebuildProgress(RebuildStage.PreCheck, "Roslyn-диагностика домашнего солюшена"));
+            var preCheckErrors = await RoslynDiagnostics.CollectErrorsAsync(
+                _roslyn, _roslynOptions.TimeoutSeconds, cancellationToken);
+            if (preCheckErrors is not null)
+            {
+                Journal("-", BuildStatus.FailedPreCheck);
+                Notify(new RebuildProgress(RebuildStage.Failed, "pre-check: ошибки компиляции"));
+                return RebuildResult.Fail(
+                    $"Pre-check не пройден — ошибки компиляции (publish не запускался):\n{Tail(preCheckErrors, 40)}");
+            }
+        }
+
+        // 3. Версия: timestamp+hex (коллизия в одну секунду невозможна).
         var versionId = $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..8]}";
         var versionDir = Path.Combine(RunDir, versionId);
 
-        // 3. Снапшот (точка возврата).
+        // 4. Снапшот (точка возврата).
         Notify(new RebuildProgress(RebuildStage.Snapshot, "снапшот дерева исходников"));
         try
         {
@@ -167,7 +204,7 @@ public sealed class RebuildService
             return RebuildResult.Fail($"Снапшот не удался: {ex.Message}");
         }
 
-        // 4. Сборка (publish в run/<id>).
+        // 5. Сборка (publish в run/<id>).
         Notify(new RebuildProgress(RebuildStage.Build, $"dotnet publish → run/{versionId}"));
         var build = await _runner.RunAsync(
             "dotnet",
@@ -180,7 +217,7 @@ public sealed class RebuildService
             return RebuildResult.Fail($"Сборка не удалась:\n{Tail(build.Output + "\n" + build.Error)}");
         }
 
-        // 5. Тест-гейт: не деплоим версию, не прошедшую тесты.
+        // 6. Тест-гейт: не деплоим версию, не прошедшую тесты.
         //    RunTests=false (тумблер «🧪» в лаунчере) — гейт пропускается:
         //    версия деплоится без проверки тестами.
         var flaky = false;
@@ -215,7 +252,7 @@ public sealed class RebuildService
             Notify(new RebuildProgress(RebuildStage.TestGate, "пропущен — тесты выключены"));
         }
 
-        // 6. Pointer + журнал.
+        // 7. Pointer + журнал.
         Notify(new RebuildProgress(RebuildStage.Deploy, $"run/{versionId}"));
         VersionPointer.Write(RunDir, versionId);
         Journal(versionId, BuildStatus.Deployed, testsSkipped: !RunTests);

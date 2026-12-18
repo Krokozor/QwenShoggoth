@@ -1,5 +1,6 @@
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
+using Shoggoth.Core.Roslyn;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.SelfBuild;
 using Shoggoth.Core.Slots;
@@ -664,6 +665,95 @@ public class RebuildServiceTests : IDisposable
         Assert.True(result.Success, result.Message);
         var journal = Assert.Single(BuildJournal.Read(_runDir));
         Assert.False(journal.TestsSkipped);
+    }
+
+    // ── Roslyn pre-check (ROSLYN.md волна 2, DESIGN.md §17.3) ──────────────
+
+    /// <summary>Минимальный временный солюшен для pre-check-диагностики.</summary>
+    private string CreateMiniSolution(string source)
+    {
+        var dir = Path.Combine(_root, "mini_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "Mini.csproj"), """
+        <Project Sdk="Microsoft.NET.Sdk">
+          <PropertyGroup>
+            <TargetFramework>net10.0</TargetFramework>
+          </PropertyGroup>
+        </Project>
+        """);
+        File.WriteAllText(Path.Combine(dir, "Code.cs"), source);
+        return Path.Combine(dir, "Mini.csproj");
+    }
+
+    [Fact]
+    public async Task PreCheck_Errors_FailsBeforePublish_JournalFailedPreCheck()
+    {
+        // Ошибки компиляции в домашнем солюшене → ребилд отстреливается ДО
+        // publish: pointer не тронут, журнал — failed_pre_check.
+        var csproj = CreateMiniSolution("public class Bad { void M() { Undefined.Method(); } }");
+        var service = new RebuildService(
+            _repo, _runDir, _runner,
+            roslynOptions: new RoslynOptions { Enabled = true, PreCheck = true },
+            roslyn: new RoslynService(csproj));
+
+        var result = await service.RebuildAsync();
+
+        Assert.False(result.Success);
+        Assert.Contains("Pre-check", result.Message);
+        Assert.Equal(BuildStatus.FailedPreCheck, Assert.Single(BuildJournal.Read(_runDir)).Status);
+        Assert.Null(VersionPointer.Read(_runDir));
+        Assert.DoesNotContain(_runner.Calls, call => call.Arguments.Contains("publish"));
+    }
+
+    [Fact]
+    public async Task PreCheck_Clean_ProceedsToPublish()
+    {
+        var csproj = CreateMiniSolution("public class Good { public int Value => 1; }");
+        var service = new RebuildService(
+            _repo, _runDir, _runner,
+            roslynOptions: new RoslynOptions { Enabled = true, PreCheck = true },
+            roslyn: new RoslynService(csproj));
+
+        var result = await service.RebuildAsync();
+
+        Assert.True(result.Success, result.Message);
+        Assert.Contains(_runner.Calls, call => call.Arguments.Contains("publish"));
+    }
+
+    [Fact]
+    public async Task PreCheck_Disabled_BrokenCode_StillProceeds()
+    {
+        // PreCheck=false (дефолт): диагностика не блокирует самосборку —
+        // publish сам является гейтом.
+        var csproj = CreateMiniSolution("public class Bad { void M() { Undefined.Method(); } }");
+        var service = new RebuildService(
+            _repo, _runDir, _runner,
+            roslynOptions: new RoslynOptions(),
+            roslyn: new RoslynService(csproj));
+
+        var result = await service.RebuildAsync();
+
+        Assert.True(result.Success, result.Message);
+        Assert.Contains(_runner.Calls, call => call.Arguments.Contains("publish"));
+    }
+
+    [Fact]
+    public async Task PreCheck_Stage_NotifiedBeforeSnapshot()
+    {
+        // Наблюдатель (лаунчер) видит стадию pre-check до снапшота.
+        var csproj = CreateMiniSolution("public class Good { public int Value => 1; }");
+        var service = new RebuildService(
+            _repo, _runDir, _runner,
+            roslynOptions: new RoslynOptions { Enabled = true, PreCheck = true },
+            roslyn: new RoslynService(csproj));
+        var stages = new List<RebuildStage>();
+        service.OnProgress = progress => stages.Add(progress.Stage);
+
+        var result = await service.RebuildAsync();
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(RebuildStage.PreCheck, stages.First());
+        Assert.Equal(RebuildStage.Snapshot, stages[1]);
     }
 
     [Fact]

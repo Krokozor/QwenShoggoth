@@ -79,7 +79,7 @@ public sealed class RebuildTool : ITool
         {
             await Task.Delay(100); // дать AgentLoop времени записать tool-result
             // T-17: метка «продолжить агента после рестарта» — новая версия
-            // хоста прочитает её при старте и Conducts continue-turn: модель
+            // хоста прочитает её при старте и проводит continue-turn: модель
             // получит разговор as-is (tool-result уже в истории) и продолжит
             // работу с того же места. Рестарт — не точка паузы.
             RestartRequest.RequestContinue(_rebuild.RunDir, context.AgentId.Value);

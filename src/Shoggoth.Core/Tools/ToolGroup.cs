@@ -44,8 +44,11 @@ public static class ShelfCatalog
                 "extraction. Activate when you need to work with sites like a human " +
                 "(logins, forms, 'seeing' pages with your eyes).",
             [ToolGroup.Roslyn] =
-                "C# code analysis via Roslyn: diagnostics, rename, find references, extract " +
-                "method. Activate when you need to analyze or refactor C# code in tracked projects.",
+                "C# code analysis and refactoring via Roslyn: symbol search, go-to-definition, " +
+                "outline, class map, references, callers, unused usings, diagnostics, safe rename, " +
+                "move type, reference-count report; track external projects/worktrees (roslyn_track). " +
+                "Activate when you need to analyze or refactor C# code in the harness solution or a " +
+                "tracked project.",
         };
 
     /// <summary>Группа — реальная полка (не Core и описана в каталоге)?</summary>

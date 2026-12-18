@@ -1484,15 +1484,16 @@ UI — компонент `SamplerChain`, один вид везде (настр
 
 ## 17. Самосборка (rebuild) — Phase 4+, с квотой тишины
 
-> **Статус (2026-12-13)**: реализовано — watchdog (WatchdogLoop/WatchdogPolicy),
+> **Статус (2026-12-18)**: реализовано — watchdog (WatchdogLoop/WatchdogPolicy),
 > pointer-layout (run/<id> + current.txt), RebuildService (квота тишины →
-> снапшот → publish → тест-гейт → pointer → журнал), тулза rebuild_harness
-> (DeniedTools у воркеров), restart-хендшейк (маркер + exit 42), bootstrap.ps1,
-> WPF-лаунчер (запуск/остановка/ручная пересборка без квоты/журнал/статус +
-> панель прогресса сборки: стадии, счётчики тест-гейта по живому выводу
-> dotnet test, launcher.log).
-> Не реализовано: авто-откат по health-check, Roslyn pre-check (сборка и есть
-> pre-check), watchdog как служба Windows, rebuild_launcher (лаунчер пересобирается bootstrap'ом).
+> Roslyn pre-check → снапшот → publish → тест-гейт → pointer → журнал), тулза
+> rebuild_harness (DeniedTools у воркеров), restart-хендшейк (маркер + exit 42),
+> bootstrap.ps1, WPF-лаунчер (запуск/остановка/ручная пересборка без квоты/
+> журнал/статус + панель прогресса сборки: стадии, счётчики тест-гейта по живому
+> выводу dotnet test, launcher.log). Roslyn pre-check (§17.3) — за флагом
+> `PreCheck` в config/roslyn.json (дефолт false; ROSLYN.md волна 2).
+> Не реализовано: авто-откат по health-check, watchdog как служба Windows,
+> rebuild_launcher (лаунчер пересобирается bootstrap'ом).
 
 **Вопрос**: делать ли фичу `rebuild_self`/`rebuild_launcher` как в QwenPlayground
 (агент правит свой код, пересобирает и рестартует себя)?

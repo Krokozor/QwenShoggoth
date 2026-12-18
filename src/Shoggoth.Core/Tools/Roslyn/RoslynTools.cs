@@ -6,21 +6,40 @@ using Shoggoth.Core.Tools;
 namespace Shoggoth.Core.Tools.Roslyn;
 
 /// <summary>
-/// Roslyn-тулзы для анализа и рефакторинга C#-кода (ROSLYN.md волна 2).
+/// Roslyn-тулзы для анализа и рефакторинга C#-кода (ROSLYN.md волны 2-3).
 /// Полка ToolGroup.Roslyn — активируется через activate_shelf/deactivate_shelf.
+/// Цель — на каждый вызов (<see cref="RoslynToolTarget"/>): per-agent трек
+/// (внешний проект/worktree, волна 3) либо домашний солюшен харнесса
+/// (ROSLYN.md «Скоуп»). Пути в аргументах — относительные от корня целевого
+/// солюшена.
 /// </summary>
 public static class RoslynTools
 {
     public static void RegisterAll(
         InMemoryToolRegistry registry,
-        RoslynService roslynService,
+        RoslynToolTarget target,
         ToolLimitsOptions limits)
     {
-        registry.Register(new RoslynDiagnosticsTool(roslynService, limits));
-        // TODO: волна 2 — остальные тулзы
-        // registry.Register(new RoslynRenameTool(roslynService, limits));
-        // registry.Register(new RoslynFindReferencesTool(roslynService, limits));
-        // registry.Register(new RoslynExtractMethodTool(roslynService, limits));
+        // Трек внешних проектов (волна 3): worktrees/чужие репозитории.
+        registry.Register(new RoslynTrackTool());
+        registry.Register(new RoslynUntrackTool());
+        registry.Register(new RoslynProjectsTool(target));
+        // Диагностика.
+        registry.Register(new RoslynDiagnosticsTool(target, limits));
+        // Навигация/анализ (порт QP csharp_*): символ, определение, outline,
+        // чертёж типа, ссылки, вызывающие, неиспользуемые using.
+        registry.Register(new RoslynSymbolTool(target));
+        registry.Register(new RoslynDefinitionTool(target));
+        registry.Register(new RoslynOutlineTool(target));
+        registry.Register(new RoslynClassMapTool(target));
+        registry.Register(new RoslynReferencesTool(target));
+        registry.Register(new RoslynCallersTool(target));
+        registry.Register(new RoslynUnusedUsingsTool(target));
+        // Рефакторинг (безопасный: пробная компиляция до записи на диск).
+        registry.Register(new RoslynRenameTool(target));
+        registry.Register(new RoslynMoveTypeTool(target));
+        // Пакетный репорт счётчиков ссылок (здоровье кода).
+        registry.Register(new RoslynReferenceReportTool(target));
     }
 }
 
@@ -39,12 +58,12 @@ public sealed class RoslynDiagnosticsTool : ITool
         public string? FilePath { get; set; }
     }
 
-    private readonly RoslynService _roslyn;
+    private readonly RoslynToolTarget _target;
     private readonly ToolLimitsOptions _limits;
 
-    public RoslynDiagnosticsTool(RoslynService roslyn, ToolLimitsOptions limits)
+    public RoslynDiagnosticsTool(RoslynToolTarget target, ToolLimitsOptions limits)
     {
-        _roslyn = roslyn;
+        _target = target;
         _limits = limits;
     }
 
@@ -57,15 +76,24 @@ public sealed class RoslynDiagnosticsTool : ITool
     {
         using var document = ToolArguments.Parse(argumentsJson);
         var args = ToolBinding.Bind<Args>(document);
+        var (service, resolveError) = _target.Resolve(context);
+        if (service is null)
+        {
+            return resolveError!;
+        }
 
         try
         {
-            var solution = await _roslyn.GetSolutionAsync(cancellationToken);
+            var solution = await service.GetSolutionAsync(cancellationToken);
             
             // Если указан файл — диагностика только для него
             if (!string.IsNullOrWhiteSpace(args.FilePath))
             {
-                var fullPath = Path.GetFullPath(args.FilePath);
+                var (fullPath, pathError) = RoslynToolPaths.Resolve(service, args.FilePath, "file_path");
+                if (fullPath is null)
+                {
+                    return pathError!;
+                }
                 
                 // Находим проект, содержащий этот файл
                 Project? targetProject = null;

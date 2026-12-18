@@ -30,13 +30,15 @@ public sealed class RoslynOptions
     /// волны 1: ленивой загрузки при первой .cs-правке + мастер-тумблера достаточно
     /// для ресурсного контроля). Выгрузка — опция «если память начнёт давить».
     /// Реализация — бэклог (решение владельца: «не обязательна для волны 1»,
-    /// ROSLYN.md): поле пока ни на что не влияет, как и <see cref="PreCheck"/>.
+    /// ROSLYN.md): поле пока ни на что не влияет.
     /// </summary>
     public int IdleUnloadMinutes { get; set; }
 
     /// <summary>
-    /// Флаг волны 2: pre-check через Roslyn-диагностику перед publish в
-    /// RebuildService (DESIGN.md §17.3). Дефолт <c>false</c> — волна 2 не реализована.
+    /// Pre-check через Roslyn-диагностику перед publish в RebuildService
+    /// (DESIGN.md §17.3, ROSLYN.md волна 2): ошибки компиляции домашнего
+    /// солюшена отстреливают самосборку до дорогого publish+тест-гейта.
+    /// Действует только при <see cref="Enabled"/>. Дефолт <c>false</c>.
     /// </summary>
     public bool PreCheck { get; set; }
 

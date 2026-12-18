@@ -156,6 +156,7 @@ else
         BuildStatus.FailedBuild => "сборка упала",
         BuildStatus.FailedTests => "тесты упали",
         BuildStatus.FailedGate => "квота не пройдена",
+        BuildStatus.FailedPreCheck => "pre-check: ошибки компиляции",
         _ => status.ToString(),
     };
 

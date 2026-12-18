@@ -229,7 +229,7 @@ else
     @* Обёртка лога: замок скролла прибит к правому нижнему углу (под
        скроллбаром) — position:absolute внутри relative-контейнера. *@
     <div class="chat-log-wrap">
-        <div class="chat-log" id="chat-log" @onscroll="() => OnChatScroll()">
+        <div class="chat-log" id="chat-log" data-scroll-save>
         @if (session.LastCompactedAt is { } compactedAt)
         {
             <div class="compaction-banner"
@@ -1232,21 +1232,6 @@ else
         catch
         {
             // элемент ещё не отрендерен — не критично
-        }
-    }
-
-    /// <summary>
-    /// T-13: сохранение позиции скролла при прокрутке (debounced в JS).
-    /// </summary>
-    private async Task OnChatScroll()
-    {
-        try
-        {
-            await JS.InvokeVoidAsync("saveScrollPosition", "chat-log");
-        }
-        catch
-        {
-            // JS может быть ещё не загружен — не критично.
         }
     }
 

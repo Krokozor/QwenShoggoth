@@ -92,8 +92,21 @@ public static class ToolNames
     public const string BrowserNetwork = "browser_network";
     public const string BrowserConfig = "browser_config";
 
-    // ── Roslyn (ROSLYN.md волна 2; полка ToolGroup.Roslyn) ───────────────────
+    // ── Roslyn (ROSLYN.md волны 2-3; полка ToolGroup.Roslyn) ────────────────
     public const string RoslynDiagnostics = "roslyn_diagnostics";
+    public const string RoslynTrack = "roslyn_track";
+    public const string RoslynUntrack = "roslyn_untrack";
+    public const string RoslynProjects = "roslyn_projects";
+    public const string RoslynSymbol = "roslyn_symbol";
+    public const string RoslynDefinition = "roslyn_definition";
+    public const string RoslynOutline = "roslyn_outline";
+    public const string RoslynClassMap = "roslyn_class_map";
+    public const string RoslynReferences = "roslyn_references";
+    public const string RoslynCallers = "roslyn_callers";
+    public const string RoslynUnusedUsings = "roslyn_unused_usings";
+    public const string RoslynRename = "roslyn_rename";
+    public const string RoslynMoveType = "roslyn_move_type";
+    public const string RoslynReferenceReport = "roslyn_reference_report";
 
     // ── Терминальные (завершают ход, DESIGN.md §4.3) ─────────────────────────
     // report_done/ask_director удалены (DIRECTOR_PROTOCOL, волна 1): чистовой

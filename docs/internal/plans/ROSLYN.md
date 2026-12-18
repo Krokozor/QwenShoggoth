@@ -3,6 +3,34 @@
 > Статус: **волна 1 реализована** (2026-12-13; дизайн — 2026-12-12). Решения
 > владельца: батчинг проверок (после группы правок, а не каждой `.cs`),
 > глобальный тумблер в конфиге.
+>
+> **Полка ToolGroup.Roslyn реализована** (2026-12-18): `roslyn_diagnostics` +
+> 10 тулз анализа/рефакторинга — порт QP `csharp_*` (symbol, definition,
+> outline, class_map, references, callers, unused_usings, rename, move_type,
+> reference_report). Отличия от QP:
+> - у reference_report нет XAML-индекса (был WPF-фичей QP; у Shoggoth Blazor);
+> - тулзы ходят через единый пиннутый инстанс `RoslynService.Shared` —
+>   диагностика и тулзы видят один workspace (результат rename/move_type
+>   через ApplyChangesAsync виден последующей батч-диагностике);
+> - rename/move_type пишут на диск только после пробной компиляции
+>   (дифф ошибок до/после по затронутым проектам — ядра `RoslynRenameCore`/
+>   `RoslynMoveTypeCore`, чистые функции, тесты на in-memory AdhocWorkspace).
+>
+> **Волна 3 (внешние проекты/worktrees) реализована** (2026-12-18): per-agent
+> трек (`roslyn_track`/`roslyn_untrack`/`roslyn_projects`, csharp.json в папке
+> данных агента — порт QP `CSharpSessionTrack`/`CSharpTrackTool`) + резолв цели
+> (`RoslynToolTarget`: трек выигрывает у home-преднастройки; без трека вне
+> харнесса — честная ошибка, без fallback на дом). Экземпляры внешних
+> солюшенов — общий кэш `RoslynService.ForProjectFile` (освобождение —
+> `roslyn_untrack`). Батч-диагностика AgentLoop остаётся home-scoped (волна 1).
+>
+> **Pre-check в RebuildService (волна 2 по плану ниже) реализован**
+> (2026-12-18): за флагом `PreCheck` в `config/roslyn.json` (дефолт `false`).
+> Перед publish гоняется `RoslynDiagnostics.CollectErrorsAsync` по домашнему
+> солюшену; ошибки компиляции → ребилд отстреливается (журнал
+> `failed_pre_check`, pointer не тронут). Best-effort: таймаут/сбой
+> диагностики не блокируют ребилд — publish сам является гейтом.
+>
 > Источник механики — QP `src/QwenPlayground.Core/Roslyn/` (`RoslynService`,
 > `EditDiagnostics`) и их грабли: `docs/internal/research/qwenplayground/refactoring-digest.md`
 > (4 независимых RoslynService, штормы перезагрузок, flaky-тесты от параллельных

@@ -56,7 +56,13 @@ public sealed class GatewayWarmupService(
                     "GatewayWarmup: сброс мёртвых пинов {Dead} у агента {Agent} ({Name}) — эндпоинты шлюза не найдены",
                     string.Join(", ", dead), session.Agent.Id.Value, session.Agent.Name);
 
-                container.Supervisor.ForgetServerPin(dead[0]);
+                // Сбрасываем все мёртвые gw-пины, а не только первый: если у агента
+                // несколько (dead[0], dead[1], …), оставшиеся продолжат валидиться
+                // и агент снова умрёт на ходе.
+                foreach (var deadPin in dead)
+                {
+                    container.Supervisor.ForgetServerPin(deadPin);
+                }
             }
         }
     }

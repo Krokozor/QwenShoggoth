@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Shoggoth.Core.Browser;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Tools.Files;
@@ -24,7 +25,7 @@ public static class BrowserTools
 {
     public static void RegisterAll(
         InMemoryToolRegistry registry, IBrowserHub hub, ToolLimitsOptions limits,
-        IBrowserConfigStore? configStore = null, string? configPath = null)
+        IBrowserConfigStore? configStore = null)
     {
         // Волна 1.
         registry.Register(new BrowserNavigateTool(hub));
@@ -48,7 +49,7 @@ public static class BrowserTools
         // Волна 5: настройка браузера агентом (T-5, владелец 2026-12-18).
         if (configStore is not null)
         {
-            registry.Register(new BrowserConfigTool(hub, configStore, configPath));
+            registry.Register(new BrowserConfigTool(configStore));
         }
     }
 }
@@ -1139,7 +1140,9 @@ public sealed class BrowserNetworkTool : ITool
 /// </summary>
 [Tool(ToolNames.BrowserConfig,
     "Read or update browser configuration (viewport, headless, channel, watch settings). " +
-    "Action: get (current config) or set (JSON patch). Changes apply immediately.",
+    "Action: get (current config) or set (JSON patch, merged over current values — " +
+    "fields absent from the patch keep their current values). " +
+    "Changes apply on the next browser start.",
     Group = ToolGroup.Browser)]
 public sealed class BrowserConfigTool : ITool
 {
@@ -1153,16 +1156,9 @@ public sealed class BrowserConfigTool : ITool
         public string? Patch { get; set; }
     }
 
-    private readonly IBrowserHub _hub;
     private readonly IBrowserConfigStore _store;
-    private readonly string _configPath;
 
-    public BrowserConfigTool(IBrowserHub hub, IBrowserConfigStore store, string configPath)
-    {
-        _hub = hub;
-        _store = store;
-        _configPath = configPath;
-    }
+    public BrowserConfigTool(IBrowserConfigStore store) => _store = store;
 
     public ToolDefinition Definition { get; } = ToolSchema.From<BrowserConfigTool>();
 
@@ -1190,10 +1186,50 @@ public sealed class BrowserConfigTool : ITool
 
             try
             {
-                // Мержим patch в конфиг (поверх текущих значений).
-                config = System.Text.Json.JsonSerializer.Deserialize<BrowserConfig>(args.Patch,
-                    new System.Text.Json.JsonSerializerOptions { IncludeFields = true })
-                    ?? config;
+                // Мержим patch в конфиг (поверх текущих значений): поля, которых
+                // нет в patch, сохраняют текущие значения. Десериализация patch'а
+                // в НОВЫЙ BrowserConfig сбрасывала отсутствующие поля в дефолты —
+                // patch {"ViewportWidth":…} стирал бы UserAgent/Proxy/Channel и т.п.
+                var jsonOptions = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                var patch = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(args.Patch, jsonOptions);
+                if (patch is null || patch.Count == 0)
+                {
+                    return "Error: patch пуст — нечего применять.";
+                }
+
+                var known = typeof(BrowserConfig).GetProperties()
+                    .Where(p => p.CanWrite)
+                    .ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
+
+                var unknown = patch.Keys.Where(k => !known.ContainsKey(k)).ToList();
+                if (unknown.Count > 0)
+                {
+                    return $"Error: неизвестные поля в patch: {string.Join(", ", unknown)}. " +
+                           $"Доступные: {string.Join(", ", known.Keys.Order(StringComparer.Ordinal))}.";
+                }
+
+                foreach (var (key, element) in patch)
+                {
+                    var prop = known[key];
+                    if (element.ValueKind == JsonValueKind.Null)
+                    {
+                        // null допустим только для nullable-полей: SetValue(null)
+                        // на int/bool-свойстве кинет рефлексонное исключение —
+                        // лучше внятная ошибка (конфиг ещё не сохранён).
+                        if (prop.PropertyType.IsValueType
+                            && Nullable.GetUnderlyingType(prop.PropertyType) is null)
+                        {
+                            return $"Error: поле '{key}' ({prop.PropertyType.Name}) не может быть null — " +
+                                   "опусти его из patch, если нужно оставить текущее значение.";
+                        }
+
+                        prop.SetValue(config, null);
+                        continue;
+                    }
+
+                    prop.SetValue(config, element.Deserialize(prop.PropertyType, jsonOptions));
+                }
+
                 config.Sanitize();
                 _store.Save(config);
                 return "Конфигурация браузера обновлена. Изменения применятся при следующем запуске браузера.";

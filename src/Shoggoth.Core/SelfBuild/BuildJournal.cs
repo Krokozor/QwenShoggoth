@@ -7,7 +7,8 @@ namespace Shoggoth.Core.SelfBuild;
 /// <summary>
 /// Исход сборки (run/journal.json). Wire-формат — snake_case
 /// (DomainJson.JsonStringEnumConverter): deployed / failed_build / failed_tests /
-/// failed_gate — значения стабильны, журнал читается лаунчером и UI.
+/// failed_gate / failed_pre_check — значения стабильны, журнал читается
+/// лаунчером и UI.
 /// </summary>
 public enum BuildStatus
 {
@@ -15,6 +16,12 @@ public enum BuildStatus
     FailedBuild,
     FailedTests,
     FailedGate,
+
+    /// <summary>
+    /// Roslyn pre-check (ROSLYN.md волна 2) не пройден: ошибки компиляции
+    /// домашнего солюшена — до publish не дошли.
+    /// </summary>
+    FailedPreCheck,
 }
 
 /// <summary>Запись журнала сборок (run/journal.json — паттерн QP: «последняя сборка»).</summary>

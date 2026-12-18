@@ -1,11 +1,18 @@
 namespace Shoggoth.Core.SelfBuild;
 
 /// <summary>
-/// Стадия самосборки (DESIGN.md §17): квота → снапшот → publish → тест-гейт
-/// → pointer. Наблюдатель (лаунчер) показывает прогресс по стадиям.
+/// Стадия самосборки (DESIGN.md §17): квота → pre-check → снапшот → publish →
+/// тест-гейт → pointer. Наблюдатель (лаунчер) показывает прогресс по стадиям.
 /// </summary>
 public enum RebuildStage
 {
+    /// <summary>
+    /// Roslyn-диагностика домашнего солюшена перед дорогой publish
+    /// (ROSLYN.md волна 2, DESIGN.md §17.3). Пропускается, если PreCheck
+    /// выключен в конфиге.
+    /// </summary>
+    PreCheck,
+
     /// <summary>Проверка квоты тишины и снапшот дерева исходников.</summary>
     Snapshot,
 
@@ -24,7 +31,7 @@ public enum RebuildStage
     /// <summary>Сборка успешна, версия задеплоена.</summary>
     Done,
 
-    /// <summary>Сборка провалена (квота/снапшот/сборка/тесты).</summary>
+    /// <summary>Сборка провалена (квота/pre-check/снапшот/сборка/тесты).</summary>
     Failed,
 }
 

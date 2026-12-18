@@ -328,6 +328,7 @@ public partial class MainWindow : Window
         BuildProgressPanel.Visibility = Visibility.Visible;
         BuildStageText.Text = progress.Stage switch
         {
+            RebuildStage.PreCheck => "🔍 Roslyn pre-check (диагностика солюшена)…",
             RebuildStage.Snapshot => "📸 Снапшот дерева исходников…",
             RebuildStage.Build => "🔨 Сборка (dotnet publish)…",
             RebuildStage.TestGate => "🧪 Тест-гейт…",
@@ -1332,6 +1333,7 @@ public partial class MainWindow : Window
                 BuildStatus.FailedBuild => "сборка провалена ✘",
                 BuildStatus.FailedTests => "тесты провалены ✘",
                 BuildStatus.FailedGate => "квота тишины ✘",
+                BuildStatus.FailedPreCheck => "pre-check: ошибки компиляции ✘",
                 _ => last.Status.ToString(),
             };
             var brush = last.Status == BuildStatus.Deployed ? SuccessBrush : FailBrush;

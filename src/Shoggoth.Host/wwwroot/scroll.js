@@ -448,6 +448,18 @@ window.autoGrowAll = function (selector) {
 // Сохраняет позицию скролла в localStorage при прокрутке (debounced 500ms).
 // Восстанавливает при загрузке страницы. Ключ: shoggoth.scroll.{elementId}
 
+// Делегированный слушатель: scroll не всплывает, но ловится на document
+// через capture:true. Вместо @onscroll в Blazor Server — иначе каждый тик
+// прокрутки был бы round-trip'ом на сервер (событие circuit + вызов JS
+// interop). Элемент помечается атрибутом data-scroll-save (идемпотентно
+// переживает пересоздание DOM — в отличие от привязки к конкретному узлу).
+document.addEventListener('scroll', (e) => {
+    const el = e.target;
+    if (el instanceof HTMLElement && el.hasAttribute('data-scroll-save')) {
+        window.saveScrollPosition(el.id);
+    }
+}, { capture: true, passive: true });
+
 let scrollSaveTimers = new Map();
 
 window.saveScrollPosition = function (elementId) {

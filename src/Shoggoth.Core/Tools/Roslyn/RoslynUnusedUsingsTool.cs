@@ -1,0 +1,199 @@
+using System.Text;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Shoggoth.Core.Llm;
+using Shoggoth.Core.Roslyn;
+
+namespace Shoggoth.Core.Tools.Roslyn;
+
+/// <summary>
+/// Неиспользуемые using-директивы (IDE0005) через Roslyn (порт QP
+/// CSharpUnusedUsingsTool). Зачем: IDE0005 — IDE-only диагностика, в сборке не
+/// видна даже при включении в .editorconfig, а roslyn_diagnostics читает только
+/// compilation-диагностики. Алгоритм консервативный (без ложных срабатываний):
+/// 1) собираем все символы, реально используемые в файле (IdentifierName →
+/// GetSymbolInfo); 2) using считается неиспользуемым, если НИ ОДИН используемый
+/// символ не «живёт» в его namespace (для using static — не является членом его
+/// типа). Всё, что отчитано, действительно можно удалить; возможны пропуски
+/// (тип используется только qualified).
+/// </summary>
+[Tool(ToolNames.RoslynUnusedUsings,
+    "Find unused using directives (IDE0005) across the harness solution via Roslyn — this " +
+    "diagnostic is IDE-only and invisible in the build. Returns file:line (relative to the " +
+    "solution root) per unused using. Conservative: every reported using is safely removable; " +
+    "fully-qualified-only usages may be missed. Optional 'project' filter (name substring, " +
+    "e.g. 'Core').",
+    Group = ToolGroup.Roslyn)]
+public sealed class RoslynUnusedUsingsTool : ITool
+{
+    public sealed class Args
+    {
+        [ToolParameter("Optional: only projects whose name contains this substring (e.g. 'Core').")]
+        public string Project { get; set; } = string.Empty;
+    }
+
+    private readonly RoslynToolTarget _target;
+
+    public RoslynUnusedUsingsTool(RoslynToolTarget target) => _target = target;
+
+    public ToolDefinition Definition { get; } = ToolSchema.From<RoslynUnusedUsingsTool>();
+
+    public async Task<string> ExecuteAsync(
+        string argumentsJson,
+        ToolContext context,
+        CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var args = ToolBinding.Bind<Args>(document);
+        var (service, resolveError) = _target.Resolve(context);
+        if (service is null)
+        {
+            return resolveError!;
+        }
+        var root = RoslynToolPaths.Root(service);
+        var solution = await service.GetSolutionAsync(cancellationToken);
+        var results = new List<string>();
+
+        foreach (var project in solution.Projects)
+        {
+            if (!string.IsNullOrEmpty(args.Project) &&
+                !project.Name.Contains(args.Project, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var compilation = await project.GetCompilationAsync(cancellationToken);
+            if (compilation is null)
+            {
+                continue;
+            }
+
+            foreach (var tree in compilation.SyntaxTrees)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // Сгенерированный код (GlobalUsings.g.cs и пр.), obj/ и nuget-инжекты
+                // (Test.Sdk.Program.cs) не трогаем.
+                if (tree.FilePath is null || tree.FilePath.EndsWith(".g.cs") ||
+                    tree.FilePath.Contains("\\obj\\") || tree.FilePath.Contains("/obj/") ||
+                    tree.FilePath.Contains(".nuget\\") || tree.FilePath.Contains(".nuget/"))
+                {
+                    continue;
+                }
+
+                var model = compilation.GetSemanticModel(tree);
+                var syntaxRoot = tree.GetRoot(cancellationToken);
+                var path = LocationFormatter.Relative(tree.FilePath, root);
+
+                // 1) Все реально используемые символы файла (комментарии — trivia,
+                //    в DescendantNodes не попадают). SymbolEqualityComparer: namespace-
+                //    символы сравнивать по ссылке нельзя (merged-namespace из нескольких
+                //    сборок — разные инстансы).
+                var used = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+                foreach (var id in syntaxRoot.DescendantNodes().OfType<IdentifierNameSyntax>())
+                {
+                    var sym = model.GetSymbolInfo(id, cancellationToken).Symbol;
+                    if (sym is not null)
+                    {
+                        used.Add(sym);
+                    }
+                }
+
+                // 2) Каждая using-директива: используется?
+                foreach (var usingDirective in syntaxRoot.DescendantNodes().OfType<UsingDirectiveSyntax>())
+                {
+                    // global using (ImplicitUsings / GlobalUsings.g.cs) — отдельный механизм:
+                    // живёт для всего проекта, а не для одного файла. Проверяем токен
+                    // GlobalKeyword у самой директивы (в trivia его нет — trivia не бывает
+                    // token-kind, прошлая проверка через GetLeadingTrivia была мёртвой).
+                    if (usingDirective.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword))
+                    {
+                        continue;
+                    }
+
+                    // Name == null для alias-директив (using X = Y;) — пропускаем
+                    // (консервативно: не отчитываемся о них).
+                    var usingName = usingDirective.Name;
+                    if (usingName is null)
+                    {
+                        continue;
+                    }
+                    var sym = model.GetSymbolInfo(usingName, cancellationToken).Symbol;
+                    if (sym is null)
+                    {
+                        continue; // не резолвится — про это скажет компилятор
+                    }
+
+                    bool isUsed;
+                    // using static X; — StaticKeyword-токен директивы (прошлая проверка
+                    // через UsingKeyword была мёртвой: токен `using` никогда не static).
+                    if (usingDirective.StaticKeyword.IsKind(SyntaxKind.StaticKeyword))
+                    {
+                        // живёт, если использован член типа X.
+                        isUsed = sym is ITypeSymbol staticType &&
+                                 used.Any(s => s.ContainingSymbol is not null &&
+                                               SymbolEqualityComparer.Default.Equals(s.ContainingSymbol, staticType));
+                    }
+                    else if (sym is INamespaceSymbol ns)
+                    {
+                        // using Ns; — живёт, если использован символ, объявленный в Ns (или вложенном).
+                        isUsed = used.Any(s => InNamespace(s, ns));
+                    }
+                    else if (sym is ITypeSymbol type)
+                    {
+                        // using Alias = A.B.C; — живёт, если алиас резолвился в используемый символ.
+                        isUsed = used.Contains(type); // HashSet с SymbolEqualityComparer
+                    }
+                    else
+                    {
+                        isUsed = true; // не знаем — не трогаем
+                    }
+
+                    if (!isUsed)
+                    {
+                        var lineNum = usingDirective.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+                        results.Add($"{path}:{lineNum}: using {usingName.ToFullString()};");
+                    }
+                }
+            }
+        }
+
+        if (results.Count == 0)
+        {
+            return "no unused usings found";
+        }
+
+        var builder = new StringBuilder();
+        builder.AppendLine($"unused usings: {results.Count}");
+        foreach (var r in results.Take(150))
+        {
+            builder.AppendLine(r);
+        }
+        if (results.Count > 150)
+        {
+            builder.AppendLine($"... ({results.Count - 150} more)");
+        }
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// Символ объявлен в namespace или во вложенном (обход цепочки вверх).
+    /// Сравнение по полному имени: merged-namespace (один namespace в нескольких
+    /// сборках) даёт РАЗНЫЕ инстансы namespace-символов, и ни SymbolEqualityComparer,
+    /// ни == их не сошлют.
+    /// </summary>
+    private static bool InNamespace(ISymbol symbol, INamespaceSymbol ns)
+    {
+        var target = ns.ToDisplayString();
+        for (var n = symbol.ContainingNamespace;
+             n is not null && !n.IsGlobalNamespace;
+             n = n.ContainingNamespace)
+        {
+            if (n.ToDisplayString() == target)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+}
