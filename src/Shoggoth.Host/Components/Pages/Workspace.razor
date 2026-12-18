@@ -651,8 +651,8 @@
                             <div class="ws-node-footer" @onclick:stopPropagation="true">
                                 <textarea data-autogrow data-draft-key="@DraftKey(node.Id)"
                                           data-paste-agent="@node.Id"
-                                          value="@GetDraft(node.Id)"
-                                          @oninput="e => OnDraftInput(node.Id, e)"
+                                          @bind:get="@GetDraft(node.Id)" @bind:event="oninput"
+                                          @bind:set="value => _drafts[node.Id] = value ?? string.Empty"
                                           @onkeydown="e => OnDraftKeyDown(node.Id, e)"
                                           rows="1"
                                           placeholder="Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)" />
@@ -988,9 +988,8 @@
                 try
                 {
                     var saved = await JS.InvokeAsync<string?>("getItem", DraftKey(node.Id));
-                    if (!string.IsNullOrEmpty(saved))
+                    if (!string.IsNullOrEmpty(saved) && _drafts.TryAdd(node.Id, saved))
                     {
-                        _drafts[node.Id] = saved;
                         loadedDraft = true;
                     }
                 }
@@ -1971,11 +1970,6 @@
     private string GetDraft(string agentId) =>
         _drafts.TryGetValue(agentId, out var draft) ? draft : "";
 
-    private void OnDraftInput(string agentId, ChangeEventArgs e)
-    {
-        _drafts[agentId] = e.Value?.ToString() ?? "";
-    }
-
     private async Task OnDraftKeyDown(string agentId, KeyboardEventArgs e)
     {
         // Enter — отправить; Shift+Enter — перенос строки (textarea многострочный).
@@ -2143,7 +2137,7 @@
             text ?? "", attachments, Store, agentId, Multimodal);
         Supervisor.Send(id, message, "human",
             attachments: images.Count > 0 ? images : null);
-        _drafts.Remove(agentId);
+        _drafts[agentId] = "";
         _pendingAttachments.Remove(agentId);
 
         // Драфт очищен — пересчитаем высоту поля после рендера. Blazor ставит

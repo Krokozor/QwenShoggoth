@@ -423,7 +423,8 @@ else
         <button type="button" class="btn btn-tools @(hideToolMessages ? "active" : "")"
                 @onclick="ToggleHideTools" title="@HideToolsTitle"
                 aria-pressed="@hideToolMessages">🔧</button>
-        <textarea data-autogrow rows="1" data-paste-agent="@session.Agent.Id.Value" @ref="_pasteInput" value="@draft" @oninput="OnDraftInput" @onkeydown="OnKeyDown"
+        <textarea data-autogrow rows="1" data-paste-agent="@session.Agent.Id.Value" @ref="_pasteInput"
+                  @bind:get="draft" @bind:set="OnDraftInput" @bind:event="oninput" @onkeydown="OnKeyDown"
                   placeholder="Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)"
                   title="Сообщение агенту. Enter — отправить; Shift+Enter — перенос строки; Ctrl+V — файл/картинка из буфера в вложения; черновик переживает перезагрузку страницы." />
         @* Управление активностью чата — в одном месте (паттерн QP ChatView.xaml:
@@ -711,7 +712,7 @@ else
         try
         {
             var saved = await JS.InvokeAsync<string?>("getItem", DraftKey);
-            if (!string.IsNullOrEmpty(saved))
+            if (_lastDraftSave == DateTime.MinValue && !string.IsNullOrEmpty(saved))
             {
                 draft = saved;
                 _autoGrowPending = true;
@@ -758,9 +759,9 @@ else
         if (!TargetCurrent()) await JS.InvokeVoidAsync("scrollToBottom", "chat-log");
     }
 
-    private async Task OnDraftInput(ChangeEventArgs e)
+    private async Task OnDraftInput(string? value)
     {
-        draft = e.Value?.ToString() ?? "";
+        draft = value ?? "";
 
         var now = DateTime.UtcNow;
         if (now - _lastDraftSave < DraftSaveInterval)

@@ -353,6 +353,32 @@ async function check() {
   assert.equal((await api('/api/projects')).find(p => p.active).id, alpha.id)
   await api('/api/projects/' + beta.id + '/switch', {})
   await until(() => run(`${row}?.innerText.includes('вышел')`), 'Beta exit after switch')
+  await run(`localStorage.setItem('shoggoth.chat.lock.${agent.id}', '0')`)
+  await send('Page.enable')
+  const {identifier} = await send('Page.addScriptToEvaluateOnNewDocument', {source:`addEventListener('DOMContentLoaded', () => {
+    const read = window.getItem
+    window.getItem = key => key === 'shoggoth.chat.draft.${agent.id}' ? new Promise(resolve => window.finishDraft = resolve) : read(key)
+  })`})
+  for (const route of ['/agents', '/agents/' + agent.id + '/chat', '/workspace']) {
+    await send('Page.navigate', {url: origin + route})
+    await until(() => run('!!window.finishDraft'), 'reading draft ' + route)
+    await run(`const el = document.querySelector('textarea[data-paste-agent="${agent.id}"]')
+      for (el.value of ['dt', 'drt', 'drat', 'draft']) el.dispatchEvent(new Event('input', {bubbles:true}))
+      el.setSelectionRange(4, 4)`)
+    await click('.project-switcher > button')
+    await until(() => run("!!document.querySelector('.project-menu')"), 'project menu')
+    assert.equal(await run(`el.selectionStart`), 4, 'Caret moved ' + route)
+    if (route === '/workspace') {
+      await run(`el.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}))`)
+      await until(() => run(`el.value === ''`), 'sent draft')
+    }
+    await run("window.finishDraft('old draft'); window.finishDraft = null")
+    await click('.project-switcher > button')
+    await until(() => run("!document.querySelector('.project-menu')"), 'menu closed')
+    if (route !== '/agents') await until(() => run("!!document.querySelector('.chat-lock:not(.locked)')"), 'saved scroll lock')
+    assert.equal(await run(`el.value`), route === '/workspace' ? '' : 'draft', 'Late restore ' + route)
+  }
+  await send('Page.removeScriptToEvaluateOnNewDocument', {identifier})
 }
 
 check().then(checkProjectReload).catch(error => {
