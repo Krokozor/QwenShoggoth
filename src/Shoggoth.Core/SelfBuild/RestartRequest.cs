@@ -39,4 +39,41 @@ public static class RestartRequest
 
         Requested();
     }
+
+    // ── T-17: продолжение после рестарта ────────────────────────────────────
+    // Агент, запросивший rebuild, продолжает работу после подъёма новой версии:
+    // маркер-файл {runDir}/continue.request с agentId. Хост новой версии читает
+    // его при старте и будит агента continue-turn'ом (история переживает
+    // рестарт — модель получает разговор as-is и продолжает с того же места).
+
+    public const string ContinueMarkerFileName = "continue.request";
+
+    /// <summary>Записать «продолжить агента X после рестарта» (вызывает RebuildTool).</summary>
+    public static void RequestContinue(string runDir, string agentId)
+    {
+        AtomicFile.WriteAllText(
+            Path.Combine(runDir, ContinueMarkerFileName),
+            agentId);
+    }
+
+    /// <summary>
+    /// Прочитать и удалить маркер продолжения (вызывает хост новой версии при старте).
+    /// Null — нечего продолжать.
+    /// </summary>
+    public static string? TakeContinueRequest(string runDir)
+    {
+        var path = Path.Combine(runDir, ContinueMarkerFileName);
+        if (!File.Exists(path)) return null;
+        try
+        {
+            var agentId = File.ReadAllText(path).Trim();
+            File.Delete(path); // одноразовый
+            return string.IsNullOrEmpty(agentId) ? null : agentId;
+        }
+        catch
+        {
+            try { File.Delete(path); } catch { /* best effort */ }
+            return null;
+        }
+    }
 }

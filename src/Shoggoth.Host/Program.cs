@@ -858,6 +858,35 @@ app.Logger.LogInformation("Восстановлено сессий агенто�
 
 projects.EnsureDirectors();
 
+// T-17: агент запросил rebuild посреди хода → продолжаем его работу после
+// подъёма новой версии. Маркер wrote RebuildTool перед рестартом; история
+// сессии переживает рестарт, continue-turn отправляет разговор as-is — модель
+// получает tool-result ребилда и продолжает с того же места (кнопка «продолжить»
+// без нового user-сообщения). Провал молчит: если сессии нет/Busy — пропуск.
+var continueAgentRaw = RestartRequest.TakeContinueRequest(runDir);
+if (continueAgentRaw is { } continueRaw)
+{
+    var continueId = new AgentId(continueRaw);
+    var continueContainer = projects.Containers
+        .FirstOrDefault(c => c.Supervisor.GetSession(continueId) is not null);
+    if (continueContainer is not null)
+    {
+        app.Logger.LogInformation(
+            "T-17: продолжение хода агента {Agent} после ребилда", continueId);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await continueContainer.Supervisor.ContinueAfterRebuildAsync(continueId);
+            }
+            catch (Exception ex)
+            {
+                app.Logger.LogWarning(ex, "T-17: продолжение после ребилда не удалось");
+            }
+        });
+    }
+}
+
 // BROWSER.md §7.3: жизненный цикл вкладок → журнал домена (events.jsonl
 // проекта-владельца агента) + перерисовка UI (LiveHub → нода 🌐).
 // Резолв «агент → проект» — через реестр (паттерн detachedManager.ResolveRecordsPath).

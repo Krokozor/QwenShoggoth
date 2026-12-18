@@ -2389,6 +2389,29 @@ public sealed class AgentSupervisor
         RunTurnAsync(id, cancellationToken);
 
     /// <summary>
+    /// T-17: агент запросил rebuild посреди хода (tool-вызов — последний элемент
+    /// разговора, ход прерван выключением хоста). После подъёма новой версии
+    /// хост вызывается RebuildCoordinator'ом и conducts continue-turn: модель
+    /// получает разговор as-is (tool-результат rebuild уже записан) и продолжает
+    /// работу — рестарт не точка паузы. Busy/мёртвый → тихий пропуск.
+    /// </summary>
+    public async Task ContinueAfterRebuildAsync(AgentId id, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var outcome = await RunTurnAsync(id, cancellationToken);
+            if (outcome.Busy)
+            {
+                // Ход уже идёт (кто-то разбудил раньше) — не мешаем.
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[rebuild] continue-after-rebuild failed for {id}: {ex.Message}");
+        }
+    }
+
+    /// <summary>
     /// Отменить текущий ход агента (P1: кнопка «отменить ход» в UI).
     /// Возвращает true, если запрос отмены отправлен.
     /// </summary>
