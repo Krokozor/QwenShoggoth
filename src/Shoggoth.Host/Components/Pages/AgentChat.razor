@@ -403,7 +403,7 @@ else
             📎
             <InputFile OnChange="OnFileSelected" multiple style="display:none;" />
         </label>
-        @if (uploading)
+        @if (uploads > 0)
         {
             <span class="upload-spinner" title="Загрузка файла…"></span>
         }
@@ -545,7 +545,7 @@ else
         draft = Drafts.LoadDraft(AgentId) ?? "";
         pendingAttachments.Clear();
         pendingAttachments.AddRange(Drafts.LoadPending(AgentId));
-        uploading = false; // спиннер от загрузки ПРЕДЫДУЩЕГО агента — сброс при смене
+        uploads = 0; // счётчик от загрузки ПРЕДЫДУЩЕГО агента — сброс при смене
         _lastDraftSave = DateTime.UtcNow; // только что загруженный драфт не пересохранять
         // высоту поля пересчитать всегда: при смене агента textarea могла остаться
         // распушенной от предыдущего драфта (autoGrow ставит height инлайн-стилем,
@@ -563,9 +563,11 @@ else
     // MULTIMODAL (волна 2): прикреплённые (ещё не отправленные) картинки.
     private readonly List<ChatAttachment> pendingAttachments = [];
 
-    // Минимальный спиннер (COMPOSER_STATE фаза 1): идёт пакетная загрузка
-    // paste/drag&drop (глобальный индикатор, не пер-файл — локалка быстрая).
-    private bool uploading;
+    // Состояние загрузки вложений (#101): счётчик идущих пакетов paste/drag&drop
+    // и 📎. >0 — отправка заблокирована (SendDisabled), спиннер виден. Счётчик,
+    // не булево — корректен при перекрывающихся пакетах. Сбрасывается при смене
+    // агента (ReloadComposer); сигналы из JS — OnUploadState (гард по agentId).
+    private int uploads;
 
     // MULTIMODAL: Ctrl+V — файл/картинка из буфера в вложения. Перехватывает JS
     // (chatPaste.attach в scroll.js): Blazor-события не несут буфер обмена,
@@ -699,11 +701,13 @@ else
     // Waiting отправку разрешает (ход ещё не идёт). Выход из поглощения —
     // отмена хода (CancelTurn). Бэкенд-очередь (волна 1) для агент-агент
     // сообщений не трогается.
-    private bool SendDisabled => session is { Running: true };
+    private bool SendDisabled => uploads > 0 || session is { Running: true };
 
-    private string SendTitle => SendDisabled
-        ? "Агент генерирует — отправка заблокирована на время хода. Черновик сохранится; дождитесь конца хода или отмените его."
-        : "Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе.";
+    private string SendTitle => uploads > 0
+        ? "Загружаются вложения… — дождитесь окончания загрузки."
+        : SendDisabled
+            ? "Агент генерирует — отправка заблокирована на время хода. Черновик сохранится; дождитесь конца хода или отмените его."
+            : "Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе.";
 
     protected override void OnInitialized()
     {
@@ -1325,9 +1329,26 @@ else
             }
         }
 
-        foreach (var file in files)
+        // #101: блокируем отправку на время обработки пакета (чтение стрима +
+        // запись на диск); owner-гард — смена агента посреди пакета прекращает
+        // остаток. Счётчик разряжаем в finally с ЗАХВАЧЕННЫМ agentId: при смене
+        // агента гард в OnUploadState отсеет устаревший сигнал (его и так сбросит
+        // ReloadComposer), а при «агента убили, id тот же» — разрядит, иначе
+        // uploads останется >0 и отправка зависнет навсегда.
+        var owner = session;
+        var agentId = AgentId;
+        OnUploadState(agentId, true, null);
+        try
         {
-            await AddBrowserFileAsync(file);
+            foreach (var file in files)
+            {
+                await AddBrowserFileAsync(file);
+                if (session != owner) return;
+            }
+        }
+        finally
+        {
+            OnUploadState(agentId, false, null);
         }
     }
 
@@ -1349,10 +1370,14 @@ else
             return;
         }
 
+        // #101: смена агента во время чтения стрима — не докладываем файл в
+        // композер, который уже не активен (остаток пакета прекратит OnFileSelected).
+        var owner = session;
         try
         {
             await using var ms = new MemoryStream();
             await file.OpenReadStream(Multimodal.MaxUploadBytes).CopyToAsync(ms);
+            if (session != owner) return;
             TryAddAttachment(file.Name, file.ContentType, ms.ToArray());
         }
         catch (Exception ex)
@@ -1485,15 +1510,25 @@ else
     }
 
     /// <summary>
-    /// Минимальный спиннер (COMPOSER_STATE фаза 1): JS Signal-ит о старте/финише
-    /// пакетной загрузки paste/drag&drop. Глобальный индикатор (не пер-файл):
-    /// локальная загрузка быстрая, пер-файл in-flight состояние тащило бы гонки
-    /// при смене агента. Вызывается из JS (scroll.js uploadFilesToComposer).
+    /// Состояние загрузки вложений (#101): JS сигналит о старте/финише пакета
+    /// paste/drag&drop. Счётчик (не булево) корректен при перекрывающихся
+    /// пакетах; >0 блокирует отправку (SendDisabled) и рисует спиннер.
+    /// agentId — гард от устаревшего сигнала ПРЕДЫДУЩЕГО агента (экземпляр
+    /// компонента переиспользуется при смене; сброс — в ReloadComposer).
+    /// Вызывается из JS (scroll.js uploadFilesToComposer).
     /// </summary>
     [JSInvokable]
-    public void SetUploading(bool value)
+    public void OnUploadState(string agentId, bool started, string? error)
     {
-        uploading = value;
+        if (!string.Equals(agentId, AgentId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        uploads = Math.Max(0, uploads + (started ? 1 : -1));
+        if (error is not null)
+        {
+            statusText = error;
+        }
         StateHasChanged();
     }
 
@@ -1508,7 +1543,9 @@ else
     {
         // UI-поглощение ввода (DIRECTOR_PROTOCOL, волна 5): на генерации
         // (Running) отправка гасится — кнопка disabled, Enter не срабатывает.
-        if (session is { Running: true })
+        // #101: то же для идущей загрузки вложений (uploads > 0) — иначе текст
+        // уходит без файла, а файл прилетает в уже очищенное поле.
+        if (SendDisabled)
         {
             return;
         }
@@ -1645,7 +1682,8 @@ else
     private void OnKeyDown(KeyboardEventArgs e)
     {
         // Enter — отправить; Shift+Enter — перенос строки (textarea многострочный).
-        if (e.Key == "Enter" && !e.ShiftKey)
+        // #101: !e.Repeat — автоповтор зажатой Enter не дублирует отправку.
+        if (e.Key == "Enter" && !e.ShiftKey && !e.Repeat)
         {
             _ = Send();
         }

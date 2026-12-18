@@ -689,8 +689,9 @@
                                    (паттерн чата агента: [Отправить][▶][⏹]): кнопка
                                    остановки хода жила в хедере ноды, перенесена в
                                    композер —disabled вне Running. *@
-                                <button class="btn btn-primary" title="Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе."
-                                        @onclick="() => SendAsync(node.Id)">➤</button>
+                                <button class="btn btn-primary" title="@(ui.Uploads > 0 ? "Загружаются вложения… — дождитесь окончания загрузки." : "Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе.")"
+                                        disabled="@(ui.Uploads > 0)"
+                                        @onclick="() => SendAsync(node.Id)">@(ui.Uploads > 0 ? "…" : "➤")</button>
                                 <button class="btn btn-continue" title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход."
                                         disabled="@(!CanContinue(node))"
                                         @onclick="() => ContinueAsync(node)">▶</button>
@@ -854,6 +855,7 @@
         public bool ProcessesOpen;
         public bool EventsOpen;
         public string StatusText = "";
+        public int Uploads; // #101: идущие загрузки вложений — >0 блокирует отправку
         public int? EditMessageId;
         public string EditContent = "";
         public string EditReasoning = "";
@@ -1979,7 +1981,8 @@
     private async Task OnDraftKeyDown(string agentId, KeyboardEventArgs e)
     {
         // Enter — отправить; Shift+Enter — перенос строки (textarea многострочный).
-        if (e.Key == "Enter" && !e.ShiftKey)
+        // #101: !e.Repeat — автоповтор зажатой Enter не дублирует отправку.
+        if (e.Key == "Enter" && !e.ShiftKey && !e.Repeat)
         {
             await SendAsync(agentId);
         }
@@ -2025,9 +2028,22 @@
             }
         }
 
-        foreach (var file in files)
+        // #101: блокируем отправку ноды на время обработки пакета.
+        // try/finally — паритет с AgentChat: разряд счётчика ГАРАНТИРОВАН, даже
+        // если AddBrowserFileAsync выбросит наружу (его StateHasChanged — вне
+        // внутреннего try). Иначе Uploads останется >0 и отправка ноды зависнет
+        // заблокированной навсегда.
+        OnUploadState(agentId, true, null);
+        try
         {
-            await AddBrowserFileAsync(agentId, file);
+            foreach (var file in files)
+            {
+                await AddBrowserFileAsync(agentId, file);
+            }
+        }
+        finally
+        {
+            OnUploadState(agentId, false, null);
         }
     }
 
@@ -2105,6 +2121,23 @@
         StateHasChanged();
     }
 
+    /// <summary>
+    /// Состояние загрузки вложений (#101): JS сигналит о старте/финише пакета
+    /// paste/drag&drop конкретной ноды. Счётчик >0 блокирует отправку (кнопка
+    /// disabled + guard в SendAsync). Вызывается из JS (scroll.js).
+    /// </summary>
+    [JSInvokable]
+    public void OnUploadState(string agentId, bool started, string? error)
+    {
+        var ui = Ui(agentId);
+        ui.Uploads = Math.Max(0, ui.Uploads + (started ? 1 : -1));
+        if (error is not null)
+        {
+            ui.StatusText = error;
+        }
+        StateHasChanged();
+    }
+
     private void RemoveAttachment(string agentId, ChatAttachment att)
     {
         if (_pendingAttachments.TryGetValue(agentId, out var list))
@@ -2117,6 +2150,11 @@
 
     private async Task SendAsync(string agentId)
     {
+        // #101: не отправляем, пока идут загрузки вложений этой ноды.
+        if (Ui(agentId).Uploads > 0)
+        {
+            return;
+        }
         _drafts.TryGetValue(agentId, out var text);
 
         // MULTIMODAL (волна 2, паритет с чатом агента): отправить можно и без

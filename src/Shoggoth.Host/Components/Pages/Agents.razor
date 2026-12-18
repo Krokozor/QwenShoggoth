@@ -432,9 +432,10 @@ else
                                       @oninput="e => OnDraftInput(id, e)"
                                       @onkeydown="e => OnSendKey(e, session)"
                                       placeholder="Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)" />
-                            <button class="btn btn-primary" title="Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе."
+                            <button class="btn btn-primary" title="@(ui.Uploads > 0 ? "Загружаются вложения… — дождитесь окончания загрузки." : "Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе.")"
                                     aria-label="Отправить сообщение агенту"
-                                    @onclick="() => Send(session)">➤</button>
+                                    disabled="@(ui.Uploads > 0)"
+                                    @onclick="() => Send(session)">@(ui.Uploads > 0 ? "…" : "➤")</button>
                             <button class="btn btn-continue" title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход."
                                     aria-label="Продолжить генерацию"
                                     disabled="@(!CanContinue(session))"
@@ -518,6 +519,7 @@ else
         public bool EventsOpen;
         public bool MemoryOpen;
         public string StatusText = "";
+        public int Uploads; // #101: идущие загрузки вложений — >0 блокирует отправку
         public AgentLayers? Layers;
         public IReadOnlyList<string> FileList = [];
         public string? FilesRoot;
@@ -1213,9 +1215,22 @@ else
             }
         }
 
-        foreach (var file in files)
+        // #101: блокируем отправку карточки на время обработки пакета.
+        // try/finally — паритет с AgentChat: разряд счётчика ГАРАНТИРОВАН, даже
+        // если AddBrowserFileAsync выбросит наружу (его StateHasChanged — вне
+        // внутреннего try). Иначе Uploads останется >0 и отправка карточки
+        // зависнет заблокированной навсегда.
+        OnUploadState(agentId, true, null);
+        try
         {
-            await AddBrowserFileAsync(agentId, file);
+            foreach (var file in files)
+            {
+                await AddBrowserFileAsync(agentId, file);
+            }
+        }
+        finally
+        {
+            OnUploadState(agentId, false, null);
         }
     }
 
@@ -1295,6 +1310,23 @@ else
         StateHasChanged();
     }
 
+    /// <summary>
+    /// Состояние загрузки вложений (#101): JS сигналит о старте/финише пакета
+    /// paste/drag&drop конкретного агента. Счётчик >0 блокирует отправку карточки
+    /// (кнопка disabled + guard в Send). Вызывается из JS (scroll.js).
+    /// </summary>
+    [JSInvokable]
+    public void OnUploadState(string agentId, bool started, string? error)
+    {
+        var ui = Ui(agentId);
+        ui.Uploads = Math.Max(0, ui.Uploads + (started ? 1 : -1));
+        if (error is not null)
+        {
+            ui.StatusText = error;
+        }
+        StateHasChanged();
+    }
+
     private void RemoveAttachment(string agentId, ChatAttachment att)
     {
         if (_pendingAttachments.TryGetValue(agentId, out var list))
@@ -1310,7 +1342,8 @@ else
     private void OnSendKey(KeyboardEventArgs e, AgentSession session)
     {
         // Enter — отправить; Shift+Enter — перенос строки (textarea многострочный).
-        if (e.Key == "Enter" && !e.ShiftKey)
+        // #101: !e.Repeat — автоповтор зажатой Enter не дублирует отправку.
+        if (e.Key == "Enter" && !e.ShiftKey && !e.Repeat)
         {
             Send(session);
         }
@@ -1319,6 +1352,11 @@ else
     private void Send(AgentSession session)
     {
         var key = session.Agent.Id.Value;
+        // #101: не отправляем, пока идут загрузки вложений этого агента.
+        if (Ui(key).Uploads > 0)
+        {
+            return;
+        }
         drafts.TryGetValue(key, out var text);
 
         // MULTIMODAL: отправить можно и без текста, если есть вложения.

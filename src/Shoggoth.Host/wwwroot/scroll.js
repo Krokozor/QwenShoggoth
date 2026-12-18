@@ -256,18 +256,29 @@ async function uploadFilesToComposer(files, el) {
         return;
     }
 
-    // Минимальный спиннер (COMPOSER_STATE фаза 1): сигнал компоненту о старте/
-    // финише пакетной загрузки. Только для пер-элементного ref (AgentChat) — у
-    // page-level страниц (Agents/Workspace) несколько композеров, глобальный
-    // флаг там двусмыслен.
-    const setUploading = (value) => {
-        if (elementRef) {
-            elementRef.invokeMethodAsync('SetUploading', value).catch(() => { /* circuit мёртв */ });
-        }
-    };
-    setUploading(true);
+    // Состояние загрузки (#101): счётчик на стороне компонента — блокирует
+    // отправку на время загрузки, рисует спиннер, показывает ошибки. receiver =
+    // elementRef (AgentChat) либо pageRef (Agents/Workspace). owner — элемент для
+    // остановки пакета: у AgentChat это сам textarea (отваливается, когда сессию
+    // убрали/компонент размонтирован), у page-level — контейнер ВСЕЙ страницы
+    // (.agent-grid/.ws-world): переживает сворачивание карточки (textarea
+    // исчезает, а черновик и догрузка живут на странице) и удаление отдельного
+    // агента; отваливается только при уходе со страницы.
+    const receiver = elementRef || pageRef;
+    const owner = elementRef ? el : (el.closest('.agent-grid, .ws-world') || el);
+    const signal = (started, error) => receiver
+        .invokeMethodAsync('OnUploadState', target, started, error)
+        .catch(() => { /* circuit мёртв */ });
+    await signal(true, null);
 
+    const errors = [];
     for (const file of files) {
+        // Композер закрыли (чат/карточку свернули, агента убили) — остаток пакета
+        // не трогаем, но именно break, НЕ return: нужно дойти до signal(false) в
+        // конце функции, иначе счётчик компонента останется >0 и отправка будет
+        // заблокирована. Устаревшие сигналы отсекает agentId-гард в OnUploadState,
+        // мёртвый circuit/disposed-компонент проглотит .catch.
+        if (!owner.isConnected) break;
         try {
             const form = new FormData();
             form.append('file', file, file.name || 'paste');
@@ -288,6 +299,7 @@ async function uploadFilesToComposer(files, el) {
             }
 
             const info = await response.json();
+            if (!owner.isConnected) break;
             if (elementRef) {
                 await elementRef.invokeMethodAsync(
                     'OnUploadedFile', info.path, info.mime, info.size, info.name);
@@ -296,12 +308,15 @@ async function uploadFilesToComposer(files, el) {
                     'OnUploadedFileForAgent', target, info.path, info.mime, info.size, info.name);
             }
         } catch (err) {
-            // Сервер/компонент недоступны — best-effort: статус покажет Blazor-страница.
+            if (!owner.isConnected) break;
+            errors.push(`Не удалось прикрепить ${file.name}: ${err.message}`);
             console.error('chatPaste: не удалось загрузить файл в буфер вложений', err);
         }
     }
 
-    setUploading(false);
+    // Разряд счётчика ВСЕГДА (и при нормальном финише, и при досрочном break):
+    // signal(true) выше отработал безусловно, иначе баланс счётчика собьётся.
+    await signal(false, errors.join(' ') || null);
 }
 
 document.addEventListener('paste', async (e) => {
