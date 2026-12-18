@@ -301,6 +301,11 @@ public sealed class ProjectRegistry
             ContainersChanged?.Invoke();
         }
 
+        // ЭК2: почистить висящие регистрации git-ворктри — каталоги workspaces/<id>
+        // уже снесены выше, а .git/worktrees/<hash> в репозиториях остался бы.
+        // Prune best-effort (GitWorkspace глотает сбой по репо), вне лока (async).
+        await container.Git.PruneWorktreesAsync(cancellationToken);
+
         return true;
     }
 

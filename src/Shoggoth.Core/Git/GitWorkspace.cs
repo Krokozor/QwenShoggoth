@@ -40,6 +40,32 @@ public sealed class GitWorkspace
         lock (_gate) return _repos.Remove(name);
     }
 
+    /// <summary>
+    /// git worktree prune по всем настроенным репозиториям: убирает регистрации
+    /// ворктри, каталоги которых уже исчезли. Вызывается при удалении проекта
+    /// (DeleteAsync сносит workspaces/&lt;id&gt;, а .git/worktrees/&lt;hash&gt; в репо
+    /// остаётся висящим). Best-effort: сбой по репо (недоступен) не блокирует удаление.
+    /// </summary>
+    public async Task PruneWorktreesAsync(CancellationToken cancellationToken = default)
+    {
+        List<RepoConfig> repos;
+        lock (_gate)
+        {
+            repos = _repos.Values.ToList();
+        }
+        foreach (var repo in repos)
+        {
+            try
+            {
+                await _git.RunAsync(repo.Path, ["worktree", "prune"], cancellationToken);
+            }
+            catch
+            {
+                // best-effort: сбой prune не блокирует удаление проекта
+            }
+        }
+    }
+
     public GitWorkspace(IGitService git, IEnumerable<RepoConfig> repos, string workspaceRoot,
         string? projectId = null)
     {
