@@ -268,7 +268,12 @@ public sealed class FileAgentStore : IAgentStore, ITurnTraceStore
             // uploads/ может не существовать — создаём.
             var full = _store.Resolve(relative);
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            File.WriteAllBytes(full, content);
+            // .part → rename: боевое имя появляется только после полной записи.
+            // Крах посреди загрузки оставляет .part-сироту (её выметет TTL-чистка),
+            // а не обрезанный файл под настоящим именем. Rename атомарен на томе.
+            var part = full + ".part";
+            File.WriteAllBytes(part, content);
+            File.Move(part, full, overwrite: true);
 
             // Возвращаем data-root-относительный путь (portable history.jsonl +
             // resolver клиента), НЕ абсолютный (в отличие от SaveAttachment).

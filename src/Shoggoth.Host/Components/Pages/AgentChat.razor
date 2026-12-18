@@ -403,6 +403,10 @@ else
             📎
             <InputFile OnChange="OnFileSelected" multiple style="display:none;" />
         </label>
+        @if (uploading)
+        {
+            <span class="upload-spinner" title="Загрузка файла…"></span>
+        }
         <select class="effort-select" value="@(session.ReasoningEffortOverride ?? "")"
                 @onchange="OnEffortChanged"
                 title="Усилие размышления для ходов этого агента: оверрайд значения профиля, действует со следующего хода. «профиль» — без оверрайда.">
@@ -501,10 +505,52 @@ else
     protected override void OnParametersSet()
     {
         _target = null;
+
+        // COMPOSER_STATE: смена агента → выгрести старый драфт и перечитать
+        // состояние композера нового с сервера. При SPA-переходе экземпляр
+        // компонента переиспользуется (на странице нет @key), поэтому in-memory
+        // драфт/вложения жили между чатами — первопричина бага #100. Проект не
+        // выбран — откладываем (перечитаем на следующей смене параметров).
+        if (_loadedAgentId != AgentId && Projects.Active is not null)
+        {
+            var prev = _loadedAgentId;
+            _loadedAgentId = AgentId;
+            ReloadComposer(prev);
+        }
+
         if (session is null || EvidenceKey is not { Length: > 0 and < 90 }) return;
         var target = session.EfficiencySnapshot().Points.FirstOrDefault(point =>
             AgentEfficiencyPanel.Key(session, point) == EvidenceKey);
         if (target is not null) ShowEvidence(target);
+    }
+
+    /// <summary>
+    /// COMPOSER_STATE: выгрести драфт ПРЕДЫДУЩЕГО агента (неуспевший при троттлинге
+    /// ввод), затем перечитать состояние композера ТЕКУЩЕГО агента с сервера
+    /// (источник истины). Вызывается на первом рендере и при каждой смене агента.
+    /// </summary>
+    private void ReloadComposer(string? prevAgentId)
+    {
+        // Выгрести старый драфт БЕЗУСЛОВНО: SaveDraft чистит файл при пустом
+        // тексте — иначе очищенное в троттлинг-окне поле воскресло бы как
+        // старый draft.txt при следующем открытии.
+        if (prevAgentId is not null)
+        {
+            Drafts.SaveDraft(prevAgentId, draft);
+        }
+
+        // TTL-чистка сирот ПЕРВОЙ (протухшие отложенные + .part/.tmp-остатки краша) —
+        // затем читаем чистое состояние, чтобы чипы не показывали уже выметенное.
+        Drafts.CleanupStale(AgentId, AgentDraftStore.DefaultTtl);
+        draft = Drafts.LoadDraft(AgentId) ?? "";
+        pendingAttachments.Clear();
+        pendingAttachments.AddRange(Drafts.LoadPending(AgentId));
+        uploading = false; // спиннер от загрузки ПРЕДЫДУЩЕГО агента — сброс при смене
+        _lastDraftSave = DateTime.UtcNow; // только что загруженный драфт не пересохранять
+        // высоту поля пересчитать всегда: при смене агента textarea могла остаться
+        // распушенной от предыдущего драфта (autoGrow ставит height инлайн-стилем,
+        // Blazor его не сбрасывает) — и пустой драфт должен сжаться, и полный разрастись.
+        _autoGrowPending = true;
     }
 
     private AgentSession? session;
@@ -516,6 +562,10 @@ else
 
     // MULTIMODAL (волна 2): прикреплённые (ещё не отправленные) картинки.
     private readonly List<ChatAttachment> pendingAttachments = [];
+
+    // Минимальный спиннер (COMPOSER_STATE фаза 1): идёт пакетная загрузка
+    // paste/drag&drop (глобальный индикатор, не пер-файл — локалка быстрая).
+    private bool uploading;
 
     // MULTIMODAL: Ctrl+V — файл/картинка из буфера в вложения. Перехватывает JS
     // (chatPaste.attach в scroll.js): Blazor-события не несут буфер обмена,
@@ -628,12 +678,16 @@ else
     // Статусная строка: отчёты о действиях (скопировано/сохранено).
     private string statusText = "";
 
-    // Драфт ввода: переживает перезагрузку страницы (паттерн QP DraftKeeper,
-    // ChatViewModel.cs:347-351). Троттлинг сейва — не чаще раза в интервал.
+    // Драфт ввода + отложенные вложения: серверное хранение (COMPOSER_STATE.md,
+    // паттерн QP DraftKeeper). Сервер — источник истины, UI — тонкая проекция,
+    // перечитываемая при смене агента (экземпляр компонента переиспользуется).
+    // Троттлинг сейва — не чаще раза в интервал.
     private static readonly TimeSpan DraftSaveInterval = TimeSpan.FromSeconds(2);
     private DateTime _lastDraftSave = DateTime.MinValue;
+    private AgentDraftStore? _drafts;
+    private string? _loadedAgentId;
 
-    private string DraftKey => "shoggoth.chat.draft." + AgentId;
+    private AgentDraftStore Drafts => _drafts ??= new AgentDraftStore(Store);
 
     // Метка времени ошибки хода для статусной строки (« (12:33)»).
     private string ErrorTimeSuffix =>
@@ -706,21 +760,8 @@ else
             return;
         }
 
-        // Драфт: восстанови набранное раньше (перезагрузка/переход на другую
-        // страницу и обратно).
-        try
-        {
-            var saved = await JS.InvokeAsync<string?>("getItem", DraftKey);
-            if (!string.IsNullOrEmpty(saved))
-            {
-                draft = saved;
-                _autoGrowPending = true;
-            }
-        }
-        catch
-        {
-            // localStorage недоступен — драфт не критичен.
-        }
+        // Драфт + отложенные вложения уже загружены в OnParametersSet
+        // (ReloadComposer) — сервер источник истины (COMPOSER_STATE.md).
 
         // CHAT_STYLE_EDGES (волна 3) + HIDE_TOOLS: личные настройки (localStorage).
         // Недоступен — дефолты (подписи вкл, инструменты видны).
@@ -758,7 +799,7 @@ else
         if (!TargetCurrent()) await JS.InvokeVoidAsync("scrollToBottom", "chat-log");
     }
 
-    private async Task OnDraftInput(ChangeEventArgs e)
+    private void OnDraftInput(ChangeEventArgs e)
     {
         draft = e.Value?.ToString() ?? "";
 
@@ -769,14 +810,7 @@ else
         }
 
         _lastDraftSave = now;
-        try
-        {
-            await JS.InvokeVoidAsync("setItem", DraftKey, draft);
-        }
-        catch
-        {
-            // сейв драфта — best-effort
-        }
+        Drafts.SaveDraft(AgentId, draft);
     }
 
     private void ToggleChatMenu() => chatMenuOpen = !chatMenuOpen;
@@ -1348,8 +1382,12 @@ else
 
         try
         {
+            // AgentId (route-параметр) — чат, в котором юзер СЕЙЧАС. session.Agent.Id.Value
+            // может отставать при переключении (перерешается лишь на Hub-событии), и
+            // тогда файл лёг бы в uploads/ другого агента, а манифест — под AgentId.
             pendingAttachments.Add(ChatAttachments.NewAttachment(
-                Store, session.Agent.Id.Value, fileName, mime, bytes));
+                Store, AgentId, fileName, mime, bytes));
+            Drafts.SavePending(AgentId, pendingAttachments);
             statusText = "";
             return true;
         }
@@ -1360,7 +1398,13 @@ else
         }
     }
 
-    private void RemoveAttachment(ChatAttachment att) => pendingAttachments.Remove(att);
+    private void RemoveAttachment(ChatAttachment att)
+    {
+        pendingAttachments.Remove(att);
+        // DropPending удаляет и файл из uploads/, и строку манифеста: файл ещё не
+        // отправлен (не в истории) — иначе осиротеет в uploads/ навсегда.
+        Drafts.DropPending(AgentId, att);
+    }
 
     /// <summary>
     /// MULTIMODAL: Ctrl+V — привязать paste-обработчик (chatPaste.attach,
@@ -1407,9 +1451,49 @@ else
             return;
         }
 
-        pendingAttachments.Add(ChatAttachments.NewAttachmentFromSaved(
-            fileName, mime, path, size));
+        var att = ChatAttachments.NewAttachmentFromSaved(fileName, mime, path, size);
+
+        // Путь кодирует целевого агента (agents/<id>/uploads/<file>). Если юзер
+        // переключил агента во время загрузки, файл принадлежит агенту из пути, а
+        // не текущему AgentId — кладём в его манифест, не в текущий (иначе: битое
+        // превью + cross-agent ссылка при отправке).
+        var targetAgent = AgentFromUploadPath(path);
+        if (targetAgent is not null &&
+            !string.Equals(targetAgent, AgentId, StringComparison.OrdinalIgnoreCase))
+        {
+            var other = Drafts.LoadPending(targetAgent);
+            other.Add(att);
+            Drafts.SavePending(targetAgent, other);
+            return;
+        }
+
+        pendingAttachments.Add(att);
+        Drafts.SavePending(AgentId, pendingAttachments);
         statusText = "";
+        StateHasChanged();
+    }
+
+    /// <summary>Id агента из пути загрузки (agents/&lt;id&gt;/uploads/&lt;file&gt;); null — структура не та.</summary>
+    private static string? AgentFromUploadPath(string path)
+    {
+        var parts = path.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length >= 4 &&
+               parts[0].Equals("agents", StringComparison.OrdinalIgnoreCase) &&
+               parts[2].Equals("uploads", StringComparison.OrdinalIgnoreCase)
+            ? parts[1]
+            : null;
+    }
+
+    /// <summary>
+    /// Минимальный спиннер (COMPOSER_STATE фаза 1): JS Signal-ит о старте/финише
+    /// пакетной загрузки paste/drag&drop. Глобальный индикатор (не пер-файл):
+    /// локальная загрузка быстрая, пер-файл in-flight состояние тащило бы гонки
+    /// при смене агента. Вызывается из JS (scroll.js uploadFilesToComposer).
+    /// </summary>
+    [JSInvokable]
+    public void SetUploading(bool value)
+    {
+        uploading = value;
         StateHasChanged();
     }
 
@@ -1459,16 +1543,19 @@ else
         pendingAttachments.Clear();
         _lastDraftSave = DateTime.UtcNow;
 
+        // COMPOSER_STATE: отправленное — не драфт, чистим серверное хранение.
+        Drafts.ClearDraft(AgentId);
+        Drafts.ClearPending(AgentId);
+
         // Драфт очищен — пересчитаем высоту поля после рендера. Blazor ставит
         // value="" программно, БЕЗ события `input`, поэтому autoGrow сам не
         // запустится и очищенное поле осталось бы распухшим на прежней высоте.
         _autoGrowPending = true;
 
-        // Отправленное — не драфт: чистим хранилище и открываем конец чата
-        // принудительно (QP: отправка → force-скролл, независимо от замка).
+        // Открыть конец чата принудительно (QP: отправка → force-скролл,
+        // независимо от замка).
         try
         {
-            await JS.InvokeVoidAsync("removeItem", DraftKey);
             await JS.InvokeVoidAsync("scrollToBottom", "chat-log");
         }
         catch
@@ -1571,17 +1658,13 @@ else
         Slots.EnabledChanged -= OnEnabledChanged;
         _selfRef?.Dispose();
 
-        // Драфт: сохрани при уходе со страницы (fire-and-forget — Dispose
-        // синхронный; IJSRuntime живёт дольше компонента).
-        try
+        // COMPOSER_STATE: выгрести драфт на сервер при уходе со страницы
+        // (источник истины). БЕЗУСЛОВНО: SaveDraft чистит файл при пустом тексте —
+        // очищенное поле не должно воскресить старый драфт. Проект уже удалён
+        // (Active == null) — некуда писать, не сохраняем (Proj бросил бы).
+        if (Projects.Active is not null)
         {
-            _ = string.IsNullOrWhiteSpace(draft)
-                ? JS.InvokeVoidAsync("removeItem", DraftKey)
-                : JS.InvokeVoidAsync("setItem", DraftKey, draft);
-        }
-        catch
-        {
-            // best-effort
+            Drafts.SaveDraft(AgentId, draft);
         }
     }
 }

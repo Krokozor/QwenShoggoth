@@ -256,6 +256,17 @@ async function uploadFilesToComposer(files, el) {
         return;
     }
 
+    // Минимальный спиннер (COMPOSER_STATE фаза 1): сигнал компоненту о старте/
+    // финише пакетной загрузки. Только для пер-элементного ref (AgentChat) — у
+    // page-level страниц (Agents/Workspace) несколько композеров, глобальный
+    // флаг там двусмыслен.
+    const setUploading = (value) => {
+        if (elementRef) {
+            elementRef.invokeMethodAsync('SetUploading', value).catch(() => { /* circuit мёртв */ });
+        }
+    };
+    setUploading(true);
+
     for (const file of files) {
         try {
             const form = new FormData();
@@ -289,6 +300,8 @@ async function uploadFilesToComposer(files, el) {
             console.error('chatPaste: не удалось загрузить файл в буфер вложений', err);
         }
     }
+
+    setUploading(false);
 }
 
 document.addEventListener('paste', async (e) => {

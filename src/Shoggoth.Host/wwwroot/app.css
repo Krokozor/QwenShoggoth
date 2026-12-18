@@ -1990,6 +1990,26 @@ body.server-picker-reordering { cursor: grabbing; user-select: none; }
     50% { opacity: 0.35; }
 }
 
+/* Минимальный спиннер загрузки (COMPOSER_STATE фаза 1): глобальный индикатор
+   «грузится» для paste/drag&drop. Локальная загрузка быстрая — это вспышка на
+   миг, но честная видимость. Пер-элементный (AgentChat): у page-level страниц
+   (Agents/Workspace) несколько композеров, глобальный флаг там был бы двусмыслен. */
+.upload-spinner {
+    display: inline-block;
+    width: 13px;
+    height: 13px;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: upload-spin 0.7s linear infinite;
+    vertical-align: middle;
+    margin: 0 4px;
+}
+
+@keyframes upload-spin {
+    to { transform: rotate(360deg); }
+}
+
 /* Статусная строка под вводом: честная видимость ошибок хода и отчётов
    о действиях (паттерн QP ChatView.xaml:676). */
 .chat-status {
