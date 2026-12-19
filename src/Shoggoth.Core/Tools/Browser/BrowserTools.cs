@@ -1208,6 +1208,11 @@ public sealed class BrowserConfigTool : ITool
                            $"Доступные: {string.Join(", ", known.Keys.Order(StringComparer.Ordinal))}.";
                 }
 
+                // Сначала собираем ВСЕ значения в буфер: ошибка в середине
+                // (невалидный тип, null для value-типа) не должна оставить
+                // config частично мутированным — Save() не дойдёт, а Load()
+                // вернёт уже изменённую ссылку в следующем вызове.
+                var pending = new List<(System.Reflection.PropertyInfo Property, object? Value)>();
                 foreach (var (key, element) in patch)
                 {
                     var prop = known[key];
@@ -1223,11 +1228,16 @@ public sealed class BrowserConfigTool : ITool
                                    "опусти его из patch, если нужно оставить текущее значение.";
                         }
 
-                        prop.SetValue(config, null);
+                        pending.Add((prop, null));
                         continue;
                     }
 
-                    prop.SetValue(config, element.Deserialize(prop.PropertyType, jsonOptions));
+                    pending.Add((prop, element.Deserialize(prop.PropertyType, jsonOptions)));
+                }
+
+                foreach (var (property, value) in pending)
+                {
+                    property.SetValue(config, value);
                 }
 
                 config.Sanitize();

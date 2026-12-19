@@ -62,6 +62,14 @@ public sealed class EditFileTool : ITool
             return context.Fail("Error: old_string обязателен и не может быть пустым");
         }
 
+        // new_string — обязательный параметр: null/отсутствие → внятная ошибка,
+        // а не ArgumentNullException из string.Replace (реестр превратил бы её
+        // в «Error: Value cannot be null» без указания, какой параметр).
+        if (newString is null)
+        {
+            return context.Fail("Error: обязателен параметр 'new_string' (пустая строка — легальное удаление)");
+        }
+
         if (!File.Exists(fullPath))
         {
             return context.Fail($"Error: файл не найден: {ToolPaths.Display(context, fullPath)}");
@@ -102,7 +110,7 @@ public sealed class EditFileTool : ITool
         var eol = DominantEol(content);
         var normalizedContent = content.Replace("\r\n", "\n");
         var normalizedOld = oldString.Replace("\r\n", "\n");
-        var normalizedNew = (newString ?? string.Empty).Replace("\r\n", "\n");
+        var normalizedNew = newString.Replace("\r\n", "\n");
 
         var normalizedMatches = CountOccurrences(normalizedContent, normalizedOld);
         if (normalizedMatches == 0)

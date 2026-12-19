@@ -238,13 +238,23 @@ public sealed class WebFetchTool : ITool
 
                 // --- Пайплайн: Convert → Target ---
                 string output;
-                if (kind == "html" && args.Format != "html")
+                if (kind == "html" && args.Mode != "outline" && args.Format == "html")
+                {
+                    // Сырой HTML без парсинга: format=html — целая страница как
+                    // есть, section/element здесь не применяются (как и раньше).
+                    // Исключение — outline: Format в описании параметра «ignored
+                    // in outline mode», поэтому он идёт через парсинг ниже.
+                    output = content;
+                }
+                else if (kind == "html")
                 {
                     var htmlDocument = Parser.ParseDocument(content);
                     var mainContent = ExtractMainContent(htmlDocument);
-
                     if (args.Mode == "outline")
                     {
+                        // Outline — всегда структурное резюме, не сырой HTML:
+                        // format=html его не переопределяет (иначе режим молча
+                        // возвращал бы весь HTML и обещал «дешёвое исследование»).
                         output = BuildOutline(mainContent);
                     }
                     else if (!string.IsNullOrEmpty(args.Section))
@@ -397,7 +407,8 @@ public sealed class WebFetchTool : ITool
     private static Encoding GetEncoding(string charset) => charset.ToLowerInvariant() switch
     {
         "utf-8" or "utf8" => Encoding.UTF8,
-        "utf-16" or "utf-16le" or "utf-16be" => Encoding.Unicode,
+        "utf-16" or "utf-16le" => Encoding.Unicode,
+        "utf-16be" => Encoding.BigEndianUnicode,
         "ascii" => Encoding.ASCII,
         "iso-8859-1" or "latin1" or "latin-1" => Encoding.GetEncoding("ISO-8859-1"),
         "windows-1251" or "cp1251" => Encoding.GetEncoding("windows-1251"),
@@ -999,7 +1010,19 @@ public sealed class WebFetchTool : ITool
     }
 
     private static void ExtractTextRecursive(IHtmlElement element, StringBuilder sb)
+        => ExtractTextRecursive(element, sb, 0);
+
+    // Та же глубинная страховка, что и у ConvertChildrenToMarkdown: глубоко
+    // вложенный HTML (проверенный контент, не свой файл) не должен уронить
+    // стек на StackOverflowException — реестр его не ловит.
+    private static void ExtractTextRecursive(IHtmlElement element, StringBuilder sb, int depth)
     {
+        if (depth > 512)
+        {
+            sb.Append("[контент опущен: слишком глубокая вложенность]");
+            return;
+        }
+
         foreach (var node in element.ChildNodes)
         {
             if (node is IHtmlElement el)
@@ -1020,7 +1043,7 @@ public sealed class WebFetchTool : ITool
                     continue;
                 }
 
-                ExtractTextRecursive(el, sb);
+                ExtractTextRecursive(el, sb, depth + 1);
                 if (tag is "p" or "div" or "br" or "li" or "tr" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6"
                     or "section" or "article" or "table")
                 {
@@ -1037,12 +1060,20 @@ public sealed class WebFetchTool : ITool
     private static string GetInnerText(IHtmlElement el)
     {
         var sb = new StringBuilder();
-        CollectText(el, sb);
+        CollectText(el, sb, 0);
         return sb.ToString().Trim();
     }
 
-    private static void CollectText(IHtmlElement el, StringBuilder sb)
+    // Глубинная страховка, как у ExtractTextRecursive/ConvertChildrenToMarkdown:
+    // CollectText дёргают и из таблицы, и из markdown-конвертера — без капа
+    // глубоко вложенный HTML ронял бы стек (StackOverflowException не ловится).
+    private static void CollectText(IHtmlElement el, StringBuilder sb, int depth)
     {
+        if (depth > 512)
+        {
+            return;
+        }
+
         foreach (var node in el.ChildNodes)
         {
             if (node is IHtmlElement child)
@@ -1052,7 +1083,7 @@ public sealed class WebFetchTool : ITool
                     continue;
                 }
 
-                CollectText(child, sb);
+                CollectText(child, sb, depth + 1);
             }
             else if (node.NodeType == NodeType.Text)
             {

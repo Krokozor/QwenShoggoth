@@ -331,10 +331,16 @@ public sealed class PtyReadTool : ITool
 
         // Дефолт из настроек; -1 (без лимита) → int.MaxValue: ReadLog прочитает
         // весь доступный хвост (Math.Min(available, max)). Явный max_bytes модели
-        // приоритетнее дефолта — как и раньше.
+        // приоритетнее дефолта — как и раньше. max_bytes <= 0 у модели трактуем
+        // как «без лимита», а не как «256 байт минимум» (ReadLog клампится
+        // снизу через Math.Max(maxBytes, 256)).
         var configured = _limits?.Pty.ReadDefaultMaxBytes ?? DefaultLimits.ReadDefaultMaxBytes;
         var maxBytes = ToolArguments.GetInt(
             document, "max_bytes", configured < 0 ? int.MaxValue : configured);
+        if (maxBytes <= 0)
+        {
+            maxBytes = int.MaxValue;
+        }
         try
         {
             var text = _pty.ReadNew(pid, context.AgentId, maxBytes);

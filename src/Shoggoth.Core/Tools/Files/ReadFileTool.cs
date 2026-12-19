@@ -45,21 +45,21 @@ public sealed class ReadFileTool : ITool
         var (fullPath, error) = ToolPaths.Resolve(context, path);
         if (fullPath is null)
         {
-            return error!;
+            return context.Fail(error!);
         }
 
         var limits = _limits.ReadFile;
         if (!File.Exists(fullPath))
         {
-            return $"Error: файл не найден: {ToolPaths.Display(context, fullPath)}";
+            return context.Fail($"Error: файл не найден: {ToolPaths.Display(context, fullPath)}");
         }
 
         var size = new FileInfo(fullPath).Length;
         if (size > limits.MaxFileBytes)
         {
-            return $"Error: файл слишком большой ({size / 1024 / 1024} МБ > лимита " +
+            return context.Fail($"Error: файл слишком большой ({size / 1024 / 1024} МБ > лимита " +
                    $"{limits.MaxFileBytes / 1024 / 1024} МБ). Режь через shell " +
-                   "(Get-Content -TotalCount / -Tail), целиком не читаем.";
+                   "(Get-Content -TotalCount / -Tail), целиком не читаем.");
         }
 
         var offset = ToolArguments.GetInt(document, "offset", 0);
@@ -80,14 +80,14 @@ public sealed class ReadFileTool : ITool
             var read = await stream.ReadAsync(head, cancellationToken);
             if (head.AsSpan(0, read).IndexOf((byte)0) >= 0)
             {
-                return "Error: бинарный файл — не читаем как текст.";
+                return context.Fail("Error: бинарный файл — не читаем как текст.");
             }
 
             lines = await File.ReadAllLinesAsync(fullPath, cancellationToken);
         }
         catch (IOException ex)
         {
-            return $"Error: не удалось прочитать файл: {ex.Message}";
+            return context.Fail($"Error: не удалось прочитать файл: {ex.Message}");
         }
 
         if (lines.Length == 0)
@@ -164,8 +164,10 @@ public sealed class ReadFileTool : ITool
         // НАСТРОЙКИ, не параметр модели. limit=-1 диапазоном не считается
         // (hasRange: limit > 0) — модель получила бы тот же совет повторно.
         var exampleLimit = limits.DefaultLimit > 0 ? limits.DefaultLimit : 200;
-        return $"{ToolPaths.Display(context, fullPath)} — {size / 1024} КБ, {lines} строк: " +
+        // Fail, как и остальные отказы: «ничего не прочитано» — не успех,
+        // иначе AgentLoop классифицирует вызов как CallOutcome.None.
+        return context.Fail($"{ToolPaths.Display(context, fullPath)} — {size / 1024} КБ, {lines} строк: " +
                "слишком большой, чтобы читать целиком. Ничего не прочитано — укажи offset/limit " +
-               $"(например offset=1 limit={exampleLimit} для начала{tail}).";
+               $"(например offset=1 limit={exampleLimit} для начала{tail}).");
     }
 }

@@ -60,6 +60,36 @@ public class WebFetchToolTests
     }
 
     [Fact]
+    public async Task OutlineMode_WithFormatHtml_StillStructuralSummary()
+    {
+        // format=html в outline не переопределяет режим (в описании параметра
+        // format — «ignored in outline mode»): раньше outline+format=html
+        // возвращал сырой HTML всей страницы вместо дешёвого резюме.
+        var tool = NewTool(_ => HtmlResponse(Html()), out _);
+
+        var result = await tool.ExecuteAsync(
+            $$"""{"url":"{{BaseUrl}}","mode":"outline","format":"html"}""", TestContext());
+
+        Assert.Contains("## Заголовки", result);
+        Assert.DoesNotContain("<main>", result);
+        Assert.DoesNotContain("<nav>", result);
+    }
+
+    [Fact]
+    public async Task FormatHtml_WithoutOutline_ReturnsRawHtml()
+    {
+        // Контрольная пара к outline+html: format=html без режима outline
+        // по-прежнему отдаёт страницу как есть (без парсинга).
+        var tool = NewTool(_ => HtmlResponse(Html()), out _);
+
+        var result = await tool.ExecuteAsync(
+            $$"""{"url":"{{BaseUrl}}","format":"html"}""", TestContext());
+
+        Assert.Contains("<main>", result);
+        Assert.Contains("<nav>menu</nav>", result);
+    }
+
+    [Fact]
     public async Task SectionMode_ExtractsUnderHeading()
     {
         var html = "<html><body><main><h1>Часть A</h1><p>" + new string('a', 250)
