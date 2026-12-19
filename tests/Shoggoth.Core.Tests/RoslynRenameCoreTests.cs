@@ -164,6 +164,80 @@ public sealed class RoslynRenameCoreTests
     }
 
     [Fact]
+    public async Task Rename_Field_UpdatesDeclarationAndUsages()
+    {
+        // Регрессия T-6: Location поля — VariableDeclaratorSyntax, FindDeclarationNamePosition
+        // его не знал → декларация не менялась, пробная компиляция отклоняла вызов
+        // как «коллизию» и rename поля всегда отбивался.
+        var (_, solution) = CreateWorkspace(
+            "public class Foo\n{\n    public int Bar;\n}",
+            "public class Consumer\n{\n    public int Use(Foo f) { return f.Bar; }\n}");
+
+        var outcome = await RoslynRenameCore.ApplyAsync(solution, "Bar", "Baz", null, null, TestRoot, CancellationToken.None);
+
+        Assert.Null(outcome.Error);
+        var textA = await DocumentTextAsync(outcome.Modified!, "A.cs");
+        var textB = await DocumentTextAsync(outcome.Modified!, "B.cs");
+        Assert.Contains("public int Baz;", textA);
+        Assert.Contains("return f.Baz;", textB);
+    }
+
+    [Fact]
+    public async Task Rename_EnumMember_UpdatesDeclarationAndUsages()
+    {
+        // Регрессия T-6: EnumMemberDeclarationSyntax тоже отсутствовал в кейсах
+        // FindDeclarationNamePosition — rename члена enum всегда отклонялся.
+        var (_, solution) = CreateWorkspace(
+            "public enum Color { Red, Green }",
+            "public class Consumer\n{\n    public Color Pick() { return Color.Red; }\n}");
+
+        var outcome = await RoslynRenameCore.ApplyAsync(solution, "Red", "Crimson", null, null, TestRoot, CancellationToken.None);
+
+        Assert.Null(outcome.Error);
+        var textA = await DocumentTextAsync(outcome.Modified!, "A.cs");
+        var textB = await DocumentTextAsync(outcome.Modified!, "B.cs");
+        Assert.Contains("Crimson", textA); // декларация члена enum
+        Assert.Contains("return Color.Crimson;", textB);
+    }
+
+    [Fact]
+    public async Task Rename_Type_WithConstructor_UpdatesConstructorDeclaration()
+    {
+        // Локаций конструкторов в symbol.Locations нет — их имена переименовывает
+        // обход членов TypeDeclarationSyntax (кейс ConstructorDeclarationSyntax в
+        // FindDeclarationNamePosition страхует случай отдельной локации).
+        var (_, solution) = CreateWorkspace(
+            "public class Foo\n{\n    public Foo() { }\n}",
+            "public class Consumer\n{\n    public Foo Make() { return new Foo(); }\n}");
+
+        var outcome = await RoslynRenameCore.ApplyAsync(solution, "Foo", "Bar", null, null, TestRoot, CancellationToken.None);
+
+        Assert.True(outcome.Error is null, outcome.Error);
+        var textA = await DocumentTextAsync(outcome.Modified!, "A.cs");
+        var textB = await DocumentTextAsync(outcome.Modified!, "B.cs");
+        Assert.Contains("public class Bar", textA);
+        Assert.Contains("public Bar() { }", textA);
+        Assert.Contains("return new Bar();", textB); // ссылки тоже переименованы
+    }
+
+    [Fact]
+    public async Task Rename_Type_WithDestructor_UpdatesDestructorDeclaration()
+    {
+        // Кейс DestructorDeclarationSyntax: имя деструктора — тоже имя типа.
+        var (_, solution) = CreateWorkspace(
+            "public class Foo\n{\n    ~Foo() { }\n}",
+            "public class Consumer\n{\n    public Foo Make() { return new Foo(); }\n}");
+
+        var outcome = await RoslynRenameCore.ApplyAsync(solution, "Foo", "Bar", null, null, TestRoot, CancellationToken.None);
+
+        Assert.Null(outcome.Error);
+        var textA = await DocumentTextAsync(outcome.Modified!, "A.cs");
+        var textB = await DocumentTextAsync(outcome.Modified!, "B.cs");
+        Assert.Contains("~Bar() { }", textA);
+        Assert.Contains("return new Bar();", textB); // ссылки тоже переименованы
+    }
+
+    [Fact]
     public async Task Rename_NotFound_ReturnsError()
     {
         var (_, solution) = CreateWorkspace(SourceA, SourceB);

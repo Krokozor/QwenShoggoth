@@ -121,6 +121,32 @@ internal static class RoslynRenameCore
                 continue;
             }
             AddReplacement(byDocument, solution, documentId, namePosition.Value, name.Length, affectedProjects);
+            // Конструкторы/деструкторы носят имя типа, но их локаций в
+            // symbol.Locations нет — только декларация типа (проверено пробником:
+            // у типа одна локация, сам идентификатор). Без явного обхода rename
+            // типа ломал класс с конструктором (CS1520: «метод без типа
+            // возвращаемого значения»). Кейсы Constructor/Destructor в
+            // FindDeclarationNamePosition покрывают лишь случай, когда
+            // декларация конструктора приходит отдельной локацией.
+            if (node is TypeDeclarationSyntax typeDecl)
+            {
+                foreach (var member in typeDecl.Members.OfType<ConstructorDeclarationSyntax>())
+                {
+                    if (member.Identifier.Text == name)
+                    {
+                        AddReplacement(byDocument, solution, documentId,
+                            member.Identifier.SpanStart, name.Length, affectedProjects);
+                    }
+                }
+                foreach (var destructor in typeDecl.Members.OfType<DestructorDeclarationSyntax>())
+                {
+                    if (destructor.Identifier.Text == name)
+                    {
+                        AddReplacement(byDocument, solution, documentId,
+                            destructor.Identifier.SpanStart, name.Length, affectedProjects);
+                    }
+                }
+            }
         }
 
         foreach (var reference in await SymbolFinder.FindReferencesAsync(symbol, solution, ct))
@@ -248,6 +274,16 @@ internal static class RoslynRenameCore
             case FieldDeclarationSyntax field:
                 // public int Bar, Baz; — декларатор с нашим именем
                 return field.Declaration.Variables.FirstOrDefault(v => v.Identifier.Text == name)?.Identifier.SpanStart;
+            case VariableDeclaratorSyntax declarator:
+                // Location поля в этой версии Roslyn — сам декларатор (имя только),
+                // не FieldDeclarationSyntax: FindNode(span) возвращает его.
+                return declarator.Identifier.Text == name ? declarator.Identifier.SpanStart : null;
+            case EnumMemberDeclarationSyntax enumMember:
+                return enumMember.Identifier.Text == name ? enumMember.Identifier.SpanStart : null;
+            case ConstructorDeclarationSyntax ctor:
+                return ctor.Identifier.Text == name ? ctor.Identifier.SpanStart : null;
+            case DestructorDeclarationSyntax destructor:
+                return destructor.Identifier.Text == name ? destructor.Identifier.SpanStart : null;
             default:
                 return null;
         }

@@ -85,6 +85,34 @@ public sealed class RoslynMoveTypeCoreTests
     }
 
     [Fact]
+    public async Task Move_TargetFileExistsOnDisk_Rejected_NothingChanged()
+    {
+        // Регрессия T-6: проверка «target file already exists» смотрела только в
+        // solution — существующий файл на диске, не входящий в solution,
+        // перезаписывался молча (пробная компиляция его не видит).
+        const string a = "namespace Ns1\n{\n    public class Foo\n    {\n    }\n}";
+        const string b = "public class Consumer\n{\n    public Ns1.Foo Make() { return new Ns1.Foo(); }\n}";
+        var (_, solution) = CreateWorkspace(("A.cs", a), ("B.cs", b));
+        var targetDir = Path.Combine(Path.GetTempPath(), "shoggoth_mt_target_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(targetDir);
+        var target = Path.Combine(targetDir, "C.cs");
+        await File.WriteAllTextAsync(target, "PREEXISTING CONTENT");
+
+        try
+        {
+            var outcome = await RoslynMoveTypeCore.ApplyAsync(solution, "Foo", null, target, "Ns2", TestRoot, CancellationToken.None);
+
+            Assert.NotNull(outcome.Error);
+            Assert.Contains("already exists on disk", outcome.Error);
+            Assert.Equal("PREEXISTING CONTENT", await File.ReadAllTextAsync(target));
+        }
+        finally
+        {
+            Directory.Delete(targetDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Move_QualifiedReferences_RewritesNamespacePrefix()
     {
         const string a = "namespace Ns1\n{\n    public class Foo\n    {\n    }\n}";

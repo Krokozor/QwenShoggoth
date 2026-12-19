@@ -150,6 +150,13 @@ internal static class RoslynMoveTypeCore
         {
             return new Outcome { Error = $"target file already exists in the solution: {newFile}" };
         }
+        // Существующий файл на диске, но НЕ входящий в solution: пробный результат
+        // в памяти не компилирует его (нового документа в modified нет), а тул запишет
+        // его молча поверх — данные пользователя потеряны. Отказываем.
+        if (File.Exists(ResolvePath(newFile, root)))
+        {
+            return new Outcome { Error = $"target file already exists on disk: {newFile}" };
+        }
 
         // 4. Текст нового файла: usings исходного (консервативно, все) + namespace + тип.
         var usingLines = oldRoot.ChildNodes().OfType<UsingDirectiveSyntax>()
