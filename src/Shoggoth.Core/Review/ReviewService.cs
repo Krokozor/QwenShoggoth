@@ -330,7 +330,23 @@ public sealed partial class ReviewService
         if (card is null || approval is null)
             return new GitResult(false, -1, "", StaleReview(taskId).Message);
 
-        return await MergeReservedAsync(repo, card, Actors.Human, cancellationToken);
+        var merged = await MergeReservedAsync(repo, card, Actors.Human, cancellationToken);
+        if (!merged.Success) return merged;
+
+        // Мердж в base состоялся - резервацию нужно завершить переходом в Done
+        // (как в MergeReviewedAsync): иначе using лишь снимает блокировку, а
+        // карточка остаётся в Review при уже смерженной ветке.
+        approval.Complete(Actors.Human, "Ручной мердж человеком в base");
+        _events.Append(new DomainEvent
+        {
+            Type = DomainEventTypes.ReviewMergedManually,
+            PayloadJson = JsonSerializer.Serialize(
+                new { task = card.Id, merged = merged.Output.Trim() },
+                DomainJson.Options),
+            Actor = Actors.Human,
+        });
+        await CleanupDoneTaskAsync(repo, card.Id, Actors.Human, cancellationToken);
+        return merged;
     }
 
     private async Task<GitResult> MergeReservedAsync(

@@ -102,6 +102,7 @@ public sealed partial class ReviewService
             if (!result.Success) throw new IOException(result.Combined);
         }
 
+        RegressionComparison? comparison = null;
         try
         {
             await Add(candidate, inputs.Task);
@@ -123,7 +124,8 @@ public sealed partial class ReviewService
             var after = await RunTestsAsync(candidate, "Кандидат", repo, shell, token);
             if (!before.ContainsKey(test) || !after.ContainsKey(test))
                 throw new InvalidOperationException("Точное имя сценария не найдено в обоих отчётах TRX.");
-            return RegressionComparison.Compare(test, before, after);
+            comparison = RegressionComparison.Compare(test, before, after);
+            return comparison;
         }
         finally
         {
@@ -133,7 +135,33 @@ public sealed partial class ReviewService
                 var cleanup = await _git.WorktreeRemoveAsync(repo.Path, dir, CancellationToken.None);
                 if (!cleanup.Success) errors.Add($"{dir} {cleanup.Combined}");
             }
-            if (errors.Count > 0) throw new IOException("Остались временные копии. " + string.Join('\n', errors));
+            // Cleanup failure must not hide a ready comparison: when the
+            // comparison was produced, the error is not thrown, but it is
+            // recorded (worktree.remove_failed, как в CleanupDoneTaskAsync) —
+            // иначе осиротевшие временные копии негде найти. Запись журнала
+            // не должна маскировать результат: сбой Append глотаем. Ошибка
+            // выбрасывается только когда результата нет, чтобы
+            // CheckRegressionAsync мог показать её пользователю.
+            if (errors.Count > 0 && comparison is null)
+                throw new IOException("Остались временные копии. " + string.Join('\n', errors));
+            else if (errors.Count > 0)
+            {
+                try
+                {
+                    _events.Append(new DomainEvent
+                    {
+                        Type = DomainEventTypes.WorktreeRemoveFailed,
+                        PayloadJson = JsonSerializer.Serialize(
+                            new { repo = repo.Name, errors },
+                            DomainJson.Options),
+                        Actor = Actors.Human,
+                    });
+                }
+                catch
+                {
+                    // Журнал недоступен — готовый результат важнее следа уборки.
+                }
+            }
         }
     }
 

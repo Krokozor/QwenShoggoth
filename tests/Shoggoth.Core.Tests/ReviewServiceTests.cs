@@ -413,6 +413,7 @@ public class ReviewServiceTests : IDisposable
         var merge = await _review.MergeIntoBaseAsync(repo, card.Id);
         Assert.True(merge.Success, merge.Combined);
         Assert.True(File.Exists(Path.Combine(_repo, "feature.txt")));
+        Assert.Equal(TaskStatus.Done, _kanban.Find(card.Id)!.Status); // резервация завершена, не просто снята
     }
 
     [Fact]
