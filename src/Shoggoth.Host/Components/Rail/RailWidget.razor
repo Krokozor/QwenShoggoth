@@ -28,6 +28,17 @@
                     @Widget.Actions
                 </span>
             }
+            @if (Widget.Settings is not null)
+            {
+                @* KANBAN_VISIBILITY волна 2: гаечный ключ — настройки виджета.
+                   stopPropagation, чтобы клик не сворачивал виджет поверх. *@
+                <button type="button" class="rail-wrench @(SettingsOpen ? "on" : "")"
+                        title="@(SettingsOpen ? "Скрыть настройки виджета" : "Настройки виджета")"
+                        aria-expanded="@(SettingsOpen ? "true" : "false")"
+                        aria-label="Настройки виджета"
+                        @onclick:stopPropagation @onkeydown:stopPropagation
+                        @onclick="ToggleSettings">🔧</button>
+            }
             <span class="rail-widget-chevron" aria-hidden="true">▾</span>
         }
         else
@@ -38,6 +49,12 @@
     @if (Open)
     {
         <div class="rail-widget-body">
+            @if (SettingsOpen && Widget.Settings is not null)
+            {
+                <div class="rail-widget-settings">
+                    @Widget.Settings
+                </div>
+            }
             @Widget.Content
         </div>
     }
@@ -55,6 +72,14 @@
 
     /// <summary>Клавиатурный реордер: -1 вверх, +1 вниз (владеет RailPanel).</summary>
     [Parameter] public EventCallback<int> OnMove { get; set; }
+
+    /// <summary>
+    /// Панель настроек открыта (KANBAN_VISIBILITY волна 2). Локальное состояние
+    /// оболочки: релс не знает о содержимом настроек, только «есть/нет».
+    /// </summary>
+    private bool SettingsOpen;
+
+    private void ToggleSettings() => SettingsOpen = !SettingsOpen;
 
     private Task OnKeydown(KeyboardEventArgs e)
     {

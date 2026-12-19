@@ -24,6 +24,8 @@ public class UiPrefsTests
         Assert.False(prefs.HideToolMessages);
         Assert.False(prefs.IgnoreReducedMotion);
         Assert.Equal(48, prefs.AttentionStickerSize);
+        Assert.True(prefs.ShowTaskChip); // KANBAN_VISIBILITY волна 1
+        Assert.Equal("classic", prefs.BoardStyle); // волна 5
     }
 
     [Theory]
@@ -37,6 +39,8 @@ public class UiPrefsTests
         Assert.False(prefs.HideToolMessages);
         Assert.False(prefs.IgnoreReducedMotion);
         Assert.Equal(48, prefs.AttentionStickerSize);
+        Assert.True(prefs.ShowTaskChip);
+        Assert.Equal("classic", prefs.BoardStyle);
     }
 
     [Fact]
@@ -48,6 +52,10 @@ public class UiPrefsTests
         Assert.False(prefs.HideToolMessages);
         Assert.False(prefs.IgnoreReducedMotion);
         Assert.Equal(48, prefs.AttentionStickerSize);
+        // Запись до KANBAN_VISIBILITY (волн 1/5): чип по дефолту виден,
+        // стиль ноды-доски — classic.
+        Assert.True(prefs.ShowTaskChip);
+        Assert.Equal("classic", prefs.BoardStyle);
     }
 
     // — Round-trip —
@@ -121,6 +129,41 @@ public class UiPrefsTests
 
         Assert.Equal(25, parsed.NotificationsMax);
         Assert.Equal("bottom", parsed.NotificationsPosition);
+    }
+
+    // — KANBAN_VISIBILITY (волны 1/5): ShowTaskChip / BoardStyle —
+
+    [Theory]
+    [InlineData(false, "aquarium")]
+    [InlineData(true, "spores")]
+    [InlineData(false, "abyss")]
+    [InlineData(true, "classic")]
+    public void RoundTrip_KanbanFields(bool showTaskChip, string boardStyle)
+    {
+        var original = new UiPrefs.Prefs
+        {
+            ShowTaskChip = showTaskChip,
+            BoardStyle = boardStyle,
+        };
+
+        var parsed = UiPrefs.Parse(UiPrefs.Serialize(original));
+
+        Assert.Equal(showTaskChip, parsed.ShowTaskChip);
+        Assert.Equal(boardStyle, parsed.BoardStyle);
+    }
+
+    [Fact]
+    public void Serialize_KanbanFieldNames()
+    {
+        // Имена полей PascalCase — Settings/Workspace читают их из того же
+        // ключа (UiPrefs.StorageKey); camelCase-политика сломала бы молча.
+        var json = UiPrefs.Serialize(new UiPrefs.Prefs
+        {
+            ShowTaskChip = false,
+            BoardStyle = "abyss",
+        });
+        Assert.Contains("\"ShowTaskChip\":false", json);
+        Assert.Contains("\"BoardStyle\":\"abyss\"", json);
     }
 
     [Fact]

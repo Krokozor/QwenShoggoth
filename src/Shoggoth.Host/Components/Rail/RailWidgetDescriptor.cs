@@ -15,6 +15,12 @@ namespace Shoggoth.Host.Components.Rail;
 /// <param name="Content">Тело виджета; рендерится только когда виджет открыт (ленивый рендер).</param>
 /// <param name="Actions">Опциональные кнопки хедера (рендерит релс, логика — виджета).</param>
 /// <param name="DefaultOpen">open/close при первом запуске (нет персистентного состояния).</param>
+/// <param name="Settings">
+/// Опциональное меню настроек виджета (KANBAN_VISIBILITY волна 2): если задано,
+/// релс рисует в хедере гаечный ключ 🔧; клик открывает/закрывает панель с этим
+/// контентом над телом виджета. Состояние настроек (открыта ли панель, сами
+/// параметры) — за виджетом/страницей; релс знает только «есть настройки / нет».
+/// </param>
 public sealed record RailWidgetDescriptor(
     string Id,
     string Title,
@@ -22,4 +28,5 @@ public sealed record RailWidgetDescriptor(
     RenderFragment Summary,
     RenderFragment Content,
     RenderFragment? Actions = null,
-    bool DefaultOpen = false);
+    bool DefaultOpen = false,
+    RenderFragment? Settings = null);

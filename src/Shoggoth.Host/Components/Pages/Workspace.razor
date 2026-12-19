@@ -27,6 +27,11 @@
     private IAgentStore Store => Proj.Agents;
 
     private TodoService Todos => Proj.Todos;
+
+    // KANBAN_VISIBILITY волна 1: доска нужна, чтобы чип над нодой показывал не
+    // только id задачи, но и её статус (цвет чипа). Find() дешёвый — снимок
+    // доски живёт в памяти (JsonTaskBoard D-12).
+    private KanbanService Board => Proj.Kanban;
 }
 @using Shoggoth.Core.Compaction
 @using Shoggoth.Core.Todo
@@ -137,10 +142,28 @@
                              ReadTail="@(() => ReadProcessTail(node.ParentId, node.LogPath))"
                              OnOpen="() => OpenConsole(node)" />
             }
+            else if (node.Kind == NodeKind.Board)
+            {
+                @* KANBAN_VISIBILITY волна 3: нода-доска «аквариум» — канбан как
+                   плавающие горошины в 5 «ёмкостях» по статусам. Смена статуса →
+                   горошина дрейфует в новую ёмкость. Данные — Board.List(). *@
+                <BoardNode @key="@node.Id"
+                           NodeId="@node.Id"
+                           ParentId="@node.ParentId"
+                           AutoX="@node.AutoX"
+                           AutoY="@node.AutoY"
+                           Cards="@Board.List()"
+                           BoardStyle="@_boardStyle" />
+            }
             else
             {
                 var ui = Ui(node.Id);
                 var wait = node.Session is { } queued ? AgentEfficiencyReport.QueueFor(Projects, Slots, queued) : null;
+                // Канбан-чип: карточка текущей задачи один раз на рендер ноды —
+                // и для чипа, и для решения, нужен ли фолбэк-бейдж (задача
+                // удалена / чип выключен → бейдж возвращается, задача не теряется).
+                var chipTask = node.Session?.Agent.CurrentTaskId;
+                var chipCard = chipTask is not null && ShowTaskChip ? Board.Find(chipTask) : null;
                 @* CHAT_STYLE_EDGES: цвет рамки ноды = цвет профиля (волна 3);
                    data-flow-in — рёбра-потоки «кто писал в эту ноду» (волна 4,
                    формат "fromId:epochMs,...", свежесть считает workspace.js). *@
@@ -298,6 +321,31 @@
                            ноды не конфликтует. *@
                         <button class="ws-attention-marker" hidden
                                 title="Агент закончил и дал финальный ответ — открыть чат"></button>
+                        @* KANBAN_VISIBILITY волна 1: канбан-чип над нодой — id
+                           задачи + статус, цвет по статусу (палитра колонок
+                           канбана), клик → /tasks/{id}. Заменяет бейдж «задача
+                           T-XX» в meta-ряду: при ShowTaskChip бейдж скрыт, при
+                           выключенном чипе — возвращается (задача не теряется).
+                           Левый угол над нодой; стикер внимания центрирован —
+                           не конфликтуют. Чистый Razor+CSS, JS не нужен. *@
+                        @if (chipCard is { } shownChip && chipTask is { } shownTask)
+                        {
+                            <a class="ws-task-chip chip-@shownChip.Status"
+                               href="@($"/tasks/{Uri.EscapeDataString(shownTask)}")"
+                               title="@($"Задача {shownTask}: {shownChip.Title} — статус: {StatusLabel(shownChip.Status)}. Нажмите, чтобы открыть задачу.")">
+                                @* Пульсирующая точка — только для статусов, ждущих
+                                   человека (Ревью/Заблокировано): цвет перестаёт
+                                   быть единственным сигналом внимания. *@
+                                @if (shownChip.Status is TaskStatus.Review or TaskStatus.Blocked)
+                                {
+                                    <span class="ws-task-chip-dot" aria-hidden="true"></span>
+                                }
+                                @* Текст — в своём span: text-overflow на flex-
+                                   контейнере не работает, многоточие было бы
+                                   потеряно при переполнении. *@
+                                <span class="ws-task-chip-text">@shownTask · @StatusLabel(shownChip.Status)</span>
+                            </a>
+                        }
                         @if (wait is not null)
                         {
                             <div class="ws-node-meta">
@@ -327,7 +375,11 @@
                                             inbox: @session.Inbox.Count
                                         </span>
                                     }
-                                    @if (session.Agent.CurrentTaskId is { } task)
+                                    @* KANBAN_VISIBILITY волна 1: бейдж — фолбэк
+                                       для выключенного чипа и для задачи, не
+                                       найденной на доске (удалена). Чип виден
+                                       (chipCard != null) — здесь не дублируем. *@
+                                    @if (chipCard is null && session.Agent.CurrentTaskId is { } task)
                                     {
                                         <span class="badge" title="Текущая задача агента на канбане">задача @task</span>
                                     }
@@ -789,7 +841,7 @@
 }
 
 @code {
-    private enum NodeKind { Agent, Files, Browser, Process, Todo }
+    private enum NodeKind { Agent, Files, Browser, Process, Todo, Board }
 
     private sealed class NodeModel
     {
@@ -955,6 +1007,27 @@
     /// </summary>
     private string TodoStyle = "canvas";
 
+    /// <summary>
+    /// Канбан-чип над нодой (UiPrefs.ShowTaskChip, KANBAN_VISIBILITY волна 1):
+    /// вкл — чип «T-42 · Ревью» над нодой (бейдж «задача T-XX» скрыт); выкл —
+    /// чип не рисуется, бейдж в meta-ряду возвращается. Дефолт вкл.
+    /// </summary>
+    private bool ShowTaskChip = true;
+
+    /// <summary>
+    /// Эстетика ноды-доски (UiPrefs.BoardStyle, KANBAN_VISIBILITY волна 5):
+    /// classic / aquarium / spores / abyss. Передаётся в BoardNode (класс стиля
+    /// на аквариуме + data-атрибут для board.js). Дефолт classic.
+    /// </summary>
+    private string _boardStyle = "classic";
+
+    // ── Виджет рельса «📋 Канбан» (KANBAN_VISIBILITY волна 2) ──────────────
+    // Режим отображения (компакт/детально) — личная настройка этого браузера
+    // (localStorage), переключается гаечным ключом виджета. Сам виджет и его
+    // настройки живут в BuildRailWidgets(); релс — только механизм.
+    private const string KanbanModeKey = "shoggoth.rail.kanban-mode-v1";
+    private string _kanbanWidgetMode = "compact";
+
     protected override void OnInitialized()
     {
         _browserHub = Services.GetService<IBrowserHub>();
@@ -1033,8 +1106,30 @@
                 ShowSignatures = prefs.ShowSignatures;
                 TodoStyle = prefs.TodoStyle == "panel" ? "panel" : "canvas";
                 HideWorkspaceTools = prefs.HideToolMessages; // вынос hide-tools и в workspace
+                ShowTaskChip = prefs.ShowTaskChip; // KANBAN_VISIBILITY волна 1
+                _boardStyle = prefs.BoardStyle is "aquarium" or "spores" or "abyss"
+                    ? prefs.BoardStyle
+                    : "classic"; // KANBAN_VISIBILITY волна 5
 
                 loadedPrefs = true;
+            }
+            catch
+            {
+                // best-effort
+            }
+
+            // KANBAN_VISIBILITY волна 2: режим виджета «📋 Канбан» — отдельный
+            // ключ (настройка виджета, не UiPrefs). Битый/нет → дефолт compact.
+            try
+            {
+                var mode = await JS.InvokeAsync<string?>("getItem", KanbanModeKey);
+                if (mode == "detailed")
+                {
+                    // Только не-дефолт требует перерисовки; «compact» и нет
+                    // записи — уже дефолт, StateHasChanged лишний.
+                    _kanbanWidgetMode = "detailed";
+                    loadedPrefs = true;
+                }
             }
             catch
             {
@@ -1369,6 +1464,22 @@
             });
         }
 
+        // KANBAN_VISIBILITY волна 3: нода-доска «аквариум» — канбан как
+        // плавающие горошины. Проектный синглтон, креплён к директору (как
+        // 📌 файлы). По умолчанию видима ПОСТОЯННО (решение владельца
+        // 2026-12-19); событийная видимость с linger и конфиг «директор —
+        // постоянно / остальные — временно» — возможное развитие, не дефолт.
+        if (directorId is not null)
+        {
+            nodes.Add(new NodeModel
+            {
+                Id = "__board",
+                ParentId = directorId,
+                Name = "Канбан",
+                Kind = NodeKind.Board,
+            });
+        }
+
         Layout(nodes);
         Nodes = nodes;
     }
@@ -1553,6 +1664,20 @@
             session.PendingShelves.Contains(name, StringComparer.OrdinalIgnoreCase)
                 ? $"{name.ToLowerInvariant()}→off"
                 : name.ToLowerInvariant()));
+
+    /// <summary>
+    /// Статус канбана по-русски (KANBAN_VISIBILITY волна 1): паритет с
+    /// Kanban.Header и журналом карточек — чип и тултип показывают одно и то же.
+    /// </summary>
+    private static string StatusLabel(TaskStatus status) => status switch
+    {
+        TaskStatus.Backlog => "Бэклог",
+        TaskStatus.InProgress => "В работе",
+        TaskStatus.Review => "Ревью",
+        TaskStatus.Done => "Готово",
+        TaskStatus.Blocked => "Заблокировано",
+        _ => status.ToString(),
+    };
 
     /// <summary>
     /// Тумблер полки: активна и не помечена — деактивировать (staged); помечена
@@ -2455,15 +2580,66 @@
                         title="Перестроить раскладку по фактическим размерам нод: без перекрытий, плавно; прошлую раскладку можно вернуть кнопкой «Отменить» в уведомлении">Навести порядок</button>
             </div>;
 
+        // KANBAN_VISIBILITY волна 2: виджет «📋 Канбан» — макро-detail доски.
+        // Свёрнут — саммари «⚠ N ждут внимания» / «чисто»; развёрнут — счётчики
+        // (компакт) или список карточек (детально). Гаечный ключ — режим.
+        RenderFragment kanbanSummary =
+            @<span class="rail-summary">@KanbanWidgetSummary()</span>;
+        RenderFragment kanbanContent =
+            @<KanbanWidget Cards="@Board.List()" Mode="@_kanbanWidgetMode" />;
+        RenderFragment kanbanSettings =
+            @<div class="kanban-widget-settings">
+                <label class="rail-setting-row">
+                    <span class="rail-setting-label">Режим</span>
+                    <select value="@_kanbanWidgetMode" @onchange="OnKanbanModeChanged">
+                        <option value="compact">компакт — счётчики</option>
+                        <option value="detailed">детально — список</option>
+                    </select>
+                </label>
+            </div>;
+
         return
         [
             new RailWidgetDescriptor("canvas", "Канва", "🖼",
                 canvasSummary, canvasContent, DefaultOpen: true),
             new RailWidgetDescriptor("agents", "Типы агентов", "🧩",
                 agentsSummary, agentsContent, agentsActions, DefaultOpen: true),
+            new RailWidgetDescriptor("kanban", "Канбан", "📋",
+                kanbanSummary, kanbanContent, Settings: kanbanSettings),
             new RailWidgetDescriptor("system", "Система", "🖥",
                 systemSummary, systemContent),
         ];
+    }
+
+    /// <summary>
+    /// Саммари виджета «📋 Канбан» (KANBAN_VISIBILITY волна 2): число карточек,
+    /// требующих внимания (Ревью + Заблокировано), иначе «чисто». Живёт на
+    /// Hub.Changed (страница рендерится на события доски/агентов).
+    /// </summary>
+    private string KanbanWidgetSummary()
+    {
+        var cards = Board.List();
+        var attention = cards.Count(c =>
+            c.Status is TaskStatus.Review or TaskStatus.Blocked);
+        return attention > 0 ? $"⚠ {attention} ждут внимания" : "чисто";
+    }
+
+    /// <summary>
+    /// Переключение режима виджета «📋 Канбан» (компакт/детально): персист в
+    /// localStorage этого браузера (тот же паттерн, что у UiPrefs — личная
+    /// настройка наблюдения). Битое значение → дефолт compact.
+    /// </summary>
+    private async Task OnKanbanModeChanged(ChangeEventArgs e)
+    {
+        _kanbanWidgetMode = e.Value?.ToString() == "detailed" ? "detailed" : "compact";
+        try
+        {
+            await JS.InvokeVoidAsync("setItem", KanbanModeKey, _kanbanWidgetMode);
+        }
+        catch
+        {
+            // localStorage недоступен — режим живёт до перезагрузки.
+        }
     }
 
     /// <summary>

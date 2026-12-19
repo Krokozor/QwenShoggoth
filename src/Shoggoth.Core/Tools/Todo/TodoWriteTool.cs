@@ -36,7 +36,7 @@ public sealed class TodoWriteTool : ITool
             "An empty array clears the list. " +
             "Statuses: pending | in_progress | completed.",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string","description":"Item text (one line)"},"status":{"type":"string","enum":["pending","in_progress","completed"],"description":"Item status (default pending)"}},"required":["content"]},"description":"The whole TODO list (replaces the previous one)"},"required":["todos"]}}""",
+            """{"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string","description":"Item text (one line)"},"status":{"type":"string","enum":["pending","in_progress","completed"],"description":"Item status (default pending)"}},"required":["content"]},"description":"The whole TODO list (replaces the previous one)"}},"required":["todos"]}""",
     };
 
     public Task<string> ExecuteAsync(

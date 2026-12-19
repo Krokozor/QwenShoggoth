@@ -40,6 +40,12 @@ public class ToolSchemaTests : IDisposable
 
     /// <summary>
     /// Схема — валидный JSON-объект с корнем "object" (контракт OpenAI tools).
+    /// Плюс структурная проверка, которую JsonDocument.Parse не ловит:
+    /// "properties" — объект, значения которого сами схемы (объекты), а
+    /// "required" — массив строк имён из "properties" и всегда РОДСТВЕННЫЙ
+    /// "properties", а не вложенный в него. Именно такая скобочная ошибка
+    /// в todo_write (required внутри properties) роняла каждый ход 500-й
+    /// ошибкой LLM-сервера: JSON валиден, а JSON Schema — нет.
     /// </summary>
     private static void AssertValidSchema(ToolDefinition definition)
     {
@@ -47,6 +53,55 @@ public class ToolSchemaTests : IDisposable
         Assert.Equal(JsonValueKind.Object, document.RootElement.ValueKind);
         Assert.Equal("object",
             document.RootElement.GetProperty("type").GetString());
+        AssertSchemaShape(document.RootElement, "#");
+    }
+
+    private static void AssertSchemaShape(JsonElement element, string path)
+    {
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+            {
+                AssertSchemaShape(item, path);
+            }
+
+            return;
+        }
+
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        if (element.TryGetProperty("properties", out var properties))
+        {
+            Assert.True(properties.ValueKind == JsonValueKind.Object, path + "/properties");
+            foreach (var property in properties.EnumerateObject())
+            {
+                Assert.True(property.Value.ValueKind == JsonValueKind.Object,
+                    $"{path}/properties/{property.Name}");
+            }
+        }
+
+        if (element.TryGetProperty("required", out var required))
+        {
+            Assert.True(required.ValueKind == JsonValueKind.Array, path + "/required");
+            foreach (var entry in required.EnumerateArray())
+            {
+                Assert.True(entry.ValueKind == JsonValueKind.String, path + "/required");
+                if (element.TryGetProperty("properties", out var props) &&
+                    props.ValueKind == JsonValueKind.Object)
+                {
+                    Assert.True(props.TryGetProperty(entry.GetString()!, out _),
+                        $"{path}/required: '{entry.GetString()}' нет в properties");
+                }
+            }
+        }
+
+        foreach (var property in element.EnumerateObject())
+        {
+            AssertSchemaShape(property.Value, path + "/" + property.Name);
+        }
     }
 
     // ── TOOL_EXPANSION волна R: схема из атрибутов ([Tool] + [ToolParameter]) ──

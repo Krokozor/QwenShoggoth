@@ -1,0 +1,274 @@
+@*
+    KANBAN_VISIBILITY волна 3: нода-доска «аквариум» — канбан как плавающие
+    горошины. Проектный синглтон, креплён к директору (как 📌 файлы); по
+    умолчанию видима ПОСТОЯННО (решение владельца 2026-12-19).
+
+    Пять «ёмкостей» (столбиков) по статусам; каждая задача — глянцевая горошина
+    в своей статус-ёмкости. Смена статуса → горошина медленно дрейфует в новую
+    ёмкость: CSS-переход по left/top + @key=Id, чтобы Blazor НЕ пересоздавал
+    DOM-узел (иначе.transition не сыграл бы). Горошины сортируются по id —
+    порядок в дереве стабилен, при смене статуса меняются только style/class.
+
+    Раскладка зависит от стиля (волна 5+): классика — сетка на всю высоту
+    ёмкости; аквариум — кластер вокруг поверхности воды (--fill); споры —
+    рассеянная органическая сетка с большим джиттером; бездна — нижние
+    две трети (глубина). Лёгкий детерминированный джиттер (стабильный хэш
+    от id) — чтобы не было идеальной решётки. Физика «плавания» (джиттер+
+    репульсия в реальном времени) — волна 4; здесь только дрейф при смене.
+
+    Оболочка ноды (атрибуты, заголовок, ручка ресайза) — общий WorkspaceNode.
+*@
+@using Shoggoth.Core.Board
+
+<WorkspaceNode NodeId="@NodeId"
+               ParentId="@ParentId"
+               AutoX="@AutoX"
+               AutoY="@AutoY"
+               CssClass="ws-node ws-node-board">
+    <Header>
+        <span class="ws-node-title">📋 Канбан</span>
+    </Header>
+    <Body>
+        <div class="board-aquarium style-@NormalizedStyle" data-board-style="@NormalizedStyle"
+             style="width:@(AquariumW)px; height:@(AquariumH)px">
+            <div class="board-vessels">
+                @foreach (var status in Statuses)
+                {
+                    var count = Cards.Count(c => c.Status == status);
+                    <div class="@VesselClass(status, count)" style="width:@(VesselW)px; --fill:@(FillFor(count))%"
+                         title="@($"{Label(status)}: {count}")">
+                        <div class="board-vessel-head">
+                            <span class="board-vessel-name">@Label(status)</span>
+                            <span class="board-vessel-count">@count</span>
+                        </div>
+                        @* Пузырьки только для .style-aquarium (CSS скрывает в
+                           остальных стилях). *@
+                        <span class="board-bubble b1" aria-hidden="true"></span>
+                        <span class="board-bubble b2" aria-hidden="true"></span>
+                        <span class="board-bubble b3" aria-hidden="true"></span>
+                    </div>
+                }
+            </div>
+            <div class="board-pea-layer">
+                @* Горошина = ссылка на карточку (волна 4: интерактив). data-task-id
+                   читает board.js (индивидуальные параметры плавания). Позиция —
+                   left/top (дрейф через CSS-переход), плавание — transform из JS. *@
+                @foreach (var pea in ComputePeas())
+                {
+                    <a class="board-pea pea-@pea.Status" @key="pea.Id"
+                       href="@($"/tasks/{Uri.EscapeDataString(pea.Id)}")"
+                       aria-label="@pea.Title"
+                       data-task-id="@pea.Id"
+                       style="left:@(pea.X)px; top:@(pea.Y)px; width:@(pea.Size)px; height:@(pea.Size)px; --blob-delay:@pea.BlobDelay; --blob-duration:@pea.BlobDuration; --pulse-delay:@pea.PulseDelay"
+                       title="@pea.Title"></a>
+                }
+            </div>
+        </div>
+    </Body>
+</WorkspaceNode>
+
+@code {
+    [Parameter] public required string NodeId { get; init; }
+    [Parameter] public string? ParentId { get; init; }
+    [Parameter] public double AutoX { get; init; }
+    [Parameter] public double AutoY { get; init; }
+
+    /// <summary>Все карточки доски (снимок Board.List()).</summary>
+    [Parameter] public IReadOnlyList<TaskCard> Cards { get; set; } = [];
+
+    /// <summary>
+    /// Эстетика аквариума (KANBAN_VISIBILITY волна 5): classic / aquarium /
+    /// spores / abyss. Вешается классом `style-{BoardStyle}` на аквариум (CSS)
+    /// и data-атрибутом `data-board-style` (читает board.js — параметры
+    /// анимации под стиль). Дефолт classic.
+    /// </summary>
+    [Parameter] public string BoardStyle { get; set; } = "classic";
+
+    /// <summary>Нормализованный стиль: неизвестное значение → classic. Класс
+    /// аквариума, data-атрибут для board.js и геометрия горошин берутся
+    /// только отсюда — иначе битое значение рассинхронило бы вид и раскладку.</summary>
+    private string NormalizedStyle =>
+        BoardStyle is "aquarium" or "spores" or "abyss" ? BoardStyle : "classic";
+
+    // ── Константы раскладки (px) ──────────────────────────────────────────
+    private const int VesselW = 72;      // ширина одной ёмкости
+    private const int AquariumH = 300;  // высота аквариума
+    private const int HeaderH = 26;     // высота шапки ёмкости (горошины ниже)
+    private const int Cols = 3;         // горошин в ряд внутри ёмкости
+
+    /// <summary>Диаметр горошины по приоритету (паритет с бейджем P{n} в
+    /// Kanban.razor: «больше = выше»): ≤0 — базовая, 1–2 — заметнее,
+    /// ≥3 — крупная. Потолок 14 px — сетка (ColW 24 px) это держит.</summary>
+    private static int SizeFor(int priority) => priority switch
+    {
+        >= 3 => 14,
+        >= 1 => 12,
+        _ => 10,
+    };
+
+    /// <summary>Уровень «воды» в ёмкости стиля аквариума, % от высоты:
+    /// пустая — 10%, каждая карточка +8, потолок 92% (шапка ёмкости сухая).</summary>
+    private static int FillFor(int count) => Math.Clamp(10 + count * 8, 10, 92);
+
+    private int AquariumW => VesselW * 5;
+
+    private static readonly TaskStatus[] Statuses =
+    [
+        TaskStatus.Backlog,
+        TaskStatus.InProgress,
+        TaskStatus.Review,
+        TaskStatus.Done,
+        TaskStatus.Blocked,
+    ];
+
+    /// <summary>Горошина: id задачи (= @key), тултип, статус, позиция, диаметр
+    /// по приоритету и задержки/длительность анимаций (фаза от хэша id, чтобы
+    /// блобы/пульс не были синхронизированы — CSS читает --blob-delay /
+    /// --blob-duration / --pulse-delay).</summary>
+    // X/Y — int: дробное double интерполировалось бы в Razor с разделителем
+    // текущей культуры (в ru-RU запятая: «111,000…px») — CSS такое значение
+    // отбрасывает и горошина падает на top/left:0.
+    private sealed record Pea(
+        string Id, string Title, TaskStatus Status, int X, int Y,
+        int Size, string BlobDelay, string BlobDuration, string PulseDelay);
+
+    /// <summary>
+    /// Позиции горошин. Сортировка по id — стабильный порядок в дереве: при
+    /// смене статуса у горошины меняются только X/Y/class (дрейф), а не позиция
+    /// в списке (иначе Blazor переставил бы/пересоздал узлы и transition
+    /// не сыграл). Индекс внутри статуса считается одним проходом.
+    /// </summary>
+    private IEnumerable<Pea> ComputePeas()
+    {
+        var counts = new Dictionary<TaskStatus, int>();
+        foreach (var card in Cards)
+        {
+            counts[card.Status] = counts.GetValueOrDefault(card.Status) + 1;
+        }
+
+        // Индекс слота — в порядке сортировки по id, а не порядка снимка
+        // (Cards): иначе перестановка Load() между рендерами переставила бы
+        // горошины местами вместо дрейфа. Порядок в дереве и слоты — из
+        // одного прохода, поэтому стабильны.
+        var nextIndex = new Dictionary<TaskStatus, int>();
+        var availH = AquariumH - HeaderH - 8;
+        var style = NormalizedStyle;
+        foreach (var card in Cards.OrderBy(c => c.Id, StringComparer.Ordinal))
+        {
+            var status = card.Status;
+            var vesselIndex = Array.IndexOf(Statuses, status);
+            if (vesselIndex < 0) continue; // статус вне известных колонок — ёмкости нет
+            var vesselX = vesselIndex * VesselW;
+            var count = counts[status];
+            var idx = nextIndex.GetValueOrDefault(status);
+            nextIndex[status] = idx + 1;
+
+            var rows = Math.Max(1, (int)Math.Ceiling(count / (double)Cols));
+            var colW = VesselW / (double)Cols;
+            var row = idx / Cols;
+            var col = idx % Cols;
+            var hash = StableHash(card.Id);
+            var size = SizeFor(card.Priority);
+
+            // Геометрия по стилю. Классика — сетка на всю высоту; споры —
+            // та же сетка, но с большим джиттером (рассеяно, не рядами);
+            // бездна — нижние две трети (глубина); аквариум — полоса вокруг
+            // поверхности воды (та же --fill, что у заливки ёмкости).
+            double rowH;
+            double startY;
+            int jx;
+            int jy;
+            switch (style)
+            {
+                case "aquarium":
+                {
+                    var surfaceY = AquariumH * (1 - FillFor(count) / 100.0);
+                    var bandH = Math.Min(18.0, availH / rows) * rows;
+                    rowH = bandH / rows;
+                    startY = Math.Clamp(surfaceY - bandH / 2, HeaderH, AquariumH - 8 - bandH);
+                    jx = (hash % 5) - 2;
+                    jy = ((hash >> 3) % 5) - 2;
+                    break;
+                }
+                case "spores":
+                    rowH = Math.Min(22.0, availH / rows);
+                    startY = HeaderH + Math.Max(0, (availH - rows * rowH) / 2);
+                    jx = (hash % 13) - 6;
+                    jy = ((hash >> 3) % 11) - 5;
+                    break;
+                case "abyss":
+                {
+                    var zoneTop = HeaderH + availH / 3.0;
+                    var zoneH = AquariumH - 8 - zoneTop;
+                    rowH = zoneH / rows;
+                    startY = zoneTop;
+                    jx = (hash % 7) - 3;
+                    jy = ((hash >> 3) % 7) - 3;
+                    break;
+                }
+                default: // classic
+                    rowH = availH / rows;
+                    startY = HeaderH;
+                    jx = (hash % 7) - 3;
+                    jy = ((hash >> 3) % 7) - 3;
+                    break;
+            }
+
+            // При переполнении ёмкости rowH < size — горошины наезжают
+            // (план: плотность = компакция), но не уходят под шапку/за дно.
+            var x = Math.Clamp(vesselX + col * colW + (colW - size) / 2 + jx,
+                vesselX, vesselX + VesselW - size);
+            var y = Math.Clamp(startY + row * rowH + (rowH - size) / 2 + jy,
+                HeaderH, AquariumH - size);
+
+            // Отрицательные задержки = разброс фаз (сборка строк вручную —
+            // без зависимости от текущей культуры при форматировании).
+            var blobDelay = "-" + (hash % 5) + "s";
+            var blobTenths = 40 + ((hash >> 6) % 31); // 4.0–7.0 с
+            var blobDuration = (blobTenths / 10) + "." + (blobTenths % 10) + "s";
+            var pulseTenths = (hash >> 5) % 24;
+            var pulseDelay = "-" + (pulseTenths / 10) + "." + (pulseTenths % 10) + "s";
+            yield return new Pea(
+                card.Id,
+                $"{card.Id} · {card.Title} · {Label(status)}"
+                    + (card.Priority != 0 ? $" · P{card.Priority}" : ""),
+                status,
+                (int)Math.Round(x),
+                (int)Math.Round(y),
+                size,
+                blobDelay,
+                blobDuration,
+                pulseDelay);
+        }
+    }
+
+    /// <summary>
+    /// Детерминированный хэш (FNV-1a): string.GetHashCode в .NET рандомизирован
+    /// на процесс, а джиттер должен быть стабильным между рендерами и
+    /// перезапусками (иначе горошины «прыгали» бы при каждом ре-рендере).
+    /// </summary>
+    private static int StableHash(string s)
+    {
+        uint h = 2166136261;
+        foreach (var c in s)
+        {
+            h ^= c;
+            h *= 16777619;
+        }
+        return (int)(h & 0x7fffffff);
+    }
+
+    private static string VesselClass(TaskStatus status, int count) =>
+        "board-vessel vessel-" + status + (count == 0 ? " is-empty" : "");
+
+    /// <summary>Метки статусов — паритет с Kanban.Header, чипом и виджетом.</summary>
+    private static string Label(TaskStatus status) => status switch
+    {
+        TaskStatus.Backlog => "Бэклог",
+        TaskStatus.InProgress => "В работе",
+        TaskStatus.Review => "Ревью",
+        TaskStatus.Done => "Готово",
+        TaskStatus.Blocked => "Заблокировано",
+        _ => status.ToString(),
+    };
+}

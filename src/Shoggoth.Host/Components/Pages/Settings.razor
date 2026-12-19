@@ -1310,6 +1310,25 @@ else if (Tab == TabUi)
             <input type="checkbox" checked="@_animEnabled" @onchange="OnAnimChanged" />
             Анимации: ноды и рёбра
         </label>
+        <label class="checkbox-row" title="KANBAN_VISIBILITY: над нодой агента виден канбан-чип — id задачи и её статус (цвет по статусу, палитра колонок канбана), клик открывает задачу. Бейдж «задача T-XX» в meta-ряду при этом скрыт (чип его заменяет). Выключите, чтобы убрать чип и вернуть прежний бейдж.">
+            <input type="checkbox" @bind="ShowTaskChip" @bind:after="PersistUiPrefs" />
+            Канбан-чип над нодой (задача + статус)
+        </label>
+        <div class="edge-style-block"
+             title="Эстетика ноды-доски «аквариум» в Пространстве: классика (ёмкости-колонны + глянцевые горошины) / аквариум (глубоководный резервуар: вода, кастики, пузырек-свечение) / споры (органические мембраны + дышащие блобы) / бездна (тёмные жёлоба + сильное биолюминесцентное свечение). Сохраняется в этом браузере и применяется при следующем открытии Пространства.">
+            <div class="edge-style-title">Стиль ноды-доски</div>
+            <div class="edge-style-picker">
+                @foreach (var (value, label, title) in BoardStyleOptions)
+                {
+                    var v = value;
+                    <button type="button" class="edge-style-card @(_boardStyle == v ? "selected" : "")"
+                            @onclick="() => SelectBoardStyle(v)" title="@title">
+                        @BoardStylePreview(v)
+                        <span>@label</span>
+                    </button>
+                }
+            </div>
+        </div>
         <ToolbarConstructor Surface="@ToolbarWidgetRegistry.WorkspaceNode" />
         <details class="import-details">
             <summary><strong>Карточки агентов</strong></summary>
@@ -2610,6 +2629,57 @@ else if (Tab == TabUi)
         }
     }
 
+    /// <summary>
+    /// Выбор стиля ноды-доски (KANBAN_VISIBILITY волна 5): состояние в UiPrefs
+    /// (PersistUiPrefs пишет весь блоб целиком), применяет Workspace.razor.
+    /// </summary>
+    private async Task SelectBoardStyle(string value)
+    {
+        _boardStyle = value;
+        await PersistUiPrefs();
+    }
+
+    /// <summary>
+    /// Мини-превью стиля ноды-доски для пикера настроек: ёмкость + горошины в
+    /// духе стиля (вода/кастики у аквариума, блобы у спор, свечение у бездны).
+    /// </summary>
+    private RenderFragment BoardStylePreview(string value)
+    {
+        return @<text>
+            <svg viewBox="0 0 60 44" class="board-style-preview" aria-hidden="true">
+                @if (value == "aquarium")
+                {
+                    <rect x="4" y="4" width="52" height="36" rx="6" fill="#0e2430" stroke="#3a7a8a" stroke-width="1.5" />
+                    <path d="M8 11 Q 15 8, 22 11 T 36 11 T 52 11" fill="none" stroke="#6fd8e8" stroke-width="1" opacity="0.45" />
+                    <circle cx="16" cy="26" r="6" fill="#6fd8e8" opacity="0.25" /><circle cx="16" cy="26" r="3.5" fill="#b8f0fa" />
+                    <circle cx="30" cy="23" r="6" fill="#6fd8e8" opacity="0.25" /><circle cx="30" cy="23" r="3.5" fill="#b8f0fa" />
+                    <circle cx="44" cy="27" r="6" fill="#6fd8e8" opacity="0.25" /><circle cx="44" cy="27" r="3.5" fill="#b8f0fa" />
+                }
+                else if (value == "spores")
+                {
+                    <rect x="4" y="4" width="52" height="36" rx="10" fill="#1a1220" stroke="#6a4a8a" stroke-width="1.5" />
+                    <ellipse cx="16" cy="24" rx="6" ry="5" fill="#8fd87a" opacity="0.25" /><ellipse cx="16" cy="24" rx="4" ry="3.5" fill="#b8f0a0" />
+                    <ellipse cx="30" cy="21" rx="5" ry="6" fill="#b87ad8" opacity="0.25" /><ellipse cx="30" cy="21" rx="3.5" ry="4" fill="#d8a8f0" />
+                    <ellipse cx="44" cy="25" rx="6" ry="4.5" fill="#8fd87a" opacity="0.25" /><ellipse cx="44" cy="25" rx="4" ry="3" fill="#b8f0a0" />
+                }
+                else if (value == "abyss")
+                {
+                    <rect x="4" y="4" width="52" height="36" rx="6" fill="#04060a" stroke="#1a2a3a" stroke-width="1.5" />
+                    <circle cx="16" cy="22" r="7" fill="#88ffff" opacity="0.15" /><circle cx="16" cy="22" r="3" fill="#dfffff" />
+                    <circle cx="30" cy="22" r="7" fill="#88ffff" opacity="0.15" /><circle cx="30" cy="22" r="3" fill="#dfffff" />
+                    <circle cx="44" cy="22" r="7" fill="#88ffff" opacity="0.15" /><circle cx="44" cy="22" r="3" fill="#dfffff" />
+                }
+                else
+                {
+                    <rect x="4" y="4" width="52" height="36" rx="6" fill="none" stroke="#555" stroke-width="1.5" />
+                    <circle cx="16" cy="22" r="4" fill="#9aa0ab" />
+                    <circle cx="30" cy="22" r="4" fill="#6ea8fe" />
+                    <circle cx="44" cy="22" r="4" fill="#5cb87a" />
+                }
+            </svg>
+        </text>;
+    }
+
     // ── Пространство: стиль спавна нод (WORKSPACE_AESTHETICS волна 1) ──────
 
     private string _spawnStyle = "tree";
@@ -3102,6 +3172,24 @@ else if (Tab == TabUi)
     private bool ShowSignatures = true;
     private bool HideToolMessages;
     private bool IgnoreReducedMotion;
+
+    // Канбан-чип над нодой /workspace (KANBAN_VISIBILITY волна 1). Хранится в
+    // UiPrefs (тот же ключ, что у подписей/анимаций); применяет Workspace.razor.
+    private bool ShowTaskChip = true;
+
+    // Эстетика ноды-доски «аквариум» (KANBAN_VISIBILITY волна 5). Хранится в
+    // UiPrefs.BoardStyle; применяет Workspace.razor → BoardNode.
+    private string _boardStyle = "classic";
+
+    /// <summary>Варианты стиля ноды-доски: (значение, подпись, подсказка).</summary>
+    private static readonly (string Value, string Label, string Title)[] BoardStyleOptions =
+    [
+        ("classic", "Классика", "Ёмкости-колонны + глянцевые горошины, сетка на всю высоту."),
+        ("aquarium", "Аквариум", "Глубоководный резервуар: горошины плавают на уровне воды, каустики и пузырьки."),
+        ("spores", "Споры", "Органические мембраны + блобы-споры с ядром и squash&stretch."),
+        ("abyss", "Бездна", "Тёмные жёлоба, морской снег и пульсирующее биолюминесцентное свечение у дна."),
+    ];
+
     private bool SavePrompts;
     private int LlmIdleTimeout;
     private int MaxTurns;
@@ -3432,6 +3520,10 @@ else if (Tab == TabUi)
             ShowSignatures = prefs.ShowSignatures;
             HideToolMessages = prefs.HideToolMessages;
             IgnoreReducedMotion = prefs.IgnoreReducedMotion;
+            ShowTaskChip = prefs.ShowTaskChip;
+            _boardStyle = BoardStyleOptions.Any(o => o.Value == prefs.BoardStyle)
+                ? prefs.BoardStyle
+                : "classic";
             _attentionStickerSize = Math.Clamp(prefs.AttentionStickerSize, 24, 160);
             _notificationsMax = Math.Clamp(prefs.NotificationsMax, 3, 50);
             _notificationsPosition = prefs.NotificationsPosition == "bottom" ? "bottom" : "top";
@@ -3469,8 +3561,8 @@ else if (Tab == TabUi)
 
     /// <summary>
     /// Сохраняет весь UiPrefs целиком (ShowSignatures + HideToolMessages +
-    /// IgnoreReducedMotion + AttentionStickerSize + NotificationsMax +
-    /// NotificationsPosition): сериализация идёт по полям, поэтому любой
+    /// IgnoreReducedMotion + ShowTaskChip + BoardStyle + AttentionStickerSize +
+    /// NotificationsMax + NotificationsPosition): сериализация идёт по полям, поэтому любой
     /// контрол пишет все — иначе остальные сбрасывались бы в дефолт.
     /// </summary>
     private async Task PersistUiPrefs()
@@ -3483,6 +3575,8 @@ else if (Tab == TabUi)
                     ShowSignatures = ShowSignatures,
                     HideToolMessages = HideToolMessages,
                     IgnoreReducedMotion = IgnoreReducedMotion,
+                    ShowTaskChip = ShowTaskChip,
+                    BoardStyle = _boardStyle,
                     AttentionStickerSize = _attentionStickerSize,
                     NotificationsMax = _notificationsMax,
                     NotificationsPosition = _notificationsPosition,

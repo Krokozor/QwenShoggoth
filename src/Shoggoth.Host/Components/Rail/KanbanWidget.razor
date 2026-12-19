@@ -1,0 +1,86 @@
+@*
+    KANBAN_VISIBILITY волна 2: виджет рельса «📋 Канбан» — макро-detail доски.
+    Два режима (переключается гаечным ключом, состояние — за Workspace.razor):
+    - compact: счётчики по статусам (категории, требующие внимания — Ревью и
+      Заблокировано — подсвечены);
+    - detailed: список карточек по статусам (читаемый текст), клик → /tasks/{id}.
+    Данные передаёт Workspace.razor (Board.List()); живость — на Hub.Changed
+    (страница рендерится на события, виджет перерисовывается вместе с ней).
+    Скролл внутри — только у детального режима (очень длинные списки; решение
+    за виджетом, WORKSPACE_RAIL #7).
+*@
+@using Shoggoth.Core.Board
+
+<div class="kanban-widget mode-@Mode">
+    @if (Mode == "detailed")
+    {
+        @foreach (var status in Statuses)
+        {
+            var cards = Cards.Where(c => c.Status == status).ToList();
+            <div class="kanban-section">
+                <div class="kanban-section-head">
+                    <span class="kanban-dot dot-@status"></span>
+                    <span class="kanban-section-name">@Label(status)</span>
+                    <span class="kanban-section-count">@cards.Count</span>
+                </div>
+                @if (cards.Count == 0)
+                {
+                    <div class="kanban-empty">— пусто —</div>
+                }
+                @foreach (var card in cards)
+                {
+                    <a class="kanban-card" href="@($"/tasks/{Uri.EscapeDataString(card.Id)}")"
+                       title="@card.Title">
+                        <span class="kanban-card-id">@card.Id</span>
+                        <span class="kanban-card-title">@card.Title</span>
+                    </a>
+                }
+            </div>
+        }
+    }
+    else
+    {
+        <div class="kanban-counts">
+            @foreach (var status in Statuses)
+            {
+                var count = Cards.Count(c => c.Status == status);
+                var attention = count > 0 && status is TaskStatus.Review or TaskStatus.Blocked;
+                <a class="kanban-count-row @(attention ? "attention" : "")"
+                   href="/kanban"
+                   title="@($"Открыть канбан ({Label(status)}: {count})")">
+                    <span class="kanban-dot dot-@status"></span>
+                    <span class="kanban-count-name">@Label(status)</span>
+                    <span class="kanban-count-num">@count</span>
+                </a>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    /// <summary>Все карточки доски (снимок Board.List()).</summary>
+    [Parameter] public IReadOnlyList<TaskCard> Cards { get; set; } = [];
+
+    /// <summary>Режим отображения: «compact» (счётчики) или «detailed» (список).</summary>
+    [Parameter] public string Mode { get; set; } = "compact";
+
+    private static readonly TaskStatus[] Statuses =
+    [
+        TaskStatus.Backlog,
+        TaskStatus.InProgress,
+        TaskStatus.Review,
+        TaskStatus.Done,
+        TaskStatus.Blocked,
+    ];
+
+    /// <summary>Метки статусов — паритет с Kanban.Header и чипом /workspace.</summary>
+    private static string Label(TaskStatus status) => status switch
+    {
+        TaskStatus.Backlog => "Бэклог",
+        TaskStatus.InProgress => "В работе",
+        TaskStatus.Review => "Ревью",
+        TaskStatus.Done => "Готово",
+        TaskStatus.Blocked => "Заблокировано",
+        _ => status.ToString(),
+    };
+}

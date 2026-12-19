@@ -127,6 +127,14 @@ public class TodoWriteToolTests : IDisposable
         Assert.Equal("todo_write", _tool.Definition.Name);
         Assert.Contains("in_progress", _tool.Definition.ParametersJsonSchema);
         Assert.Contains("todos", _tool.Definition.ParametersJsonSchema);
+
+        // Регрессия: "required" корня — родственный "properties", а не его
+        // свойство (иначе LLM-сервер: #/properties/required must be an object).
+        using var document = System.Text.Json.JsonDocument.Parse(_tool.Definition.ParametersJsonSchema);
+        Assert.Equal("todos", document.RootElement.GetProperty("required")[0].GetString());
+        var item = document.RootElement
+            .GetProperty("properties").GetProperty("todos").GetProperty("items");
+        Assert.Equal("content", item.GetProperty("required")[0].GetString());
     }
 
     public void Dispose()
