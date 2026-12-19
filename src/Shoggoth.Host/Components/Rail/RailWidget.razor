@@ -81,14 +81,26 @@
 
     private void ToggleSettings() => SettingsOpen = !SettingsOpen;
 
-    private Task OnKeydown(KeyboardEventArgs e)
+    private async Task OnKeydown(KeyboardEventArgs e)
     {
         // Реордер с клавиатуры (волна 3): Alt+↑/↓ двигает виджет в порядке.
         if (e.AltKey && e.Key is "ArrowUp" or "ArrowDown")
         {
-            return OnMove.InvokeAsync(e.Key == "ArrowUp" ? -1 : 1);
+            await OnMove.InvokeAsync(e.Key == "ArrowUp" ? -1 : 1);
+            return;
         }
 
-        return e.Key is "Enter" or " " ? OnToggle.InvokeAsync() : Task.CompletedTask;
+        if (e.Key is "Enter" or " ")
+        {
+            // Зажатие Space регенерирует keydown — без repeat-гарда виджет
+            // трепыхался бы открыт/закрыт. Безусловный @onkeydown:preventDefault
+            // здесь нельзя: он глушил бы и Tab (фокус не уходил с хедера).
+            if (e.Repeat)
+            {
+                return;
+            }
+
+            await OnToggle.InvokeAsync();
+        }
     }
 }

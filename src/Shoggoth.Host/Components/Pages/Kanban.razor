@@ -121,7 +121,7 @@ else
                      @ondragstart="() => dragging = card"
                      @ondragend="() => dragging = null">
                     <div class="card-title">
-                        <a href=@($"/tasks/{card.Id}")>@card.Title</a>
+                        <a href="@($"/tasks/{Uri.EscapeDataString(card.Id)}")">@card.Title</a>
                         <button class="card-toggle"
                                 aria-label="@(isExpanded ? "Свернуть карточку" : "Развернуть карточку: описание и версии")"
                                 title="@(isExpanded ? "Свернуть карточку" : "Развернуть: описание и версии")"

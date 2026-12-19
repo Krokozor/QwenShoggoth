@@ -352,7 +352,11 @@
     }
 
     function saveSaved() {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state.saved));
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(state.saved));
+        } catch {
+            // localStorage недоступен/квота — раскладка живёт в памяти, драг не роняем.
+        }
     }
 
     function nodes() {
@@ -2075,6 +2079,8 @@
         }, HEAVY_PASS_MS);
     }
 
+    let workspaceObserver = null;
+
     function observe() {
         // После перерисовки .NET: вернуть оверрайды, разложить свежий спавн
         // (умное место + z-order + панорама) и перерисовать рёбра.
@@ -2082,15 +2088,25 @@
             clearTimeout(heavyPassTimer);
             heavyPassTimer = null;
         }
-        const observer = new MutationObserver(() => {
+        // Реинит (навигация туда-обратно): старый observer отсоединяем, иначе
+        // два наблюдателя на world'ах двух навигаций гоняются за одной канвой.
+        if (workspaceObserver) {
+            workspaceObserver.disconnect();
+            workspaceObserver = null;
+        }
+        const observedWorld = world;
+        workspaceObserver = new MutationObserver(() => {
+            // Наблюдаем за world'ом именно этого init: если его сменили
+            // (новая навигация), хвост кадра не трогает чужой DOM.
             requestAnimationFrame(() => {
+                if (!observedWorld.isConnected) return;
                 markDustGridDirty();
                 applySaved();
                 detectSpawns();
                 scheduleHeavyPass();
             });
         });
-        observer.observe(world, { childList: true });
+        workspaceObserver.observe(observedWorld, { childList: true });
     }
 
     // Состояние замка скролла (🔒/🔓). Тот же ключ localStorage, что у страницы

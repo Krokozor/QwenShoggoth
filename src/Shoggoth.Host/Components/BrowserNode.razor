@@ -65,6 +65,32 @@
 
     protected override void OnInitialized()
     {
+        // URL вкладки — сразу: OnAfterRenderAsync(firstRender) гоняется с
+        // подпиской и до первого тика (20 с) подпись пустой, хотя hub доступен.
+        // StateHasChanged обязателен: присвоение _pageUrl без рендера не
+        // перерисует подпись (fire-and-forget сам по себе не триггерит рендер).
+        try
+        {
+            _ = InvokeAsync(async () =>
+            {
+                await RefreshPageUrlAsync();
+                if (!_disposed)
+                {
+                    try
+                    {
+                        StateHasChanged();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        // Размонтировали между проверкой и рендером — подпись не критична.
+                    }
+                }
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // Рендерер уже мёртв — подпись не критична (как в тике таймера ниже).
+        }
         // Редкий ре-рендер (BROWSER.md §7.1): превью обновляется раз в 20 с —
         // дёшево и «видно, что там происходит». Заодно обновляем URL вкладки.
         _timer = new Timer(_ =>
@@ -95,15 +121,9 @@
         }, null, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(20));
     }
 
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (firstRender)
-        {
-            await RefreshPageUrlAsync();
-        }
-    }
-
-    /// <summary>URL/заголовок вкладки для подписи под превью; ошибки гасим — подпись не критична.</summary>
+    /// <summary>URL/заголовок вкладки для подписи под превью; ошибки гасим — подпись не критична.
+    /// Единственный первый вызов — из OnInitialized (см. выше); OnAfterRender здесь
+    /// не нужен, иначе первый fetch шёл бы дважды.</summary>
     private async Task RefreshPageUrlAsync()
     {
         var hub = Hub;

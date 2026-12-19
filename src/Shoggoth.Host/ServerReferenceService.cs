@@ -1,3 +1,4 @@
+using Shoggoth.Core.Agents;
 using Shoggoth.Core.Background;
 using Shoggoth.Core.Projects;
 using Shoggoth.Core.Slots;
@@ -69,14 +70,22 @@ public sealed class ServerReferenceService
     /// </summary>
     public int Forget(string serverId)
     {
+        // Пины чистим во ВСЕХ проектах, а не только в активном: сервер удалён
+        // из конфигурации глобально, висячий пин в неактивном проекте переживал
+        // бы «забыть» и падал в ValidateServerPreference при следующем ходе
+        // агента (паттерн GatewayWarmupService — тот же обход Containers).
+        // Профили — общие инстанции loadedProfiles во всех контейнерах
+        // (Program.cs регистрирует один список), поэтому пишем файл один раз
+        // на экземпляр, а не на проект.
         var agents = 0;
-        var supervisor = _projects.Active?.Supervisor;
-        if (supervisor is not null)
+        var touchedProfiles = new HashSet<AgentProfile>();
+        foreach (var container in _projects.Containers)
         {
-            agents = supervisor.ForgetServerPin(serverId);
-            foreach (var profile in supervisor.Profiles.Values)
+            agents += container.Supervisor.ForgetServerPin(serverId);
+            foreach (var profile in container.Supervisor.Profiles.Values)
             {
-                if (profile.ServerPreference.Remove(serverId))
+                if (touchedProfiles.Add(profile)
+                    && profile.ServerPreference.Remove(serverId))
                 {
                     ProfileStore.Save(_paths.ProfilesDirectory, profile);
                 }

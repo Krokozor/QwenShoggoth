@@ -206,10 +206,25 @@
     private async Task AddRepoAsync()
     {
         addRepoError = null;
-        
+
         if (string.IsNullOrWhiteSpace(newRepoName) || string.IsNullOrWhiteSpace(newRepoPath))
         {
             addRepoError = "Имя и путь обязательны";
+            return;
+        }
+
+        // Нормализуем один раз: проверка дублей и запись в repos.json должны
+        // работать с тем же значением, иначе пробелы в вводе прошли бы проверку
+        // и осели в конфиге.
+        var repoName = newRepoName.Trim();
+        var repoPath = newRepoPath.Trim();
+
+        // Ключ словаря states — имя; без проверки путь тоже может дублировать
+        // существующий репозиторий (один и тот же каталог под другим именем).
+        if (Workspace.Repos.Any(r => string.Equals(r.Path, repoPath,
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
+        {
+            addRepoError = $"Репозиторий по пути '{repoPath}' уже добавлен";
             return;
         }
 
@@ -219,26 +234,34 @@
             // Читаем текущий repos.json
             var reposPath = Path.Combine(Paths.ConfigDirectory, "repos.json");
             var repos = new List<RepoConfig>();
-            
+
             if (File.Exists(reposPath))
             {
                 var json = await File.ReadAllTextAsync(reposPath);
                 repos = System.Text.Json.JsonSerializer.Deserialize<List<RepoConfig>>(json) ?? new List<RepoConfig>();
             }
 
-            // Проверяем на дубликаты
-            if (repos.Any(r => r.Name.Equals(newRepoName, StringComparison.OrdinalIgnoreCase)))
+            // Проверяем на дубликаты (по файлу — Workspace.Repos мог отставать
+            // от repos.json, а ранняя проверка выше смотрит только в память).
+            if (repos.Any(r => r.Name.Equals(repoName, StringComparison.OrdinalIgnoreCase)))
             {
-                addRepoError = $"Репозиторий с именем '{newRepoName}' уже существует";
+                addRepoError = $"Репозиторий с именем '{repoName}' уже существует";
+                return;
+            }
+
+            if (repos.Any(r => string.Equals(r.Path, repoPath,
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
+            {
+                addRepoError = $"Репозиторий по пути '{repoPath}' уже добавлен";
                 return;
             }
 
             // Добавляем
             var repo = new RepoConfig
             {
-                Name = newRepoName,
-                Path = newRepoPath,
-                BaseBranch = string.IsNullOrWhiteSpace(newRepoBranch) ? "main" : newRepoBranch,
+                Name = repoName,
+                Path = repoPath,
+                BaseBranch = string.IsNullOrWhiteSpace(newRepoBranch) ? "main" : newRepoBranch.Trim(),
                 MergeCheckCommand = null,
                 MergeCheckTimeoutSeconds = 300
             };

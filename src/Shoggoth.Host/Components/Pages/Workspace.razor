@@ -2103,13 +2103,25 @@
         _drafts[agentId] = e.Value?.ToString() ?? "";
     }
 
+    // В полёте отправки по Enter (SendAsync асинхронен: Supervisor.Send +
+    // JS-интероп, драфт очищается только в конце) — второй Enter в том же
+    // окне не должен продублировать отправку. Ключ — id агента.
+    private readonly HashSet<string> _sendInFlight = [];
+
     private async Task OnDraftKeyDown(string agentId, KeyboardEventArgs e)
     {
         // Enter — отправить; Shift+Enter — перенос строки (textarea многострочный).
         // #101: !e.Repeat — автоповтор зажатой Enter не дублирует отправку.
-        if (e.Key == "Enter" && !e.ShiftKey && !e.Repeat)
+        if (e.Key == "Enter" && !e.ShiftKey && !e.Repeat && _sendInFlight.Add(agentId))
         {
-            await SendAsync(agentId);
+            try
+            {
+                await SendAsync(agentId);
+            }
+            finally
+            {
+                _sendInFlight.Remove(agentId);
+            }
         }
     }
 

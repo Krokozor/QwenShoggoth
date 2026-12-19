@@ -43,6 +43,8 @@ src/Shoggoth.Host/config/repos.json
 /config/server-preference.json
 # Персонализация хедеров (TOOLBAR_WIDGETS, конструктор тулбара) — user-конфиг.
 /config/toolbar.json
+# Настройки рантайма хоста (HostRuntimeOptions, «Настройки → Рантайм») — user-конфиг.
+/config/settings.json
 
 # Logs and debug artifacts
 *.log

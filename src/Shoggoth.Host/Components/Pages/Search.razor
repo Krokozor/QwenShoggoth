@@ -56,7 +56,7 @@
             @foreach (var card in TaskResults)
             {
                 <div class="search-hit">
-                    <a href=@($"/tasks/{card.Id}")>@card.Title</a>
+                    <a href="@($"/tasks/{Uri.EscapeDataString(card.Id)}")">@card.Title</a>
                     <span class="badge">@card.Status</span>
                     <span class="muted">@card.Id</span>
                 </div>

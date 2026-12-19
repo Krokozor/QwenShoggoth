@@ -32,7 +32,7 @@ else
 
 @if (ShowMoreLink && TotalCount > Entries.Count)
 {
-    <a class="timeline-more" href="@($"/tasks/{TaskId}")">Вся история (@TotalCount)</a>
+    <a class="timeline-more" href="@($"/tasks/{Uri.EscapeDataString(TaskId)}")">Вся история (@TotalCount)</a>
 }
 
 @code {

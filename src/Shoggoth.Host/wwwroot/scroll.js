@@ -69,7 +69,11 @@ window.getStoredSet = function (key) {
 };
 
 window.setStoredSet = function (key, value) {
-    localStorage.setItem(key, JSON.stringify(value));
+    try {
+        localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+        // localStorage недоступен (приватный режим/квота) — не роняем вызывающего.
+    }
 };
 
 window.setItem = function (key, value) {
@@ -271,6 +275,8 @@ async function uploadFilesToComposer(files, el) {
         .catch(() => { /* circuit мёртв */ });
     await signal(true, null);
 
+    // Счётчик сбалансирован: signal(true) выше отработал безусловно (его .catch
+    // глотает только мёртвый circuit, где финишный сигнал всё равно ни к чему).
     const errors = [];
     for (const file of files) {
         // Композер закрыли (чат/карточку свернули, агента убили) — остаток пакета

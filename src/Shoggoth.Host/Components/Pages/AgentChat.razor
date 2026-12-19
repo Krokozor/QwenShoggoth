@@ -1679,13 +1679,28 @@ else
     private Task Copy(string text) =>
         JS.InvokeVoidAsync("copyToClipboard", text).AsTask();
 
-    private void OnKeyDown(KeyboardEventArgs e)
+    private bool _sendInFlight;
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
     {
         // Enter — отправить; Shift+Enter — перенос строки (textarea многострочный).
         // #101: !e.Repeat — автоповтор зажатой Enter не дублирует отправку.
-        if (e.Key == "Enter" && !e.ShiftKey && !e.Repeat)
+        // _sendInFlight: двойной Enter до ре-рендера (Send() асинхронен, draft
+        // очищается только после await Supervisor.Send) не должен продублировать
+        // отправку — второй Enter попадает в этот гард, пока первый в полёте.
+        // try/finally (не ContinueWith): сброс гарантирован и при исключении,
+        // а не зависит от SynchronizationContext в точке вызова.
+        if (e.Key == "Enter" && !e.ShiftKey && !e.Repeat && !_sendInFlight)
         {
-            _ = Send();
+            _sendInFlight = true;
+            try
+            {
+                await Send();
+            }
+            finally
+            {
+                _sendInFlight = false;
+            }
         }
     }
 

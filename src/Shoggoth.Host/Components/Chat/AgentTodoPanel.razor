@@ -94,7 +94,21 @@
 
     private string newTodoText = "";
 
+    /// <summary>Ключ последнего агента, для которого сброшен черновик новой цели:
+    /// при смене агента в одном экземпляре панели ввод не наследуется от
+    /// предыдущего агента (иначе Enter добавит чужой текст в чужой план).</summary>
+    private string? _draftAgentId;
+
     private TodoList? todo => Todos.Get(new AgentId(AgentId));
+
+    protected override void OnParametersSet()
+    {
+        if (_draftAgentId != AgentId)
+        {
+            _draftAgentId = AgentId;
+            newTodoText = "";
+        }
+    }
 
     private void AddTodo()
     {

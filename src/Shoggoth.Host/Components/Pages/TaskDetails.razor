@@ -187,7 +187,7 @@ else
         @if (card.DependsOn.Length > 0)
         {
             <p>@(TaskDependencies.Evaluate(Board.List()).GetValueOrDefault(card.Id)?.Reason)
-                @foreach (var id in card.DependsOn) { <a href="/tasks/@id">@id</a> }
+                @foreach (var id in card.DependsOn) { <a href="/tasks/@Uri.EscapeDataString(id)">@id</a> }
             </p>
         }
         <label class="field">Acceptance criteria

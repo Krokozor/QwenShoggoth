@@ -190,7 +190,7 @@ else
                         {
                             @if (cards.TryGetValue(task, out var card))
                             {
-                                <p><a href="@($"/tasks/{task}")">@task · @card.Title</a> · @card.Status</p>
+                                <p><a href="@($"/tasks/{Uri.EscapeDataString(task)}")">@task · @card.Title</a> · @card.Status</p>
                             }
                             else { <p role="alert">@task · задача удалена или заменена</p> }
                         }

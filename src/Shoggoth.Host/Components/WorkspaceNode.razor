@@ -15,7 +15,7 @@
      data-flow-in="@FlowIn"
      data-state="@State"
      data-auto-x="@AutoX" data-auto-y="@AutoY"
-     style="left:@(AutoX)px; top:@(AutoY)px;@(ExtraStyle)">
+     style="left:@(Fmt(AutoX))px; top:@(Fmt(AutoY))px;@(ExtraStyle)">
     <div class="ws-node-header" @onclick:stopPropagation="@StopHeaderClicks">
         @Header
     </div>
@@ -72,6 +72,13 @@
     /// меню в хедере (нода агента). У «тихих» нод (файлы, браузер) не нужно.
     /// </summary>
     [Parameter] public bool StopHeaderClicks { get; set; }
+
+    /// <summary>Инвариантное форматирование координаты: AutoX/AutoY могут быть
+    /// дробными ((a+b)/2 в авто-лейауте), интерполяция double с разделителем
+    /// текущей культуры (ru-RU: «460,5px») — невалидна для CSS, left/top
+    /// сбрасываются и нода падает в (0,0). BoardNode решает ту же проблему
+    /// округлением координат до int.</summary>
+    private static string Fmt(double v) => v.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>Содержимое заголовка: имя, бейджи, кнопки действий.</summary>
     [Parameter] public RenderFragment Header { get; set; } = builder => { };

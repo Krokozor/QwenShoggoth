@@ -111,12 +111,24 @@ public partial class Specifications : IAsyncDisposable
         ReadCards();
         page = 0;
         tree.Clear();
+        // visited — защита от цикла родительских связей: граф уже отбракован
+        // при загрузке, но если снапшот изменился без переинициализации, цикл
+        // превратил бы этот итеративный обход в бесконечный. Повторный
+        // узел пропускаем, дерево не теряет ни одного узла.
         var pending = new Stack<(SpecNode Node, int Depth)>();
+        // visited помечаем только при извлечении из стека: отметка при push
+        // ломала бы обход — дочерний узел, уже помеченный при push, отбраковывался
+        // бы гардом при pop, и в дерево попадали только корни. Цикл/алмаз при
+        // этом всё равно безопасны: повторный узел пропускается при pop до
+        // разворачивания его детей.
+        var visited = new HashSet<string>(StringComparer.Ordinal);
         foreach (var root in state.Document.Nodes.Reverse().Where(n => n.Parent == null)) pending.Push((root, 0));
         while (pending.TryPop(out var row))
         {
+            if (!visited.Add(row.Node.Id)) continue;
             tree.Add(row);
-            foreach (var child in graph.Children[row.Node.Id].Reverse()) pending.Push((graph.Nodes[child], row.Depth + 1));
+            foreach (var child in graph.Children[row.Node.Id].Reverse())
+                pending.Push((graph.Nodes[child], row.Depth + 1));
         }
         Choose(prefer == null ? state.Document.Nodes.FirstOrDefault() : graph.Nodes.GetValueOrDefault(prefer));
     }
