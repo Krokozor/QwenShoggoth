@@ -52,9 +52,10 @@ public static class ToolbarWidgetRegistry
         var resolved = new List<ResolvedWidget>();
         foreach (var descriptor in For(surface))
         {
-            var entry = config?.Widgets.FirstOrDefault(w =>
-                string.Equals(w.Surface, surface, StringComparison.Ordinal)
-                && string.Equals(w.Id, descriptor.Id, StringComparison.Ordinal));
+            var entry = (config?.Widgets ?? [])
+                .FirstOrDefault(w => w is not null
+                    && string.Equals(w.Surface, surface, StringComparison.Ordinal)
+                    && string.Equals(w.Id, descriptor.Id, StringComparison.Ordinal));
 
             resolved.Add(new ResolvedWidget(
                 descriptor,

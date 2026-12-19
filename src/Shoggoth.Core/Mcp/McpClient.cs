@@ -529,7 +529,7 @@ public sealed class McpClient : IAsyncDisposable
             httpRequest.Headers.TryAddWithoutValidation("Mcp-Session-Id", _sessionId);
         }
 
-        var response = await _http!.SendAsync(httpRequest, cancellationToken);
+        using var response = await _http!.SendAsync(httpRequest, cancellationToken);
 
         if (response.Headers.TryGetValues("Mcp-Session-Id", out var sessionValues))
         {

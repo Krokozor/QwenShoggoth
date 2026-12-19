@@ -83,7 +83,11 @@ public sealed class BackgroundJobQueue
     private static void Unknown(BackgroundJob job)
     {
         job.Status = BackgroundJobStatus.Unknown;
-        job.LastError = $"Исход отправки шага {job.DispatchingStep + 1} неизвестен. Проверьте результат вручную.";
+        // DispatchingStep may be null (MarkUnknown without a started dispatch):
+        // без гарда интерполяция `null + 1` дала бы пустое место вместо номера шага.
+        job.LastError = job.DispatchingStep is { } started
+            ? $"Исход отправки шага {started + 1} неизвестен. Проверьте результат вручную."
+            : "Исход отправки неизвестен. Проверьте результат вручную.";
         job.CooldownUntil = null;
         job.UpdatedAt = DateTimeOffset.UtcNow;
     }

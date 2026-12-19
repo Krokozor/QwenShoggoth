@@ -39,6 +39,11 @@ public sealed class WorkflowTemplate
     {
         var errors = new List<string>();
 
+        if (Format != CurrentFormat)
+        {
+            errors.Add($"Unsupported format '{Format}' (expected {CurrentFormat})");
+        }
+
         if (string.IsNullOrWhiteSpace(Name))
         {
             errors.Add("Не задано имя шаблона");

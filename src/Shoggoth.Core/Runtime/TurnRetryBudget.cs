@@ -12,6 +12,11 @@ internal sealed class TurnRetryBudget
     public TimeSpan Remaining =>
         TimeSpan.FromMinutes(Math.Max(0, Policy.PersistentMaxMinutes)) - _elapsed.Elapsed;
 
+    // Persistent: первый повтор разрешён всегда (часы ещё не запущены —
+    // NextDelay/NextAttempt запускает их при первом ретрае); кап по времени
+    // начинает действовать только после этого. Не «чинить» в Remaining > Zero:
+    // PersistentMaxMinutes = 0 в тестах должен дать ровно первичный + один
+    // повтор (Persistent_TimeCap_StopsRetries), а не ноль повторов.
     public bool CanRetry => Policy.Mode switch
     {
         RetryModes.FailFast => false,
