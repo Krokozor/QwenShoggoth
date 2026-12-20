@@ -447,7 +447,8 @@ public sealed class AgentSupervisor
         // батчим с ней staged-деактивации полок и снимаем неиспользуемые.
         _compactionCoordinator = new AgentCompactionCoordinator(
             store, compactionOptions, multimodal, events,
-            FindSession, ResolveLlm, RaiseCompactionChanged, _shelves.OnCompacted, slots.ModelProfiles);
+            FindSession, ResolveLlm, RaiseCompactionChanged, _shelves.OnCompacted, slots.ModelProfiles,
+            AssembleSystemPrompt);
 
         // Inbox: общая коллекция сессий (FindAgent/Enqueue перебирают её),
         // wake-канал и raise SessionsChanged — собственность супервайзера.
@@ -1636,11 +1637,16 @@ public sealed class AgentSupervisor
             var advertised = McpToolSearch.ForTurn(session.Profile, _tools, tools)?.Tools ?? tools;
             var imageEstimate = _multimodal?.ImageTokenEstimate ?? MultimodalOptions.DefaultImageTokenEstimate;
             var conversation = session.ConversationSnapshot();
+            // Промпт на ход (SHELF_PROMPT) собирается ДО расчёта бюджета: оценка
+            // влезет ли ход, должна учитывать собранный промпт (индекс полок),
+            // а не запечённое system-сообщение истории.
+            var systemPrompt = AssembleSystemPrompt(session);
+            var promptConversation = WithAssembledSystemPrompt(conversation, systemPrompt);
             // Предрасчёт компакции (шаг 3): влезет ли после сжатия? 0 — сжимать нечего.
             var compactedPrompt = _compaction is null
                 ? 0
                 : ContextCompactor.EstimateCompactedPrompt(conversation, _compaction, imageEstimate);
-            var requirements = TurnRequirements.From(conversation, advertised, limits.MaxTokens,
+            var requirements = TurnRequirements.From(promptConversation, advertised, limits.MaxTokens,
                 // preserve_thinking НЕ учитывается в capability-чек: preserve —
                 // про историю, а не про то, будет ли ход размышлять (иначе
                 // дефолт true отсекать бы серверы без объявления Reasoning).
@@ -1674,7 +1680,7 @@ public sealed class AgentSupervisor
                 migrator,
                 string.IsNullOrWhiteSpace(turnLease.Endpoint.Model) ? null : turnLease.Endpoint.Model,
                 turnLease.ServerId,
-                turnLease.Endpoint.Vision, tools, gatewayCatalog);
+                turnLease.Endpoint.Vision, tools, gatewayCatalog, systemPrompt);
 
             // После миграции — обновить атрибуцию хода (модель/слот подписей
             // сообщений) и записать фолбэк/LastServerId (та же анти-спам-логика,
@@ -1682,6 +1688,21 @@ public sealed class AgentSupervisor
             migrator.OnMigrated = endpoint => OnTurnMigrated(session, request, endpoint);
             request.OnEmptyRetry = trace.EmptyRetried;
             request.OnToolMeasured = trace.ToolFinished;
+
+            // После принудительной компакции разговор и слои памяти меняются —
+            // запрос пересобираем: собранный промпт производный (SHELF_PROMPT),
+            // старый request нес бы до-компакционный промпт без слоёв.
+            void RebuildRequestAfterCompaction()
+            {
+                request = BuildLoopRequest(
+                    session,
+                    migrator,
+                    string.IsNullOrWhiteSpace(turnLease.Endpoint.Model) ? null : turnLease.Endpoint.Model,
+                    turnLease.ServerId,
+                    turnLease.Endpoint.Vision, tools, gatewayCatalog, AssembleSystemPrompt(session));
+                request.OnEmptyRetry = trace.EmptyRetried;
+                request.OnToolMeasured = trace.ToolFinished;
+            }
 
             // Overflow-retry строго один (DESIGN §16.1, волна 2, P2-5): 400 с
             // сигнатурой переполнения контекста → принудительная компакция →
@@ -1758,6 +1779,7 @@ public sealed class AgentSupervisor
                     if (compacted == CompactionOutcome.Unknown)
                         throw new InvalidOperationException(AgentCompactionCoordinator.UnknownSummary);
                     if (compacted != CompactionOutcome.Compacted) throw;
+                    RebuildRequestAfterCompaction();
                 }
                 catch (LlmHttpStatusException ex) when (!migrator.CurrentLease.Endpoint.ExactRouting
                     && ex.IsContextOverflow && !overflowRetried)
@@ -1767,6 +1789,7 @@ public sealed class AgentSupervisor
                     // отдельный клиент встал бы в очередь за ним до таймаута).
                     await _compactionCoordinator.ForceCompactAsync(
                         session, linkedCts.Token, migrator);
+                    RebuildRequestAfterCompaction();
                     trace.OverflowRetried();
                 }
                 catch (Exception ex) when (!migrator.CurrentLease.Endpoint.ExactRouting && IsRetryableTurnError(ex)
@@ -3031,6 +3054,61 @@ public sealed class AgentSupervisor
         hostOptions?.MaxTurns ?? new HostRuntimeOptions().MaxTurns;
 
     /// <summary>
+    /// Системный промпт на ход (SHELF_PROMPT, порт SystemPromptAssembler из
+    /// QwenPlayground): редактируемая база (оверрайд ноды ?? профиль) +
+    /// процедурный индекс полок (<see cref="ShelfIndex"/> — статичный контент,
+    /// меняется только при смене активных полок). Собирается заново на каждый
+    /// ход, поэтому активация полки анонсируется на следующем ходе без
+    /// переписывания истории; цикл заменяет ведущие system-сообщения копии
+    /// запроса. Пусто — null (старое поведение цикла).
+    /// </summary>
+    private string? AssembleSystemPrompt(AgentSession session)
+    {
+        var basePrompt = session.Agent.SystemPromptOverride ?? session.Profile.SystemPrompt;
+        var index = ShelfIndex.Render(session.ActiveShelves, _tools.Definitions);
+        // Слои памяти L1–L3 (DESIGN §16.5): компакция складывает их в layers.json,
+        // а не в промпт (QP-семантика: промпт производный). Раньше блок жил в
+        // запечённом system-сообщении — замена ведущих system-сообщений циклом
+        // теряла бы его, поэтому слои — отдельный слой сборки.
+        var layersBlock = _store?.LoadLayers(session.Agent.Id.Value) is { IsEmpty: false } layers
+            ? layers.ToPromptBlock()
+            : string.Empty;
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(basePrompt))
+        {
+            parts.Add(basePrompt);
+        }
+        if (index.Length > 0)
+        {
+            parts.Add(index);
+        }
+        if (layersBlock.Length > 0)
+        {
+            parts.Add(layersBlock);
+        }
+        return parts.Count > 0 ? string.Join("\n\n", parts) : null;
+    }
+
+    /// <summary>
+    /// Копия разговора с собранным промптом вместо запечённых system-сообщений
+    /// (только для оценки бюджета хода — сам цикл делает то же на своей копии).
+    /// </summary>
+    private static List<ChatMessage> WithAssembledSystemPrompt(
+        IReadOnlyList<ChatMessage> conversation, string? systemPrompt)
+    {
+        if (string.IsNullOrWhiteSpace(systemPrompt))
+        {
+            return conversation.ToList();
+        }
+
+        var result = conversation.ToList();
+        var leading = result.TakeWhile(m => m.Role == ChatRole.System).Count();
+        result.RemoveRange(0, leading);
+        result.Insert(0, new ChatMessage { Role = ChatRole.System, Content = systemPrompt });
+        return result;
+    }
+
+    /// <summary>
     /// Собирает запрос агентного цикла для хода: сессия → разговор, профиль →
     /// лимиты, зарезолвленный LLM → слот/подпись. Вынесено из RunTurnAsync
     /// (аудит): тело хода не тонет в 60-строчном инициализаторе, а маппинг
@@ -3050,12 +3128,14 @@ public sealed class AgentSupervisor
         string llmServerId,
         bool llmVision,
         IReadOnlyList<ToolDefinition> tools,
-        string? gatewayCatalog)
+        string? gatewayCatalog,
+        string? systemPrompt)
     {
         var agentId = session.Agent.Id;
         return new AgentLoopRequest
         {
             Conversation = session.Conversation,
+            SystemPrompt = systemPrompt,
             TurnContext = gatewayCatalog,
             ConversationGate = session.ConversationGate,
             MessageIds = session.MessageIds,

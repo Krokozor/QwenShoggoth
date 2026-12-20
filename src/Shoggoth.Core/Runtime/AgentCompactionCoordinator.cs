@@ -49,6 +49,7 @@ public sealed class AgentCompactionCoordinator
     /// rebuild и так неизбежен). Вызывается ПОСЛЕ замены разговора и его сейва.
     /// </summary>
     private readonly Action<AgentSession>? _onCompacted;
+    private readonly Func<AgentSession, string?>? _systemPrompt;
     private readonly ContextCompactor _compactor = new();
 
     /// <summary>
@@ -66,7 +67,8 @@ public sealed class AgentCompactionCoordinator
         Func<AgentSession, (ServerEndpoint Endpoint, ILlmClient Client)> resolveLlm,
         Action<AgentId> onCompactionChanged,
         Action<AgentSession>? onCompacted = null,
-        ModelProfiles? modelProfiles = null)
+        ModelProfiles? modelProfiles = null,
+        Func<AgentSession, string?>? systemPrompt = null)
     {
         _modelProfiles = modelProfiles;
         _store = store;
@@ -77,6 +79,7 @@ public sealed class AgentCompactionCoordinator
         _resolveLlm = resolveLlm;
         _onCompactionChanged = onCompactionChanged;
         _onCompacted = onCompacted;
+        _systemPrompt = systemPrompt;
     }
 
     /// <summary>
@@ -160,7 +163,18 @@ public sealed class AgentCompactionCoordinator
                 >= _compaction!.MaxEstimatedTokens;
         }
 
-        var used = await EstimatePromptTokensAsync(snapshot, client, imageTokens, cancellationToken);
+        // Бюджет-гвард оценивает СЛЕДУЮЩИЙ промпт, т.е. собранный на ход
+        // (SHELF_PROMPT: запечённое system-сообщение истории может быть короче).
+        var estimate = _systemPrompt?.Invoke(session);
+        IReadOnlyList<ChatMessage> estimateSnapshot = snapshot;
+        if (!string.IsNullOrWhiteSpace(estimate))
+        {
+            var leading = snapshot.TakeWhile(m => m.Role == ChatRole.System).Count();
+            var withAssembled = new List<ChatMessage> { new() { Role = ChatRole.System, Content = estimate } };
+            withAssembled.AddRange(snapshot.Skip(leading));
+            estimateSnapshot = withAssembled;
+        }
+        var used = await EstimatePromptTokensAsync(estimateSnapshot, client, imageTokens, cancellationToken);
         var output = profile?.OutputFor(endpoint, session.Profile.Limits.MaxTokens) ?? session.Profile.Limits.MaxTokens;
         return context - used < output + _compaction!.ReserveTokens;
     }
