@@ -75,6 +75,13 @@ Guard-тесты слоёв (`ArchitectureGuardTests`) — 5 проверок cs
   `ServerPreferenceResolver` (`NormalizeProfile` / `Validate` /
   `Effective` / `IsSoft`, тела дословно; в супервайзере остались
   тонкие обёртки с прежними сигнатурами). Полный Core: 1753 зелёных.
+- ✅ Полки тулзов — `ShelfManager` (Activate/Deactivate/FlushPending/
+  FindUnused/OnCompacted, тела дословно; коллаборатор на делегатах,
+  как `AgentHistorySurgery`). Тесты полок переведены на менеджер
+  напрямую. Полный Core: 1753 зелёных.
+- Дальше по тому же шаблону: маршрутизация финального текста
+  (`RouteFinalText` — зависит от событий, inbox, сессий и внимания)
+  или аренда слотов хода. Ход (`RunClaimedTurnAsync`) — последним.
 
 ### 2. Страницы хоста после Workspace
 

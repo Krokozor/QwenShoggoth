@@ -367,6 +367,7 @@ public sealed class AgentSupervisor
     // Коллабораторы (аудит: разрез бог-класса). Каждая область вынесена в
     // связный класс; супервайзер оркестрирует и делегирует публичный API.
     private readonly AgentHistorySurgery _history;
+    private readonly ShelfManager _shelves;
     private readonly AgentCompactionCoordinator _compactionCoordinator;
     private readonly AgentInbox _inbox;
     private readonly TerminalRouter _router;
@@ -434,13 +435,18 @@ public sealed class AgentSupervisor
         _history = new AgentHistorySurgery(
             FindSession, store, id => ContinueTurnAsync(id), RaiseHistoryChanged);
 
+        // Полки тулзов: сессию ищет через FindSession, персистит в store,
+        // об изменении оповещает безопасным raise'ом SessionsChanged.
+        _shelves = new ShelfManager(
+            FindSession, store, tools, () => SafeEvents.Invoke(SessionsChanged, OnEventError));
+
         // Компакция: тот же резолв LLM, что и у хода (слот/фолбэк/подпись),
         // оповещение UI — безопасным raise'ом события CompactionChanged.
         // onCompacted — TOOL_SHELVES: компакция есть естественная смена промпта,
         // батчим с ней staged-деактивации полок и снимаем неиспользуемые.
         _compactionCoordinator = new AgentCompactionCoordinator(
             store, compactionOptions, multimodal, events,
-            FindSession, ResolveLlm, RaiseCompactionChanged, OnCompacted, slots.ModelProfiles);
+            FindSession, ResolveLlm, RaiseCompactionChanged, _shelves.OnCompacted, slots.ModelProfiles);
 
         // Inbox: общая коллекция сессий (FindAgent/Enqueue перебирают её),
         // wake-канал и raise SessionsChanged — собственность супервайзера.
@@ -2800,7 +2806,7 @@ public sealed class AgentSupervisor
             // кеш холодный — снятие бесплатно. _store не ?. — он под guard'ом
             // начала метода и readonly; ?. внутри цикла вернул бы «maybe null»
             // в состояние итерации (CS8602 на LoadHistory ниже).
-            if (FlushPendingShelves(session))
+            if (_shelves.FlushPending(session))
             {
                 _store.SaveState(ToRecord(session));
             }
@@ -2963,7 +2969,7 @@ public sealed class AgentSupervisor
         // Батчим с ней staged-деактивации полок бесплатно.
         if (previous is not null
             && !string.Equals(previous, actualServerId, StringComparison.Ordinal)
-            && FlushPendingShelves(session))
+            && _shelves.FlushPending(session))
         {
             _store?.SaveState(ToRecord(session));
         }
@@ -3571,32 +3577,7 @@ public sealed class AgentSupervisor
     /// Идемпотентно: активная без pending — AlreadyActive. Null — сессия не найдена.
     /// </summary>
     public ShelfResult? ActivateShelf(AgentId agentId, ToolGroup group)
-    {
-        if (!_sessions.TryGetValue(agentId, out var session))
-        {
-            return null;
-        }
-
-        var name = group.ToString();
-        var wasPending = session.PendingShelves.Contains(name, StringComparer.OrdinalIgnoreCase);
-        if (session.ActiveShelves.Contains(name, StringComparer.OrdinalIgnoreCase) && !wasPending)
-        {
-            return ShelfResult.AlreadyActive;
-        }
-
-        // Пере-активация откатывает решение на выключение: группа понадобилась
-        // снова → pending снимается, active не меняется (реbuild не нужен).
-        session.PendingShelves.RemoveAll(
-            existing => string.Equals(existing, name, StringComparison.OrdinalIgnoreCase));
-        if (!session.ActiveShelves.Contains(name, StringComparer.OrdinalIgnoreCase))
-        {
-            session.ActiveShelves.Add(name);
-        }
-
-        _store?.SaveState(ToRecord(session));
-        SafeEvents.Invoke(SessionsChanged, OnEventError);
-        return wasPending ? ShelfResult.Reactivated : ShelfResult.Activated;
-    }
+        => _shelves.Activate(agentId, group);
 
     /// <summary>
     /// Деактивировать полку (staged): пометить к снятию при ближайшей естественной
@@ -3604,115 +3585,7 @@ public sealed class AgentSupervisor
     /// доступны. Идемпотентно. Null — сессия не найдена.
     /// </summary>
     public ShelfResult? DeactivateShelf(AgentId agentId, ToolGroup group)
-    {
-        if (!_sessions.TryGetValue(agentId, out var session))
-        {
-            return null;
-        }
-
-        var name = group.ToString();
-        if (!session.ActiveShelves.Contains(name, StringComparer.OrdinalIgnoreCase))
-        {
-            return ShelfResult.NotActive;
-        }
-
-        if (!session.PendingShelves.Contains(name, StringComparer.OrdinalIgnoreCase))
-        {
-            session.PendingShelves.Add(name);
-            _store?.SaveState(ToRecord(session));
-            SafeEvents.Invoke(SessionsChanged, OnEventError);
-        }
-
-        return ShelfResult.Deactivated;
-    }
-
-    /// <summary>
-    /// Применить отложенные деактивации: снять помеченные полки из активных.
-    /// Вызывается ТОЛЬКО при естественной смене промпта (компакция/смена сервера/
-    /// реставр) — деактивация не создаёт собственного rebuild, а батчится с
-    /// неизбежным. Возвращает true, если были изменения (вызывающий персистит).
-    /// </summary>
-    internal bool FlushPendingShelves(AgentSession session)
-    {
-        if (session.PendingShelves.Count == 0)
-        {
-            return false;
-        }
-
-        foreach (var pending in session.PendingShelves)
-        {
-            session.ActiveShelves.RemoveAll(
-                name => string.Equals(name, pending, StringComparison.OrdinalIgnoreCase));
-        }
-
-        session.PendingShelves.Clear();
-        return true;
-    }
-
-    /// <summary>
-    /// QP-паттерн (FindUnused): снять полки, тулзы которых не вызывались ни разу в
-    /// оставшемся разговоре. Вызывается после компакции — сжатый сегмент (с его
-    /// tool_call'ами) уже не в контексте; снятие бесплатно (компакция и так
-    /// пересобирает промпт). Возвращает true, если были изменения.
-    /// </summary>
-    internal bool FindUnusedShelves(AgentSession session)
-    {
-        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var message in session.ConversationSnapshot())
-        {
-            if (message.Role == ChatRole.Assistant && message.ToolCalls.Count > 0)
-            {
-                foreach (var call in message.ToolCalls)
-                {
-                    used.Add(call.Name);
-                }
-            }
-        }
-
-        var definitions = _tools.Definitions;
-        var removed = false;
-        foreach (var name in session.ActiveShelves.ToList())
-        {
-            if (!ShelfCatalog.TryParse(name, out var group))
-            {
-                continue; // не должно случаться (нормализация) — не трогаем
-            }
-
-            var inUse = false;
-            foreach (var definition in definitions)
-            {
-                if (definition.Group == group && used.Contains(definition.Name))
-                {
-                    inUse = true;
-                    break;
-                }
-            }
-
-            if (!inUse)
-            {
-                session.ActiveShelves.Remove(name);
-                removed = true;
-            }
-        }
-
-        return removed;
-    }
-
-    /// <summary>
-    /// Компакция — естественная смена промпта (TOOL_SHELVES §3.6): батчим с ней
-    /// staged-деактивации и снимаем неиспользуемые полки (бесплатно — rebuild
-    /// и так неизбежен). Вызывается координатором компакции после успешного
-    /// сжатия.
-    /// </summary>
-    private void OnCompacted(AgentSession session)
-    {
-        var changed = FlushPendingShelves(session);
-        changed |= FindUnusedShelves(session);
-        if (changed)
-        {
-            _store?.SaveState(ToRecord(session));
-        }
-    }
+        => _shelves.Deactivate(agentId, group);
 
     /// <summary>Правка сообщения (QP EditMessageWindow) — см. <see cref="AgentHistorySurgery"/>.</summary>
     public bool EditMessage(AgentId agentId, int messageId, string content, string? reasoning) =>

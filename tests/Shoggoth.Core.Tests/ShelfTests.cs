@@ -56,7 +56,13 @@ public class ShelfTests : IDisposable
             // Неизвестное имя («garbage») должно быть отброшено нормализацией.
             DefaultShelves = ["browser", "garbage"],
         });
+
+        // Полки тестируем напрямую через менеджер (CONSOLIDATION): flush/find
+        // работают над сессией, а не над супервайзером.
+        _shelves = new ShelfManager(_supervisor.FindSession, _agentStore, _tools, () => { });
     }
+
+    private readonly ShelfManager _shelves;
 
     public void Dispose()
     {
@@ -138,7 +144,7 @@ public class ShelfTests : IDisposable
         // Деактивация + flush (компакция/смена сервера/реставр) — полка снята.
         _supervisor.DeactivateShelf(id, ToolGroup.Browser);
         var session = _supervisor.GetSession(id);
-        Assert.True(_supervisor.FlushPendingShelves(session));
+        Assert.True(_shelves.FlushPending(session));
         Assert.Empty(session.ActiveShelves);
         Assert.Empty(session.PendingShelves);
     }
@@ -150,7 +156,7 @@ public class ShelfTests : IDisposable
         var session = _supervisor.GetSession(id);
         session.ActiveShelves.Add("Browser");
 
-        Assert.False(_supervisor.FlushPendingShelves(session));
+        Assert.False(_shelves.FlushPending(session));
         Assert.Equal(["Browser"], session.ActiveShelves);
     }
 
@@ -168,13 +174,13 @@ public class ShelfTests : IDisposable
             Role = ChatRole.Assistant,
             ToolCalls = [new ToolCall { Id = "1", Name = "grouped_tool" }],
         });
-        Assert.False(_supervisor.FindUnusedShelves(session));
+        Assert.False(_shelves.FindUnused(session));
         Assert.Equal(["Browser"], session.ActiveShelves);
 
         // Вызовов нет — снимается (QP FindUnused: бесплатно, компакция уже
         // пересобирает промпт).
         session.Conversation.Clear();
-        Assert.True(_supervisor.FindUnusedShelves(session));
+        Assert.True(_shelves.FindUnused(session));
         Assert.Empty(session.ActiveShelves);
     }
 
