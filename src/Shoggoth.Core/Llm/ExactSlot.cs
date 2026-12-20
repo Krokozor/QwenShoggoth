@@ -17,6 +17,7 @@ public sealed class ExactSlot
 
     public string Id { get; }
     public string Generation { get; }
+    public bool LoadModel { get; internal init; }
     public bool Started { get; private set; }
 
     public void Begin(CancellationToken token)
@@ -55,4 +56,7 @@ public sealed class SlotRejectedException(TimeSpan delay) : Exception("Шлюз 
 }
 
 public sealed class UnknownGenerationException(Exception cause)
-    : Exception("Исход отправки на шлюз неизвестен. Автоматический повтор отключён. Проверьте результат вручную.", cause);
+    : Exception((cause is ModelLoadException ? cause.Message + " " : "") +
+        "Исход отправки на шлюз неизвестен. Автоматический повтор отключён. Проверьте результат вручную.", cause);
+
+internal sealed class ModelLoadException(string message) : InvalidOperationException(message);
