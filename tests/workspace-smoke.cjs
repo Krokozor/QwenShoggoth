@@ -95,6 +95,10 @@ async function check() {
   await send('Page.navigate', {url: origin + '/workspace'})
   await until(() => run(`!!window.workspace && document.querySelector('.ws-world')?.style.transform
     && document.querySelector('.ws-node[data-agent-id]')`), 'interactive workspace')
+  // Каждая нода — ровно один элемент: специальные ноды (__files/__board/
+  // todo-*/browser-*) не должны падать в AgentNode-ветку (регрессия else).
+  const ids = await run(`[...document.querySelectorAll('.ws-node[data-agent-id]')].map(n => n.dataset.agentId)`)
+  assert.deepEqual(ids, [...new Set(ids)], 'duplicate .ws-node elements: ' + JSON.stringify(ids))
 
   // Пресеты канвы: window.workspace API + localStorage.
   await run(`window.workspace.setEdgeStyle('squirm')`)

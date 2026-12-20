@@ -1,4 +1,4 @@
-﻿@* Агентская нода канвы «Пространство» (Фаза 1 WORKSPACE_DECOMPOSE):
+@* Агентская нода канвы «Пространство» (Фаза 1 WORKSPACE_DECOMPOSE):
    вынесена из Workspace.razor. Состояние — UiState (WorkspaceNodeUi,
    владелец — страница) + NodeStore (драфты/вложения/замки). *@
 @using Shoggoth.Core.Todo
@@ -311,6 +311,11 @@
                                    профиля, хирургия истории — в одном месте). *@
                                 @foreach (var msg in Node.Messages)
                                 {
+                                    @* Скрытые в режиме «без инструментов» — не рендерим
+                                       вовсе: пустой MessageView в flex-контейнере
+                                       .ws-node-body оставлял бы gap между соседними. *@
+                                    @if (!MessageView.IsHiddenInToolMode(msg, HideWorkspaceTools, UiState.EditMessageId == msg.Id))
+                                    {
                                     <MessageView Message="msg"
                                                  Conversation="Node.Messages"
                                                  Session="Node.Session"
@@ -327,6 +332,7 @@
                                                  OnStartEdit="m => StartEdit(m)"
                                                  OnRollback="m => Rollback(m)"
                                                  OnReroll="() => RerollAsync()" />
+                                    }
                                 }
                                 @if (Node.LiveTail is { } live && (live.Content.Length > 0 || live.Reasoning.Length > 0))
                                 {

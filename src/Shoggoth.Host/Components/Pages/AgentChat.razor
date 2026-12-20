@@ -248,6 +248,8 @@ else
                через 300 мс. Иначе CSS-анимация проигрывалась бы на каждом
               MessageView при каждой перерисовке (тики стрима, Hub-события) —
                весь чат мигал при каждом новом сообщении (инцидент 2026-12-17). *@
+            @if (!MessageView.IsHiddenInToolMode(message, hideToolMessages && _target?.Id != message.Id && _target?.AssistantId != message.Id, editingId == message.Id))
+            {
             <div class="@(_seenMessageIds.Add(message.Id) ? "msg-enter" : "")">
                 <MessageView Message="message"
                              Conversation="conversation"
@@ -266,6 +268,7 @@ else
                              OnRollback="Rollback"
                              OnReroll="Reroll" />
             </div>
+            }
         }
 
         @* Живой стрим текущего хода: размышления + печатающийся ответ. *@

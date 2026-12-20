@@ -133,7 +133,9 @@
                            Cards="@Board.List()"
                            BoardStyle="@_boardStyle" />
             }
-            <AgentNode Node="node"
+            else
+            {
+                <AgentNode Node="node"
                        OnAgentNodeReady="OnAgentNodeReady"
                        UiState="Ui(node.Id)"
                        NodeStore="NodeStore"
@@ -147,6 +149,7 @@
                        OnOpenProcessLog="OnProcessLog"
                        OnToggleTodoNode="ToggleTodoNode"
                        OnTogglePriorities="() => TogglePriorities(node.Id)" />
+            }
         }
         @* Панели «приоритеты» — НАД нодой, вне неё (компонент PrioritiesPanel). *@
         @foreach (var node in Nodes)
