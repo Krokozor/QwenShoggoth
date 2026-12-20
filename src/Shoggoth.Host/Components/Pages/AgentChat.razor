@@ -619,7 +619,7 @@ else
     private bool chatLocked = true;
     private bool contextOpen;
 
-    private string LockKey => "shoggoth.chat.lock." + AgentId;
+    private string LockKey => WorkspaceStorageKeys.ChatLock(AgentId);
 
     /// <summary>
     // Базовая линия для детекта нового сообщения: число сообщений последнего
