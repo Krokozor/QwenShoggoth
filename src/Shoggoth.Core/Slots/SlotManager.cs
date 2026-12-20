@@ -1095,6 +1095,9 @@ public sealed partial class SlotManager
         // Список мог измениться в очереди, в том числе между двумя адресными попытками.
         private bool CanSendToServer() => SelectionProvider?.Invoke().Permits(_serverId) ?? true;
 
+        // После сетевой паузы список может остаться прежним, а сам маршрут уже выключен.
+        private bool CanRetryOnServer() => CanSendToServer() && _manager.IsCurrentEndpoint(Endpoint);
+
         private void CheckServerPermission()
         {
             if (!CanSendToServer())
@@ -1207,10 +1210,10 @@ public sealed partial class SlotManager
             {
                 // Между выбором сервера и получением слота пользователь мог
                 // переключить маршрут. Уже начатый поток не прерываем.
-                if (!_manager.RouteAllows(_serverId) || _gateway && !_manager.IsCurrentGateway(Endpoint))
+                if (!_manager.RouteAllows(_serverId) || _gateway && !_manager.IsCurrentEndpoint(Endpoint))
                     throw new InvalidOperationException("Маршрут изменён. Выберите сервер заново.");
                 CheckServerPermission();
-                if (SelectionProvider is not null) request = request with { RetryAllowed = CanSendToServer };
+                request = request with { RetryAllowed = CanRetryOnServer };
                 ReportRoute?.Invoke(_gateway ? $"{_serverId} (шлюз, совместимость)" : $"{_serverId} (напрямую)");
                 request.Observation?.Dispatch(_serverId, request.Model, _gateway);
                 try
