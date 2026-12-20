@@ -1171,6 +1171,20 @@ public sealed partial class SlotManager
                 // переключить маршрут. Уже начатый поток не прерываем.
                 if (!_manager.RouteAllows(_serverId) || _gateway && !_manager.IsCurrentGateway(Endpoint))
                     throw new InvalidOperationException("Маршрут изменён. Выберите сервер заново.");
+                // В прямом режиме и режиме совместимости нет ExactSlot.Begin.
+                if (request.KeepDispatchUntilStepSaved)
+                {
+                    request.MarkDispatch?.Invoke(true);
+                    try
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                    }
+                    catch
+                    {
+                        request.MarkDispatch?.Invoke(false);
+                        throw;
+                    }
+                }
                 request.Observation?.Dispatch(_serverId, request.Model, _gateway);
                 try
                 {
