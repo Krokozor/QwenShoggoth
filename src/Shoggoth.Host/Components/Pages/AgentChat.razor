@@ -233,6 +233,12 @@ else
            хирургия истории — в одном месте). *@
         @foreach (var message in conversation)
         {
+            @* Цель диагностики и её assistant-ответ не скрываем в режиме
+               «без инструментов»; одно значение для гарда и MessageView
+               (расхождение вернуло бы gap от пустой обёртки в логе). *@
+            var hideForMessage = hideToolMessages
+                && _target?.Id != message.Id
+                && _target?.AssistantId != message.Id;
             @if (_target?.Id == message.Id)
             {
                 <div class="efficiency-target" id="efficiency-source" role="status">
@@ -248,7 +254,7 @@ else
                через 300 мс. Иначе CSS-анимация проигрывалась бы на каждом
               MessageView при каждой перерисовке (тики стрима, Hub-события) —
                весь чат мигал при каждом новом сообщении (инцидент 2026-12-17). *@
-            @if (!MessageView.IsHiddenInToolMode(message, hideToolMessages && _target?.Id != message.Id && _target?.AssistantId != message.Id, editingId == message.Id))
+            @if (!MessageView.IsHiddenInToolMode(message, hideForMessage, editingId == message.Id))
             {
             <div class="@(_seenMessageIds.Add(message.Id) ? "msg-enter" : "")">
                 <MessageView Message="message"
@@ -259,7 +265,7 @@ else
                              EditReasoning="@editReasoning"
                              CanEditHistory="@(session is { } es && !es.Running && !es.Compacting)"
                              ShowSignatures="ShowSignatures"
-                             HideToolMessages="@(hideToolMessages && _target?.Id != message.Id && _target?.AssistantId != message.Id)"
+                             HideToolMessages="@hideForMessage"
                              OnEditReasoningInput="OnEditReasoningInput"
                              OnEditContentInput="OnEditContentInput"
                              OnSaveEdit="SaveEdit"
@@ -471,4 +477,3 @@ else
     <AgentEventsPanel Events="recentEvents" Open="eventsOpen"
                       Turns="session.RecentTurns" TurnsOpen="turnsOpen" />
 }
-

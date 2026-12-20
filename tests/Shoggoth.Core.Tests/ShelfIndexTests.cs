@@ -46,7 +46,7 @@ public class ShelfIndexTests
     {
         var rendered = ShelfIndex.Render(["roslyn"], [Def("csharp_search", ToolGroup.Roslyn)]);
 
-        Assert.Contains("| roslyn | active | its 1 tools are in your prompt: csharp_search.", rendered);
+        Assert.Contains("| roslyn | active | its 1 tool is in your prompt: csharp_search.", rendered);
     }
 
     [Fact]

@@ -26,6 +26,8 @@ public static partial class Api
 {
     private static void MapBackgroundApi(WebApplication app, ProjectRegistry projects)
     {
+        // Очередь фоновых джоб (дашборд/диагностика). Одиночный GET — цель
+        // Location-заголовка POST beautify.
         app.MapGet("/api/background/jobs", () =>
         {
             var p = projects.Active;

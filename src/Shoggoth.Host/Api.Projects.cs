@@ -26,6 +26,8 @@ public static partial class Api
 {
     private static void MapProjectsApi(WebApplication app, ProjectRegistry projects)
     {
+        // UI работает через DI (MainLayout → ProjectRegistry напрямую); HTTP —
+        // для внешних скриптов/харнесса.
         app.MapGet("/api/projects", () =>
             Results.Ok(projects.Containers.Select(c => ProjectView.From(projects, c)).ToList()));
 

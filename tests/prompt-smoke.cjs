@@ -10,13 +10,21 @@ const os = require('node:os')
 const path = require('node:path')
 const {spawn} = require('node:child_process')
 
+if (!process.argv[2]) {
+  console.error('usage: node tests/prompt-smoke.cjs <dir>/Shoggoth.Host.dll')
+  process.exit(2)
+}
+
 const dll = path.resolve(process.argv[2])
+const playwrightDir = path.join(process.env.LOCALAPPDATA ?? '', 'ms-playwright')
 const chromePath = process.env.CHROME_BIN ||
-  fs.readdirSync(path.join(process.env.LOCALAPPDATA, 'ms-playwright'))
-    .filter(d => d.startsWith('chromium_headless_shell-'))
-    .map(d => path.join(process.env.LOCALAPPDATA, 'ms-playwright', d,
-      'chrome-headless-shell-win64', 'chrome-headless-shell.exe'))
-    .find(p => fs.existsSync(p))
+  (fs.existsSync(playwrightDir)
+    ? fs.readdirSync(playwrightDir)
+        .filter(d => d.startsWith('chromium_headless_shell-'))
+        .map(d => path.join(playwrightDir, d,
+          'chrome-headless-shell-win64', 'chrome-headless-shell.exe'))
+        .find(p => fs.existsSync(p))
+    : undefined)
 assert(fs.existsSync(dll), 'dll not found: ' + dll)
 assert(chromePath && fs.existsSync(chromePath), 'chrome-headless-shell not found')
 

@@ -11,14 +11,14 @@ smoke канвы — `tests/workspace-smoke.cjs`, smoke промпта/поло�
 ## Что закрыто (факт на момент фиксации)
 
 - Workspace: чекпойнт `WORKSPACE_DECOMPOSE.md` — `Workspace.razor`
-  2713 → 286 строк, `AgentNode`, `ChatComposer`, partial-классы.
+  2713 → 289 строк, `AgentNode`, `ChatComposer`, partial-классы.
 - `AgentSupervisor` — 3816 → 3347 строк; коллабораторы
   `ServerPreferenceResolver`, `ShelfManager`, `FinalTextRouter`,
   `TurnLeaseAcquirer`; ход `RunClaimedTurnAsync` осознанно не вынесен
   (страховка — characterization-тесты).
 - Промпт: per-turn сборка по QP-образцу (`SHELF_PROMPT.md`) — база →
   индекс полок (`ShelfIndex`) → слои L1–L3.
-- Страницы хоста: `AgentChat` (1718 → 471), `Agents` (1227 → 421),
+- Страницы хоста: `AgentChat` (1718 → 479), `Agents` (1227 → 420),
   `UiSettings` (1314 → 447) — partial-классы.
 - API: `Api.cs` разрезан по ресурсам (32 маршрута — идентичны).
 - Guard-тесты контрактов: ключи localStorage, `data-*`,

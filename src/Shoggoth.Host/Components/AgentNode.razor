@@ -583,6 +583,13 @@
             return;
         }
 
+        // Пустой Enter (без текста и вложений) — не отправляем: иначе пустое
+        // human-сообщение разбудило бы агента (паритет с Agents.Composer).
+        if (string.IsNullOrWhiteSpace(payload.Text) && payload.Attachments.Count == 0)
+        {
+            return;
+        }
+
         var id = new AgentId(Node.Id);
         if (Supervisor.FindSession(id) is null)
         {
@@ -728,6 +735,8 @@
         ui.EventsOpen = !ui.EventsOpen;
         ui.MenuOpen = false;
     }
+
+    // — Компакция контекста —
 
     private bool CanCompact() => Node.Session is { } s
         && Supervisor.CompactionEnabled
@@ -1040,8 +1049,6 @@
         UiState.OpenFileContent = ok ? content : $"Ошибка: {error}";
     }
 
-    // — Компакция контекста —
-
     /// <summary>
     /// TOOLBAR_WIDGETS «оживление»: видимые виджеты стороны хедера ноды в
     /// сконфигурированном порядке (config/toolbar.json). Нет записи — дефолт
@@ -1053,4 +1060,3 @@
             .ToList();
 
 }
-

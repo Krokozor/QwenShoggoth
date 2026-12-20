@@ -58,8 +58,9 @@ public static class ShelfIndex
                     .Select(d => d.Name)
                     .OrderBy(n => n, StringComparer.Ordinal)
                     .ToList();
-                lines.Add($"| {name} | active | its {tools.Count} tools are in your prompt: " +
-                          $"{string.Join(", ", tools)}. Deactivate with deactivate_shelf when done. |");
+                lines.Add(tools.Count == 1
+                    ? $"| {name} | active | its 1 tool is in your prompt: {string.Join(", ", tools)}. Deactivate with deactivate_shelf when done. |"
+                    : $"| {name} | active | its {tools.Count} tools are in your prompt: {string.Join(", ", tools)}. Deactivate with deactivate_shelf when done. |");
             }
             else
             {

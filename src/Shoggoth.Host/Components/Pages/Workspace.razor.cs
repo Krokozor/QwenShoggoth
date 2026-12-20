@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Net.Http;
 using System.Text.Json;
 using Microsoft.AspNetCore.Components;
@@ -62,7 +62,6 @@ public partial class Workspace
     // доски живёт в памяти (JsonTaskBoard D-12).
     private KanbanService Board => Proj.Kanban;
 
-
     /// <summary>Сколько последних сообщений рендерить в ноде (страховка от длинных историй).</summary>
     private const int MaxMessages = 200;
 
@@ -76,34 +75,12 @@ public partial class Workspace
     private readonly Dictionary<string, WorkspaceNodeUi> _uis = [];
 
     /// <summary>
-    /// Замок скролла (🔒/🔓) нод канвы: тот же ключ localStorage, что у страницы
-    /// чата агента (shoggoth.chat.lock.<agentId>) — замок общий между нодой и
-    /// полным чатом. Нет записи — закрыт (дефолт).
-    /// </summary>
-
-
-    /// <summary>
-    /// MULTIMODAL (волна 2, паритет с чатом агента): прикреплённые (ещё не
-    /// отправленные) картинки по нодам. Ключ — id агента; чистятся отправкой.
-    /// </summary>
-
-
-    /// <summary>
     /// MULTIMODAL волна 5: Ctrl+V — page-level paste-обработчик (chatPaste.
     /// attachPage в scroll.js). Textarea нод помечены data-paste-agent, JS
     /// грузит файл на сервер и маршрутизирует метаданные нужному агенту
     /// через OnUploadedFileForAgent.
     /// </summary>
     private DotNetObjectReference<Workspace>? _selfRef;
-
-    /// <summary>
-    /// Значение поля ввода изменилось программно и ждёт отрисовки — после
-    /// следующего рендера подгоняем высоту textarea (autoGrowAll). Нужно, когда
-    /// value ставится мимо события `input`: загрузка драфта из localStorage и
-    /// отправка (Blazor очищает value программно, без `input`) — иначе поле
-    /// висит на прежней высоте (загруженный многострочный драфт — в одну строку,
-    /// очищенное после отправки — распухшим).
-    /// </summary>
 
     private ReaderOverlay.ReaderView? reader;
     /// <summary>
@@ -312,15 +289,6 @@ public partial class Workspace
         StateHasChanged();
     });
 
-    // BROWSER.md §7.2: оверлей браузера агента.
-
-
-
-
-
-
-
-
     private void OnStreamChanged(ProjectContainer project)
     {
         if (_disposed || Projects.Active != project) return;
@@ -345,61 +313,6 @@ public partial class Workspace
             _streamRefresh?.Request();
         });
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     public void OnUploadedFileForAgent(
         string agentId,
@@ -429,36 +342,6 @@ public partial class Workspace
             composer.NotifyUploadState(started, error);
         }
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     public void Dispose()
     {

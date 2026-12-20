@@ -281,4 +281,3 @@ public partial class Workspace
     // ноды) наследует профиль, затем глобал. —
 
 }
-
