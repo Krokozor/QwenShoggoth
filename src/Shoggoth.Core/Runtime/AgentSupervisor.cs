@@ -606,28 +606,8 @@ public sealed class AgentSupervisor
         _profiles[profile.Id] = profile;
     }
 
-    /// <summary>
-    /// Нормализация + миграция легаси-пина (SERVER_PREFERENCE): список null
-    /// («serverPreference»: null в ручном JSON / шаблоне воркфлоу) — это
-    /// «авто»; одиночный serverId старого профиля/шаблона становится списком
-    /// из одного элемента, иначе пин молча игнорировался бы (резолв читает
-    /// только ServerPreference). Единая точка для ProfileLoader,
-    /// WorkflowService.ApplyAsync и SyncProfiles (иначе профиль с null-списком
-    /// пережил бы «перезагрузить с диска» и уронил Forget/переименование).
-    /// </summary>
     private static void NormalizeServerPreference(AgentProfile profile)
-    {
-        if (profile.ServerPreference is null)
-        {
-            profile.ServerPreference = [];
-        }
-
-        if (profile.ServerId is { } legacy && profile.ServerPreference.Count == 0)
-        {
-            profile.ServerPreference = [legacy];
-            profile.ServerId = null;
-        }
-    }
+        => ServerPreferenceResolver.NormalizeProfile(profile);
 
     /// <summary>Все зарегистрированные профили (UI: каталог тулз, форма спавна).</summary>
     public IReadOnlyDictionary<string, AgentProfile> Profiles => _profiles;
@@ -662,34 +642,8 @@ public sealed class AgentSupervisor
         _ => false,
     };
 
-    /// <summary>
-    /// Валидация списка приоритетов серверов (SERVER_PREFERENCE): каждый Id
-    /// должен существовать в конфигурации и быть включён (выключенный сервер
-    /// в списке — тихий пропуск на каждом ходе). Пустой/null — ок (авто).
-    /// </summary>
     internal void ValidateServerPreference(IReadOnlyList<string>? preference)
-    {
-        if (preference is null)
-        {
-            return;
-        }
-
-        foreach (var serverId in preference)
-        {
-            var endpoint = _slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
-            if (endpoint is null)
-            {
-                throw new InvalidOperationException(
-                    $"Endpoint '{serverId}' не найден в конфигурации серверов");
-            }
-
-            if (!endpoint.Enabled)
-            {
-                throw new InvalidOperationException(
-                    $"Endpoint '{serverId}' выключен — включите его в настройках серверов");
-            }
-        }
-    }
+        => ServerPreferenceResolver.Validate(_slots.Endpoints, preference);
 
     /// <summary>Создаёт агента и назначает задачу только после подготовки каталога.</summary>
     /// <param name="notify">По умолчанию (API) отправляем карточку только при наличии
@@ -2895,16 +2849,7 @@ public sealed class AgentSupervisor
     /// «collection was modified».
     /// </summary>
     public IReadOnlyList<string>? EffectiveServerPreference(AgentSession session)
-    {
-        // Цепочка нода → профиль → глобал → авто: первый НЕПУСТОЙ список
-        // побеждает. Пустой список (или null) на уровне — «авто на этом
-        // уровне»: идём дальше по цепочке, а не пропускаем уровни.
-        if (session.Agent.ServerPreference is { Count: > 0 }) return [.. session.Agent.ServerPreference];
-        if (session.Profile.ServerPreference is { Count: > 0 }) return [.. session.Profile.ServerPreference];
-        // { Count: > 0 } — null-безопасно: AllowedEndpoints может быть null
-        // («allowedEndpoints»: null в ручном JSON) — тогда авто, без NRE.
-        return ServerPreference.AllowedEndpoints is { Count: > 0 } ? [.. ServerPreference.AllowedEndpoints] : null;
-    }
+        => ServerPreferenceResolver.Effective(session.Agent, session.Profile, ServerPreference);
 
     /// <summary>
     /// Мягкий ли эффективный список: мягкость берётся у того же уровня,
@@ -2913,13 +2858,7 @@ public sealed class AgentSupervisor
     /// мягкость) и идёт дальше.
     /// </summary>
     public bool IsSoftPreference(AgentSession session)
-    {
-        if (session.Agent.ServerPreference is { Count: > 0 })
-            return session.Agent.SoftServerPreference;
-        if (session.Profile.ServerPreference is { Count: > 0 })
-            return session.Profile.SoftServerPreference;
-        return ServerPreference.SoftGlobal && ServerPreference.AllowedEndpoints is { Count: > 0 };
-    }
+        => ServerPreferenceResolver.IsSoft(session.Agent, session.Profile, ServerPreference);
 
     private (ServerEndpoint Endpoint, ILlmClient Client) ResolveLlm(AgentSession session)
     {

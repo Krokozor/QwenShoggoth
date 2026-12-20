@@ -70,9 +70,11 @@ Guard-тесты слоёв (`ArchitectureGuardTests`) — 5 проверок cs
 - ✅ Первый срез (2026-12-20): `AgentSupervisorCharacterizationTests`
   (26 тестов) — `ValidateServerPreference` (раньше 0 прямых тестов),
   `AgentCountNoun`, `TruncateText`. Хелперы переведены `private` →
-  `internal` только ради тестов. Следующий шаг фронта: вынос
-  разрешения серверных предпочтений (`Validate` + `Effective` +
-  `IsSoft` + `Normalize`) в отдельный резолвер.
+  `internal` только ради тестов.
+- ✅ Вынос разрешения серверных предпочтений в
+  `ServerPreferenceResolver` (`NormalizeProfile` / `Validate` /
+  `Effective` / `IsSoft`, тела дословно; в супервайзере остались
+  тонкие обёртки с прежними сигнатурами). Полный Core: 1753 зелёных.
 
 ### 2. Страницы хоста после Workspace
 
