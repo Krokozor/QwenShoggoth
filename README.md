@@ -257,7 +257,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Convert-ZipToGit.ps1 -
 
 ## Тесты
 
-1236 юнит-тестов (xunit), включая guard-тесты слоёв (домен не ссылается на
+2061 юнит-тест (xunit), включая guard-тесты слоёв (домен не ссылается на
 infra/UI) и e2e-сценарии на скриптованном LLM без сети:
 
 ```bash
