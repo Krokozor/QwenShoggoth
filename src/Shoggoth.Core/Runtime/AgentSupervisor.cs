@@ -1696,7 +1696,8 @@ public sealed class AgentSupervisor
                 turnLease,
                 () => EffectiveServerPreference(session),
                 session.Agent.SlotPriority,
-                session.Agent.Id.Value)
+                session.Agent.Id.Value,
+                () => IsSoftPreference(session))
             {
                 SessionReasoningEffort = session.ReasoningEffortOverride,
                 BeginGeneration = trace.BeginGeneration
@@ -2766,6 +2767,7 @@ public sealed class AgentSupervisor
                     Persistent = record.Persistent,
                     CurrentTaskId = record.CurrentTaskId,
                     ServerPreference = record.EffectiveServerPreference,
+                    SoftServerPreference = record.SoftServerPreference,
                     SlotPriority = record.SlotPriority,
                     SpawnedBy = record.SpawnedBy is null
                         ? null
@@ -2884,31 +2886,46 @@ public sealed class AgentSupervisor
 
     /// <summary>
     /// Эффективный список приоритетов серверов (SERVER_PREFERENCE): нода →
-    /// профиль → глобал. Null — авто (глобальный Priority + свободные слоты).
-    /// Пустой список на уровне — «авто на этом уровне», идём дальше по цепочке.
-    /// Публичный — UI-бейджи (голова списка оффлайн) читают то же разрешение.
-    /// Снимок ([..]): списки мутабельны (ForgetServerPin правит на месте), а
-    /// ход читает их с фонового потока — отдаём копию, чтобы итерация не
-    /// ловила «collection was modified».
+    /// профиль → глобал. Null — авто по свободным слотам. Пустой список на
+    /// уровне — «авто на этом уровне», идём дальше по цепочке. Публичный —
+    /// UI-бейджи (голова списка оффлайн) читают то же разрешение. Снимок
+    /// ([..]): списки мутабельны (ForgetServerPin правит на месте), а ход
+    /// читает их с фонового потока — отдаём копию, чтобы итерация не ловила
+    /// «collection was modified».
     /// </summary>
     public IReadOnlyList<string>? EffectiveServerPreference(AgentSession session)
     {
-        var list = session.Agent.ServerPreference ?? session.Profile.ServerPreference;
-        if (list is { Count: 0 })
-        {
-            list = ServerPreference.AllowedEndpoints;
-        }
-
+        // Цепочка нода → профиль → глобал → авто: первый НЕПУСТОЙ список
+        // побеждает. Пустой список (или null) на уровне — «авто на этом
+        // уровне»: идём дальше по цепочке, а не пропускаем уровни.
+        if (session.Agent.ServerPreference is { Count: > 0 }) return [.. session.Agent.ServerPreference];
+        if (session.Profile.ServerPreference is { Count: > 0 }) return [.. session.Profile.ServerPreference];
         // { Count: > 0 } — null-безопасно: AllowedEndpoints может быть null
         // («allowedEndpoints»: null в ручном JSON) — тогда авто, без NRE.
-        return list is { Count: > 0 } ? [.. list] : null;
+        return ServerPreference.AllowedEndpoints is { Count: > 0 } ? [.. ServerPreference.AllowedEndpoints] : null;
+    }
+
+    /// <summary>
+    /// Мягкий ли эффективный список: мягкость берётся у того же уровня,
+    /// чей список выбран (<see cref="EffectiveServerPreference"/>): нода →
+    /// профиль → глобал. Пустой список уровня пропускает его (и его
+    /// мягкость) и идёт дальше.
+    /// </summary>
+    public bool IsSoftPreference(AgentSession session)
+    {
+        if (session.Agent.ServerPreference is { Count: > 0 })
+            return session.Agent.SoftServerPreference;
+        if (session.Profile.ServerPreference is { Count: > 0 })
+            return session.Profile.SoftServerPreference;
+        return ServerPreference.SoftGlobal && ServerPreference.AllowedEndpoints is { Count: > 0 };
     }
 
     private (ServerEndpoint Endpoint, ILlmClient Client) ResolveLlm(AgentSession session)
     {
         var preference = EffectiveServerPreference(session);
         var (endpoint, client) =
-            _slots.ResolveWithEndpointFromPreference(preference, session.Agent.SlotPriority, session.Agent.Id.Value);
+            _slots.ResolveWithEndpointFromPreference(preference, session.Agent.SlotPriority, session.Agent.Id.Value,
+                soft: IsSoftPreference(session));
 
         RecordServerFallback(session, preference, endpoint.Id);
 
@@ -2966,16 +2983,17 @@ public sealed class AgentSupervisor
         AgentSession session, TurnRequirements requirements, SlotManager.CompactionStrategy strategy, bool skipBusy)
     {
         var preference = EffectiveServerPreference(session);
+        var soft = IsSoftPreference(session);
         // Тёплую аренду проверяем по тем же условиям нового хода, что и свежую.
         var held = session.TakeHeldSlot();
         if (held is { IsHeld: true })
         {
-            if (held.CanReuseForTurn(preference, requirements, strategy, skipBusy)) return held;
+            if (held.CanReuseForTurn(preference, requirements, strategy, skipBusy, soft)) return held;
             held.Release();
         }
 
         var lease = _slots.AcquireTurnLeaseFromPreference(
-            preference, session.Agent.SlotPriority, session.Agent.Id.Value, requirements, strategy, skipBusy);
+            preference, session.Agent.SlotPriority, session.Agent.Id.Value, requirements, strategy, skipBusy, soft);
         try
         {
             RecordServerFallback(session, preference, lease.ServerId);
@@ -3087,11 +3105,12 @@ public sealed class AgentSupervisor
     /// <summary>
     /// Приоритеты серверов ноды (горячо, SERVER_PREFERENCE): null — наследовать
     /// профиль; список — оверрайд (порядок = приоритет; пусто — «авто» на уровне
-    /// ноды). Валидация: каждый Id должен быть в конфигурации и включён.
-    /// Write-through в state.json + домен-событие. Возвращает false, если агент
-    /// не найден.
+    /// ноды). <paramref name="soft"/> — «авто, порядок из списка»: список
+    /// ранжирует, а не ограничивает. Валидация: каждый Id должен быть в
+    /// конфигурации и включён. Write-through в state.json + домен-событие.
+    /// Возвращает false, если агент не найден.
     /// </summary>
-    public bool SetServerPreference(AgentId id, IReadOnlyList<string>? preference)
+    public bool SetServerPreference(AgentId id, IReadOnlyList<string>? preference, bool soft = false)
     {
         if (!_sessions.TryGetValue(id, out var session))
         {
@@ -3102,13 +3121,22 @@ public sealed class AgentSupervisor
 
         session.Agent.ServerPreference =
             preference is null ? null : [.. preference];
+        // Мягкость без непустого списка бессмысленна (как SoftGlobal в
+        // Settings.Save): пустой/нулевой список сбрасывает флаг, иначе он
+        // «воскреснет» при добавлении первого сервера.
+        session.Agent.SoftServerPreference = preference is { Count: > 0 } && soft;
         _store?.SaveState(ToRecord(session));
         SafeEvents.Invoke(SessionsChanged, OnEventError);
         _events.Append(new DomainEvent
         {
             Type = DomainEventTypes.AgentServerPinned,
             PayloadJson = JsonSerializer.Serialize(
-                new { agent = id.Value, serverPreference = session.Agent.ServerPreference },
+                new
+                {
+                    agent = id.Value,
+                    serverPreference = session.Agent.ServerPreference,
+                    softServerPreference = session.Agent.SoftServerPreference,
+                },
                 DomainJson.Options),
             Actor = Actors.System,
         });
@@ -3181,10 +3209,12 @@ public sealed class AgentSupervisor
             var list = session.Agent.ServerPreference;
             var inList = list is not null && list.Remove(serverId);
             // Список опустел — оверрайда больше нет: возвращаем наследование
-            // профиля (иначе остался бы «пустой оверрайд» без смысла).
+            // профиля (иначе остался бы «пустой оверрайд» без смысла). Мягкость
+            // без списка тоже сбрасываем (как в SetServerPreference).
             if (inList && list!.Count == 0)
             {
                 session.Agent.ServerPreference = null;
+                session.Agent.SoftServerPreference = false;
             }
 
             var lastUsed = string.Equals(session.LastServerId, serverId, StringComparison.Ordinal);

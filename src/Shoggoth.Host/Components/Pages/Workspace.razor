@@ -4,6 +4,7 @@
 @inject LiveHub Hub
 @inject DetachedProcessManager Detached
 @inject SlotManager Slots
+@inject ServerReferenceService ServerRefs
 @inject ConfigPaths Paths
 @inject ToolbarConfig ToolbarConfig
 @inject DiskFileBrowser Disk
@@ -215,7 +216,7 @@
                                         @if (wait is null && SlotChip(node) is { } chip)
                                         {
                                             <span class="badge ws-slot-chip" title="@chip.Title">
-                                                <span class="ws-slot-dot @chip.DotClass"></span>🖥 @ServerLabel(chip.ServerId) @chip.Slot
+                                                <span class="ws-slot-dot @chip.DotClass"></span>🖥 @ServerDisplay.ById(Slots, chip.ServerId) @chip.Slot
                                             </span>
                                         }
                                         break;
@@ -301,6 +302,22 @@
                                     case "openchat":
                                         <a class="btn btn-icon" title="полный чат"
                                            href="@($"/agents/{node.Id}/chat")">⤢</a>
+                                        break;
+                                    @* Быстрые приоритеты (виджет, выключен по дефолту):
+                                       только кнопка в шапке — панель живёт вне ноды
+                                       (sibling в .ws-world, над шапкой; см. ниже
+                                       после цикла по нодам), иначе драг
+                                       ServerPicker перехватывает перетаскивание
+                                       ноды, а панель перекрывает чат. *@
+                                    case "priorities":
+                                        @if (node.Session is { } prioSession)
+                                        {
+                                            <button class="btn btn-icon" aria-label="Приоритеты агента"
+                                                    title="Быстрые приоритеты: приоритет на серверные слоты и порядок серверов — применяется сразу"
+                                                    @onclick="() => TogglePriorities(node.Id)">
+                                                🎚 @prioSession.Agent.SlotPriority@(prioSession.Agent.ServerPreference is { Count: > 0 } headPref ? $" · {ServerDisplay.ById(Slots, headPref[0])}" : "")
+                                            </button>
+                                        }
                                         break;
                                 }
                             }
@@ -774,6 +791,86 @@
                 </WorkspaceNode>
             }
         }
+        @* Панели «приоритеты» — НАД нодой, вне неё: sibling нод внутри
+           .ws-world. Позицию (мировые координаты) держит
+           workspace.js:syncPrioritiesPanels; здесь — только начальный
+           left/top из AutoX/AutoY. Открывается/закрывается виджетом в
+           шапке ноды (крестика нет). ServerPicker тот же, что в
+           «Серверы → Прочее» (Ordered, все три состояния: авто / мягкий
+           порядок / жёсткий белый список). Пояснение механики — опционально:
+           [?] в шапке панели переключает блок «Сейчас: …» + цепочка. *@
+        @foreach (var node in Nodes)
+        {
+            if (node.Session is { } prioSession && Ui(node.Id).PrioritiesOpen)
+            {
+                <div class="ws-priorities-panel" data-priorities-for="@node.Id"
+                     style="left:@FmtCoord(node.AutoX)px; top:@FmtCoord(node.AutoY)px;">
+                    <div class="ws-priorities-head">
+                        <span>Приоритеты — @node.Name</span>
+                        <button type="button" class="btn btn-icon ws-priorities-help @(Ui(node.Id).PrioritiesExtraOpen ? "on" : "")"
+                                aria-label="Показать пояснение механики"
+                                title="@(Ui(node.Id).PrioritiesExtraOpen ? "Скрыть пояснение" : "Показать пояснение: какое состояние сейчас действует")"
+                                @onclick="() => Ui(node.Id).PrioritiesExtraOpen = !Ui(node.Id).PrioritiesExtraOpen">[?]</button>
+                    </div>
+                    <label class="field">Приоритет внутри слота (больше = выше)
+                        <input type="number" value="@prioSession.Agent.SlotPriority"
+                               title="При нехватке слотов агенты с большим приоритетом обслуживаются раньше — порядок внутри очереди на слот, а не выбор сервера"
+                               @onchange="e => SetSlotPriorityQuick(node.Id, e)" />
+                    </label>
+                    @* Чекбокса «оверрайдить» нет: список ноды сам решает —
+                       непустой побеждает, пустой («авто» на уровне ноды)
+                       наследует профиль, затем глобал. *@
+                    <ServerPicker Mode="ServerPickerMode.Ordered"
+                                  Endpoints="Slots.RoutedEndpoints"
+                                  Selected="prioSession.Agent.ServerPreference ?? []"
+                                  OnSelectionChanged="ids => SetServerPreferenceQuick(node.Id, ids)"
+                                  AllowSoft="true"
+                                  SoftMode="prioSession.Agent.SoftServerPreference"
+                                  OnSoftModeChanged="soft => SetSoftPreferenceQuick(node.Id, soft)"
+                                  AllowDisabled="false"
+                                  OnForget="ForgetServer" />
+                    @if (Ui(node.Id).PrioritiesExtraOpen)
+                    {
+                        @if (prioSession.Agent.ServerPreference is not { Count: > 0 }
+                             && prioSession.Profile.ServerPreference is { Count: > 0 })
+                        {
+                            <small class="muted">
+                                Сейчас: «авто» на уровне ноды — наследует приоритеты профиля «@prioSession.Profile.Name».
+                            </small>
+                        }
+                        else if (prioSession.Agent.ServerPreference is not { Count: > 0 })
+                        {
+                            <small class="muted">
+                                Сейчас: «авто» — действуют глобальные приоритеты.
+                            </small>
+                        }
+                        else if (prioSession.Agent.SoftServerPreference)
+                        {
+                            <small class="muted">
+                                Сейчас: мягкий список ноды (@prioSession.Agent.ServerPreference.Count) —
+                                перечисленные первыми, остальные после, по свободным слотам.
+                            </small>
+                        }
+                        else
+                        {
+                            <small class="muted">
+                                Сейчас: жёсткий список ноды (@prioSession.Agent.ServerPreference.Count) —
+                                если ни один сервер списка не доступен, нода ждёт, на авто не падает.
+                            </small>
+                        }
+                        <small class="muted ws-priorities-chain">
+                            Цепочка: нода → профиль → глобал → авто.
+                            Профиль: @(prioSession.Profile.ServerPreference is { Count: > 0 } pp
+                                ? string.Join(" → ", pp) + (prioSession.Profile.SoftServerPreference ? " (мягкий)" : "")
+                                : "авто") ·
+                            Глобал: @(Supervisor.ServerPreference.AllowedEndpoints is { Count: > 0 } gg
+                                ? string.Join(" → ", gg) + (Supervisor.ServerPreference.SoftGlobal ? " (мягкий)" : "")
+                                : "авто")
+                        </small>
+                    }
+                </div>
+            }
+        }
     </div>
 </div>
 </div>
@@ -804,6 +901,7 @@
                    Locked="@(SettingsNode?.Session?.Agent.Locked ?? false)"
                    SlotPriority="@(SettingsNode?.Session?.Agent.SlotPriority ?? 0)"
                    ServerPreference="@(SettingsNode?.Session?.Agent.ServerPreference)"
+                   SoftServerPreference="@(SettingsNode?.Session?.Agent.SoftServerPreference ?? false)"
                    ProfileServerPreference="@(SettingsNode?.Session?.Profile.ServerPreference ?? [])"
                    GlobalServerPreference="@Supervisor.ServerPreference.AllowedEndpoints"
                    CurrentParentId="@SettingsNode?.Session?.Agent.SpawnedBy?.Value"
@@ -901,6 +999,10 @@
     private sealed class NodeUi
     {
         public bool MenuOpen;
+        public bool PrioritiesOpen;
+        // Пояснение механики в панели приоритетов ([?] в шапке) — по умолчанию
+        // скрыто, чтобы панель не занимала лишнего места.
+        public bool PrioritiesExtraOpen;
         public bool MemoryOpen;
         public bool TodoOpen;
         public bool FilesOpen;
@@ -1173,6 +1275,20 @@
         catch
         {
             // залипание скролла — best-effort
+        }
+
+        // Открытая панель «приоритеты» привязывается к фактической позиции
+        // ноды (JS мог переопределить AutoX/AutoY из сохранённой раскладки).
+        if (Nodes.Any(n => n.Session is not null && Ui(n.Id).PrioritiesOpen))
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("workspace.syncPrioritiesPanels");
+            }
+            catch
+            {
+                // панель останется у AutoX/AutoY — best-effort
+            }
         }
     }
 
@@ -1576,7 +1692,35 @@
     {
         var ui = Ui(agentId);
         ui.MenuOpen = !ui.MenuOpen;
+        if (ui.MenuOpen)
+        {
+            ui.PrioritiesOpen = false;
+        }
     }
+
+    private void TogglePriorities(string agentId)
+    {
+        var ui = Ui(agentId);
+        ui.PrioritiesOpen = !ui.PrioritiesOpen;
+        if (ui.PrioritiesOpen)
+        {
+            ui.MenuOpen = false;
+            // Одна открытая панель: остальные закрываем, иначе панели
+            // разных нод перекрываются.
+            foreach (var (id, other) in _uis)
+            {
+                if (!string.Equals(id, agentId, StringComparison.Ordinal))
+                {
+                    other.PrioritiesOpen = false;
+                }
+            }
+        }
+    }
+
+    /// <summary>Инвариантное форматирование координаты панели (как Fmt в
+    /// WorkspaceNode: разделитель текущей культуры в интерполяции double
+    /// ронял бы left/top в «0,5px»).</summary>
+    private static string FmtCoord(double v) => v.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     private void ToggleMemory(string agentId)
     {
@@ -2043,13 +2187,6 @@
     /// <summary>Чип серверного слота ноды: id сервера, индекс слота, класс точки, тултип.</summary>
     private sealed record SlotChipView(string ServerId, string Slot, string DotClass, string Title);
 
-    /// <summary>Отображаемое имя сервера по его Id (локальный оверрайд или Id + модель).</summary>
-    private string ServerLabel(string serverId)
-    {
-        var endpoint = Slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
-        return endpoint is null ? serverId : ServerDisplay.Label(endpoint, Slots.ModelProfiles.Find(endpoint));
-    }
-
     /// <summary>
     /// Аренда во время хода или между ходами, иначе первый сервер в списке.
     /// Индекс слота ([0]/[1] — какой кеш-слот ушёл агенту) показывается только
@@ -2439,6 +2576,58 @@
 
     private void CloseNodeSettings() => _settingsAgentId = null;
 
+    // — Быстрый виджет приоритетов (хедер ноды): каждое изменение применяется
+    // сразу через AgentSupervisor (персист + SessionsChanged), панель остаётся
+    // открытой. Непустой список ноды побеждает, пустой («авто» на уровне
+    // ноды) наследует профиль, затем глобал. —
+
+    /// <summary>Число приоритета — только @onchange (Enter/blur), не на каждую цифру.</summary>
+    private void SetSlotPriorityQuick(string agentId, ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var priority))
+        {
+            Supervisor.SetSlotPriority(new AgentId(agentId), priority);
+        }
+    }
+
+    private void SetServerPreferenceQuick(string agentId, IReadOnlyList<string> ids)
+    {
+        try
+        {
+            // Мягкость сохраняем: правка списка не сбрасывает состояние.
+            // Пустой список = нет оверрайда (null, как в быстрых пикерах).
+            var soft = Supervisor.FindSession(new AgentId(agentId))?.Agent.SoftServerPreference ?? false;
+            Supervisor.SetServerPreference(new AgentId(agentId), ids.Count == 0 ? null : ids, soft);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // Endpoint удалён/выключен между рендером и выбором — перерисовка
+            // покажет актуальный список; попап не роняем.
+            Ui(agentId).StatusText = ex.Message;
+        }
+    }
+
+    /// <summary>Переключение «авто, порядок из списка» (мягкий список ноды).</summary>
+    private void SetSoftPreferenceQuick(string agentId, bool soft)
+    {
+        var session = Supervisor.FindSession(new AgentId(agentId));
+        if (session?.Agent.ServerPreference is not { Count: > 0 })
+        {
+            return;
+        }
+
+        try
+        {
+            Supervisor.SetServerPreference(new AgentId(agentId), session.Agent.ServerPreference, soft);
+        }
+        catch (InvalidOperationException ex)
+        {
+            Ui(agentId).StatusText = ex.Message;
+        }
+    }
+
+    private void ForgetServer(string serverId) => ServerRefs.Forget(serverId);
+
     /// <summary>Цепочка семплера в настройках ноды: оверрайд уровня агента (действует со следующего хода).</summary>
     private void OnNodeSamplingChanged(AgentSamplingOverride? o)
     {
@@ -2503,11 +2692,12 @@
             }
         }
 
-        if (!SameServerPreference(session.Agent.ServerPreference, payload.ServerPreference))
+        if (!SameServerPreference(session.Agent.ServerPreference, payload.ServerPreference)
+            || session.Agent.SoftServerPreference != payload.SoftServerPreference)
         {
             try
             {
-                Supervisor.SetServerPreference(id, payload.ServerPreference);
+                Supervisor.SetServerPreference(id, payload.ServerPreference, payload.SoftServerPreference);
             }
             catch (InvalidOperationException ex)
             {

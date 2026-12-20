@@ -1,0 +1,150 @@
+@inject ConfigPaths Paths
+@inject BackgroundJobOptions BackgroundOptions
+@inject SlotManager Slots
+@inject ProjectRegistry Projects
+    <p class="muted">
+        «Хвостовая» очередь низкоприоритетных операций на слотах (config/background.json).
+        Джобы берут слот только когда агентам не нужно (приоритет ниже агентов).
+        Сохранение действует немедленно — раннер читает значения при каждой джобе.
+    </p>
+
+    <div class="panel">
+        <h2>Общие</h2>
+        <div class="form-grid">
+            <label title="Сколько джоб исполняется одновременно. Низкий кап — фоновые задачи не вытесняют агентов (ёмкость слотов делят).">
+                Параллельных джоб
+                <input type="number" min="1" @bind="BackgroundConcurrency" />
+            </label>
+            <label title="Сколько попыток запуска джобы, прежде чем она помечается проваленной (Failed). После — не крутится вечно.">
+                Кап попыток
+                <input type="number" min="1" @bind="BackgroundMaxAttempts" />
+            </label>
+            <label title="Пауза перед повторной постановкой джобы в очередь после отказа. 0 = сразу.">
+                Кулдаун повтора, с
+                <input type="number" min="0" @bind="BackgroundRetryCooldown" />
+            </label>
+        </div>
+    </div>
+
+    @foreach (var type in JobTypes.All.OrderBy(t => t.Id, StringComparer.Ordinal))
+    {
+        var typeOptions = BackgroundOptions.GetOrAddType(type.Id);
+        <div class="panel">
+            <h2>@type.DisplayName <code class="muted">@type.Id</code></h2>
+            <label title="Выключенный тип: джобы этого типа не берутся из очереди (копятся до включения).">
+                <input type="checkbox" @bind="typeOptions.Enabled" /> Включено
+            </label>
+            <div class="field" title="Серверы (вкладка «Серверы»), которым разрешено брать джобы этого типа. Пусто — любой доступный. Сервера, которых больше нет, показаны как «сироты»: крестик справа навсегда забывает такой сервер из всех списков и пинов.">
+                Разрешённые серверы (пусто = любой доступный)
+                <ServerPicker Mode="ServerPickerMode.Ordered"
+                              Endpoints="Slots.RoutedEndpoints"
+                              Selected="GetAllowedEndpoints(type.Id)"
+                              OnSelectionChanged="ids => SetAllowedEndpoints(type.Id, ids)"
+                              OnForget="OnForget" />
+            </div>
+            <label class="field" title="Системная инструкция: что за операция выполняется. Подставляется в system-сообщение каждого шага джобы. Пусто — без system-сообщения.">
+                Системная инструкция (что за операция)
+                <textarea rows="4" @bind="typeOptions.SystemPrompt"
+                          placeholder="Например: Ты — редактор. Переработай текст задачи: раскрой смысл, добавь детали, сохрани стиль."></textarea>
+            </label>
+        </div>
+    }
+
+    <div class="toolbar">
+        <button class="btn btn-primary" @onclick="SaveBackground">Сохранить</button>
+    </div>
+
+@code {
+    /// <summary>Сообщение пользователю: родитель показывает его в общей строке status.</summary>
+    [Parameter] public EventCallback<string> OnStatus { get; set; }
+
+    /// <summary>«Забыть» из ServerPicker вкладки: родитель чистит все списки и буфер.</summary>
+    [Parameter] public EventCallback<string> OnForget { get; set; }
+
+    private BackgroundJobTypeRegistry JobTypes => Projects.Active?.BackgroundTypes
+        ?? throw new InvalidOperationException("Проект не выбран");
+
+    protected override void OnInitialized() => LoadBackground();
+
+    /// <summary>Убрать сервер из буфера вкладки (родитель дергает через @ref при
+    /// «забыть»/удалении сервера — иначе SaveBackground вернёт его обратно).</summary>
+    public void ForgetFromBuffer(string serverId)
+    {
+        foreach (var list in AllowedEndpointsById.Values)
+        {
+            list.RemoveAll(id => string.Equals(id, serverId, StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>Переименовать Id в буфере (родитель дергает через @ref при
+    /// переименовании endpoint-а в редакторе).</summary>
+    public void RenameInBuffer(string oldId, string newId)
+    {
+        foreach (var list in AllowedEndpointsById.Values)
+        {
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (string.Equals(list[i], oldId, StringComparison.Ordinal))
+                {
+                    list[i] = newId;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Разрешённые endpoint'ы по id типа (список Id, включая «сирот» — Id
+    /// удалённых серверов). Редактируется кликами в ServerPicker, применяется
+    /// при сохранении вкладки.
+    /// </summary>
+    private readonly Dictionary<string, List<string>> AllowedEndpointsById = new(StringComparer.Ordinal);
+
+    private int BackgroundConcurrency;
+    private int BackgroundMaxAttempts;
+    private int BackgroundRetryCooldown;
+
+    private void LoadBackground()
+    {
+        BackgroundConcurrency = BackgroundOptions.Concurrency;
+        BackgroundMaxAttempts = BackgroundOptions.MaxAttempts;
+        BackgroundRetryCooldown = BackgroundOptions.RetryCooldownSeconds;
+        AllowedEndpointsById.Clear();
+        foreach (var type in JobTypes.All)
+        {
+            AllowedEndpointsById[type.Id] =
+                [.. BackgroundOptions.GetOrAddType(type.Id).AllowedEndpoints];
+        }
+    }
+
+    private async Task SaveBackground()
+    {
+        BackgroundOptions.Concurrency = Math.Max(1, BackgroundConcurrency);
+        BackgroundOptions.MaxAttempts = Math.Max(1, BackgroundMaxAttempts);
+        BackgroundOptions.RetryCooldownSeconds = Math.Max(0, BackgroundRetryCooldown);
+        foreach (var type in JobTypes.All)
+        {
+            if (AllowedEndpointsById.TryGetValue(type.Id, out var ids))
+            {
+                BackgroundOptions.GetOrAddType(type.Id).AllowedEndpoints = [.. ids];
+            }
+        }
+
+        BackgroundConfigStore.Save(Paths.BackgroundFile, BackgroundOptions);
+        await OnStatus.InvokeAsync("Настройки фоновых задач сохранены (config/background.json) — действуют немедленно.");
+    }
+
+    /// <summary>Список разрешённых endpoint'ов типа (ленивая инициализация ключа).</summary>
+    private List<string> GetAllowedEndpoints(string typeId)
+    {
+        if (!AllowedEndpointsById.TryGetValue(typeId, out var list))
+        {
+            AllowedEndpointsById[typeId] = list = [];
+        }
+
+        return list;
+    }
+
+    private void SetAllowedEndpoints(string typeId, IReadOnlyList<string> ids) =>
+        AllowedEndpointsById[typeId] = [.. ids];
+
+}

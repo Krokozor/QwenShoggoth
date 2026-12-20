@@ -7,7 +7,7 @@ namespace Shoggoth.Infrastructure.Config;
 
 /// <summary>
 /// Хранилище LLM-эндпоинтов (config/servers.json, DESIGN.md §5.3).
-/// Формат: [{"id": "...", "baseUrl": "...", "model": "...", "maxParallel": 4, "priority": 0}].
+/// Формат: [{"id": "...", "baseUrl": "...", "model": "...", "maxParallel": 4}].
 /// Битый файл → пустой список с предупреждением (та же политика, что у repos/profiles).
 /// </summary>
 public static class ServerConfigStore
@@ -83,7 +83,6 @@ public static class ServerConfigStore
                 BaseUrl = e.BaseUrl.Trim(),
                 Model = e.Model?.Trim() ?? "",
                 MaxParallel = Math.Max(1, e.MaxParallel),
-                Priority = e.Priority,
                 ContextLimit = Math.Max(0, e.ContextLimit),
                 OutputLimit = Math.Max(0, e.OutputLimit),
                 ApiKey = string.IsNullOrWhiteSpace(e.ApiKey) ? null : e.ApiKey.Trim(),

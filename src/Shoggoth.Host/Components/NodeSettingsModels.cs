@@ -11,12 +11,13 @@ namespace Shoggoth.Host.Components;
 /// Оверрайд системного промпта; null/пусто — сброс (промпт из профиля).
 /// </param>
 /// <param name="Locked">Защита от удаления (kill_agent отклоняет).</param>
-/// <param name="SlotPriority">Приоритет на серверные слоты.</param>
+/// <param name="SlotPriority">Приоритет внутри слота (порядок в очереди на слот).</param>
 /// <param name="ParentId">Новый родитель; null — корень иерархии.</param>
 /// <param name="ServerPreference">
-/// Оверрайд приоритетов серверов ноды (SERVER_PREFERENCE): null — наследовать
-/// профиль; список (возможно пустой = «авто» на уровне ноды) — оверрайд.
+/// Приоритеты серверов ноды (SERVER_PREFERENCE): непустой список побеждает,
+/// null — нет оверрайда (наследует профиль, затем глобал).
 /// </param>
+/// <param name="SoftServerPreference">Мягкий ли оверрайд («авто, порядок из списка»).</param>
 public sealed record NodeSettingsPayload(
     string AgentId,
     string Name,
@@ -24,7 +25,8 @@ public sealed record NodeSettingsPayload(
     bool Locked,
     int SlotPriority,
     string? ParentId,
-    IReadOnlyList<string>? ServerPreference);
+    IReadOnlyList<string>? ServerPreference,
+    bool SoftServerPreference = false);
 
 /// <summary>Вариант родителя для дропдауна «Указать родителя».</summary>
 /// <param name="Id">Id агента-родителя.</param>

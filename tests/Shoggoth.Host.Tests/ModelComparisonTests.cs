@@ -73,7 +73,6 @@ public sealed class ModelComparisonTests : IDisposable
         await gateway.ConfigureAsync("https://gateway.invalid/v1", "key");
         foreach (var route in slots.Endpoints)
         {
-            if (route.Model == "a") route.Priority = 20;
             slots.ModelProfiles.Save(route, new ModelProfile { SubstitutionGroup = "fast" });
         }
         var lease = slots.AcquireTurnLease(null, 0, requirements: new(100, 512, true, false));
@@ -142,7 +141,6 @@ public sealed class ModelComparisonTests : IDisposable
         using var lifetime = gateway;
         await gateway.ConfigureAsync("https://gateway.invalid/v1", "key");
         var a = slots.Endpoints.Single(e => e.Model == "a");
-        a.Priority = 20;
         foreach (var route in slots.Endpoints)
             slots.ModelProfiles.Save(route, new ModelProfile { SubstitutionGroup = "fast" });
         var lease = slots.AcquireTurnLease(null, 0);

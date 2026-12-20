@@ -172,7 +172,6 @@ public sealed partial class SlotManager
                         existing.ExactRouting != next.ExactRouting)
                     {
                         next.Enabled = existing.Enabled;
-                        next.Priority = existing.Priority;
                         next.OutputLimit = existing.OutputLimit;
                         _endpoints[_endpoints.IndexOf(existing)] = next;
                         _onClientEvict?.Invoke(existing.BaseUrl);

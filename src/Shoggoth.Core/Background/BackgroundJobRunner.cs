@@ -15,7 +15,7 @@ namespace Shoggoth.Core.Background;
 /// резолвит endpoint из разрешённого списка типа, выполняет цепочку шагов (LLM-вызовы
 /// через <see cref="SlotManager"/> с наименьшим приоритетом слотов), применяет результат.
 ///
-/// Приоритет слотов: <see cref="BackgroundSlotPriority"/> (ниже дефолта агентов — 0),
+/// Приоритет внутри слота: <see cref="BackgroundSlotPriority"/> (ниже дефолта агентов — 0),
 /// поэтому джобы уступают агентам и подбирают только свободную ёмкость. Механика
 /// агентов не меняется (§5.2): «передача слота в бэклог» — через очередь приоритетов.
 ///
@@ -26,7 +26,7 @@ namespace Shoggoth.Core.Background;
 public sealed class BackgroundJobRunner
 {
     /// <summary>
-    /// Приоритет слотов фоновых джоб. Дефолт агентов — 0 (директор/persistent/one-shot
+    /// Приоритет внутри слота фоновых джоб. Дефолт агентов — 0 (директор/persistent/one-shot
     /// выше), поэтому −10 гарантирует: джоба берёт слот только когда агентам не нужно.
     /// </summary>
     public const int BackgroundSlotPriority = -10;

@@ -57,34 +57,35 @@
             </div>
 
             <div class="field">
-                <label>Приоритет на серверные слоты (больше = выше)</label>
+                <label>Приоритет внутри слота (больше = выше)</label>
                 <input type="number" @bind="_slotPriority" />
                 <small class="muted">При нехватке слотов агенты с большим приоритетом обслуживаются раньше.</small>
             </div>
 
             <div class="field">
                 <label>Приоритеты серверов</label>
-                <label style="display:flex;align-items:center;gap:8px;margin:4px 0;">
-                    <input type="checkbox" @bind="_overrideServers" style="width:auto;" />
-                    <span>Оверрайдить профиль агента</span>
-                </label>
-                @if (_overrideServers)
-                {
-                    <ServerPicker Mode="ServerPickerMode.Ordered"
-                                  Endpoints="Slots.RoutedEndpoints"
-                                  Selected="_serverPreference"
-                                  OnSelectionChanged="ids => _serverPreference = ids"
-                                  AllowDisabled="false"
-                                  OnForget="ForgetServer" />
-                    <small class="muted">
-                        Пустой список — «авто» на уровне ноды (глобальные настройки).
-                        Если ни один сервер списка не доступен — нода ждёт, на авто не падает.
-                    </small>
-                }
-                else
-                {
-                    <small class="muted">Нода наследует приоритеты профиля «@ProfileName».</small>
-                }
+                @* Чекбокса «оверрайдить» нет: непустой список ноды побеждает,
+                   пустой («авто» на уровне ноды) наследует профиль, затем глобал. *@
+                <ServerPicker Mode="ServerPickerMode.Ordered"
+                              Endpoints="Slots.RoutedEndpoints"
+                              Selected="_serverPreference"
+                              OnSelectionChanged="ids => _serverPreference = ids"
+                              AllowSoft="true"
+                              SoftMode="_softServerPreference"
+                              OnSoftModeChanged="v => _softServerPreference = v"
+                              AllowDisabled="false"
+                              OnForget="ForgetServer" />
+                <small class="muted">
+                    Пустой список — «авто» на уровне ноды: действует профиль, затем глобал.
+                    @if (_softServerPreference && _serverPreference.Count > 0)
+                    {
+                        <text>Мягкий список: перечисленные пробуются первыми, остальные — после, по свободным слотам.</text>
+                    }
+                    else
+                    {
+                        <text>Если ни один сервер списка не доступен — нода ждёт, на авто не падает.</text>
+                    }
+                </small>
                 <small class="muted" style="display:block;margin-top:4px;">
                     Цепочка: нода → профиль → глобал → авто.
                     Профиль: @(ProfileServerPreference.Count > 0
@@ -163,6 +164,9 @@
     /// <summary>Текущий оверрайд приоритетов серверов ноды (null — наследовать профиль).</summary>
     [Parameter] public IReadOnlyList<string>? ServerPreference { get; set; }
 
+    /// <summary>Мягкий ли оверрайд (<c>«авто, порядок из списка»</c>).</summary>
+    [Parameter] public bool SoftServerPreference { get; set; }
+
     /// <summary>Список приоритетов профиля — для read-only цепочки.</summary>
     [Parameter] public IReadOnlyList<string> ProfileServerPreference { get; set; } = [];
 
@@ -189,8 +193,8 @@
     private string _parentId = "";
     private bool _locked;
     private int _slotPriority;
-    private bool _overrideServers;
     private IReadOnlyList<string> _serverPreference = [];
+    private bool _softServerPreference;
     private string? _initializedFor;
 
     /// <summary>Первый клик «взять из профиля» при непустом оверрайте — ждём подтверждения.</summary>
@@ -258,8 +262,8 @@
         _parentId = CurrentParentId ?? "";
         _locked = Locked;
         _slotPriority = SlotPriority;
-        _overrideServers = ServerPreference is not null;
         _serverPreference = ServerPreference ?? [];
+        _softServerPreference = SoftServerPreference;
         _confirmOverwrite = false;
     }
 
@@ -272,7 +276,11 @@
             _locked,
             _slotPriority,
             string.IsNullOrEmpty(_parentId) ? null : _parentId,
-            _overrideServers ? _serverPreference : null);
+            // Пустой список = нет оверрайда (null, как в быстрых пикерах):
+            // иначе каждое сохранение модалки с нетронутым списком писало
+            // бы [] вместо null и плодило лишний write-through.
+            _serverPreference.Count == 0 ? null : _serverPreference,
+            _softServerPreference);
         return OnSave.InvokeAsync(payload);
     }
 

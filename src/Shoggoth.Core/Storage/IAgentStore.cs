@@ -29,9 +29,13 @@ public sealed class AgentStateRecord
     /// <summary>
     /// Приоритеты серверов (SERVER_PREFERENCE): упорядоченный список Id
     /// endpoint'ов (порядок = приоритет). Null — наследовать профиль; пусто —
-    /// «авто» на уровне ноды; непусто — whitelist (ждёт, если все легли).
+    /// «авто» на уровне ноды; непусто — whitelist (ждёт, если все легли),
+    /// при <see cref="SoftServerPreference"/> — мягкий порядок.
     /// </summary>
     public List<string>? ServerPreference { get; set; }
+
+    /// <summary>Мягкий ли <see cref="ServerPreference"/> («авто, порядок из списка»).</summary>
+    public bool SoftServerPreference { get; set; }
 
     /// <summary>
     /// Легаси-пин (старый state.json): одиночный Id сервера. Мигрирует в
@@ -54,7 +58,7 @@ public sealed class AgentStateRecord
     /// <summary>True — Git управляет каталогом. Null — старое состояние без признака.</summary>
     public bool? UsesTaskWorktree { get; set; }
 
-    /// <summary>Приоритет на серверные слоты (восстанавливается при рестарте, §5.2).</summary>
+    /// <summary>Приоритет внутри слота (восстанавливается при рестарте, §5.2).</summary>
     public int SlotPriority { get; set; }
 
     /// <summary>

@@ -27,6 +27,7 @@ public sealed class MigratingTurnClient : ILlmClient
 {
     private readonly SlotManager _slots;
     private readonly Func<IReadOnlyList<string>?> _preferenceProvider;
+    private readonly Func<bool> _softProvider;
     private readonly int _slotPriority;
     private readonly string? _agentId;
     private SlotManager.TurnSlotLease _lease;
@@ -36,11 +37,13 @@ public sealed class MigratingTurnClient : ILlmClient
         SlotManager.TurnSlotLease initialLease,
         Func<IReadOnlyList<string>?> preferenceProvider,
         int slotPriority,
-        string? agentId)
+        string? agentId,
+        Func<bool>? softProvider = null)
     {
         _slots = slots;
         _lease = initialLease;
         _preferenceProvider = preferenceProvider;
+        _softProvider = softProvider ?? (() => false);
         _slotPriority = slotPriority;
         _agentId = agentId;
         initialLease.SetRetryBudget(Retries);
@@ -112,7 +115,7 @@ public sealed class MigratingTurnClient : ILlmClient
         var old = _lease;
         try
         {
-            _lease = old.ForPreference(preference, _slotPriority, _agentId);
+            _lease = old.ForPreference(preference, _slotPriority, _agentId, _softProvider());
             if (_lease == old) return old;
             _lease.SetRetryBudget(Retries);
         }

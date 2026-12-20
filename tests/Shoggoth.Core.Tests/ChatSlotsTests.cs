@@ -37,13 +37,13 @@ public class ChatSlotsTests : IDisposable
         _events = new FileEventLog(_fileStore);
         _kanban = new KanbanService(new JsonTaskBoard(_fileStore), _events);
 
-        // "bad" — самый приоритетный (10), но в тестах фолбэка принудительно Down;
-        // "test" (5) — цель фолбэка по умолчанию; "test2" (1) — вторая цель.
+        // Авто-порядок по Id: "bad" первый, но в тестах фолбэка принудительно Down;
+        // "test" — цель фолбэка по умолчанию; "test2" — вторая цель.
         _slots = new SlotManager(
             [
-                new ServerEndpoint { Id = "bad", BaseUrl = "http://bad/v1", Priority = 10 },
-                new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1", Priority = 5 },
-                new ServerEndpoint { Id = "test2", BaseUrl = "http://test2/v1", Priority = 1 },
+                new ServerEndpoint { Id = "bad", BaseUrl = "http://bad/v1" },
+                new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" },
+                new ServerEndpoint { Id = "test2", BaseUrl = "http://test2/v1" },
             ],
             _ => _llm);
     }
@@ -189,6 +189,154 @@ public class ChatSlotsTests : IDisposable
         restarted.RestoreSessions();
 
         Assert.Equal("test2", restarted.GetSession(id).Agent.ServerPreference!.Single());
+    }
+
+    // — Мягкость глобального списка (SoftGlobal): только источник — глобал —
+
+    [Fact]
+    public void IsSoftPreference_GlobalSoft_True()
+    {
+        var supervisor = CreateSupervisor();
+        supervisor.ServerPreference.AllowedEndpoints = ["test"];
+        supervisor.ServerPreference.SoftGlobal = true;
+        var id = supervisor.Spawn("worker", "W-1");
+
+        Assert.True(supervisor.IsSoftPreference(supervisor.GetSession(id)));
+        Assert.Equal(["test"], supervisor.EffectiveServerPreference(supervisor.GetSession(id)));
+    }
+
+    [Fact]
+    public void IsSoftPreference_GlobalNotSoft_False()
+    {
+        var supervisor = CreateSupervisor();
+        supervisor.ServerPreference.AllowedEndpoints = ["test"];
+        var id = supervisor.Spawn("worker", "W-1");
+
+        Assert.False(supervisor.IsSoftPreference(supervisor.GetSession(id)));
+    }
+
+    [Fact]
+    public void IsSoftPreference_NodePreference_HardByDefault()
+    {
+        // Мягкость — флаг уровня: дефолт жёсткий, SoftGlobal не «просачивается»
+        // в список ноды.
+        var supervisor = CreateSupervisor();
+        supervisor.ServerPreference.AllowedEndpoints = ["test"];
+        supervisor.ServerPreference.SoftGlobal = true;
+        var id = supervisor.Spawn("worker", "W-1", serverPreference: ["test2"]);
+
+        Assert.False(supervisor.IsSoftPreference(supervisor.GetSession(id)));
+    }
+
+    [Fact]
+    public void IsSoftPreference_NodePreference_Soft_True()
+    {
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "W-1", serverPreference: ["test2"]);
+        Assert.True(supervisor.SetServerPreference(id, ["test2"], soft: true));
+
+        Assert.True(supervisor.IsSoftPreference(supervisor.GetSession(id)));
+        Assert.Equal(["test2"], supervisor.EffectiveServerPreference(supervisor.GetSession(id)));
+    }
+
+    [Fact]
+    public void SetServerPreference_Soft_PersistsAcrossRestart()
+    {
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "W-1");
+        Assert.True(supervisor.SetServerPreference(id, ["test2"], soft: true));
+
+        var restarted = CreateSupervisor();
+        restarted.RestoreSessions();
+        Assert.True(restarted.GetSession(id).Agent.SoftServerPreference);
+        Assert.True(restarted.IsSoftPreference(restarted.GetSession(id)));
+    }
+
+    [Fact]
+    public void IsSoftPreference_EmptyNodePreference_FallsThroughToGlobalSoft()
+    {
+        // Пустой список ноды — «авто на этом уровне»: профиль пуст (дефолт),
+        // поэтому цепочка доходит до глобала, IsSoftPreference зеркалит это.
+        var supervisor = CreateSupervisor();
+        supervisor.ServerPreference.AllowedEndpoints = ["test"];
+        supervisor.ServerPreference.SoftGlobal = true;
+        var id = supervisor.Spawn("worker", "W-1");
+        Assert.True(supervisor.SetServerPreference(id, []));
+
+        Assert.Equal(["test"], supervisor.EffectiveServerPreference(supervisor.GetSession(id)));
+        Assert.True(supervisor.IsSoftPreference(supervisor.GetSession(id)));
+    }
+
+    [Fact]
+    public void SetServerPreference_EmptyList_ClearsSoftFlag()
+    {
+        // Мягкость без непустого списка бессмысленна: флаг сбрасывается,
+        // иначе «воскреснет» при добавлении первого сервера.
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "W-1");
+        Assert.True(supervisor.SetServerPreference(id, ["test2"], soft: true));
+        Assert.True(supervisor.GetSession(id).Agent.SoftServerPreference);
+
+        Assert.True(supervisor.SetServerPreference(id, [], soft: true));
+        Assert.False(supervisor.GetSession(id).Agent.SoftServerPreference);
+    }
+
+    [Fact]
+    public void IsSoftPreference_ProfilePreference_HardByDefault()
+    {
+        var supervisor = CreateSupervisor();
+        supervisor.RegisterProfile(new AgentProfile
+        {
+            Id = "pinned",
+            Name = "Pinned",
+            SystemPrompt = "Работа.",
+            ServerPreference = ["test2"],
+        });
+        supervisor.ServerPreference.AllowedEndpoints = ["test"];
+        supervisor.ServerPreference.SoftGlobal = true;
+        var id = supervisor.Spawn("pinned", "W-1");
+
+        Assert.False(supervisor.IsSoftPreference(supervisor.GetSession(id)));
+    }
+
+    [Fact]
+    public void IsSoftPreference_ProfilePreference_Soft_True()
+    {
+        var supervisor = CreateSupervisor();
+        supervisor.RegisterProfile(new AgentProfile
+        {
+            Id = "pinned",
+            Name = "Pinned",
+            SystemPrompt = "Работа.",
+            ServerPreference = ["test2"],
+            SoftServerPreference = true,
+        });
+        var id = supervisor.Spawn("pinned", "W-1");
+
+        Assert.True(supervisor.IsSoftPreference(supervisor.GetSession(id)));
+    }
+
+    [Fact]
+    public void IsSoftPreference_EmptyNodeWithProfilePreference_InheritsProfile()
+    {
+        // Пустой список ноды — «авто на этом уровне»: наследует профиль
+        // (не пропускает его в глобал). Мягкость — у источника, т.е. профиля.
+        var supervisor = CreateSupervisor();
+        supervisor.RegisterProfile(new AgentProfile
+        {
+            Id = "pinned",
+            Name = "Pinned",
+            SystemPrompt = "Работа.",
+            ServerPreference = ["test2"],
+            SoftServerPreference = true,
+        });
+        supervisor.ServerPreference.AllowedEndpoints = ["test"];
+        supervisor.ServerPreference.SoftGlobal = true;
+        var id = supervisor.Spawn("pinned", "W-1");
+        Assert.True(supervisor.SetServerPreference(id, []));
+
+        Assert.Equal(["test2"], supervisor.EffectiveServerPreference(supervisor.GetSession(id)));
+        Assert.True(supervisor.IsSoftPreference(supervisor.GetSession(id)));
     }
 
     // — Spawn с приоритетами серверов —

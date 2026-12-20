@@ -25,8 +25,8 @@ public class ServerToggleTests : IDisposable
     private static SlotManager CreateRoutingManager() =>
         new(
             [
-                new ServerEndpoint { Id = "low", BaseUrl = "http://low/v1", Priority = 1 },
-                new ServerEndpoint { Id = "high", BaseUrl = "http://high/v1", Priority = 10 },
+                new ServerEndpoint { Id = "low", BaseUrl = "http://low/v1" },
+                new ServerEndpoint { Id = "high", BaseUrl = "http://high/v1" },
             ],
             _ => new ScriptedLlmClient());
 
@@ -103,7 +103,7 @@ public class ServerToggleTests : IDisposable
         manager.SetEnabled("high", false);
 
         // Правка сервера из формы настроек не должна молча включать выключенный.
-        Assert.True(manager.UpdateEndpoint("high", "http://high/v1", "m", 4, 10));
+        Assert.True(manager.UpdateEndpoint("high", "http://high/v1", "m", 4));
         Assert.False(manager.Endpoints.First(e => e.Id == "high").Enabled);
         Assert.Equal("low", manager.ResolveEndpoint(null).Id);
     }
@@ -141,8 +141,8 @@ public class ServerToggleTests : IDisposable
         _kanban = new KanbanService(new JsonTaskBoard(_fileStore), _events);
         _slots = new SlotManager(
             [
-                new ServerEndpoint { Id = "a", BaseUrl = "http://a/v1", Priority = 10 },
-                new ServerEndpoint { Id = "b", BaseUrl = "http://b/v1", Priority = 5 },
+                new ServerEndpoint { Id = "a", BaseUrl = "http://a/v1" },
+                new ServerEndpoint { Id = "b", BaseUrl = "http://b/v1" },
             ],
             _ => _llm);
     }

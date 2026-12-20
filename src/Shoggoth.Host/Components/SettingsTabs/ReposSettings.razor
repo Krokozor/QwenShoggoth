@@ -1,0 +1,188 @@
+@inject ConfigPaths Paths
+@inject ProjectRegistry Projects
+    <table class="data-table">
+        <thead>
+        <tr><th>Имя</th><th>Путь</th><th>Base branch</th><th></th></tr>
+        </thead>
+        <tbody>
+        @foreach (var repo in Workspace.Repos.OrderBy(r => r.Name, StringComparer.Ordinal))
+        {
+            <tr>
+                <td><code>@repo.Name</code></td>
+                <td>@repo.Path</td>
+                <td>@repo.BaseBranch</td>
+                <td>
+                    <button class="btn btn-ghost" @onclick="() => StartEditRepo(repo)">править</button>
+                    <button class="btn btn-danger" @onclick="() => DeleteRepo(repo.Name)">🗑 удалить</button>
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+
+    <div class="panel">
+        <h2>@(EditingRepoName is null ? "Добавить репозиторий" : $"Правка репозитория: {EditingRepoName}")</h2>
+        <div class="form-grid">
+            <label title="Имя репозитория (латиница) — используется в UI и в путях worktree'ов агентов.">
+                Имя (латиница)
+                <input @bind="RepoFormName" disabled="@(EditingRepoName is not null)" />
+            </label>
+            <label title="Абсолютный путь к репозиторию на диске. Агенты работают в worktree'ах от этого пути.">
+                Путь к репозиторию
+                <span class="path-input-row">
+                    <input @bind="RepoFormPath" placeholder="V:\my-repo" />
+                    <button type="button" class="btn" aria-label="Выбрать папку репозитория" title="Выбрать папку…"
+                            disabled="@pickingRepoFolder" @onclick="BrowseRepoPath">📁</button>
+                </span>
+            </label>
+            <label title="Ветка, от которой создаются worktree'ы агентов (main/master/...). Пусто — main.">
+                Base branch
+                <input @bind="RepoFormBaseBranch" placeholder="main" />
+            </label>
+            <label>Команда проверки слияния (cmd, необязательно)
+                <input @bind="RepoCheck" placeholder="dotnet test --logger trx --results-directory {results}" />
+                <span class="muted">Запуск вручную из ревью. {results} — папка для отчётов TRX.</span>
+            </label>
+            <label>Тайм-аут проверки, с
+                <input type="number" min="1" max="3600" @bind="RepoCheckTimeout" />
+            </label>
+        </div>
+        <div class="toolbar">
+            <button class="btn btn-primary" @onclick="SaveRepo">
+                @(EditingRepoName is null ? "Добавить" : "Сохранить")
+            </button>
+            @if (EditingRepoName is not null)
+            {
+                <button class="btn" @onclick="CancelRepoEdit">Отмена</button>
+            }
+        </div>
+    </div>
+
+@code {
+    /// <summary>Сообщение пользователю: родитель показывает его в общей строке status.</summary>
+    [Parameter] public EventCallback<string> OnStatus { get; set; }
+
+    private async Task SetStatusAsync(string value) => await OnStatus.InvokeAsync(value);
+
+    // Git-воркспейс активного проекта — как Proj.Git в родительской странице.
+    private GitWorkspace Workspace => Projects.Active?.Git
+        ?? throw new InvalidOperationException("Проект не выбран");
+
+
+    private string? EditingRepoName;
+    private string RepoFormName = "";
+    private string RepoFormPath = "";
+    private string RepoFormBaseBranch = "main";
+    private string? RepoCheck;
+    private int RepoCheckTimeout = 300;
+    private bool pickingRepoFolder;
+
+    /// <summary>
+    /// Кнопка «📁» у пути репозитория: нативный диалог выбора папки на хосте
+    /// (FolderPicker — Windows). Выбор подставляется в поле формы.
+    /// </summary>
+    private async Task BrowseRepoPath()
+    {
+        if (pickingRepoFolder)
+        {
+            return;
+        }
+
+        pickingRepoFolder = true;
+        try
+        {
+            var start = Directory.Exists(RepoFormPath.Trim()) ? RepoFormPath.Trim() : null;
+            var picked = await FolderPicker.PickAsync(start, "Выбор папки репозитория");
+            if (picked is not null)
+            {
+                RepoFormPath = picked;
+            }
+            else if (!OperatingSystem.IsWindows())
+            {
+                await SetStatusAsync("Диалог выбора папки доступен только на Windows — путь можно ввести вручную.");
+            }
+        }
+        catch (Exception ex)
+        {
+            await SetStatusAsync($"Не удалось открыть диалог выбора папки: {ex.Message}");
+        }
+        finally
+        {
+            pickingRepoFolder = false;
+        }
+    }
+
+    private void StartEditRepo(RepoConfig repo)
+    {
+        EditingRepoName = repo.Name;
+        RepoFormName = repo.Name;
+        RepoFormPath = repo.Path;
+        RepoFormBaseBranch = repo.BaseBranch;
+        RepoCheck = repo.MergeCheckCommand;
+        RepoCheckTimeout = repo.MergeCheckTimeoutSeconds;
+    }
+
+    private void CancelRepoEdit()
+    {
+        EditingRepoName = null;
+        RepoFormName = "";
+        RepoFormPath = "";
+        RepoFormBaseBranch = "main";
+        RepoCheck = null;
+        RepoCheckTimeout = 300;
+    }
+
+    private async Task SaveRepo()
+    {
+        if (string.IsNullOrWhiteSpace(RepoFormName) || string.IsNullOrWhiteSpace(RepoFormPath))
+        {
+            await SetStatusAsync("Ошибка: Name и Path обязательны.");
+            return;
+        }
+
+        if (RepoCheckTimeout is < 1 or > 3600)
+        {
+            await SetStatusAsync("Задайте тайм-аут проверки от 1 до 3600 секунд.");
+            return;
+        }
+
+        var name = RepoFormName.Trim();
+        var path = RepoFormPath.Trim();
+
+        if (EditingRepoName is null && Workspace.Repos.Any(r =>
+                string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            await SetStatusAsync($"Ошибка: репозиторий '{name}' уже существует.");
+            return;
+        }
+
+        if (EditingRepoName is not null)
+        {
+            Workspace.RemoveRepo(EditingRepoName);
+        }
+
+        Workspace.AddRepo(new RepoConfig
+        {
+            Name = name,
+            Path = path,
+            BaseBranch = string.IsNullOrWhiteSpace(RepoFormBaseBranch)
+                ? "main"
+                : RepoFormBaseBranch.Trim(),
+            MergeCheckCommand = string.IsNullOrWhiteSpace(RepoCheck) ? null : RepoCheck.Trim(),
+            MergeCheckTimeoutSeconds = RepoCheckTimeout,
+        });
+        RepoConfigLoader.Save(Paths.ReposFile, Workspace.Repos.ToList());
+
+        await SetStatusAsync(Directory.Exists(path)
+            ? $"Репозиторий '{name}' сохранён."
+            : $"Репозиторий '{name}' сохранён, но путь не существует: {path}");
+        CancelRepoEdit();
+    }
+
+    private async Task DeleteRepo(string name)
+    {
+        Workspace.RemoveRepo(name);
+        RepoConfigLoader.Save(Paths.ReposFile, Workspace.Repos.ToList());
+        await SetStatusAsync($"Репозиторий '{name}' удалён.");
+    }
+}

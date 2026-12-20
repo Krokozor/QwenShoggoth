@@ -17,12 +17,14 @@ public class ToolbarTests
     {
         var resolved = ToolbarWidgetRegistry.Resolve(ToolbarWidgetRegistry.WorkspaceNode, null);
 
-        Assert.Equal(7, resolved.Count);
+        Assert.Equal(8, resolved.Count);
         Assert.Equal(new[] { "attention", "state", "slot" },
             resolved.Where(w => w.Side == ToolbarSide.Left).Select(w => w.Descriptor.Id));
         Assert.Equal(new[] { "browser", "menu", "collapse", "openchat" },
-            resolved.Where(w => w.Side == ToolbarSide.Right).Select(w => w.Descriptor.Id));
-        Assert.All(resolved, w => Assert.True(w.Visible));
+            resolved.Where(w => w.Side == ToolbarSide.Right && w.Visible).Select(w => w.Descriptor.Id));
+        // «Приоритеты (быстрые)» — опция: по дефолту выключен, остальные видны.
+        Assert.False(resolved.Single(w => w.Descriptor.Id == "priorities").Visible);
+        Assert.All(resolved.Where(w => w.Descriptor.Id != "priorities"), w => Assert.True(w.Visible));
     }
 
     [Fact]

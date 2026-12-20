@@ -146,7 +146,7 @@ public sealed class WorkflowAgentSpec
     /// <summary>Persistent: живёт между задачами, имеет историю.</summary>
     public bool Persistent { get; set; }
 
-    /// <summary>Приоритет на серверные слоты.</summary>
+    /// <summary>Приоритет внутри слота (порядок в очереди на слот).</summary>
     public int SlotPriority { get; set; }
 
     /// <summary>Защита от удаления (TEAM_SETUP): выживет при применении воркфлоу.</summary>

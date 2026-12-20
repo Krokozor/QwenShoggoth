@@ -56,13 +56,12 @@ public class SlotManagerMutationTests
         manager.ReportFailure("a");
         Assert.Equal(EndpointState.Up, manager.GetState("a")); // 1 отказ < порога 3
 
-        Assert.True(manager.UpdateEndpoint("a", "http://new/v1", "model-x", 8, 5));
+        Assert.True(manager.UpdateEndpoint("a", "http://new/v1", "model-x", 8));
 
         var endpoint = Assert.Single(manager.Endpoints, e => e.Id == "a");
         Assert.Equal("http://new/v1", endpoint.BaseUrl);
         Assert.Equal("model-x", endpoint.Model);
         Assert.Equal(8, endpoint.MaxParallel);
-        Assert.Equal(5, endpoint.Priority);
 
         // Здоровье сохранено (ключ — id, объект заменён).
         Assert.Equal(EndpointState.Up, manager.GetState("a"));
@@ -73,7 +72,7 @@ public class SlotManagerMutationTests
     {
         var manager = CreateManager();
 
-        Assert.False(manager.UpdateEndpoint("nope", "http://x/v1", "", 1, 0));
+        Assert.False(manager.UpdateEndpoint("nope", "http://x/v1", "", 1));
     }
 
     [Fact]
@@ -84,7 +83,7 @@ public class SlotManagerMutationTests
         var manager = CreateManager(
             new ServerEndpoint { Id = "v", BaseUrl = "http://v/v1", Vision = true });
 
-        Assert.True(manager.UpdateEndpoint("v", "http://v/v2", "m", 4, 0));
+        Assert.True(manager.UpdateEndpoint("v", "http://v/v2", "m", 4));
 
         Assert.True(Assert.Single(manager.Endpoints, e => e.Id == "v").Vision);
     }
@@ -97,10 +96,10 @@ public class SlotManagerMutationTests
         var manager = CreateManager(
             new ServerEndpoint { Id = "v", BaseUrl = "http://v/v1", Vision = false });
 
-        Assert.True(manager.UpdateEndpoint("v", "http://v/v1", "m", 4, 0, vision: true));
+        Assert.True(manager.UpdateEndpoint("v", "http://v/v1", "m", 4, vision: true));
         Assert.True(Assert.Single(manager.Endpoints, e => e.Id == "v").Vision);
 
-        Assert.True(manager.UpdateEndpoint("v", "http://v/v1", "m", 4, 0, vision: false));
+        Assert.True(manager.UpdateEndpoint("v", "http://v/v1", "m", 4, vision: false));
         Assert.False(Assert.Single(manager.Endpoints, e => e.Id == "v").Vision);
     }
 
@@ -115,7 +114,7 @@ public class SlotManagerMutationTests
             _ => new StubLlmClient(),
             onClientEvict: evicted.Add);
 
-        Assert.True(manager.UpdateEndpoint("a", "http://stub/v1", "m", 4, 0, 0, 0, "new-key"));
+        Assert.True(manager.UpdateEndpoint("a", "http://stub/v1", "m", 4, 0, 0, "new-key"));
 
         Assert.Equal(["http://stub/v1"], evicted);
     }
@@ -130,7 +129,7 @@ public class SlotManagerMutationTests
             onClientEvict: evicted.Add);
 
         // Тот же URL и тот же ключ — менять нечего, кэш не трогаем.
-        Assert.True(manager.UpdateEndpoint("a", "http://stub/v1", "m2", 4, 0, 0, 0, "k"));
+        Assert.True(manager.UpdateEndpoint("a", "http://stub/v1", "m2", 4, 0, 0, "k"));
         Assert.Empty(evicted);
     }
 
@@ -162,7 +161,6 @@ public class SlotManagerMutationTests
             BaseUrl = "http://stub/v1",
             Model = "m1",
             MaxParallel = 7,
-            Priority = 3,
             ContextLimit = 1000,
             OutputLimit = 200,
             ApiKey = "k",
@@ -174,7 +172,6 @@ public class SlotManagerMutationTests
         var endpoint = Assert.Single(manager.Endpoints);
         Assert.Equal("m1", endpoint.Model);
         Assert.Equal(7, endpoint.MaxParallel);
-        Assert.Equal(3, endpoint.Priority);
         Assert.Equal(1000, endpoint.ContextLimit);
         Assert.Equal(200, endpoint.OutputLimit);
         Assert.Equal("k", endpoint.ApiKey);

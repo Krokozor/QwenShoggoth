@@ -26,7 +26,6 @@ public class ConfigStoresTests : IDisposable
                 BaseUrl = "http://localhost:8000/v1",
                 Model = "qwen3",
                 MaxParallel = 4,
-                Priority = 10,
             },
             new() { Id = "backup", BaseUrl = "http://localhost:8001/v1" },
         };
@@ -37,8 +36,47 @@ public class ConfigStoresTests : IDisposable
         Assert.Equal(2, loaded.Count);
         Assert.Equal("main", loaded[0].Id);
         Assert.Equal("qwen3", loaded[0].Model);
-        Assert.Equal(10, loaded[0].Priority);
         Assert.Equal("backup", loaded[1].Id);
+    }
+
+    [Fact]
+    public void ServerPreferenceStore_RoundTrip_PreservesSoftGlobal()
+    {
+        var path = Path.Combine(_dir, "server-preference.json");
+        ServerPreferenceStore.Save(path, new ServerPreferenceOptions
+        {
+            AllowedEndpoints = ["a", "b"],
+            SoftGlobal = true,
+        });
+
+        var loaded = ServerPreferenceStore.Load(path);
+        Assert.Equal(["a", "b"], loaded.AllowedEndpoints);
+        Assert.True(loaded.SoftGlobal);
+    }
+
+    [Fact]
+    public void ServerPreferenceStore_LegacyJsonWithoutSoftGlobal_DefaultsHard()
+    {
+        var path = Path.Combine(_dir, "server-preference.json");
+        File.WriteAllText(path, """{"allowedEndpoints":["a"]}""");
+
+        var loaded = ServerPreferenceStore.Load(path);
+        Assert.Equal(["a"], loaded.AllowedEndpoints);
+        Assert.False(loaded.SoftGlobal);
+    }
+
+    [Fact]
+    public void ServerStore_LegacyJsonWithPriority_LoadsWithoutIt()
+    {
+        // Старый servers.json с "priority" — поле удалено: JSON игнорируется,
+        // загрузка не падает (System.Text.Json без UnmappedMemberHandling).
+        var path = Path.Combine(_dir, "servers.json");
+        File.WriteAllText(path, """[{"id":"main","baseUrl":"http://localhost:8000/v1","model":"qwen3","maxParallel":4,"priority":10}]""");
+
+        var loaded = ServerConfigStore.Load(path);
+        var main = Assert.Single(loaded);
+        Assert.Equal("main", main.Id);
+        Assert.Equal(4, main.MaxParallel);
     }
 
     [Fact]
@@ -128,7 +166,6 @@ public class ConfigStoresTests : IDisposable
         var e = Assert.Single(parsed!);
         Assert.Equal("mini", e.Id);
         Assert.Equal(4, e.MaxParallel);
-        Assert.Equal(0, e.Priority);
         Assert.Equal(0, e.ContextLimit);
         Assert.Equal(0, e.OutputLimit);
         Assert.Null(e.ApiKey);

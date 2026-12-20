@@ -41,7 +41,7 @@ public sealed partial class CoreReviewTests : IDisposable
     {
         _slots = new SlotManager(
             [
-                new ServerEndpoint { Id = "a", BaseUrl = "http://a.invalid/v1", Priority = 5, MaxParallel = 1 },
+                new ServerEndpoint { Id = "a", BaseUrl = "http://a.invalid/v1", MaxParallel = 1 },
                 new ServerEndpoint { Id = "b", BaseUrl = "http://b.invalid/v1", MaxParallel = 1 },
             ], e => e.Id == "a" ? _first : _second, slotWaitTimeout: TimeSpan.FromSeconds(2));
         _registry = new ProjectRegistry(new JsonProjectStore(new JsonFileStore(_root)), CreateProject);

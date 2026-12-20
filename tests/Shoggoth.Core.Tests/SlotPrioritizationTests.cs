@@ -167,7 +167,7 @@ public class SlotLeaseIntegrationTests
 
         Assert.Equal(1, manager.GetGate("a")!.Capacity);
 
-        manager.UpdateEndpoint("a", "http://a/v1", "model", 4, 0);
+        manager.UpdateEndpoint("a", "http://a/v1", "model", 4);
 
         Assert.Equal(4, manager.GetGate("a")!.Capacity);
     }
@@ -206,7 +206,7 @@ public class SlotLeaseIntegrationTests
 }
 
 /// <summary>
-/// Приоритет слотов: спавн с приоритетом, персистентность, восстановление,
+/// Приоритет внутри слота: спавн с приоритетом, персистентность, восстановление,
 /// горячая смена, тулзы spawn_agent / set_slot_priority.
 /// </summary>
 public class SlotPrioritySupervisorTests : IDisposable

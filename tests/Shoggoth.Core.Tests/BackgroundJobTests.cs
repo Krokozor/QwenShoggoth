@@ -318,33 +318,33 @@ public class BackgroundJobTests : IDisposable
     // ── Резолв endpoint'а из разрешённого списка ───────────────────────────
 
     [Fact]
-    public void ResolveFromAllowed_ListOrderBeatsGlobalPriority()
+    public void ResolveFromAllowed_ListOrderBeatsAutoOrder()
     {
         var slots = new SlotManager(
             [
-                new ServerEndpoint { Id = "low", BaseUrl = "http://low/v1", Priority = 1 },
-                new ServerEndpoint { Id = "high", BaseUrl = "http://high/v1", Priority = 10 },
+                new ServerEndpoint { Id = "low", BaseUrl = "http://low/v1" },
+                new ServerEndpoint { Id = "high", BaseUrl = "http://high/v1" },
             ],
             _ => new ScriptedLlmClient());
 
-        // «low» стоит в списке первым, хотя его глобальный Priority ниже, чем у «high».
-        // Порядок в списке (приоритет из селектора) важнее глобального Priority.
+        // «low» стоит в списке первым, хотя в авто-порядке (свободные слоты, затем
+        // Id) он идёт после «high». Порядок в списке важнее авто-порядка.
         var resolved = slots.TryResolveFromAllowed(["low", "high"], slotPriority: -10);
         Assert.NotNull(resolved);
         Assert.Equal("low", resolved!.Value.Endpoint.Id);
     }
 
     [Fact]
-    public void ResolveFromAllowed_EmptyList_UsesGlobalPriority()
+    public void ResolveFromAllowed_EmptyList_UsesAutoOrder()
     {
         var slots = new SlotManager(
             [
-                new ServerEndpoint { Id = "low", BaseUrl = "http://low/v1", Priority = 1 },
-                new ServerEndpoint { Id = "high", BaseUrl = "http://high/v1", Priority = 10 },
+                new ServerEndpoint { Id = "low", BaseUrl = "http://low/v1" },
+                new ServerEndpoint { Id = "high", BaseUrl = "http://high/v1" },
             ],
             _ => new ScriptedLlmClient());
 
-        // Пустой список = авто: выбор по глобальному Priority, а не по порядку.
+        // Пустой список = авто: оба со свободными слотами — первый по Id.
         var resolved = slots.TryResolveFromAllowed([], slotPriority: -10);
         Assert.NotNull(resolved);
         Assert.Equal("high", resolved!.Value.Endpoint.Id);
@@ -355,8 +355,8 @@ public class BackgroundJobTests : IDisposable
     {
         var slots = new SlotManager(
             [
-                new ServerEndpoint { Id = "a", BaseUrl = "http://a/v1", Priority = 10 },
-                new ServerEndpoint { Id = "b", BaseUrl = "http://b/v1", Priority = 1 },
+                new ServerEndpoint { Id = "a", BaseUrl = "http://a/v1" },
+                new ServerEndpoint { Id = "b", BaseUrl = "http://b/v1" },
             ],
             _ => new ScriptedLlmClient(),
             failureThreshold: 1);

@@ -603,7 +603,7 @@ public sealed class ListAgentsTool : ITool
                 line += $" {wait.Label} ({wait.ServerId})";
             if (session.Agent.SlotPriority != 0)
             {
-                line += $" приоритет_слотов={session.Agent.SlotPriority}";
+                line += $" приоритет_внутри_слота={session.Agent.SlotPriority}";
             }
 
             if (session.Agent.CurrentTaskId is { } task)
@@ -662,7 +662,7 @@ public sealed class SetSlotPriorityTool : ITool
         var priority = ToolArguments.GetInt(document, "priority");
         _supervisor.SetSlotPriority(session.Agent.Id, priority);
         return Task.FromResult(
-            $"Приоритет слотов агента {session.Agent.Name} → {priority}");
+            $"Приоритет внутри слота агента {session.Agent.Name} → {priority}");
     }
 }
 
@@ -912,7 +912,7 @@ public sealed class AgentStatusTool : ITool
             $"Агент {agent.Name} ({agent.Id.Value})",
             $"- Состояние: {agent.State}{(session.Running ? " (ход идёт)" : "")}",
             $"- Профиль: {agent.ProfileId}, задача: {agent.CurrentTaskId ?? "—"}",
-            $"- Приоритет слотов: {agent.SlotPriority}, серверы: {(agent.ServerPreference is { Count: > 0 } pref ? string.Join(" → ", pref) : "по профилю/авто")}",
+            $"- Приоритет внутри слота: {agent.SlotPriority}, серверы: {(agent.ServerPreference is { Count: > 0 } pref ? string.Join(" → ", pref) : "по профилю/авто")}",
             $"- Токены: prompt={session.PromptTokens}, completion={session.CompletionTokens}",
             $"- Сообщений в истории: {session.ConversationSnapshot().Count}",
         };

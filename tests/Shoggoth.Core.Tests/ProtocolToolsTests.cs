@@ -87,7 +87,7 @@ public class ProtocolToolsTests : IDisposable
 
         Assert.Contains("W-status", result);
         Assert.Contains("итог-работы", result);       // хвост отчёта
-        Assert.Contains("Приоритет слотов: 3", result);
+        Assert.Contains("Приоритет внутри слота: 3", result);
         Assert.Contains("Ошибок нет", result);
     }
 

@@ -44,7 +44,17 @@ public sealed class ServerReferenceService
             // рестарта — забытый сервер воскресал бы из server-preference.json.
             RegisterCleanup(id =>
             {
-                if (serverPreference.AllowedEndpoints.Remove(id))
+                var changed = serverPreference.AllowedEndpoints.Remove(id);
+                // Мягкость без списка бессмысленна (как и в Settings.Save):
+                // опустевший глобальный список сбрасывает SoftGlobal, иначе
+                // флаг «воскреснет» при добавлении первого сервера.
+                if (serverPreference.AllowedEndpoints.Count == 0 && serverPreference.SoftGlobal)
+                {
+                    serverPreference.SoftGlobal = false;
+                    changed = true;
+                }
+
+                if (changed)
                 {
                     ServerPreferenceStore.Save(_paths.ServerPreferenceFile, serverPreference);
                 }

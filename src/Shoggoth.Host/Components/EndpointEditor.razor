@@ -32,12 +32,8 @@
             </label>
         </div>
 
-        <h3>Ёмкость и маршрутизация</h3>
+        <h3>Ёмкость</h3>
         <div class="form-grid">
-            <label title="Приоритет выбора сервера: больше — раньше берут при нескольких доступных серверах.">
-                Приоритет (больше = выше)
-                <input type="number" @bind="FormPriority" />
-            </label>
             <label title="Сколько параллельных генераций держит сервер (аналог -np у llama-server). Слоты делятся между агентами по приоритету.">
                 MaxParallel (слоты, -np)
                 <input type="number" @bind="FormMaxParallel" />
@@ -70,25 +66,22 @@
     {
         <p class="muted">
             URL и ключ приходят из шлюза, слоты — из его снимка: настраиваются профиль
-            модели, параметры генерации и приоритет.
+            модели и параметры генерации. Порядок выбора серверов — глобальный список
+            (Настройки → Серверы → Прочее).
         </p>
         <label class="field">Группа замен AUTO
             <input @bind="draft.SubstitutionGroup" maxlength="80" placeholder="Без замены модели" />
         </label>
         <p class="muted">Одинаковое имя разрешает замену в пределах этого шлюза. Очистите поле, чтобы сохранить модель.</p>
-        <label class="field" title="Приоритет выбора среди endpoint'ов шлюза: больше — раньше берут при нескольких доступных исполнителях. Слоты и возможности устройства (зрение, окно) проверяются по снимку шлюза.">
-            Приоритет (больше = выше)
-            <input type="number" @bind="FormPriority" />
-        </label>
     }
 
     <h3>Профиль для директора</h3>
     <div class="form-grid">
-        <label title="Локальное название модели в UI и в справке директора. Пусто — имя сервера.">
-            Локальное название
-            <input @bind="draft.Name" maxlength="80" placeholder="@(Endpoint is null ? "как у сервера" : Label(Endpoint))" />
+        <label title="Переопределение отображаемого имени сервера: пикеры серверов, таблицы и справка директора показывают его вместо Id endpoint'а (gw-…). Пусто — показывается Id. Id для запросов и пинов не меняется.">
+            Отображаемое имя
+            <input @bind="draft.Name" maxlength="80" placeholder="пусто — показывается Id" />
         </label>
-        <label class="checkbox-row" title="Показывать модель сервера рядом с именем — в списках серверов и в справке директора (юзер и директор видят одно и то же). Выключите, если модель стабильна и достаточно локального названия.">
+        <label class="checkbox-row" title="Показывать имя модели (например Muse-Glimmer-1.5-30B) рядом с отображаемым именем — в списках серверов и в справке директора. Выключите, если модель стабильна и достаточно отображаемого имени.">
             <input type="checkbox" @bind="draft.ShowModelInfo" />
             Показывать модель
         </label>
@@ -98,7 +91,7 @@
         <textarea @bind="draft.Description" rows="3" maxlength="600"
                   placeholder="Для каких задач подходит модель, что стоит учитывать"></textarea>
     </label>
-    <p class="muted">Название и описание получит модель директора, в том числе внешняя. Не указывайте секреты. ID для запросов не меняется.</p>
+    <p class="muted">Отображаемое имя и описание видит директор (в т.ч. внешняя модель) в справке серверов. Id endpoint'а — ключ пинов и запросов — не меняется.</p>
 
     <h3>Лимиты профиля</h3>
     <div class="form-grid">
@@ -157,7 +150,6 @@
     private string FormUrl = "";
     private string FormModel = "";
     private string FormApiKey = "";
-    private int FormPriority;
     private int FormMaxParallel = 4;
     private int FormContextLimit;
     private int FormOutputLimit;
@@ -169,7 +161,6 @@
     private bool Detecting;
     private bool initialized;
 
-    private static string Label(ServerEndpoint e) => string.IsNullOrEmpty(e.Model) ? "Модель сервера" : e.Model;
     private static string Limit(int value) => value > 0 ? value.ToString("N0") : "не указан";
 
     protected override void OnParametersSet()
@@ -183,7 +174,6 @@
             FormUrl = e.BaseUrl;
             FormModel = e.Model;
             FormApiKey = e.ApiKey ?? "";
-            FormPriority = e.Priority;
             FormMaxParallel = e.MaxParallel;
             FormContextLimit = e.ContextLimit;
             FormOutputLimit = e.OutputLimit;
@@ -203,13 +193,6 @@
             // ищется по нему — старый Endpoint.Id после RenameEndpoint уже не
             // существует, и правка профиля молча терялась бы.
             var effectiveId = Endpoint?.Id ?? FormId.Trim();
-            if (Endpoint is { GatewayManaged: true })
-            {
-                // Приоритет gateway-эндпоинта живёт вне профиля: шлюз его не отдаёт.
-                if (!Slots.SetGatewayPriority(effectiveId, FormPriority))
-                    throw new InvalidOperationException(
-                        $"Сервер '{effectiveId}' исчез из списка — приоритет не сохранён.");
-            }
             if (Endpoint is null or { GatewayManaged: false })
             {
                 if (string.IsNullOrWhiteSpace(FormId) || string.IsNullOrWhiteSpace(FormUrl))
@@ -229,7 +212,6 @@
                         BaseUrl = url,
                         Model = FormModel.Trim(),
                         MaxParallel = Math.Max(1, FormMaxParallel),
-                        Priority = FormPriority,
                         ContextLimit = FormContextLimit,
                         OutputLimit = FormOutputLimit,
                         ApiKey = apiKey,
@@ -248,7 +230,7 @@
                         RenameServerReferences(oldId, id);
                         await OnRenamed.InvokeAsync((oldId, id));
                     }
-                    if (!Slots.UpdateEndpoint(id, url, FormModel.Trim(), Math.Max(1, FormMaxParallel), FormPriority,
+                    if (!Slots.UpdateEndpoint(id, url, FormModel.Trim(), Math.Max(1, FormMaxParallel),
                             FormContextLimit, FormOutputLimit, apiKey, FormVision))
                         throw new InvalidOperationException(
                             $"Сервер '{id}' исчез из списка — изменения не сохранены.");

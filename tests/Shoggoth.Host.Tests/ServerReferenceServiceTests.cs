@@ -99,6 +99,50 @@ public class ServerReferenceServiceTests : IDisposable
         Assert.Equal(["server-y"], saved!.AllowedEndpoints);
     }
 
+    [Fact]
+    public void Forget_LastGlobalServer_ClearsSoftGlobal_AndPersists()
+    {
+        var preference = new ServerPreferenceOptions
+        {
+            AllowedEndpoints = ["server-x"],
+            SoftGlobal = true,
+        };
+        var service = new ServerReferenceService(
+            new ProjectRegistry(new EmptyProjectStore(), _ => throw new InvalidOperationException()),
+            new BackgroundJobOptions(),
+            Paths(),
+            preference);
+
+        service.Forget("server-x");
+
+        Assert.Empty(preference.AllowedEndpoints);
+        Assert.False(preference.SoftGlobal);
+        var saved = JsonSerializer.Deserialize<ServerPreferenceOptions>(
+            File.ReadAllText(Paths().ServerPreferenceFile), JsonFileStore.Options);
+        Assert.Empty(saved!.AllowedEndpoints);
+        Assert.False(saved.SoftGlobal);
+    }
+
+    [Fact]
+    public void Forget_OneOfSeveralGlobalServers_KeepsSoftGlobal()
+    {
+        var preference = new ServerPreferenceOptions
+        {
+            AllowedEndpoints = ["server-x", "server-y"],
+            SoftGlobal = true,
+        };
+        var service = new ServerReferenceService(
+            new ProjectRegistry(new EmptyProjectStore(), _ => throw new InvalidOperationException()),
+            new BackgroundJobOptions(),
+            Paths(),
+            preference);
+
+        service.Forget("server-x");
+
+        Assert.Equal(["server-y"], preference.AllowedEndpoints);
+        Assert.True(preference.SoftGlobal);
+    }
+
     /// <summary>Пустой store: Active в реестре остаётся null — чистка пинов агентов/профилей пропускается.</summary>
     private sealed class EmptyProjectStore : IProjectStore
     {

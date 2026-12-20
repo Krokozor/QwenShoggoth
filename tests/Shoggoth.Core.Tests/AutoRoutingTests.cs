@@ -490,8 +490,8 @@ public sealed class AutoRoutingTests
     {
         var slots = Setup(new Receiver());
         slots.SyncGateway([(Endpoint(), 0)], Snapshot(Device(1, "a") with { Available = false }));
-        slots.AddEndpoint(new() { Id = "direct", Priority = 10, MaxParallel = 1, BaseUrl = "http://direct" });
-        slots.AddEndpoint(new() { Id = "spare", Priority = -5, BaseUrl = "http://spare" });
+        slots.AddEndpoint(new() { Id = "direct", MaxParallel = 1, BaseUrl = "http://direct" });
+        slots.AddEndpoint(new() { Id = "spare", BaseUrl = "http://spare" });
         var gate = slots.GetGate("direct")!;
         await gate.AcquireAsync(1);
         try { Assert.Equal("spare", slots.ResolveEndpoint(null).Id); }
@@ -782,7 +782,6 @@ public sealed class AutoRoutingTests
         var slots = Setup(receiver);
         slots.SlotWaitTimeout = TimeSpan.FromMilliseconds(300);
         var primary = Endpoint("primary");
-        primary.Priority = 1;
         slots.SyncGateway([(primary, 0), (Endpoint(), 1)],
             Snapshot(Device(3, "primary") with { Available = false }, Device(1, "a")));
         Group(slots);

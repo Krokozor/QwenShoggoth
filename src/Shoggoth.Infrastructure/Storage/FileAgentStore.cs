@@ -321,6 +321,7 @@ public sealed class FileAgentStore : IAgentStore, ITurnTraceStore
             CurrentTaskId = record.CurrentTaskId,
             Version = record.Version,
             ServerPreference = record.ServerPreference,
+            SoftServerPreference = record.SoftServerPreference,
             WorkDir = record.WorkDir,
             UsesTaskWorktree = record.UsesTaskWorktree,
             SlotPriority = record.SlotPriority,

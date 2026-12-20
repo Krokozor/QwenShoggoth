@@ -1,0 +1,425 @@
+@inject ConfigPaths Paths
+@inject ToolLimitsOptions Limits
+    <div class="toolbar tools-subbar">
+        <button type="button" class="btn @(Sub == 0 ? "btn-primary" : "")"
+                aria-pressed="@(Sub == 0 ? "true" : "false")"
+                @onclick="() => OnSubChanged.InvokeAsync(0)">
+            Лимиты
+        </button>
+        <button type="button" class="btn @(Sub == 1 ? "btn-primary" : "")"
+                aria-pressed="@(Sub == 1 ? "true" : "false")"
+                @onclick="() => OnSubChanged.InvokeAsync(1)">
+            Каталог
+        </button>
+    </div>
+
+    @if (Sub == 0)
+    {
+        <p class="muted">
+            Лимиты тулз (config/tools.json): глобальный потолок вызовов за ход, капы
+            строк/совпадений, порог автокаппинга в attachment, капы load_image/
+            pty_read/browser и лимиты мультимодальных вложений. Крупная кодовая база —
+            увеличивайте значения. Сохранение действует немедленно (тулзы читают
+            значения при каждом вызове). <b>-1 = без лимита</b> допустим для капов
+            контекста (read_file, grep, бюджет и таймаут webfetch, load_image,
+            pty_read, browser_extract/browser_wait), таймаутов shell и потолка
+            вызовов; memory-страховки (потолки размера файла, потолок записей
+            detach), ReDoS-таймаут grep и потолок редиректов — только положительные.
+        </p>
+
+        <div class="panel">
+            <h2>Лимит вызовов тулз</h2>
+            <div class="form-grid">
+                <label title="Глобальный потолок tool-вызовов за ход агента — защита от «бешеного» цикла вызовов. -1 = лимит отключён полностью. Единственный источник потолка: пер-профильных капов нет (решение владельца 2026-12-14 — пер-ролевые лимиты тулзов вредят автономии).">
+                    Макс. вызовов за ход (-1 = без лимита)
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(FormMaxToolCallsPerTurn))" @bind="FormMaxToolCallsPerTurn" />
+                </label>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>read_file</h2>
+            <div class="form-grid">
+                <label title="Максимум символов одной строки в выводе. Минифицированные/сгенерированные файлы с длинными строками режутся — иначе одна строка съедает контекст. -1 = строки не резать.">
+                    Макс. символов в строке
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(FormReadMaxLineChars))" @bind="FormReadMaxLineChars" />
+                </label>
+                <label title="Максимум символов всего ответа read_file. Вывод крупнее — обрезается с пометкой. -1 = вывод не ограничивать.">
+                    Макс. символов на вывод
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(FormReadMaxOutputChars))" @bind="FormReadMaxOutputChars" />
+                </label>
+                <label title="Сколько строк читать, когда модель указала offset, но не указала limit. -1 = читать все строки до конца файла.">
+                    Строк по умолчанию (limit)
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(FormReadDefaultLimit))" @bind="FormReadDefaultLimit" />
+                </label>
+                <label title="Файл крупнее порога НЕ читается целиком без явного offset/limit: ответ даёт размер и число строк. Защита контекста от гигантских файлов. -1 = всегда читать целиком.">
+                    Читать целиком до, КБ
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(FormReadWholeKb))" @bind="FormReadWholeKb" />
+                </label>
+                <label title="Жёсткий потолок: файл крупнее — «срежь через shell» (ReadAllLines держит весь файл в памяти хоста). -1 не поддерживается — это memory-страховка.">
+                    Жёсткий потолок файла, МБ
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsPositiveLimit(FormReadMaxFileMb))" @bind="FormReadMaxFileMb" />
+                </label>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>grep</h2>
+            <div class="form-grid">
+                <label title="Максимум совпадений в превью ответа. Защита от «потопления» контекста при широких паттернах. -1 = все совпадения.">
+                    Макс. совпадений
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(FormGrepMaxMatches))" @bind="FormGrepMaxMatches" />
+                </label>
+                <label title="Максимум символов всего ответа grep. -1 = вывод не ограничивать.">
+                    Макс. символов на вывод
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(FormGrepMaxOutputChars))" @bind="FormGrepMaxOutputChars" />
+                </label>
+                <label title="Максимум символов одной совпавшей строки в превью. -1 = строки не резать.">
+                    Макс. символов в строке
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(FormGrepMaxLineChars))" @bind="FormGrepMaxLineChars" />
+                </label>
+                <label title="Файлы крупнее порога пропускаются (бинарные дампы, сгенерированный мусор). -1 не поддерживается — это memory-страховка.">
+                    Пропускать файлы крупнее, МБ
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsPositiveLimit(FormGrepMaxFileMb))" @bind="FormGrepMaxFileMb" />
+                </label>
+                <label title="Таймаут сопоставления regex'а на строку. Защита от ReDoS: патологический паттерн от модели не повесит агента. -1 (без таймаута) здесь не поддерживается — это страховка, а не рабочий лимит.">
+                    Таймаут совпадения, с
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsPositiveLimit(FormGrepMatchTimeout))" @bind="FormGrepMatchTimeout" />
+                </label>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>shell</h2>
+            <label title="Общий лимит для всех проектов хоста. Обычные команды shell и фоновые процессы запускаются как раньше.">
+                <input type="checkbox" @bind="FormSerializeBuilds" />
+                По одной сборке за раз для проверок слияния, регрессий и команд shell с is_build=true
+            </label>
+            <div class="form-grid">
+                <label title="Таймаут команды, когда модель не передала timeout_seconds. -1 = без таймаута (ждать сколько нужно; отмена хода процесс всё равно убивает). К потолку справа не привязан.">
+                    Таймаут по умолчанию, с (-1 = без таймаута)
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(FormShellDefaultTimeout))" @bind="FormShellDefaultTimeout" />
+                </label>
+                <label title="Потолок timeout_seconds, который модель может запросить сама (клампится к [1..потолок]). -1 = потолка нет: модель может запросить любой таймаут, включая -1.">
+                    Потолок таймаута, с (-1 = без потолка)
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(FormShellMaxTimeout))" @bind="FormShellMaxTimeout" />
+                </label>
+                <label title="Потолок записей detach-процессов на агента (история для action=list и панели «Процессы»): вытесняем старые. Гигиеническая страховка — только положительное.">
+                    Потолок записей detach
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsPositiveLimit(FormShellMaxDetachedRecords))" @bind="FormShellMaxDetachedRecords" />
+                </label>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>webfetch</h2>
+            <div class="form-grid">
+                <label title="Бюджет ответа по умолчанию (МБ). Модель может запросить больше параметром max_bytes (0 = без лимита) — осознанный download budget. -1 = бюджета нет по умолчанию.">
+                    Бюджет ответа, МБ
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(FormWebFetchDefaultMb))" @bind="FormWebFetchDefaultMb" />
+                </label>
+                <label title="Таймаут HTTP-запроса (секунды). -1 = без таймаута (отмена хода всё равно убивает запрос).">
+                    Таймаут запроса, с
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(FormWebFetchTimeout))" @bind="FormWebFetchTimeout" />
+                </label>
+                <label title="Потолок same-origin редиректов (cross-origin не отслеживается автоматически). -1 не поддерживается — страховка от циклов.">
+                    Макс. редиректов
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsPositiveLimit(FormWebFetchMaxRedirects))" @bind="FormWebFetchMaxRedirects" />
+                </label>
+                <label title="Максимальная длина URL (символы).">
+                    Макс. длина URL
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsPositiveLimit(FormWebFetchMaxUrlLength))" @bind="FormWebFetchMaxUrlLength" />
+                </label>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>load_image</h2>
+            <div class="form-grid">
+                <label title="Картинок за один вызов: кап контекста — один вызов не топит модель в картинках. -1 = без лимита.">
+                    Макс. картинок за вызов (-1 = без лимита)
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(FormLoadMaxImages))" @bind="FormLoadMaxImages" />
+                </label>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>pty_read</h2>
+            <div class="form-grid">
+                <label title="Сколько байт нового вывода возвращать, когда модель не передала max_bytes (КиБ). -1 = без лимита: весь новый вывод с прошлого чтения.">
+                    Дефолтный вывод, КиБ (-1 = без лимита)
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(FormPtyReadDefaultKb))" @bind="FormPtyReadDefaultKb" />
+                </label>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>browser</h2>
+            <div class="form-grid">
+                <label title="browser_extract: строк возвращать, когда limit не передан. -1 = все строки до конца страницы.">
+                    Строк по умолчанию (-1 = все)
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(FormBrowserExtractDefault))" @bind="FormBrowserExtractDefault" />
+                </label>
+                <label title="browser_extract: потолок limit, который модель может запросить сама. -1 = потолка нет.">
+                    Потолок строк (-1 = без потолка)
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(FormBrowserExtractMax))" @bind="FormBrowserExtractMax" />
+                </label>
+                <label title="browser_wait: таймаут ожидания условия, мс, когда модель не передала timeout_ms.">
+                    Дефолтное ожидание, мс
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsPositiveLimit(FormBrowserWaitDefaultMs))" @bind="FormBrowserWaitDefaultMs" />
+                </label>
+                <label title="browser_wait: нижняя граница таймаута, который может запросить модель (мс).">
+                    Нижняя граница ожидания, мс
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsPositiveLimit(FormBrowserWaitMinMs))" @bind="FormBrowserWaitMinMs" />
+                </label>
+                <label title="browser_wait: потолок таймаута, который может запросить модель (мс). -1 = потолка нет.">
+                    Потолок ожидания, мс (-1 = без потолка)
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(FormBrowserWaitMaxMs))" @bind="FormBrowserWaitMaxMs" />
+                </label>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>Вложения (мультимодальность)</h2>
+            <p class="muted">
+                Лимиты картинок для 📎-вложений чата, load_image и оценки компакции.
+                Whitelist — MIME-типы через запятую или пробел. Сохранение действует
+                немедленно (те же правила, что у капов тулз).
+            </p>
+            <div class="form-grid">
+                <label title="Максимальный размер одной загрузки/картинки load_image (Мибо). Memory-страховка (байты читаются в память) — только положительное.">
+                    Лимит загрузки, Мибо
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsPositiveLimit(FormMultimodalUploadMb))" @bind="FormMultimodalUploadMb" />
+                </label>
+                <label title="Оценка токенов на одно вложение-картинку для компакции (ContextCompactor не знает реальный размер картинки в токенах).">
+                    Токенов на картинку (компакция)
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsPositiveLimit(FormMultimodalImageTokens))" @bind="FormMultimodalImageTokens" />
+                </label>
+                <label title="Максимум файлов за один выбор через 📎 (защита от «выделить всё»). Кап UX/контекста: -1 = без лимита (ответственность на юзере — можно навалить сотни файлов).">
+                    Файлов за выбор 📎 (-1 = без лимита)
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(FormMultimodalMaxFiles))" @bind="FormMultimodalMaxFiles" />
+                </label>
+                <label title="Whitelist MIME-типов вложений и load_image. Скоуп — только картинки; прочее отклоняется. Пусто — дефолтный whitelist.">
+                    Whitelist MIME (через запятую)
+                    <input @bind="FormMultimodalMimes" />
+                </label>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>Автокаппинг вывода</h2>
+            <p class="muted">
+                Вывод тулзы крупнее порога сохраняется в файл (data/agents/&lt;id&gt;/attachments/),
+                в разговор идёт превью + путь. read_file не каппится (его вывод — сам файл).
+            </p>
+            <div class="form-grid">
+                <label title="Крупный вывод тулз уносится в attachment-файл, в контекст остаётся превью. read_file не затрагивается.">
+                    <input type="checkbox" @bind="FormAutoCapEnabled" /> Включить автокаппинг
+                </label>
+                <label title="Размер вывода (в символах, ≈ КБ), с которого тулз-вывод автоматически каппится в attachment.">
+                    Порог, КБ
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsPositiveLimit(FormAutoCapThresholdKb))" @bind="FormAutoCapThresholdKb" />
+                </label>
+                <label title="Размер превью (в символах, ≈ КБ), которое остаётся в разговоре при каппинге. Режется по границе строк.">
+                    Превью, КБ
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsPositiveLimit(FormAutoCapPreviewKb))" @bind="FormAutoCapPreviewKb" />
+                </label>
+            </div>
+        </div>
+
+        <div class="toolbar">
+            <button class="btn btn-primary" @onclick="SaveToolLimits">Сохранить</button>
+            <button class="btn" @onclick="LoadToolLimits">Сбросить к сохранённым</button>
+        </div>
+    }
+    else
+    {
+        <ToolCatalog />
+    }
+
+@code {
+    /// <summary>Сообщение пользователю: родитель показывает его в общей строке status.</summary>
+    [Parameter] public EventCallback<string> OnStatus { get; set; }
+
+    /// <summary>Суб-категория: 0 — Лимиты, 1 — Каталог (держит родитель, deep-link ?sub).</summary>
+    [Parameter] public int Sub { get; set; }
+
+    [Parameter] public EventCallback<int> OnSubChanged { get; set; }
+
+    protected override void OnInitialized() => LoadToolLimits();
+
+    private int FormMaxToolCallsPerTurn;
+    private int FormReadMaxLineChars;
+    private int FormReadMaxOutputChars;
+    private int FormReadDefaultLimit;
+    private int FormReadWholeKb;
+    private int FormReadMaxFileMb;
+    private int FormGrepMaxMatches;
+    private int FormGrepMaxOutputChars;
+    private int FormGrepMaxLineChars;
+    private int FormGrepMaxFileMb;
+    private int FormGrepMatchTimeout;
+    private int FormShellDefaultTimeout;
+    private int FormShellMaxTimeout;
+    private bool FormSerializeBuilds;
+    private int FormShellMaxDetachedRecords;
+    private int FormWebFetchDefaultMb;
+    private int FormWebFetchTimeout;
+    private int FormWebFetchMaxRedirects;
+    private int FormWebFetchMaxUrlLength;
+    private int FormLoadMaxImages;
+    private int FormPtyReadDefaultKb;
+    private int FormBrowserExtractDefault;
+    private int FormBrowserExtractMax;
+    private int FormBrowserWaitDefaultMs;
+    private int FormBrowserWaitMinMs;
+    private int FormBrowserWaitMaxMs;
+    private int FormMultimodalUploadMb;
+    private int FormMultimodalImageTokens;
+    private int FormMultimodalMaxFiles;
+    private string FormMultimodalMimes = "";
+    private bool FormAutoCapEnabled;
+    private int FormAutoCapThresholdKb;
+    private int FormAutoCapPreviewKb;
+
+
+    private void LoadToolLimits()
+    {
+        FormMaxToolCallsPerTurn = Limits.MaxToolCallsPerTurn;
+        FormReadMaxLineChars = Limits.ReadFile.MaxLineChars;
+        FormReadMaxOutputChars = Limits.ReadFile.MaxOutputChars;
+        FormReadDefaultLimit = Limits.ReadFile.DefaultLimit;
+        // -1 (без лимита) не делим на КБ — иначе в форму приедет 0.
+        FormReadWholeKb = Limits.ReadFile.MaxWholeFileBytes < 0
+            ? -1
+            : (int)(Limits.ReadFile.MaxWholeFileBytes / 1024);
+        FormReadMaxFileMb = (int)(Limits.ReadFile.MaxFileBytes / (1024 * 1024));
+        FormGrepMaxMatches = Limits.Grep.MaxMatches;
+        FormGrepMaxOutputChars = Limits.Grep.MaxOutputChars;
+        FormGrepMaxLineChars = Limits.Grep.MaxLineChars;
+        FormGrepMaxFileMb = (int)(Limits.Grep.MaxFileBytes / (1024 * 1024));
+        FormGrepMatchTimeout = Limits.Grep.MatchTimeoutSeconds;
+        FormShellDefaultTimeout = Limits.Shell.DefaultTimeoutSeconds;
+        FormShellMaxTimeout = Limits.Shell.MaxTimeoutSeconds;
+        FormSerializeBuilds = Limits.Shell.SerializeBuilds;
+        FormShellMaxDetachedRecords = Limits.Shell.MaxDetachedRecords;
+        FormWebFetchDefaultMb = Limits.WebFetch.DefaultMaxBytes < 0
+            ? -1
+            : (int)(Limits.WebFetch.DefaultMaxBytes / (1024 * 1024));
+        FormWebFetchTimeout = Limits.WebFetch.TimeoutSeconds;
+        FormWebFetchMaxRedirects = Limits.WebFetch.MaxRedirects;
+        FormWebFetchMaxUrlLength = Limits.WebFetch.MaxUrlLength;
+        FormLoadMaxImages = Limits.LoadImage.MaxImagesPerCall;
+        // -1 (без лимита) не делим на КиБ — иначе в форму приедет 0.
+        FormPtyReadDefaultKb = Limits.Pty.ReadDefaultMaxBytes < 0
+            ? -1
+            : Limits.Pty.ReadDefaultMaxBytes / 1024;
+        FormBrowserExtractDefault = Limits.Browser.ExtractDefaultLines;
+        FormBrowserExtractMax = Limits.Browser.ExtractMaxLines;
+        FormBrowserWaitDefaultMs = Limits.Browser.WaitDefaultTimeoutMs;
+        FormBrowserWaitMinMs = Limits.Browser.WaitMinTimeoutMs;
+        FormBrowserWaitMaxMs = Limits.Browser.WaitMaxTimeoutMs;
+        // Memory-страховка: Sanitize гарантирует положительное — делить можно смело.
+        FormMultimodalUploadMb = (int)(Limits.Multimodal.MaxUploadBytes / (1024 * 1024));
+        FormMultimodalImageTokens = Limits.Multimodal.ImageTokenEstimate;
+        FormMultimodalMaxFiles = Limits.Multimodal.MaxFilesPerPick;
+        FormMultimodalMimes = string.Join(", ", Limits.Multimodal.AllowedMimeTypes);
+        FormAutoCapEnabled = Limits.AutoCap.Enabled;
+        FormAutoCapThresholdKb = Limits.AutoCap.ThresholdChars / 1024;
+        FormAutoCapPreviewKb = Limits.AutoCap.PreviewChars / 1024;
+    }
+
+    private async Task SaveToolLimits()
+    {
+        // Валидация: капы контекста допускают -1 («без лимита»); 0 и значения
+        // < -1 — мусор. Memory-страховки (потолки размера файла, потолок записей
+        // detach), ReDoS-таймаут, потолок редиректов, длина URL, дефолты/границы
+        // browser_wait, мультимодальные лимиты и автокаппинг — только положительные.
+        if (FormMaxToolCallsPerTurn is 0 or < -1
+            || FormReadMaxLineChars is 0 or < -1 || FormReadMaxOutputChars is 0 or < -1
+            || FormReadDefaultLimit is 0 or < -1 || FormReadWholeKb is 0 or < -1
+            || FormGrepMaxMatches is 0 or < -1 || FormGrepMaxOutputChars is 0 or < -1
+            || FormGrepMaxLineChars is 0 or < -1
+            || FormWebFetchDefaultMb is 0 or < -1 || FormWebFetchTimeout is 0 or < -1
+            || FormLoadMaxImages is 0 or < -1 || FormPtyReadDefaultKb is 0 or < -1
+            || FormBrowserExtractDefault is 0 or < -1 || FormBrowserExtractMax is 0 or < -1
+            || FormBrowserWaitMaxMs is 0 or < -1
+            || FormMultimodalMaxFiles is 0 or < -1
+            || FormReadMaxFileMb <= 0 || FormGrepMaxFileMb <= 0 || FormGrepMatchTimeout <= 0
+            || FormWebFetchMaxRedirects <= 0 || FormWebFetchMaxUrlLength <= 0
+            || FormShellMaxDetachedRecords <= 0
+            || FormBrowserWaitDefaultMs <= 0 || FormBrowserWaitMinMs <= 0
+            || FormMultimodalUploadMb <= 0 || FormMultimodalImageTokens <= 0
+            || FormAutoCapThresholdKb <= 0 || FormAutoCapPreviewKb <= 0)
+        {
+            await OnStatus.InvokeAsync("Ошибка: лимиты — положительные значения или -1 (без лимита); " +
+                     "memory-страховки, ReDoS-таймаут и потолок редиректов — только положительные.");
+            return;
+        }
+
+        if (FormShellDefaultTimeout is 0 or < -1 || FormShellMaxTimeout is 0 or < -1)
+        {
+            await OnStatus.InvokeAsync("Ошибка: таймаут shell — положительное значение или -1 (без таймаута).");
+            return;
+        }
+
+        // W5-11 (волна 5): default > max — shell молча клампит до max,
+        // пользователь не видит, почему его таймаут «не работает».
+        // (-1 = без таймаута ничего не превышает — проверка только для
+        // положительной пары; дефолт к потолку модели вообще не привязан.)
+        if (FormShellDefaultTimeout > 0 && FormShellMaxTimeout > 0
+            && FormShellDefaultTimeout > FormShellMaxTimeout)
+        {
+            await OnStatus.InvokeAsync("Ошибка: дефолтный таймаут shell не может превышать максимальный.");
+            return;
+        }
+
+        // browser_wait: min > max (обе положительные) — Math.Clamp в тулзе
+        // кинул бы исключение; потолок важнее, граница не может его превышать.
+        if (FormBrowserWaitMaxMs > 0 && FormBrowserWaitMinMs > FormBrowserWaitMaxMs)
+        {
+            await OnStatus.InvokeAsync("Ошибка: нижняя граница ожидания browser_wait не может превышать потолок.");
+            return;
+        }
+
+        Limits.MaxToolCallsPerTurn = FormMaxToolCallsPerTurn;
+        Limits.ReadFile.MaxLineChars = FormReadMaxLineChars;
+        Limits.ReadFile.MaxOutputChars = FormReadMaxOutputChars;
+        Limits.ReadFile.DefaultLimit = FormReadDefaultLimit;
+        Limits.ReadFile.MaxWholeFileBytes = FormReadWholeKb < 0 ? -1 : FormReadWholeKb * 1024L;
+        Limits.ReadFile.MaxFileBytes = FormReadMaxFileMb * 1024L * 1024L;
+        Limits.Grep.MaxMatches = FormGrepMaxMatches;
+        Limits.Grep.MaxOutputChars = FormGrepMaxOutputChars;
+        Limits.Grep.MaxLineChars = FormGrepMaxLineChars;
+        Limits.Grep.MaxFileBytes = FormGrepMaxFileMb * 1024L * 1024L;
+        Limits.Grep.MatchTimeoutSeconds = FormGrepMatchTimeout;
+        Limits.Shell.DefaultTimeoutSeconds = FormShellDefaultTimeout;
+        Limits.Shell.MaxTimeoutSeconds = FormShellMaxTimeout;
+        Limits.Shell.SerializeBuilds = FormSerializeBuilds;
+        Limits.Shell.MaxDetachedRecords = FormShellMaxDetachedRecords;
+        Limits.WebFetch.DefaultMaxBytes = FormWebFetchDefaultMb < 0 ? -1 : FormWebFetchDefaultMb * 1024L * 1024L;
+        Limits.WebFetch.TimeoutSeconds = FormWebFetchTimeout;
+        Limits.WebFetch.MaxRedirects = FormWebFetchMaxRedirects;
+        Limits.WebFetch.MaxUrlLength = FormWebFetchMaxUrlLength;
+        Limits.LoadImage.MaxImagesPerCall = FormLoadMaxImages;
+        Limits.Pty.ReadDefaultMaxBytes = FormPtyReadDefaultKb < 0 ? -1 : FormPtyReadDefaultKb * 1024;
+        Limits.Browser.ExtractDefaultLines = FormBrowserExtractDefault;
+        Limits.Browser.ExtractMaxLines = FormBrowserExtractMax;
+        Limits.Browser.WaitDefaultTimeoutMs = FormBrowserWaitDefaultMs;
+        Limits.Browser.WaitMinTimeoutMs = FormBrowserWaitMinMs;
+        Limits.Browser.WaitMaxTimeoutMs = FormBrowserWaitMaxMs;
+        Limits.Multimodal.MaxUploadBytes = FormMultimodalUploadMb * 1024L * 1024L;
+        Limits.Multimodal.ImageTokenEstimate = FormMultimodalImageTokens;
+        Limits.Multimodal.MaxFilesPerPick = FormMultimodalMaxFiles;
+        Limits.Multimodal.AllowedMimeTypes = SettingsFormHelpers.ParseToolList(FormMultimodalMimes);
+        // Пустой whitelist/мусор → дефолты («просрать лимиты невозможно»):
+        // синглтон в памяти не должен остаться с пустым списком до рестарта.
+        Limits.Multimodal.Sanitize();
+        Limits.AutoCap.Enabled = FormAutoCapEnabled;
+        Limits.AutoCap.ThresholdChars = FormAutoCapThresholdKb * 1024;
+        Limits.AutoCap.PreviewChars = FormAutoCapPreviewKb * 1024;
+
+        ToolLimitsStore.Save(Paths.ToolsFile, Limits);
+        await OnStatus.InvokeAsync("Лимиты сохранены (config/tools.json) — действуют немедленно.");
+    }
+}

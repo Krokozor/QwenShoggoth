@@ -47,17 +47,17 @@ public class HotServerSwitchTests : IDisposable
     }
 
     /// <summary>
-    /// Харнесс «a/b/c»: приоритеты 10/5/1, ёмкость по умолчанию (4), короткие
-    /// таймауты ожидания слота — тесты не висят при регрессе.
+    /// Харнесс «a/b/c»: авто-порядок по Id (a, b, c), ёмкость по умолчанию (4),
+    /// короткие таймауты ожидания слота — тесты не висят при регрессе.
     /// </summary>
     private (AgentSupervisor Supervisor, SlotManager Slots) CreateHarness(
         Func<ServerEndpoint, ILlmClient>? clientFactory = null)
     {
         var slots = new SlotManager(
             [
-                new ServerEndpoint { Id = "a", BaseUrl = "http://a/v1", Model = "model-a", Priority = 10 },
-                new ServerEndpoint { Id = "b", BaseUrl = "http://b/v1", Model = "model-b", Priority = 5 },
-                new ServerEndpoint { Id = "c", BaseUrl = "http://c/v1", Model = "model-c", Priority = 1 },
+                new ServerEndpoint { Id = "a", BaseUrl = "http://a/v1", Model = "model-a" },
+                new ServerEndpoint { Id = "b", BaseUrl = "http://b/v1", Model = "model-b" },
+                new ServerEndpoint { Id = "c", BaseUrl = "http://c/v1", Model = "model-c" },
             ],
             clientFactory ?? (endpoint => endpoint.Id switch
             {
@@ -83,7 +83,7 @@ public class HotServerSwitchTests : IDisposable
         return (supervisor, slots);
     }
 
-    /// <summary>Харнесс ёмкости: «busy» (приоритет 10, слот 1) и «free» (приоритет 5, слотов 4).</summary>
+    /// <summary>Харнесс ёмкости: «busy» (слот 1) и «free» (слотов 4).</summary>
     private (AgentSupervisor Supervisor, SlotManager Slots, ScriptedLlmClient LlmBusy, ScriptedLlmClient LlmFree)
         CreateCapacityHarness()
     {
@@ -91,8 +91,8 @@ public class HotServerSwitchTests : IDisposable
         var llmFree = new ScriptedLlmClient();
         var slots = new SlotManager(
             [
-                new ServerEndpoint { Id = "busy", BaseUrl = "http://busy/v1", Model = "model-busy", Priority = 10, MaxParallel = 1 },
-                new ServerEndpoint { Id = "free", BaseUrl = "http://free/v1", Model = "model-free", Priority = 5, MaxParallel = 4 },
+                new ServerEndpoint { Id = "busy", BaseUrl = "http://busy/v1", Model = "model-busy", MaxParallel = 1 },
+                new ServerEndpoint { Id = "free", BaseUrl = "http://free/v1", Model = "model-free", MaxParallel = 4 },
             ],
             endpoint => endpoint.Id == "busy" ? llmBusy : llmFree,
             slotWaitTimeout: TimeSpan.FromSeconds(2));
@@ -287,7 +287,7 @@ public class HotServerSwitchTests : IDisposable
     {
         var (supervisor, slots, llmBusy, llmFree) = CreateCapacityHarness();
 
-        // Занимаем единственный слот приоритетного «busy».
+        // Занимаем единственный слот первого по Id «busy».
         await slots.GetGate("busy")!.AcquireAsync(0);
 
         var id = supervisor.Spawn("worker", "W-1"); // AUTO
@@ -295,7 +295,7 @@ public class HotServerSwitchTests : IDisposable
         await supervisor.RunTurnAsync(id);
 
         // AUTO берёт сервер со свободным слотом, а не садится в очередь
-        // насыщенного приоритетного сервера.
+        // насыщенного первого по Id сервера.
         Assert.Equal("free", supervisor.GetSession(id).LastServerId);
         Assert.Single(llmFree.Requests);
         Assert.Empty(llmBusy.Requests);
@@ -304,11 +304,11 @@ public class HotServerSwitchTests : IDisposable
     }
 
     [Fact]
-    public async Task AutoMode_BothFree_PicksHighestPriority()
+    public async Task AutoMode_BothFree_PicksFirstById()
     {
         var (supervisor, _, llmBusy, _) = CreateCapacityHarness();
 
-        // Свободны оба — приоритет по-прежнему решает («busy», 10 > «free», 5).
+        // Свободны оба — решает авто-порядок по Id («busy» < «free»).
         var id = supervisor.Spawn("worker", "W-1");
         llmBusy.EnqueueText("Готово");
         await supervisor.RunTurnAsync(id);

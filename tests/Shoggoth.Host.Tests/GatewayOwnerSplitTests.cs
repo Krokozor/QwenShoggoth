@@ -35,13 +35,13 @@ public sealed class GatewayOwnerSplitTests : IDisposable
     }
 
     [Fact]
-    public async Task PriorityChoosesOwnerEndpoint()
+    public async Task PreferenceChoosesOwnerEndpoint()
     {
         using var discovery = CreateDiscovery(out var slots);
         await discovery.RefreshAsync(default);
         var sos = slots.RoutedEndpoints.Single(e => e.GatewayOwner == "sos");
-        Assert.True(slots.SetGatewayPriority(sos.Id, 5));
-        Assert.Equal(sos.Id, slots.ResolveEndpoint(null).Id);
+        // Без Priority: выбор владельца — через список приоритетов, а не авто-порядок.
+        Assert.Equal(sos.Id, slots.TryResolveFromPreference([sos.Id])!.Id);
     }
 
     [Fact]

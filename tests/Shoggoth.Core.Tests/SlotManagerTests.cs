@@ -10,15 +10,15 @@ public class SlotManagerTests
     private static SlotManager CreateManager(int failureThreshold = 3, TimeSpan? cooldown = null) =>
         new(
         [
-            new ServerEndpoint { Id = "low", BaseUrl = "http://low/v1", Priority = 1 },
-            new ServerEndpoint { Id = "high", BaseUrl = "http://high/v1", Priority = 10 },
+            new ServerEndpoint { Id = "low", BaseUrl = "http://low/v1" },
+            new ServerEndpoint { Id = "high", BaseUrl = "http://high/v1" },
         ],
         endpoint => new MarkerLlmClient(endpoint.BaseUrl),
         cooldown,
         failureThreshold);
 
     [Fact]
-    public void ResolveEndpoint_PicksHighestPriority()
+    public void ResolveEndpoint_PicksFirstById_WhenAllFree()
     {
         var manager = CreateManager();
         Assert.Equal("high", manager.ResolveEndpoint(null).Id);

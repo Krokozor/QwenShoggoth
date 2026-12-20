@@ -1,0 +1,574 @@
+@inject ConfigPaths Paths
+@inject SlotManager Slots
+@inject ProjectRegistry Projects
+    <div class="toolbar">
+        <button class="btn btn-primary" @onclick="StartNewProfile">+ Новый профиль</button>
+        <button class="btn" @onclick="ReloadProfiles">Перечитать с диска</button>
+    </div>
+
+    <table class="data-table">
+        <thead>
+        <tr><th>Id</th><th>Имя</th><th>Тулзы</th><th></th></tr>
+        </thead>
+        <tbody>
+        @foreach (var profile in Supervisor.Profiles.Values.OrderBy(p => p.Id, StringComparer.Ordinal))
+        {
+            <tr>
+                <td><code>@profile.Id</code></td>
+                <td>
+                    @profile.Name
+                    @if (ChatStyle.SanitizeColor(profile.Color) is { } chip)
+                    {
+                        <span class="color-chip" style="background:@chip"
+                              title="Профильный цвет: рамки сообщений и ноды этого типа"></span>
+                    }
+                </td>
+                <td class="muted">
+                    @(profile.AllowedTools.Count == 0
+                        ? "все"
+                        : string.Join(", ", profile.AllowedTools))
+                    @(profile.DeniedTools.Count > 0
+                        ? $" | denied: {string.Join(", ", profile.DeniedTools)}"
+                        : "")
+                </td>
+                <td>
+                    <button class="btn btn-ghost" @onclick="() => StartEditProfile(profile)">править</button>
+                    <button class="btn btn-ghost" @onclick="() => StartCopyProfile(profile)"
+                            title="Создать новую роль как копию этой (шаблон)">копировать</button>
+                    <button class="btn btn-danger" @onclick="() => DeleteProfile(profile.Id)">🗑 удалить</button>
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+
+    @if (EditingProfile)
+    {
+        <div class="panel">
+            <h2>@(OriginalProfileId is null ? "Новый профиль" : $"Профиль: {OriginalProfileId}")</h2>
+            <div class="form-grid">
+                <label title="Идентификатор профиля: латиница, цифры, '-' и '_'. Используется как имя файла в config/profiles/.">
+                    Id (латиница, без пробелов)
+                    <input @bind="ProfileFormId" disabled="@(OriginalProfileId is not null)" />
+                </label>
+                <label title="Отображаемое имя в UI (агенты, канбан). Пусто — совпадает с Id.">
+                    Имя
+                    <input @bind="ProfileFormName" />
+                </label>
+                <label title="Роль в иерархии спавна (DESIGN §4.6): директор спавнит кого угодно, менеджер — только воркеров, воркер — никого. Пусто — вывод из Id (director → директор, остальные → воркер).">
+                    Роль спавна
+                    <select @bind="ProfileFormRole">
+                        <option value="">— из Id —</option>
+                        <option value="Worker">Воркер</option>
+                        <option value="Manager">Менеджер</option>
+                        <option value="Director">Директор</option>
+                    </select>
+                </label>
+                <div class="field" title="Приоритеты серверов профиля (SERVER_PREFERENCE): упорядоченный список, порядок = приоритет. Пусто — авто (глобальные настройки). Нода может оверрайдить список у себя.">
+                    Приоритеты серверов профиля
+                    <ServerPicker Mode="ServerPickerMode.Ordered"
+                                  Endpoints="Slots.RoutedEndpoints"
+                                  Selected="ProfileFormServerPreference"
+                                  OnSelectionChanged="ids => ProfileFormServerPreference = ids"
+                                  AllowSoft="true"
+                                  SoftMode="ProfileFormSoftServerPreference"
+                                  OnSoftModeChanged="v => ProfileFormSoftServerPreference = v"
+                                  OnForget="OnForget"
+                                  AllowDisabled="false" />
+                </div>
+                <label title="Цвет профиля (#rrggbb): рамки сообщений и шапки нод этого типа. Пусто — цвет роли по умолчанию.">
+                    Цвет профиля (пикер или hex; пусто = цвет роли по умолчанию)
+                    <span class="color-picker-row">
+                        <input type="color"
+                               value="@(ProfileFormColor.Length == 7 && ProfileFormColor.StartsWith('#') ? ProfileFormColor : "#6ea8fe")"
+                               @onchange="e => ProfileFormColor = e.Value?.ToString() ?? ProfileFormColor"
+                               title="Пикер: выбрать цвет рамочки сообщений и шапки ноды" />
+                        <input @bind="ProfileFormColor" placeholder="#rrggbb или пусто" />
+                    </span>
+                </label>
+                <label title="Сколько раз переотправить запрос, если модель вернула пустой ответ (ни текста, ни тулзов). Пустое сообщение в разговор не добавляется. Защита от зацикливания сломанной модели. -1 — рероллы без лимита (зацикливание ловим другими способами).">
+                    Макс. рероллов пустого ответа
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(ProfileFormMaxEmptyRerolls))" @bind="ProfileFormMaxEmptyRerolls" />
+                </label>
+                <label title="Пропустить оставшиеся вызовы этого ответа, включая отправку сообщения. Следующий ответ может исправить ошибку.">
+                    <input type="checkbox" @bind="ProfileFormStopOnFailure" />
+                    Остановить серию после ошибки edit_file, write_file или shell
+                </label>
+                <label title="Максимум токенов в ответе модели за один ход.">
+                    Max tokens
+                    <input type="number" @bind="ProfileFormMaxTokens" />
+                </label>
+            </div>
+            <h3>Цепочка семплера (агент → профиль → сервер → дефолт)</h3>
+            <p class="muted">
+                Здесь редактируется уровень профиля; пустое поле = авто (наследование сервера/дефолта),
+                «авто» гасит значение. Строка-саммари под редактором показывает эффективное значение
+                и уровень-источник (агент → профиль → сервер → дефолт).
+            </p>
+            <SamplerChain Levels="SamplerChain.Level.Profile"
+                          Profile="ProfileFormLimits"
+                          OnProfileChanged="limits => ProfileFormLimits = limits" />
+            <label class="field">
+                Системный промпт для новых агентов
+                <textarea rows="6" @bind="ProfileFormSystemPrompt" @bind:event="oninput"></textarea>
+            </label>
+            <label class="field">
+                Контракт результата (памятка)
+                <textarea rows="3" @bind="ProfileFormResultContract" @bind:event="oninput"></textarea>
+            </label>
+            <div class="toolbar">
+                <button class="btn" disabled="@(PromptWithContract == ProfileFormSystemPrompt)"
+                        @onclick="() => ProfileFormSystemPrompt = PromptWithContract">
+                    Скопировать контракт в промпт
+                </button>
+                <span class="muted">Отдельное поле не отправляется модели. Копия в промпте редактируется независимо.</span>
+            </div>
+            @if (OriginalProfileId is not null)
+            {
+                <p class="muted">
+                    Открытые чаты сохранят свой системный текст. Изменения доступа к инструментам
+                    применятся со следующего хода. Персональный промпт задаётся в настройках агента.
+                </p>
+                <div class="toolbar">
+                    @foreach (var session in Supervisor.Sessions.Where(s => s.Agent.ProfileId == OriginalProfileId))
+                    {
+                        <button class="btn" @onclick="() => ComparePrompt(session)">
+                            Сравнить с чатом · @session.Agent.Name (@session.Agent.Id.Value)
+                        </button>
+                    }
+                </div>
+                @if (ComparedPrompt is { } snapshot)
+                {
+                    <details open>
+                        <summary>Снимок системного сообщения · @snapshot.Agent ·
+                            @(snapshot.Personal ? "персональный" : "из истории") ·
+                            @(snapshot.Text == ProfileFormSystemPrompt ? "совпадает с черновиком" : "отличается от черновика")
+                        </summary>
+                        <pre class="diff">@(snapshot.Text.Length == 0 ? "(нет сообщения)" : snapshot.Text)</pre>
+                    </details>
+                }
+            }
+            <div class="form-grid">
+                <label class="field" title="Белый список тулзов через запятую (имена из реестра: shell, read_file, grep, ...). Пусто — доступны все.">
+                    Разрешённые тулзы (через запятую; пусто = все)
+                    <textarea rows="3" @bind="ProfileFormAllowed"></textarea>
+                </label>
+                <label class="field" title="Чёрный список тулзов через запятую — имеет приоритет над белым.">
+                    Запрещённые тулзы (через запятую)
+                    <textarea rows="3" @bind="ProfileFormDenied"></textarea>
+                </label>
+                <label class="field" title="Поиск по схеме вместо прямой передачи всех определений. Минимум 2 незакреплённых операции.">
+                    Поиск MCP от числа тулз (0 — выключен)
+                    <input type="number" min="0" @bind="ProfileFormMcpThreshold" />
+                </label>
+                <label class="field">
+                    Всегда показывать схемы MCP (server_tool через запятую, доступ не меняется)
+                    <input @bind="ProfileFormDirectMcp" />
+                </label>
+            </div>
+            <div class="toolbar">
+                <button class="btn btn-primary" @onclick="SaveProfile">Сохранить</button>
+                @if (OriginalProfileId is not null)
+                {
+                    <button class="btn" @onclick="SaveProfileAsDefaults"
+                            title="Сделать текущий tool-доступ новым baseline для «сброса к дефолтам»">
+                        сохранить как дефолты
+                    </button>
+                    <button class="btn" @onclick="ResetToDefaults"
+                            title="Сбросить tool-доступ роли к baseline">
+                        сбросить к дефолтам
+                    </button>
+                    @if (ProfileLoader.HasDefault(OriginalProfileId))
+                    {
+                        <button class="btn btn-danger" @onclick="RestoreProfileDefault"
+                                title="Перезаписать профиль кодовым дефолтом (промпт, тулзы, лимиты). Ваши правки будут потеряны.">
+                            @(_confirmRestoreDefault ? "точно? правки будут потеряны" : "восстановить дефолт")
+                        </button>
+                    }
+                }
+                <button class="btn" @onclick="CancelProfileEdit">Отмена</button>
+            </div>
+        </div>
+    }
+
+@code {
+    /// <summary>Сообщение пользователю: родитель показывает его в общей строке status.</summary>
+    [Parameter] public EventCallback<string> OnStatus { get; set; }
+
+    /// <summary>«Забыть» сироту из ServerPicker формы: родитель чистит все списки.</summary>
+    [Parameter] public EventCallback<string> OnForget { get; set; }
+
+    /// <summary>Deep-link ?new=1: открыть форму нового профиля один раз.</summary>
+    [Parameter] public bool StartNew { get; set; }
+
+    /// <summary>Форма открыта по deep-link: родитель сбрасывает StartNew, иначе
+    /// пересозданная вкладка (переключение на неё) сбросит черновик формы.</summary>
+    [Parameter] public EventCallback OnStartNewConsumed { get; set; }
+
+    private bool _startNewConsumed;
+
+    private ProjectContainer Proj => Projects.Active
+        ?? throw new InvalidOperationException("Проект не выбран");
+
+    private AgentSupervisor Supervisor => Proj.Supervisor;
+
+    protected override void OnParametersSet()
+    {
+        base.OnParametersSet();
+        if (StartNew && !_startNewConsumed)
+        {
+            _startNewConsumed = true;
+            StartNewProfile();
+            _ = OnStartNewConsumed.InvokeAsync();
+        }
+    }
+
+    private async Task SetStatusAsync(string value) => await OnStatus.InvokeAsync(value);
+
+    /// <summary>Убрать сервер из черновика формы (родитель дергает через @ref при
+    /// «забыть» сироту — иначе форма вернёт забытый Id при сохранении).</summary>
+    public void RemoveFromDraft(string serverId) =>
+        ProfileFormServerPreference = [.. ProfileFormServerPreference
+            .Where(id => !string.Equals(id, serverId, StringComparison.Ordinal))];
+
+
+    private bool EditingProfile;
+    private string? OriginalProfileId;
+
+    /// <summary>
+    /// ROLE_TOOL_ACCESS: источник для «создать роль как копию» (StartCopyProfile).
+    /// При сохранении новой роли stance берётся отсюда, baseline = доступ на момент создания.
+    /// </summary>
+    private AgentProfile? copySource;
+    private string ProfileFormId = "";
+    private string ProfileFormName = "";
+    private string ProfileFormRole = "";
+    private string ProfileFormSystemPrompt = "";
+    private string ProfileFormResultContract = "";
+    private string PromptWithContract =>
+        ProfilePrompt.WithContract(ProfileFormSystemPrompt, ProfileFormResultContract);
+
+    private (string Agent, bool Personal, string Text)? ComparedPrompt;
+
+    private void ComparePrompt(AgentSession session)
+    {
+        // У открытой сессии промпт мог остаться от предыдущей редакции профиля.
+        var system = session.ConversationSnapshot().FirstOrDefault(m => m.Role == ChatRole.System);
+        ComparedPrompt = ($"{session.Agent.Name} ({session.Agent.Id.Value})", session.Agent.SystemPromptOverride is not null, system?.Content ?? "");
+    }
+
+    private string ProfileFormAllowed = "";
+    private string ProfileFormDenied = "";
+    private int ProfileFormMcpThreshold;
+    private string ProfileFormDirectMcp = "";
+    private IReadOnlyList<string> ProfileFormServerPreference = [];
+    private bool ProfileFormSoftServerPreference;
+    private string ProfileFormColor = "";
+    private int ProfileFormMaxEmptyRerolls = 2;
+    private bool ProfileFormStopOnFailure;
+    private int ProfileFormMaxTokens = 4096;
+    private AgentLimits ProfileFormLimits = new();
+
+    private void StartNewProfile()
+    {
+        EditingProfile = true;
+        ComparedPrompt = null;
+        OriginalProfileId = null;
+        copySource = null;
+        _confirmRestoreDefault = false;
+        ProfileFormId = "";
+        ProfileFormName = "";
+        ProfileFormRole = "";
+        ProfileFormSystemPrompt = "";
+        ProfileFormResultContract = "";
+        ProfileFormAllowed = "";
+        ProfileFormDenied = "";
+        ProfileFormMcpThreshold = 0;
+        ProfileFormDirectMcp = "";
+        ProfileFormServerPreference = [];
+        ProfileFormSoftServerPreference = false;
+        ProfileFormColor = "";
+        ProfileFormMaxEmptyRerolls = 2;
+        ProfileFormStopOnFailure = false;
+        ProfileFormMaxTokens = 4096;
+        ProfileFormLimits = new AgentLimits();
+    }
+
+    private void StartEditProfile(AgentProfile profile)
+    {
+        EditingProfile = true;
+        OriginalProfileId = profile.Id;
+        copySource = null;
+        _confirmRestoreDefault = false;
+        ProfileFormId = profile.Id;
+        ProfileFormName = profile.Name;
+        FillProfileFormFields(profile);
+    }
+
+    /// <summary>
+    /// ROLE_TOOL_ACCESS: создать новую роль как копию существующей (шаблон). Форма
+    /// предзаполняется от источника, но Id/Name пустые (юзер задаёт новые); при сохранении
+    /// создаётся новый профиль со stance от источника и baseline = доступ на момент создания.
+    /// Три базовые роли (директор/менеджер/воркер) — основные источники-шаблоны.
+    /// </summary>
+    private void StartCopyProfile(AgentProfile source)
+    {
+        EditingProfile = true;
+        OriginalProfileId = null;
+        copySource = source;
+        _confirmRestoreDefault = false;
+        ProfileFormId = "";
+        ProfileFormName = "";
+        FillProfileFormFields(source);
+    }
+
+    /// <summary>Заполняет поля формы профиля (кроме Id/Name) от профиля-источника.</summary>
+    private void FillProfileFormFields(AgentProfile profile)
+    {
+        ProfileFormRole = profile.Role?.ToString() ?? "";
+        ComparedPrompt = null;
+        ProfileFormSystemPrompt = profile.SystemPrompt;
+        ProfileFormResultContract = profile.ResultContract;
+        ProfileFormAllowed = string.Join(", ", profile.AllowedTools);
+        ProfileFormDenied = string.Join(", ", profile.DeniedTools);
+        ProfileFormMcpThreshold = profile.McpSearchThreshold;
+        ProfileFormDirectMcp = string.Join(", ", profile.DirectMcpTools);
+        ProfileFormServerPreference = [.. profile.ServerPreference];
+        ProfileFormSoftServerPreference = profile.SoftServerPreference;
+        ProfileFormColor = profile.Color ?? "";
+        ProfileFormMaxEmptyRerolls = profile.Limits.MaxEmptyRerolls;
+        ProfileFormStopOnFailure = profile.Limits.StopOnToolFailure;
+        ProfileFormMaxTokens = profile.Limits.MaxTokens;
+        ProfileFormLimits = CloneLimits(profile.Limits);
+    }
+
+    private void CancelProfileEdit()
+    {
+        EditingProfile = false;
+        _confirmRestoreDefault = false;
+    }
+
+    private Task SaveProfile() => SaveProfileCore(setBaselineAsDefault: false);
+
+    /// <summary>ROLE_TOOL_ACCESS: «сохранить как новые дефолты» — baseline ← текущий доступ.</summary>
+    private Task SaveProfileAsDefaults() => SaveProfileCore(setBaselineAsDefault: true);
+
+    private async Task SaveProfileCore(bool setBaselineAsDefault)
+    {
+        var id = (OriginalProfileId ?? ProfileFormId).Trim();
+        if (id.Length == 0 || id.Any(char.IsWhiteSpace))
+        {
+            await OnStatus.InvokeAsync("Ошибка: Id профиля обязателен (без пробелов).");
+            return;
+        }
+
+        if (!ProfileStore.IsValidId(id))
+        {
+            await OnStatus.InvokeAsync("Ошибка: Id профиля — только латиница, цифры, '-' и '_' (используется как имя файла).");
+            return;
+        }
+
+        if (OriginalProfileId is null && Supervisor.Profiles.ContainsKey(id))
+        {
+            await OnStatus.InvokeAsync($"Ошибка: профиль '{id}' уже существует.");
+            return;
+        }
+
+        // CHAT_STYLE_EDGES (волна 3): цвет — строго #rrggbb или пусто.
+        // Битое значение не сохраняем молча (профиль — конфиг пользователя).
+        if (!string.IsNullOrWhiteSpace(ProfileFormColor)
+            && ChatStyle.SanitizeColor(ProfileFormColor) is null)
+        {
+            await OnStatus.InvokeAsync("Ошибка: цвет профиля — hex вида #rrggbb или пусто.");
+            return;
+        }
+
+        // Лимит рероллов: -1 — «без лимита», остальное — положительное. 0 и
+        // значения глубже -1 — мусор (поле подсвечено красной рамкой): не
+        // сохраняем молча, иначе -5 превратился бы в -1 (профиль стал бы
+        // безлимитным). Потолок ходов — глобальный (Рантайм), не профильный.
+        if (ProfileFormMaxEmptyRerolls is 0 or < -1)
+        {
+            await OnStatus.InvokeAsync("Ошибка: макс. рероллов пустого ответа — положительное значение или -1 (без лимита).");
+            return;
+        }
+
+        // Существующий профиль (null для нового): при пересохранении не теряем stance/baseline.
+        Supervisor.Profiles.TryGetValue(OriginalProfileId ?? "", out var existing);
+
+        var profile = new AgentProfile
+        {
+            Id = id,
+            Name = string.IsNullOrWhiteSpace(ProfileFormName) ? id : ProfileFormName.Trim(),
+            Role = ParseRole(ProfileFormRole),
+            SystemPrompt = ProfileFormSystemPrompt,
+            ResultContract = ProfileFormResultContract,
+            AllowedTools = SettingsFormHelpers.ParseToolList(ProfileFormAllowed),
+            DeniedTools = SettingsFormHelpers.ParseToolList(ProfileFormDenied),
+            McpSearchThreshold = Math.Max(0, ProfileFormMcpThreshold),
+            DirectMcpTools = SettingsFormHelpers.ParseToolList(ProfileFormDirectMcp),
+            // ROLE_TOOL_ACCESS: форма не редактирует stance/baseline — при пересохранении
+            // существующего профиля не теряем их (иначе «запретить всё» из каталога перевернётся).
+            Stance = existing?.Stance,
+            ToolBaseline = existing?.ToolBaseline,
+            ServerPreference = [.. ProfileFormServerPreference],
+            SoftServerPreference = ProfileFormSoftServerPreference && ProfileFormServerPreference.Count > 0,
+            Color = ChatStyle.SanitizeColor(ProfileFormColor),
+            Limits = new AgentLimits
+            {
+                // Валидация выше: -1 («без лимита») или положительное.
+                MaxEmptyRerolls = ProfileFormMaxEmptyRerolls,
+                StopOnToolFailure = ProfileFormStopOnFailure,
+                MaxTokens = Math.Max(1, ProfileFormMaxTokens),
+                // Цепочка семплера редактируется SamplerChain-ом (ProfileFormLimits).
+                Temperature = ProfileFormLimits.Temperature,
+                TopP = ProfileFormLimits.TopP,
+                TopK = ProfileFormLimits.TopK,
+                PresencePenalty = ProfileFormLimits.PresencePenalty,
+                FrequencyPenalty = ProfileFormLimits.FrequencyPenalty,
+                RepetitionPenalty = ProfileFormLimits.RepetitionPenalty,
+                MinP = ProfileFormLimits.MinP,
+                Seed = ProfileFormLimits.Seed,
+                ReasoningEffort = ProfileFormLimits.ReasoningEffort,
+                EnableThinking = ProfileFormLimits.EnableThinking,
+                PreserveThinking = ProfileFormLimits.PreserveThinking,
+            },
+        };
+
+        // ROLE_TOOL_ACCESS: новая роль — baseline = доступ на момент создания (чтобы
+        // «сброс к дефолтам» работал с рождения); при копировании stance — от источника.
+        if (OriginalProfileId is null)
+        {
+            if (copySource is not null)
+            {
+                profile.Stance = copySource.Stance;
+            }
+
+            profile.ToolBaseline = ToolPolicy.CaptureBaseline(profile);
+        }
+        else if (setBaselineAsDefault)
+        {
+            // «Сохранить как новые дефолты»: baseline ← текущий доступ (правки формы включены).
+            profile.ToolBaseline = ToolPolicy.CaptureBaseline(profile);
+        }
+
+        // ROLE_TOOL_ACCESS: снапшот текущих тулз для подсказки «N новых тулз»
+        // (обновляется при каждом сохранении — «сохранение = подтвердил текущее состояние»).
+        profile.ToolSnapshot = CurrentToolNames();
+
+        ProfileStore.Save(Paths.ProfilesDirectory, profile);
+        Supervisor.RegisterProfile(profile);
+        await OnStatus.InvokeAsync(setBaselineAsDefault
+            ? $"Профиль '{id}' сохранён; текущий доступ — новые дефолты."
+            : $"Профиль '{id}' сохранён.");
+        EditingProfile = false;
+        copySource = null;
+    }
+
+    /// <summary>
+    /// ROLE_TOOL_ACCESS: сброс tool-доступа роли к baseline (фолбэк на директора, если
+    /// baseline нет). Мутирует живой профиль в Supervisor.Profiles + персистит; форму
+    /// перезаполняем от сброшенного профиля.
+    /// </summary>
+    private async Task ResetToDefaults()
+    {
+        if (OriginalProfileId is null
+            || !Supervisor.Profiles.TryGetValue(OriginalProfileId, out var profile))
+        {
+            return;
+        }
+
+        Supervisor.Profiles.TryGetValue(DefaultProfiles.Director, out var director);
+        ToolPolicy.ResetToBaseline(profile, director);
+        ProfileStore.Save(Paths.ProfilesDirectory, profile);
+        StartEditProfile(profile);
+        await OnStatus.InvokeAsync($"Профиль '{profile.Id}': tool-доступ сброшен к дефолтам.");
+    }
+
+    /// <summary>
+    /// «Восстановить дефолт» — перезаписать файл профиля кодовым дефолтом
+    /// (ProfileLoader.RestoreDefault). Двухшаговое подтверждение (паттерн проекта —
+    /// NodeSettingsModal/ToolCatalog): первый клик взводит, второй выполняет.
+    /// После восстановления живой реестр подменяется дефолтом, форма — перезаполняется.
+    /// </summary>
+    private bool _confirmRestoreDefault;
+
+    private async Task RestoreProfileDefault()
+    {
+        if (OriginalProfileId is not { } id)
+        {
+            return;
+        }
+
+        if (!_confirmRestoreDefault)
+        {
+            _confirmRestoreDefault = true;
+            return;
+        }
+
+        _confirmRestoreDefault = false;
+        if (!ProfileLoader.RestoreDefault(Paths.ProfilesDirectory, id))
+        {
+            return;
+        }
+
+        var restored = ProfileLoader.Load(Paths.ProfilesDirectory)
+            .FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.Ordinal));
+        if (restored is not null)
+        {
+            // Живой реестр — дефолтом: запущенные агенты подхватят новый промпт
+            // со следующего хода (та же семантика, что при сохранении).
+            Supervisor.RegisterProfile(restored);
+            StartEditProfile(restored);
+            await OnStatus.InvokeAsync($"Профиль '{id}' восстановлен к кодовому дефолту.");
+        }
+    }
+
+    /// <summary>
+    /// Имена тулз текущей модели (реестр активного проекта + терминальные) — для
+    /// снапшота роли (ROLE_TOOL_ACCESS «N новых тулз»).
+    /// </summary>
+    private List<string> CurrentToolNames() =>
+        [.. Proj.ToolRegistry.Definitions.Select(d => d.Name)
+            .Concat(TerminalTools.Definitions.Select(d => d.Name))];
+
+    private async Task DeleteProfile(string id)
+    {
+        ProfileStore.Delete(Paths.ProfilesDirectory, id);
+        Supervisor.UnregisterProfile(id);
+        await OnStatus.InvokeAsync($"Профиль '{id}' удалён (запущенные агенты сохраняют профиль до рестарта).");
+    }
+
+    private async Task ReloadProfiles()
+    {
+        var loaded = ProfileLoader.Load(
+            Paths.ProfilesDirectory, message => _ = OnStatus.InvokeAsync($"Предупреждение: {message}"));
+        Supervisor.SyncProfiles(loaded);
+        await OnStatus.InvokeAsync($"С диска загружено профилей: {loaded.Count}.");
+    }
+
+
+    /// <summary>Копия лимитов профиля в форму (редактируем снимок, не живой профиль).</summary>
+    private static AgentLimits CloneLimits(AgentLimits l) => new()
+    {
+        StopOnToolFailure = l.StopOnToolFailure,
+        MaxEmptyRerolls = l.MaxEmptyRerolls,
+        Temperature = l.Temperature,
+        MaxTokens = l.MaxTokens,
+        TopP = l.TopP,
+        TopK = l.TopK,
+        PresencePenalty = l.PresencePenalty,
+        FrequencyPenalty = l.FrequencyPenalty,
+        RepetitionPenalty = l.RepetitionPenalty,
+        MinP = l.MinP,
+        Seed = l.Seed,
+        EnableThinking = l.EnableThinking,
+        PreserveThinking = l.PreserveThinking,
+        ReasoningEffort = l.ReasoningEffort,
+    };
+
+    /// <summary>Роль спавна: пусто = null (вывод из Id профиля), иначе enum.</summary>
+    private static AgentRole? ParseRole(string value) =>
+        Enum.TryParse<AgentRole>(value, ignoreCase: true, out var role) ? role : null;
+
+}

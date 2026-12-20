@@ -25,6 +25,9 @@ public static class ToolbarWidgetRegistry
             new("menu", "Меню «⋮»", ToolbarSide.Right, true, 2),
             new("collapse", "Свернуть/развернуть", ToolbarSide.Right, true, 3),
             new("openchat", "Полный чат", ToolbarSide.Right, true, 4),
+            // Быстрые приоритеты: попап со SlotPriority + ServerPicker Ordered.
+            // Выключен по дефолту — опция, а не шум в каждом хедере.
+            new("priorities", "Приоритеты (быстрые)", ToolbarSide.Right, false, 5),
         ],
         [AgentsCard] =
         [

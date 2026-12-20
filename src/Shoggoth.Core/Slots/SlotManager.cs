@@ -183,7 +183,6 @@ public sealed partial class SlotManager
         string baseUrl,
         string model,
         int maxParallel,
-        int priority,
         int contextLimit = 0,
         int outputLimit = 0,
         string? apiKey = null,
@@ -205,7 +204,6 @@ public sealed partial class SlotManager
                 BaseUrl = baseUrl,
                 Model = model,
                 MaxParallel = maxParallel,
-                Priority = priority,
                 ContextLimit = contextLimit,
                 OutputLimit = outputLimit,
                 ApiKey = newApiKey,
@@ -253,22 +251,6 @@ public sealed partial class SlotManager
     }
 
     /// <summary>
-    /// Приоритет gateway-эндпоинта: URL/ключ/слоты приходят из шлюза, а приоритет
-    /// («куда и что отправлять первым») — решение владельца. Сохраняется между
-    /// снимками шлюза вместе с endpoint'ом.
-    /// </summary>
-    public bool SetGatewayPriority(string id, int priority)
-    {
-        lock (_gate)
-        {
-            var endpoint = _endpoints.Find(e => e.Id == id);
-            if (endpoint is null || !endpoint.GatewayManaged) return false;
-            endpoint.Priority = priority;
-            return true;
-        }
-    }
-
-    /// <summary>
     /// Переименовать endpoint (правка Id в UI): объект заменяется с новым Id,
     /// здоровье и шлюз слотов переезжают под новый ключ — состояние (Down-счётчики,
     /// активные аренды шлюза) сохраняется. Возвращает false, если старый Id не
@@ -291,7 +273,6 @@ public sealed partial class SlotManager
                 BaseUrl = old.BaseUrl,
                 Model = old.Model,
                 MaxParallel = old.MaxParallel,
-                Priority = old.Priority,
                 ContextLimit = old.ContextLimit,
                 OutputLimit = old.OutputLimit,
                 ApiKey = old.ApiKey,
@@ -314,20 +295,19 @@ public sealed partial class SlotManager
     }
 
     /// <summary>
-    /// Выбрать endpoint: пиннутый (если доступен) либо лучший по приоритету.
-    /// Пиннутый упал — fallback на доступный (аренда слотов, §5.2).
-    /// Выключенный вручную (SERVER_TOGGLE) недоступен всегда: и как пиннутый
-    /// (→ fallback), и как авто-кандидат.
+    /// Выбрать endpoint: пиннутый (если доступен) либо первый в авто-порядке
+    /// пула (свободные слоты вперёд, затем Id). Пиннутый упал — fallback на
+    /// доступный (аренда слотов, §5.2). Выключенный вручную (SERVER_TOGGLE)
+    /// недоступен всегда: и как пиннутый (→ fallback), и как авто-кандидат.
     ///
-    /// AUTO (и fallback) дополнительно учитывают ЗАНЯТОСТЬ слотов: среди
-    /// доступных endpoint'ов предпочтительны те, у которых есть свободная
-    /// ёмкость шлюза — иначе авто-агент сидит в очереди насыщенного
-    /// приоритетного сервера, хотя на другом endpoint'е слоты свободны
-    /// (DESIGN §5.2: «выбор сервера агента ограничен доступными слотами»).
-    /// Пиннинг при этом остаётся жёстким предпочтением: пиннутый сервер
-    /// занят — очередь НА НЁМ (решение владельца: пиннутый сервер выбран
-    /// осознанно, ради его модели). Если свободных нет ни у кого — очередь
-    /// у приоритетного (прежнее поведение).
+    /// AUTO (и fallback) учитывают ЗАНЯТОСТЬ слотов: среди доступных
+    /// endpoint'ов предпочтительны те, у которых есть свободная ёмкость шлюза
+    /// — иначе авто-агент сидит в очереди насыщенного сервера, хотя на другом
+    /// endpoint'е слоты свободны (DESIGN §5.2: «выбор сервера агента ограничен
+    /// доступными слотами»). Пиннинг при этом остаётся жёстким предпочтением:
+    /// пиннутый сервер занят — очередь НА НЁМ (решение владельца: пиннутый
+    /// сервер выбран осознанно, ради его модели). Если свободных нет ни у
+    /// кого — очередь у первого в авто-порядке.
     /// </summary>
     public ServerEndpoint ResolveEndpoint(string? pinnedServerId)
     {
@@ -348,14 +328,21 @@ public sealed partial class SlotManager
 
     private ServerEndpoint Baseline(string? pin, out ServerEndpoint[] ordered, TurnRequirements? requirements = null)
     {
+        // Авто-порядок пула: прямые серверы раньше гейтвея, внутри группы —
+        // свободные слоты вперёд, затем Id. Гейтвей первым нельзя: его занятость
+        // живёт в удалённом пуле устройств, а не в локальном гейте (Active=0
+        // при занятом устройстве), а цикл ниже запускается только когда
+        // primary — прямой сервер. Это авто-путь (preference пуст): ранжирование
+        // непустого мягкого списка делает SelectFromPreference, а здесь — только пул.
         ordered = _endpoints.Where(IsAvailable)
-            .OrderByDescending(e => e.Priority)
+            .OrderBy(e => e.ExactRouting)
+            .ThenByDescending(HasFreeSlot)
             .ThenBy(e => e.Id, StringComparer.Ordinal).ToArray();
         var primary = ordered.FirstOrDefault(e => e.Id == pin)
             ?? ordered.FirstOrDefault()
             ?? throw new InvalidOperationException("Нет доступных LLM endpoint'ов (все Down/выключены или список пуст)");
         if (primary.ExactRouting || primary.Id == pin) return primary;
-        // Если приоритетный прямой сервер занят, у шлюза проверяем и физическое место.
+        // Если первый прямой сервер занят, у шлюза проверяем и физическое место.
         // Первая модель шлюза остаётся исходной для проверки группы замен.
         ServerEndpoint? gateway = null;
         foreach (var route in ordered)
@@ -505,34 +492,42 @@ public sealed partial class SlotManager
 
     /// <summary>
     /// Endpoint'а для агента с приоритетами серверов (SERVER_PREFERENCE):
-    /// preference null/пусто — авто (свободные слоты + глобальный Priority,
-    /// как <see cref="ResolveEndpoint"/> с null); непусто — идём по списку в
-    /// порядке согласно <paramref name="strategy"/>. <paramref name="skipBusy"/>
-    /// — считать Busy пропуском (переходить к следующему). Если ничего не
+    /// preference null/пусто — авто по свободным слотам (как
+    /// <see cref="ResolveEndpoint"/> с null); непусто — идём по списку в порядке
+    /// согласно <paramref name="strategy"/>. <paramref name="skipBusy"/> —
+    /// считать Busy пропуском (переходить к следующему). Если ничего не
     /// подошло — null: агент ЖДЁТ, без фолбэка на авто (решение владельца: юзер
     /// знает, какая модель нужна задаче; тихая подмена ломает ожидание).
-    /// <paramref name="requirements"/> — требования хода для проверки кандидата
-    /// (null — мягкая проверка: только наличие модели).
+    /// <paramref name="soft"/> — мягкий список (нода/профиль/глобал): после
+    /// перечисленных оценивается пул остальных серверов (свободные слоты
+    /// вперёд), поэтому null возвращается только если не подошёл никто.
+    /// <paramref name="requirements"/>
+    /// — требования хода для проверки кандидата (null — мягкая проверка:
+    /// только наличие модели).
     /// </summary>
     public ServerEndpoint? TryResolveFromPreference(
         IReadOnlyList<string>? preference,
         TurnRequirements? requirements = null,
         CompactionStrategy strategy = CompactionStrategy.CompressOnFirstMatch,
-        bool skipBusy = false) =>
-        SelectFromPreference(preference, requirements, strategy, skipBusy, current: null);
+        bool skipBusy = false,
+        bool soft = false) =>
+        SelectFromPreference(preference, requirements, strategy, skipBusy, soft, current: null);
 
     private ServerEndpoint? SelectFromPreference(IReadOnlyList<string>? preference, TurnRequirements? requirements,
-        CompactionStrategy strategy, bool skipBusy, SlotLeaseLlmClient? current)
+        CompactionStrategy strategy, bool skipBusy, bool soft, SlotLeaseLlmClient? current)
     {
         lock (_gate)
         {
             if (preference is null || preference.Count == 0)
             {
-                var available = _endpoints.Where(IsAvailable).ToList();
-                var withFreeSlot = available.Where(HasFreeSlot).ToList();
-                return (withFreeSlot.Count > 0 ? withFreeSlot : available)
-                    .OrderByDescending(endpoint => endpoint.Priority)
-                    .ThenBy(endpoint => endpoint.Id, StringComparer.Ordinal)
+                // Авто по свободным слотам — как ResolveEndpoint(null), но
+                // без device-routing Baseline: прямые раньше гейтвея (его
+                // занятость живёт в удалённом пуле устройств, а не в локальном
+                // гейте — HasFreeSlot для него врёт), затем Id.
+                return _endpoints.Where(IsAvailable)
+                    .OrderBy(e => e.ExactRouting)
+                    .ThenByDescending(HasFreeSlot)
+                    .ThenBy(e => e.Id, StringComparer.Ordinal)
                     .FirstOrDefault();
             }
 
@@ -544,11 +539,25 @@ public sealed partial class SlotManager
                 position.TryAdd(preference[i], i);
             }
 
-            // Оцениваем кандидатов в порядке списка (skipBusy: Busy → Skip).
-            var evaluated = _endpoints
+            var listed = _endpoints
                 .Where(e => position.ContainsKey(e.Id))
                 .OrderBy(e => position[e.Id])
-                .ThenBy(e => e.Id, StringComparer.Ordinal)
+                .ThenBy(e => e.Id, StringComparer.Ordinal);
+            // Мягкий список: перечисленные первыми, затем пул остальных —
+            // список ранжирует, а не ограничивает. Пул — как авто-порядок
+            // Baseline: прямые раньше гейтвея (его занятость живёт в удалённом
+            // пуле устройств, а не в локальном гейте — HasFreeSlot для него
+            // врёт), внутри группы свободные слоты вперёд, затем Id.
+            var ordered = soft
+                ? listed.Concat(_endpoints
+                    .Where(e => !position.ContainsKey(e.Id))
+                    .OrderBy(e => e.ExactRouting)
+                    .ThenByDescending(HasFreeSlot)
+                    .ThenBy(e => e.Id, StringComparer.Ordinal))
+                : listed;
+
+            // Оцениваем кандидатов в порядке (skipBusy: Busy → Skip).
+            var evaluated = ordered
                 .Select(e => (Endpoint: e, Verdict: ApplySkipBusy(EvaluateCandidate(e, requirements, current, out _), skipBusy)))
                 .ToArray();
 
@@ -589,9 +598,9 @@ public sealed partial class SlotManager
     /// ретраи хода трактуют его как «сервер недоступен»).
     /// </summary>
     public ServerEndpoint ResolveEndpointFromPreference(IReadOnlyList<string>? preference, TurnRequirements? requirements = null,
-        CompactionStrategy strategy = CompactionStrategy.CompressOnFirstMatch, bool skipBusy = false)
+        CompactionStrategy strategy = CompactionStrategy.CompressOnFirstMatch, bool skipBusy = false, bool soft = false)
     {
-        var endpoint = TryResolveFromPreference(preference, requirements, strategy, skipBusy);
+        var endpoint = TryResolveFromPreference(preference, requirements, strategy, skipBusy, soft);
         if (endpoint is not null)
         {
             return endpoint;
@@ -605,14 +614,14 @@ public sealed partial class SlotManager
     }
 
     /// <summary>Клиент для агента с приоритетами серверов (см. <see cref="TryResolveFromPreference"/>).</summary>
-    public ILlmClient ResolveFromPreference(IReadOnlyList<string>? preference, int slotPriority = 0, string? agentId = null, TurnRequirements? requirements = null) =>
-        Wrap(ResolveEndpointFromPreference(preference, requirements), slotPriority, agentId);
+    public ILlmClient ResolveFromPreference(IReadOnlyList<string>? preference, int slotPriority = 0, string? agentId = null, TurnRequirements? requirements = null, bool soft = false) =>
+        Wrap(ResolveEndpointFromPreference(preference, requirements, soft: soft), slotPriority, agentId);
 
     /// <summary>Endpoint + клиент для агента с приоритетами серверов.</summary>
     public (ServerEndpoint Endpoint, ILlmClient Client) ResolveWithEndpointFromPreference(
-        IReadOnlyList<string>? preference, int slotPriority, string? agentId = null, TurnRequirements? requirements = null)
+        IReadOnlyList<string>? preference, int slotPriority, string? agentId = null, TurnRequirements? requirements = null, bool soft = false)
     {
-        var endpoint = ResolveEndpointFromPreference(preference, requirements);
+        var endpoint = ResolveEndpointFromPreference(preference, requirements, soft: soft);
         return (endpoint, Wrap(endpoint, slotPriority, agentId));
     }
 
@@ -628,23 +637,23 @@ public sealed partial class SlotManager
     public TurnSlotLease AcquireTurnLeaseFromPreference(
         IReadOnlyList<string>? preference, int slotPriority, string? agentId = null,
         TurnRequirements? requirements = null,
-        CompactionStrategy strategy = CompactionStrategy.CompressOnFirstMatch, bool skipBusy = false)
+        CompactionStrategy strategy = CompactionStrategy.CompressOnFirstMatch, bool skipBusy = false, bool soft = false)
     {
         // Авто (явного списка нет) — полный device-routing #73: Baseline/SelectExact
         // с подменой внутри групп совместимости. Preference-режим — ниже.
         if (preference is null || preference.Count == 0)
         {
             var auto = AcquireTurnLease(null, slotPriority, agentId, requirements);
-            auto.Selection = (strategy, skipBusy);
+            auto.Selection = (strategy, skipBusy, false);
             return auto;
         }
 
-        var endpoint = ResolveEndpointFromPreference(preference, requirements, strategy, skipBusy);
-        return AcquirePreferredEndpoint(endpoint, slotPriority, agentId, requirements, (strategy, skipBusy));
+        var endpoint = ResolveEndpointFromPreference(preference, requirements, strategy, skipBusy, soft);
+        return AcquirePreferredEndpoint(endpoint, slotPriority, agentId, requirements, (strategy, skipBusy, soft));
     }
 
     private TurnSlotLease AcquirePreferredEndpoint(ServerEndpoint endpoint, int slotPriority, string? agentId,
-        TurnRequirements? requirements, (CompactionStrategy Strategy, bool SkipBusy) selection,
+        TurnRequirements? requirements, (CompactionStrategy Strategy, bool SkipBusy, bool Soft) selection,
         SlotLeaseLlmClient? current = null)
     {
         lock (_gate)
@@ -735,11 +744,12 @@ public sealed partial class SlotManager
 
     /// <summary>
     /// Endpoint + клиент из РАЗРЕШЁННОГО списка (фоновые джобы, BACKGROUND_JOBS.md).
-    /// Пустой/null список (авто) — лучший доступный по глобальному <see cref="ServerEndpoint.Priority"/>.
-    /// Непустой список — первый доступный в порядке списка (порядок = приоритет,
-    /// задаётся перетаскиванием в селекторе); если в списке нет доступного сервера —
-    /// null и джоба ждёт (это НЕ отказ, попытка не тратится): список — ограничение,
-    /// на авто он не падает.
+    /// Пустой/null список (авто) — первый доступный в авто-порядке пула
+    /// (свободные слоты вперёд, затем Id). Непустой список — первый доступный
+    /// в порядке списка (порядок = приоритет, задаётся перетаскиванием в
+    /// селекторе); если в списке нет доступного сервера — null и джоба ждёт
+    /// (это НЕ отказ, попытка не тратится): список — ограничение, на авто он
+    /// не падает.
     /// </summary>
     public (ServerEndpoint Endpoint, ILlmClient Client)? TryResolveFromAllowed(
         IReadOnlyList<string>? allowedIds, int slotPriority, string? actorId = null)
@@ -749,18 +759,22 @@ public sealed partial class SlotManager
         {
             if (allowedIds is null || allowedIds.Count == 0)
             {
-                // Авто: явного списка нет — выбор по глобальному приоритету.
+                // Авто: явного списка нет — авто-порядок пула (как Baseline:
+                // прямые раньше гейтвея — его занятость живёт в удалённом пуле
+                // устройств, а не в локальном гейте; внутри группы свободные
+                // слоты вперёд, затем Id).
                 endpoint = _endpoints
                     .Where(IsAvailable)
-                    .OrderByDescending(e => e.Priority)
+                    .OrderBy(e => e.ExactRouting)
+                    .ThenByDescending(HasFreeSlot)
                     .ThenBy(e => e.Id, StringComparer.Ordinal)
                     .FirstOrDefault();
             }
             else
             {
                 // Явный whitelist: приоритет = позиция в списке (порядок из
-                // селектора), а не глобальный Priority. Позиции кладём в словарь
-                // (первое вхождение побеждает) — IReadOnlyList.IndexOf нет.
+                // селектора). Позиции кладём в словарь (первое вхождение
+                // побеждает) — IReadOnlyList.IndexOf нет.
                 var position = new Dictionary<string, int>(StringComparer.Ordinal);
                 for (var i = 0; i < allowedIds.Count; i++)
                 {
@@ -936,18 +950,20 @@ public sealed partial class SlotManager
 
         internal TurnRequirements? Requirements => _client.Requirements;
         internal string? RequestedPin { get; init; }
-        internal (CompactionStrategy Strategy, bool SkipBusy) Selection { get; set; }
+        internal (CompactionStrategy Strategy, bool SkipBusy, bool Soft) Selection { get; set; }
 
-        internal TurnSlotLease ForPreference(IReadOnlyList<string> preference, int slotPriority, string? agentId)
+        internal TurnSlotLease ForPreference(IReadOnlyList<string> preference, int slotPriority, string? agentId, bool soft = false)
         {
             lock (_owner._gate)
             {
+                var selection = (Strategy: Selection.Strategy, SkipBusy: Selection.SkipBusy, Soft: soft);
                 var target = _owner.SelectFromPreference(
-                    preference, Requirements, Selection.Strategy, Selection.SkipBusy, _client);
+                    preference, Requirements, selection.Strategy, selection.SkipBusy, selection.Soft, _client);
                 if (target is null) return this;
                 if (target != Endpoint)
-                    return _owner.AcquirePreferredEndpoint(target, slotPriority, agentId, Requirements, Selection, _client);
+                    return _owner.AcquirePreferredEndpoint(target, slotPriority, agentId, Requirements, selection, _client);
 
+                Selection = selection;
                 // При переходе из AUTO та же модель теперь выбрана явно.
                 _client.Substitute = false;
                 return this;
@@ -955,15 +971,15 @@ public sealed partial class SlotManager
         }
 
         internal bool CanReuseForTurn(IReadOnlyList<string>? preference, TurnRequirements requirements,
-            CompactionStrategy strategy, bool skipBusy)
+            CompactionStrategy strategy, bool skipBusy, bool soft = false)
         {
             lock (_owner._gate)
             {
                 if (preference is not null &&
-                    _owner.SelectFromPreference(preference, requirements, strategy, skipBusy, _client) != Endpoint)
+                    _owner.SelectFromPreference(preference, requirements, strategy, skipBusy, soft, _client) != Endpoint)
                     return false;
                 if (!CanReuse(requirements, preference is null ? null : ServerId)) return false;
-                Selection = (strategy, skipBusy);
+                Selection = (strategy, skipBusy, soft);
                 return true;
             }
         }

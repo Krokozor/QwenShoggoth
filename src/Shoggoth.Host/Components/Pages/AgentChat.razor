@@ -100,7 +100,7 @@ else
             <button type="button" class="btn btn-xs ws-server-pin-btn"
                     title="Серверы для ходов этого чата: — = сервер выбирает сам (профиль/глобал); голова списка легла — ходы уходят на следующий доступный. Переключение во время хода действует со следующего шага генерации — останавливать ход не нужно"
                     @onclick="() => serverMenuOpen = !serverMenuOpen">
-                🖥 @(session.Agent.ServerPreference is { Count: > 0 } pref ? ServerLabel(pref[0]) : "авто")
+                🖥 @(session.Agent.ServerPreference is { Count: > 0 } pref ? ServerDisplay.ById(Slots, pref[0]) : "авто")
                 <span class="caret">▾</span>
             </button>
             @if (serverMenuOpen)
@@ -1622,7 +1622,10 @@ else
         serverMenuOpen = false;
         try
         {
-            Supervisor.SetServerPreference(session.Agent.Id, ids.Count == 0 ? null : ids);
+            // Мягкость сохраняем: быстрый Single-пикер меняет только список,
+            // а не режим (пустой список флаг сам сбрасывает SetServerPreference).
+            Supervisor.SetServerPreference(session.Agent.Id, ids.Count == 0 ? null : ids,
+                session.Agent.SoftServerPreference);
         }
         catch (InvalidOperationException)
         {
@@ -1632,14 +1635,6 @@ else
         }
     }
 
-    /// <summary>Отображаемое имя сервера по его Id (локальный оверрайд или Id + модель).</summary>
-    private string ServerLabel(string serverId)
-    {
-        var endpoint = Slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
-        return endpoint is null ? serverId : ServerDisplay.Label(endpoint, Slots.ModelProfiles.Find(endpoint));
-    }
-
-    /// <summary>«Забыть» сироту в селекторе: сервер вычищается из всех списков и пинов.</summary>
     private void ForgetServer(string serverId) => ServerRefs.Forget(serverId);
 
     /// <summary>

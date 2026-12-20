@@ -43,7 +43,7 @@
             <input @bind="spawnName" placeholder="Имя (пусто = id профиля)" />
             <input type="number" @bind="spawnSlotPriority"
                    title="Приоритет серверных слотов: при нехватке слотов агенты с большим приоритетом обслуживаются раньше"
-                   placeholder="Приоритет слотов (больше = выше)" />
+                   placeholder="Приоритет внутри слота (больше = выше)" />
             @* Серверы не задаём: новый агент наследует приоритеты профиля
                (SERVER_PREFERENCE), оверрайд — гранулярная настройка ноды. *@
             <button class="btn btn-primary" @onclick="SpawnAgent">Спавнить</button>
@@ -178,7 +178,7 @@ else
                         <button class="btn btn-xs ws-server-pin-btn"
                                 title="Выберите сервер для чата. «Авто» возвращает настройки профиля или общие приоритеты. Кнопка питания разрешает или запрещает выбор сервера во всех чатах. Смена выбора не прерывает текущую генерацию."
                                 @onclick="() => ToggleServerMenu(id)">
-                            🖥 @(session.Agent.ServerPreference is { Count: > 0 } headPref ? ServerLabel(headPref[0]) : "авто")
+                            🖥 @(session.Agent.ServerPreference is { Count: > 0 } headPref ? ServerDisplay.ById(Slots, headPref[0]) : "авто")
                             <span class="caret">▾</span>
                         </button>
                         @if (ui.ServerMenuOpen)
@@ -197,7 +197,7 @@ else
                     </div>
                     <input type="number" class="slot-priority-input"
                            value="@session.Agent.SlotPriority"
-                           title="Приоритет на серверные слоты: больше = выше (Enter — применить)"
+                           title="Приоритет внутри слота: больше = выше в очереди на слот (Enter — применить)"
                            @onchange="e => OnPriorityChange(e, session)" />
                     @* Меню «⋮» — операции над чатом и панелями (паритет с меню
                        ноды /workspace): настройки, копирование/сохранение, память,
@@ -478,6 +478,7 @@ else
                    Locked="@(SettingsSession?.Agent.Locked ?? false)"
                    SlotPriority="@(SettingsSession?.Agent.SlotPriority ?? 0)"
                    ServerPreference="@(SettingsSession?.Agent.ServerPreference)"
+                   SoftServerPreference="@(SettingsSession?.Agent.SoftServerPreference ?? false)"
                    ProfileServerPreference="@(SettingsSession?.Profile.ServerPreference ?? [])"
                    GlobalServerPreference="@Supervisor.ServerPreference.AllowedEndpoints"
                    CurrentParentId="@SettingsSession?.Agent.SpawnedBy?.Value"
@@ -977,7 +978,10 @@ else
     {
         try
         {
-            Supervisor.SetServerPreference(session.Agent.Id, ids.Count == 0 ? null : ids);
+            // Мягкость сохраняем: быстрый Single-пикер меняет только список,
+            // а не режим (пустой список флаг сам сбрасывает SetServerPreference).
+            Supervisor.SetServerPreference(session.Agent.Id, ids.Count == 0 ? null : ids,
+                session.Agent.SoftServerPreference);
         }
         catch (InvalidOperationException)
         {
@@ -1001,13 +1005,6 @@ else
 
         Slots.SetEnabled(command.Id, command.Enabled);
         ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
-    }
-
-    /// <summary>Отображаемое имя сервера по его Id (локальный оверрайд или Id + модель).</summary>
-    private string ServerLabel(string serverId)
-    {
-        var endpoint = Slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
-        return endpoint is null ? serverId : ServerDisplay.Label(endpoint, Slots.ModelProfiles.Find(endpoint));
     }
 
     // — Полки инструментов (TOOL_SHELVES): бейдж карточки + тумблеры меню «⋮» —
@@ -1110,11 +1107,12 @@ else
             }
         }
 
-        if (!SameServerPreference(session.Agent.ServerPreference, payload.ServerPreference))
+        if (!SameServerPreference(session.Agent.ServerPreference, payload.ServerPreference)
+            || session.Agent.SoftServerPreference != payload.SoftServerPreference)
         {
             try
             {
-                Supervisor.SetServerPreference(id, payload.ServerPreference);
+                Supervisor.SetServerPreference(id, payload.ServerPreference, payload.SoftServerPreference);
             }
             catch (InvalidOperationException ex)
             {

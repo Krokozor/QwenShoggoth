@@ -33,4 +33,12 @@ public static class ServerDisplay
         var model = VisibleModel(endpoint, profile);
         return model is null ? name : $"{name} · {model}";
     }
+
+    /// <summary>Лейбл по Id endpoint'а; неизвестный Id возвращается как есть
+    /// (сирота списка приоритетов не должна ронять UI).</summary>
+    public static string ById(SlotManager slots, string id)
+    {
+        var endpoint = slots.Endpoints.FirstOrDefault(e => e.Id == id);
+        return endpoint is null ? id : Label(endpoint, slots.ModelProfiles.Find(endpoint));
+    }
 }

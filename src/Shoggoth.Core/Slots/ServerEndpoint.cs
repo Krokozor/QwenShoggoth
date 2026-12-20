@@ -33,9 +33,6 @@ public sealed class ServerEndpoint
     /// <summary>Максимум параллельных генераций (SlotManager не знает internals сервера — §5.2).</summary>
     public int MaxParallel { get; set; } = 4;
 
-    /// <summary>Приоритет выбора при нескольких доступных endpoint'ах (больше — раньше).</summary>
-    public int Priority { get; set; }
-
     /// <summary>
     /// Лимит контекста модели в токенах (0 — неизвестен). Экстра-информация
     /// о ресурсе: сколько контекста сервер физически держит (аналог

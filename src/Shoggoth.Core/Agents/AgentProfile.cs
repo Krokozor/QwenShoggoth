@@ -82,9 +82,18 @@ public sealed class AgentProfile
     /// Приоритеты серверов (SERVER_PREFERENCE): упорядоченный список Id
     /// endpoint'ов, порядок = приоритет; пусто — авто (глобальные настройки).
     /// Дефолт для спавнящихся агентов; нода может оверрайдить
-    /// (<see cref="Agent.ServerPreference"/>).
+    /// (<see cref="Agent.ServerPreference"/>). При
+    /// <see cref="SoftServerPreference"/> список мягкий («авто, порядок из
+    /// списка»): перечисленные первыми, остальные — после, по свободным слотам.
     /// </summary>
     public List<string> ServerPreference { get; set; } = [];
+
+    /// <summary>
+    /// Мягкий ли <see cref="ServerPreference"/> («авто, порядок из списка»).
+    /// Имеет смысл только при непустом списке; жёсткий (дефолт) — только
+    /// перечисленные, иначе ожидание.
+    /// </summary>
+    public bool SoftServerPreference { get; set; }
 
     /// <summary>
     /// Легаси-пин (старые профили): одиночный Id сервера. Мигрирует в

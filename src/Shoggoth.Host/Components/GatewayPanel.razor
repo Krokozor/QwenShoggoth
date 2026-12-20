@@ -3,62 +3,127 @@
 @inject RoutingConfig Routing
 @inject SlotManager Slots
 
-<div class="panel">
-    <h3>Подключение шлюза</h3>
-    <p class="muted">Укажите общий адрес /v1 и ключ харнеса. Шлюз и участники пула получат контекст направленных им запросов.</p>
-    <div class="form-grid">
-        <label>URL <input @bind="url" placeholder="https://host/gpu/v1" /></label>
-        <label>Ключ харнеса <input type="password" autocomplete="off" @bind="key" /></label>
-    </div>
-    <div class="toolbar">
-        <button class="btn" disabled="@busy" @onclick="Connect">Проверить и подключить</button>
-        @if (Gateway.Status.Url.Length > 0)
-        {
-            <button class="btn" disabled="@busy" @onclick="Disconnect">Забыть шлюз</button>
-        }
+@* Две секции: «Шлюз» (подключение и его сведения) и «Модели шлюза» (список и
+   настройки профилей). Сведения — сырой ответ текущего шлюза, попап. *@
+
+<section class="panel gateway-section">
+    <div class="gateway-head">
+        <div>
+            <h2>Шлюз</h2>
+            <p class="muted">Подключение к шлюзу GPU: общий адрес /v1 и ключ харнеса.</p>
+        </div>
+        <span class="gateway-head-actions">
+            @if (IsConnected)
+            {
+                <button class="btn btn-icon" type="button" @onclick="OpenDetails">Сведения о серверах и моделях</button>
+                <span class="badge badge-ok">подключён</span>
+            }
+            else
+            {
+                <span class="badge badge-down">не подключён</span>
+            }
+        </span>
     </div>
 
-    <label class="checkbox-row">
-        <input type="checkbox" checked="@Routing.Compatibility" disabled="@busy" @onchange="SetCompatibility" />
-        Режим совместимости со старым шлюзом (общая очередь без выбора устройства)
-    </label>
-    <strong>Шлюз GPU</strong>
-    <span class="muted">@Gateway.Status.Message</span>
-    @if (Gateway.Status.Url.Length > 0)
+    @if (IsConnected && !showForm)
     {
-        <div><code>@Gateway.Status.Url</code></div>
+        @* Подключено: форма схлопнута в статус-полоску, таблица моделей — во второй секции. *@
+        <div class="gateway-status">
+            <span class="gateway-dot on" aria-hidden="true"></span>
+            <code>@Gateway.Status.Url</code>
+            <span class="muted">@Gateway.Status.Message</span>
+            <span class="gateway-status-actions">
+                <label class="gateway-compat" title="Режим совместимости со старым шлюзом: общая очередь без выбора устройства">
+                    <input type="checkbox" checked="@Routing.Compatibility" disabled="@busy" @onchange="SetCompatibility" />
+                    Совместимость
+                </label>
+                <button class="btn btn-icon" type="button" disabled="@busy" @onclick="OpenEditForm">Изменить</button>
+                <button class="btn btn-icon" type="button" disabled="@busy" @onclick="Disconnect">Забыть шлюз</button>
+            </span>
+        </div>
+    }
+    else
+    {
+        <div class="gateway-connect">
+            <label class="gw-url">URL
+                <input @bind="url" placeholder="https://host/gpu/v1" />
+            </label>
+            <label class="gw-key">Ключ харнеса
+                <input type="password" autocomplete="off" @bind="key" />
+            </label>
+            <button class="btn btn-primary" type="button" disabled="@busy" @onclick="Connect">Проверить и подключить</button>
+            @if (IsConnected)
+            {
+                <button class="btn" type="button" disabled="@busy" @onclick="CancelEditForm">Отмена</button>
+            }
+        </div>
+    }
+
+    @if (error.Length > 0) { <p class="message">@error</p> }
+</section>
+
+@if (IsConnected)
+{
+    <section class="panel gateway-section">
+        <div class="gateway-head">
+            <div>
+                <h2>Модели шлюза</h2>
+                <p class="muted">Снимок шлюза, обновляется каждые 5 с. Клик по строке — настройки профиля модели.</p>
+            </div>
+            <span class="muted">@Gateway.Status.Models.Count шт.</span>
+        </div>
+
         @if (Routing.GatewayEnabled && Gateway.Status.Models.Count == 0)
         {
             <p class="muted">Сейчас нет доступных моделей. Список обновится автоматически.</p>
         }
         else if (Gateway.Status.Models.Count > 0)
         {
-            <table class="data-table">
-                <thead><tr><th>Модель и ID для пина</th><th>Свободно слотов</th><th>В очереди</th><th>Свободно мест ожидания</th><th>Контекст</th><th></th></tr></thead>
+            <table class="data-table gateway-table">
+                <thead><tr><th>Модель и ID для пина</th><th>Свободно слотов</th><th>Очередь</th><th>Контекст</th></tr></thead>
                 <tbody>
                 @foreach (var m in Gateway.Status.Models)
                 {
-                    <tr><td>@m.Model<br/><code>@m.Id</code>
-                        @foreach (var server in m.Providers ?? [])
-                        {
-                            <div class="muted">@server.Caption</div>
-                        }
-                    </td><td>@m.Free / @m.Physical</td>
-                        <td>@m.Queued / @m.QueueLimit</td><td>@m.QueueFree</td><td>@m.Context</td>
-                        <td><button class="btn" @onclick="() => editingGateway = m.Id">профиль</button></td></tr>
+                    @* Вся строка — кнопка настроек профиля модели: клик открывает EndpointEditor
+                       ниже таблицы (отдельной кнопки «профиль» больше нет). *@
+                    <tr class="gateway-row @(editingGateway == m.Id ? "selected" : "")"
+                        tabindex="0" role="button" title="Нажмите, чтобы настроить профиль модели"
+                        aria-label="Настройки модели @m.Model"
+                        @onclick="() => editingGateway = m.Id"
+                        @onkeydown="(e => OnGatewayRowKey(e, m.Id))">
+                        <td>
+                            <strong>@m.Model</strong>
+                            <span class="gateway-edit-hint">⚙ настроить</span>
+                            <br /><code>@m.Id</code>
+                            @foreach (var server in m.Providers ?? [])
+                            {
+                                <div class="muted">@server.Caption</div>
+                            }
+                        </td>
+                        <td>
+                            @m.Free / @m.Physical
+                            <div class="slot-bar" aria-hidden="true">
+                                <span style="width:@(m.Physical > 0 ? m.Free * 100 / m.Physical : 0)%"></span>
+                            </div>
+                        </td>
+                        <td>@m.Queued / @m.QueueLimit <span class="muted">· свободно @m.QueueFree</span></td>
+                        <td>@m.Context.ToString("N0")</td>
+                    </tr>
                 }
                 </tbody>
             </table>
             <p class="muted">
-                В адресном режиме строка — на владельца: у каждого свои слоты, профиль и приоритет.
-                В режиме совместимости несколько моделей одного сервера делят слот и очередь.
+                Слоты, очередь и контекст — снимок шлюза, обновляются сами. Клик по строке
+                открывает профиль модели: отображаемое имя, описание и лимиты.
+                @if (Routing.Compatibility)
+                {
+                    <text>Режим совместимости: шлюз отдаёт общую очередь — модели одного сервера делят слоты и очередь.</text>
+                }
+                else
+                {
+                    <text>Адресная отправка: у каждой строки свои слоты и очередь.</text>
+                }
             </p>
-            <button type="button" class="btn" disabled="@busy" @onclick="ShowServers">Сведения о серверах и моделях</button>
-            @if (serverDetails.Length > 0)
-            {
-                <button type="button" class="btn" @onclick="() => serverDetails = string.Empty">Скрыть</button>
-                <pre style="max-height:24rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere">@serverDetails</pre>
-            }
             @if (editingGateway is not null
                   && Slots.Endpoints.FirstOrDefault(e => e.Id == editingGateway) is { } gwEndpoint)
             {
@@ -66,9 +131,45 @@
                                 OnClosed="() => editingGateway = null" />
             }
         }
-    }
-    @if (error.Length > 0) { <p class="message">@error</p> }
-</div>
+    </section>
+}
+
+@if (showDetails)
+{
+    <div class="modal-overlay" @onclick="CloseDetails">
+        <div class="modal gateway-details-modal" @onclick:stopPropagation="true" role="dialog" aria-label="Сведения о серверах и моделях">
+            <div class="modal-head">
+                <h3>Сведения о серверах и моделях</h3>
+                <button class="btn btn-icon" type="button" title="Закрыть" @onclick="CloseDetails">✕</button>
+            </div>
+            <p class="muted">
+                Сырой ответ <code>@Gateway.Status.Url/servers</code> текущего шлюза —
+                устройства, модели и их возможности. Только для диагностики:
+                на маршрутизацию и настройки не влияет.
+            </p>
+            @if (detailsBusy)
+            {
+                <p class="muted">Загрузка…</p>
+            }
+            else if (detailsError.Length > 0)
+            {
+                <p class="message">@detailsError</p>
+            }
+            else if (serverDetails.Length > 0)
+            {
+                <pre class="gateway-details-pre">@serverDetails</pre>
+            }
+            else
+            {
+                <p class="muted">Нет данных.</p>
+            }
+            <div class="modal-actions">
+                <button class="btn" type="button" disabled="@detailsBusy" @onclick="LoadDetails">Обновить</button>
+                <button class="btn btn-primary" type="button" @onclick="CloseDetails">Закрыть</button>
+            </div>
+        </div>
+    </div>
+}
 
 @code {
     private string url = "";
@@ -76,11 +177,19 @@
     private string error = "";
     private bool busy;
     private string serverDetails = "";
+    private string detailsError = "";
+    private bool detailsBusy;
+    private bool showDetails;
     private string? editingGateway;
+    // Форма подключения раскрыта: всегда — пока шлюз не подключён, при «Изменить» — для правки.
+    private bool showForm;
+
+    private bool IsConnected => Gateway.Status.Url.Length > 0;
 
     protected override void OnInitialized()
     {
         url = Gateway.Status.Url;
+        showForm = !IsConnected;
         Gateway.Changed += OnChange;
         Routing.Changed += OnChange;
     }
@@ -93,6 +202,54 @@
         Routing.Changed -= OnChange;
     }
 
+    private void OpenEditForm()
+    {
+        url = Gateway.Status.Url;
+        key = "";
+        error = "";
+        showForm = true;
+    }
+
+    private void CancelEditForm()
+    {
+        url = Gateway.Status.Url;
+        key = "";
+        error = "";
+        showForm = false;
+    }
+
+    private async Task OpenDetails()
+    {
+        showDetails = true;
+        detailsError = "";
+        await LoadDetails();
+    }
+
+    private void CloseDetails() => showDetails = false;
+
+    private async Task LoadDetails()
+    {
+        // Параллельные загрузки гонятся: первая завершившаяся гасит detailsBusy
+        // и её результат перетирает вторая (или наоборот — ошибка поверх успеха).
+        if (detailsBusy) return;
+        detailsBusy = true;
+        detailsError = "";
+        serverDetails = "";
+        try { serverDetails = await Gateway.GetServersAsync(); }
+        catch (Exception) { detailsError = "Не удалось получить сведения. Обновите шлюз до версии 1.2 или проверьте соединение."; }
+        finally { detailsBusy = false; }
+    }
+
+    /// <summary>Строка модели как кнопка: Enter открывает профиль. Пробел не
+    /// берём: KeyboardEventArgs не подавляет дефолтный скролл страницы.</summary>
+    private void OnGatewayRowKey(KeyboardEventArgs e, string id)
+    {
+        if (e.Key == "Enter")
+        {
+            editingGateway = id;
+        }
+    }
+
     private void SetCompatibility(ChangeEventArgs args)
     {
         error = "";
@@ -101,22 +258,12 @@
         catch (Exception) { error = "Не удалось записать режим шлюза."; }
     }
 
-    private async Task ShowServers()
-    {
-        busy = true;
-        error = "";
-        serverDetails = "";
-        try { serverDetails = await Gateway.GetServersAsync(); }
-        catch (Exception) { error = "Не удалось получить сведения. Обновите шлюз до версии 1.2 или проверьте соединение."; }
-        finally { busy = false; }
-    }
-
     private async Task Connect()
     {
         busy = true;
         error = "";
         serverDetails = "";
-        try { await Gateway.ConfigureAsync(url, key); key = ""; }
+        try { await Gateway.ConfigureAsync(url, key); key = ""; showForm = false; }
         catch (ArgumentException ex) { error = ex.Message; }
         catch (Exception) { error = "Не удалось подключиться. Проверьте адрес, ключ харнеса и доступ к конфигурации."; }
         finally { busy = false; }
@@ -124,8 +271,11 @@
 
     private async Task Disconnect()
     {
+        busy = true;
         serverDetails = "";
-        try { await Gateway.DisconnectAsync(); error = ""; }
+        showDetails = false;
+        try { await Gateway.DisconnectAsync(); error = ""; url = ""; key = ""; showForm = true; }
         catch (Exception) { error = "Не удалось изменить конфигурацию шлюза."; }
+        finally { busy = false; }
     }
 }

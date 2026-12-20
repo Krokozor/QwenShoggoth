@@ -1,0 +1,667 @@
+@inject ConfigPaths Paths
+@inject SlotManager Slots
+@inject RoutingConfig Routing
+@inject GatewayDiscovery Gateway
+@inject ServerReferenceService ServerRefs
+@inject ServerPreferenceOptions ServerPref
+@inject HostRuntimeOptions HostOptions
+    <div class="toolbar route-bar">
+        <span class="route-group">
+            <button type="button" class="btn route-pick @(ServerSub == 0 ? "btn-primary" : "")"
+                    aria-pressed="@(ServerSub == 0 ? "true" : "false")" @onclick="() => ServerSub = 0">
+                Напрямую
+            </button>
+            <button type="button" class="btn route-power @(Routing.DirectEnabled ? "on" : "")"
+                    title="@(Routing.DirectEnabled ? "Выключить прямые подключения: перестанут выбираться для новых запросов" : "Включить прямые подключения")"
+                    @onclick="() => SetDirect(!Routing.DirectEnabled)">
+                <svg class="power-icon" aria-hidden="true"><use href="#i-power" /></svg>
+            </button>
+        </span>
+        <span class="route-group">
+            <button type="button" class="btn route-pick @(ServerSub == 1 ? "btn-primary" : "")"
+                    aria-pressed="@(ServerSub == 1 ? "true" : "false")" @onclick="() => ServerSub = 1">
+                Гейтвей
+            </button>
+            <button type="button" class="btn route-power @(Routing.GatewayEnabled ? "on" : "")"
+                    title="@(Routing.GatewayEnabled ? "Выключить гейтвей: опрос приостановится, серверы выпадут из маршрутизации" : "Включить гейтвей")"
+                    @onclick="() => SetGateway(!Routing.GatewayEnabled)">
+                <svg class="power-icon" aria-hidden="true"><use href="#i-power" /></svg>
+            </button>
+        </span>
+        <span class="route-group">
+            <button type="button" class="btn route-pick @(ServerSub == 2 ? "btn-primary" : "")"
+                    aria-pressed="@(ServerSub == 2 ? "true" : "false")" @onclick="() => ServerSub = 2">
+                Прочее
+            </button>
+        </span>
+    </div>
+    <p class="muted route-hint">@RouteHint</p>
+
+    @if (ServerSub == 0)
+    {
+        <h3>Прямые подключения</h3>
+        <div class="toolbar">
+            <button class="btn btn-primary" @onclick="StartAddServer">+ Добавить сервер</button>
+        </div>
+        <table class="data-table">
+            <thead>
+            <tr>
+                <th>Id</th><th>Base URL</th><th>Модель</th>
+                <th title="Позиция в глобальном списке серверов (Настройки → Серверы → Прочее). Вне списка — только в мягком режиме, после перечисленных, по свободным слотам; в жёстком списке не выбираются.">В списке ▾</th>
+                <th>Слотов</th>
+                <th title="Занятые слоты / ёмкость и очередь ожидания — живой снимок маршрутизации.">Занято</th>
+                <th>Лимиты (ctx/out)</th><th>Зрение</th><th>Статус</th><th></th>
+            </tr>
+            </thead>
+            <tbody>
+            @foreach (var endpoint in Slots.Endpoints.Where(e => !e.GatewayManaged)
+                         .OrderBy(e => GlobalOrderPosition(e.Id) ?? int.MaxValue)
+                         .ThenBy(e => e.Id, StringComparer.Ordinal))
+            {
+                var enabled = endpoint.Enabled;
+                <tr>
+                    <td><code title="@endpoint.Id">@ServerDisplay.Name(endpoint, Slots.ModelProfiles.Find(endpoint))</code></td>
+                    <td>@endpoint.BaseUrl</td>
+                    <td>@(string.IsNullOrEmpty(endpoint.Model) ? "—" : endpoint.Model)</td>
+                    <td>@(GlobalOrderPosition(endpoint.Id) is { } pos ? $"#{pos}" : "—")</td>
+                    <td>@endpoint.MaxParallel</td>
+                    <td class="muted" title="Занятые слоты / ёмкость; очередь ожидания.">
+                        @{ var gate = Slots.GetGate(endpoint.Id); }
+                        @if (gate is null)
+                        {
+                            <text>—</text>
+                        }
+                        else
+                        {
+                            @($"{gate.Active}/{gate.Capacity}")
+                            @if (gate.WaitCount > 0)
+                            {
+                                <text> · очередь @gate.WaitCount</text>
+                            }
+                        }
+                    </td>
+                    <td class="muted">
+                        @(endpoint.ContextLimit > 0 ? endpoint.ContextLimit.ToString("N0") : "—")
+                        /
+                        @(endpoint.OutputLimit > 0 ? endpoint.OutputLimit.ToString("N0") : "—")
+                    </td>
+                    <td>
+                        @if (endpoint.Vision)
+                        {
+                            <span class="badge badge-ok" title="Сервер поддерживает мультимодальные запросы — картинки уходят модели как есть.">зрение</span>
+                        }
+                        else
+                        {
+                            <span class="badge badge-down" title="Нет зрения: картинки заменяются текстовой заглушкой ([изображение недоступно: …]) — модель их не видит. Включите галочкой «Зрение» в форме правки.">нет зрения</span>
+                        }
+                    </td>
+                    <td>
+                        @if (!enabled)
+                        {
+                            <span class="badge badge-down"
+                                  title="Сервер выключен вручную (SERVER_TOGGLE): не выбирается ни в авто-режиме, ни для пиннинга; агенты с пином на него ушли на доступные серверы.">
+                                выключен
+                            </span>
+                        }
+                        <span class="badge @(Slots.GetState(endpoint.Id) == EndpointState.Up ? "badge-ok" : "badge-down")">
+                            @(Slots.GetState(endpoint.Id) == EndpointState.Up ? "Up" : "Down")
+                        </span>
+                        @if (pingResults.TryGetValue(endpoint.Id, out var ping))
+                        {
+                            <span class="muted" title="@(ping.Error ?? ping.Model)">
+                                @(ping.Success ? $"{ping.LatencyMs} ms" : "ping ✗")
+                            </span>
+                        }
+                    </td>
+                    <td>
+                        @* UI-ревью 2026-12-16 → 2026-12-17: меню «⋮» убрано — субменю
+                           усложняют навигацию (и кнопка не кликалась); операции над
+                           сервером вынесены прямо в строку. *@
+                        <div class="server-row-actions">
+                            <button class="btn btn-icon" title="Ping: проверить доступность сервера"
+                                    @onclick="() => PingAsync(endpoint)">ping</button>
+                            <button class="btn btn-icon"
+                                    title="@(enabled ? "Выключить сервер: маршрутизация его не выберет" : "Включить сервер")"
+                                    @onclick="() => ToggleServerEnabled(endpoint.Id, !enabled)">
+                                @(enabled ? "выкл" : "вкл")
+                            </button>
+                            <button class="btn btn-icon" title="Правка: URL, модель, слоты, зрение, лимиты, семплер"
+                                    @onclick="() => StartEditServer(endpoint)">править</button>
+                            <button class="btn btn-icon danger" title="Удалить сервер и забыть его из всех списков"
+                                    @onclick="() => DeleteServer(endpoint.Id)">🗑</button>
+                        </div>
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+
+        @* Ветка «Напрямую» рендерит только прямые endpoint'ы (и форму добавления);
+           гейтвеевый редактор живёт в ветке «Гейтвей» — deep-link на него не должен
+           оставаться открытым после переключения суб-меню. *@
+        @if (EditorOpen && EditorEndpoint is not { GatewayManaged: true })
+        {
+            <EndpointEditor @key="@(EditorEndpoint?.Id ?? "new")" Endpoint="EditorEndpoint"
+                            OnClosed="CloseEditor" OnRenamed="OnEndpointRenamed" />
+        }
+
+        <details class="import-details">
+            <summary>Импорт конфигов (Shoggoth)</summary>
+            <p class="muted">
+                Вставь JSON из экспорта бота (<code>/provider shoggoth_config</code>) — массив
+                серверов. Серверы с уже существующими Id пропускаются, новые добавляются
+                в конфиг и сохраняются на диск.
+            </p>
+            <textarea rows="6" @bind="ImportJson"
+                      placeholder='[{"Id":"...","BaseUrl":"http://...","Model":"..."}]'></textarea>
+            <div class="toolbar">
+                <button class="btn btn-primary" @onclick="ImportServers">Импортировать</button>
+                @if (ImportJson.Length > 0)
+                {
+                    <button class="btn" @onclick="ClearImport">Очистить</button>
+                }
+            </div>
+        </details>
+    }
+    else if (ServerSub == 1)
+    {
+        <GatewayPanel />
+        @* Deep-link ?server=<гейтвеевый endpoint>: редактор открывается и здесь —
+           в ветке «Напрямую» рендерятся только прямые endpoint'ы. *@
+        @if (EditorOpen && EditorEndpoint is { GatewayManaged: true })
+        {
+            <EndpointEditor @key="EditorEndpoint.Id" Endpoint="EditorEndpoint"
+                            OnClosed="CloseEditor" />
+        }
+    }
+    else if (ServerSub == 2)
+    {
+        <div class="panel">
+            <h2>Порядок серверов (глобально)</h2>
+            <p class="muted">
+                Хвост цепочки «нода → профиль → глобал → авто» (SERVER_PREFERENCE).
+                Каждый список по умолчанию жёсткий: только перечисленные, иначе
+                ожидание. Состояние «авто, порядок из списка» делает его мягким:
+                перечисленные пробуются первыми, остальные — после, по свободным
+                слотам, и агенты не ждут. Мягкость — свойство уровня списка
+                (нода, профиль, глобал), действует на все серверы — и прямые,
+                и гейтвеевые.
+            </p>
+            <ServerPicker Mode="ServerPickerMode.Ordered"
+                          Endpoints="Slots.RoutedEndpoints"
+                          Selected="_globalServerPreference"
+                          OnSelectionChanged="ids => _globalServerPreference = ids"
+                          OnForget="ForgetGlobalOrphan"
+                          AllowDisabled="false"
+                          AllowAuto="true"
+                          AllowSoft="true"
+                          SoftMode="_globalSoft"
+                          OnSoftModeChanged="v => _globalSoft = v" />
+            <p class="muted">
+                @if (_globalServerPreference.Count == 0)
+                {
+                    <text>Сейчас: авто — выбор только по свободным слотам.</text>
+                }
+                else if (_globalSoft)
+                {
+                    <text>Сейчас: мягкий порядок (@_globalServerPreference.Count) — остальные после, по свободным слотам.</text>
+                }
+                else
+                {
+                    <text>Сейчас: жёсткий список (@_globalServerPreference.Count) — если ни один не доступен, агенты ждут.</text>
+                }
+            </p>
+            <div class="toolbar">
+                <button class="btn btn-primary" @onclick="SaveGlobalServerPreference">Сохранить</button>
+            </div>
+        </div>
+        <div class="panel">
+            <h2>Рантайм (серверно, config/settings.json)</h2>
+            <label class="checkbox-row" title="Записывать в history.jsonl полный промпт-снапшот на каждую итерацию.">
+                <input type="checkbox" @bind="SavePrompts" @bind:after="PersistSavePrompts" />
+                Сохранять снапшоты промптов (кнопка «промпт» в чате)
+            </label>
+            <p class="muted">
+                Полный промпт — копия растущего чата на каждую итерацию: запись в
+                историю раздувает history.jsonl. Дефолт — выкл. Действует на новые
+                сообщения (старые снапшоты не ретроактивны).
+            </p>
+            <label title="Сколько итераций модели (ходов) разрешено на задачу. Защита от бесконечных циклов: исчерпал — агент останавливается. Глобальный потолок — единственный: пер-профильных лимитов нет (решение владельца 2026-12-14 — пер-ролевые лимиты ходов вредят автономии). -1 — без лимита (зацикливание ловим другими способами).">
+                Макс. ходов на задачу (-1 = без лимита)
+                <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(MaxTurns))"
+                       @bind="MaxTurns" @bind:after="PersistMaxTurns" />
+            </label>
+            <label title="Сколько секунд LLM-стрим может молчать, прежде чем соединение оборвётся (зависший SSE-стрим не должен вечно держать слот). -1 = без таймаута (ждать сколько нужно; отмена хода всё равно убивает запрос). Действует на новые генерации: закэшированные клиенты подменяются.">
+                Idle-таймаут LLM-стрима, с (-1 = без таймаута)
+                <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(LlmIdleTimeout))"
+                       @bind="LlmIdleTimeout" @bind:after="PersistLlmIdleTimeout" />
+            </label>
+            <label title="Что делать с ходом при серверной ошибке (5xx) или нехватке серверных слотов (issue #48): fail-fast — падение на первой ошибке; bounded — бюджет повторов с бэкоффом; persistent — повторять, пока слот не освободится (с капом по времени).">
+                Политика ретраев хода
+                <select @bind="RetryMode" @bind:after="PersistRetryPolicy">
+                    <option value="failfast">fail-fast: падать на первой ошибке</option>
+                    <option value="bounded">bounded: бюджет повторов с бэкоффом</option>
+                    <option value="persistent">persistent: долбиться, пока слот не освободится</option>
+                </select>
+            </label>
+            @if (RetryMode == "bounded")
+            {
+                <label title="Сколько раз повторить ход при серверной ошибке / нехватке слотов, прежде чем объявить ошибку (0 = без повторов).">
+                    Бюджет повторов, шт
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(RetryMaxAttempts is >= 0 and <= 1000)"
+                           @bind="RetryMaxAttempts" @bind:after="PersistRetryPolicy" />
+                </label>
+            }
+            @if (RetryMode == "persistent")
+            {
+                <label title="Сколько минут ход долбится до освобождения слота, прежде чем объявить ошибку (кап от бесконечных циклов).">
+                    Кап persistent-ретраев, мин
+                    <input type="number" class="@SettingsFormHelpers.InvalidClass(PersistentRetryMaxMinutes is >= 1 and <= 1440)"
+                           @bind="PersistentRetryMaxMinutes" @bind:after="PersistRetryPolicy" />
+                </label>
+            }
+            <label title="База экспоненциального бэкоффа между ретраями хода, мс (200 → 400 → 800…).">
+                Бэкофф-база, мс
+                <input type="number" class="@SettingsFormHelpers.InvalidClass(RetryBackoffBaseMs is >= 1 and <= 60000)"
+                       @bind="RetryBackoffBaseMs" @bind:after="PersistRetryPolicy" />
+            </label>
+            <label title="Кэп экспоненциального бэкоффа между ретраями хода, мс.">
+                Бэкофф-кэп, мс
+                <input type="number" class="@SettingsFormHelpers.InvalidClass(RetryBackoffMaxMs is >= 1 and <= 600000)"
+                       @bind="RetryBackoffMaxMs" @bind:after="PersistRetryPolicy" />
+            </label>
+            <label title="Сколько секунд одна аренда ждёт свободного серверного слота, прежде чем ход получит SlotWaitTimeoutException (дальше решает политика ретраев).">
+                Таймаут ожидания слота, с
+                <input type="number" class="@SettingsFormHelpers.InvalidClass(SlotWaitTimeoutSeconds is >= 1 and <= 86400)"
+                       @bind="SlotWaitTimeoutSeconds" @bind:after="PersistRetryPolicy" />
+            </label>
+            <label title="Как выбирать сервер при явном списке приоритетов, если ход не влезает в контекст: «сжимать на первом» — строгий порядок (сжимаем/ждём на первом сервере, способном обслужить ход); «сначала без сжатия» — берём сервер, где полный ход влезает целиком, и лишь если такого нет — сжимаем на первом.">
+                Стратегия сжатия
+                <select @bind="CompactionStrategy" @bind:after="PersistServerSelection">
+                    <option value="compress_on_first_match">сжимать на первом (строгий порядок)</option>
+                    <option value="first_without_compaction">сначала без сжатия</option>
+                </select>
+            </label>
+            <label class="checkbox-row" title="Пропускать совместимый, но занятый сервер (нет свободного устройства) и переходить к следующему в списке приоритетов, вместо ожидания на нём. Выкл — ждём на первом (порядок свят).">
+                <input type="checkbox" @bind="SkipBusyServers" @bind:after="PersistServerSelection" />
+                Пропускать занятые серверы
+            </label>
+        </div>
+    }
+
+@code {
+    /// <summary>Сообщение пользователю (null — скрыть строку status родителя).</summary>
+    [Parameter] public EventCallback<string?> OnStatus { get; set; }
+
+    /// <summary>«Забыть» сервер: родитель чистит все списки и пины.</summary>
+    [Parameter] public EventCallback<string> OnForget { get; set; }
+
+    /// <summary>Синхронизация буфера вкладки «Фоновые задачи» при забытии/удалении.</summary>
+    [Parameter] public EventCallback<string> OnBackgroundForget { get; set; }
+
+    /// <summary>Синхронизация буфера вкладки «Фоновые задачи» при переименовании.</summary>
+    [Parameter] public EventCallback<(string, string)> OnBackgroundRename { get; set; }
+
+    /// <summary>Deep-link ?server=<id>: открыть редактор endpoint-а один раз.</summary>
+    [Parameter] public ServerEndpoint? PendingEditor { get; set; }
+
+    /// <summary>Редактор открыт по deep-link: родитель сбрасывает PendingEditor,
+    /// иначе пересозданная вкладка (переключение на неё) откроет его снова.</summary>
+    [Parameter] public EventCallback OnPendingEditorConsumed { get; set; }
+
+    private bool _pendingEditorConsumed;
+
+    protected override void OnInitialized()
+    {
+        _globalServerPreference = [.. ServerPref.AllowedEndpoints];
+        _globalSoft = ServerPref.SoftGlobal;
+        // Серверная настройка рантайма (мутабельный синглтон HostRuntimeOptions).
+        SavePrompts = HostOptions.SavePrompts;
+        LlmIdleTimeout = HostOptions.LlmStreamIdleTimeoutSeconds;
+        MaxTurns = HostOptions.MaxTurns;
+        RetryMode = RetryModes.Normalize(HostOptions.RetryMode);
+        RetryMaxAttempts = HostOptions.RetryMaxAttempts;
+        RetryBackoffBaseMs = HostOptions.RetryBackoffBaseMs;
+        RetryBackoffMaxMs = HostOptions.RetryBackoffMaxMs;
+        PersistentRetryMaxMinutes = HostOptions.PersistentRetryMaxMinutes;
+        SlotWaitTimeoutSeconds = HostOptions.SlotWaitTimeoutSeconds;
+        CompactionStrategy = CompactionStrategies.Normalize(HostOptions.CompactionStrategy);
+        SkipBusyServers = HostOptions.SkipBusyServers;
+    }
+
+    protected override void OnParametersSet()
+    {
+        base.OnParametersSet();
+        if (PendingEditor is { } endpoint && !_pendingEditorConsumed)
+        {
+            _pendingEditorConsumed = true;
+            ServerSub = endpoint.GatewayManaged ? 1 : 0;
+            EditorEndpoint = endpoint;
+            EditorOpen = true;
+            _ = OnPendingEditorConsumed.InvokeAsync();
+        }
+    }
+
+    /// <summary>«Забыть» сироту в глобальных приоритетах: чистит все списки и убирает Id
+    /// из локальной копии пикера (иначе сирота осталась бы в ней до перезагрузки).</summary>
+    private async Task ForgetGlobalOrphan(string serverId)
+    {
+        await OnForget.InvokeAsync(serverId);
+        _globalServerPreference = [.. _globalServerPreference
+            .Where(id => !string.Equals(id, serverId, StringComparison.Ordinal))];
+        if (_globalServerPreference.Count == 0)
+        {
+            _globalSoft = false;
+        }
+    }
+
+    private readonly Dictionary<string, PingResult> pingResults = new();
+    private bool EditorOpen;
+    private ServerEndpoint? EditorEndpoint;
+
+    private void StartEditServer(ServerEndpoint endpoint)
+    {
+        EditorEndpoint = endpoint;
+        EditorOpen = true;
+    }
+
+    private void StartAddServer()
+    {
+        EditorEndpoint = null;
+        EditorOpen = true;
+    }
+
+    private void CloseEditor()
+    {
+        EditorOpen = false;
+        EditorEndpoint = null;
+    }
+
+    // ── Серверы: суб-меню способов подключения ────────────────────────────
+
+    private int ServerSub;
+
+    /// <summary>Тонкая строка под суб-меню: смысл комбинации выключателей.</summary>
+    private string RouteHint => (Routing.DirectEnabled, Routing.GatewayEnabled) switch
+    {
+        (true, true) => "Маршрут выбирает пул по спискам приоритетов, пинам и свободным слотам.",
+        (true, false) => "Запросы идут на прямые серверы.",
+        (false, true) => "Для новых запросов доступны только серверы гейтвея.",
+        _ => "Ни один способ подключения не включён.",
+    };
+
+    private async Task SetDirect(bool on)
+    {
+        try { Routing.Set(on, Routing.GatewayEnabled); await OnStatus.InvokeAsync(null); }
+        catch (ArgumentException ex) { await OnStatus.InvokeAsync(ex.Message); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Переключение применено в памяти, но файл не записался: после
+            // рестарта вернётся старое состояние — скажи юзеру честно.
+            await OnStatus.InvokeAsync("Способ переключён, но routing.json не записался — проверь права на папку config.");
+        }
+    }
+
+    private async Task SetGateway(bool on)
+    {
+        if (on && Gateway.Status.Url.Length == 0)
+        {
+            await OnStatus.InvokeAsync("Сначала подключите гейтвей — откройте суб-меню «Гейтвей».");
+            return;
+        }
+        try { Routing.Set(Routing.DirectEnabled, on); await OnStatus.InvokeAsync(null); }
+        catch (ArgumentException ex) { await OnStatus.InvokeAsync(ex.Message); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            await OnStatus.InvokeAsync("Способ переключён, но routing.json не записался — проверь права на папку config.");
+        }
+    }
+
+    private async Task PingAsync(ServerEndpoint endpoint)
+    {
+        pingResults[endpoint.Id] = await LlmPing.PingAsync(
+            endpoint.BaseUrl, endpoint.Model, endpoint.ApiKey);
+    }
+
+    private async Task DeleteServer(string id)
+    {
+        Slots.RemoveEndpoint(id);
+        ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
+        pingResults.Remove(id);
+        // Ручной сервер удалён юзером — вычищаем его из всех списков и пинов
+        // (белые списки джоб, пины агентов/профилей/воркфлоу), чтобы не оставлять
+        // висячих ссылок. Гейтвеевые серверы так не чистятся: они живут снимком
+        // шлюза и могут исчезать/появляться сами — там список «живёт своей жизнью».
+        ServerRefs.Forget(id);
+        await OnBackgroundForget.InvokeAsync(id);
+        await OnStatus.InvokeAsync($"Сервер '{id}' удалён и забыт из всех списков.");
+    }
+
+    /// <summary>
+    /// Endpoint переименован в редакторе (EndpointEditor.OnRenamed): буферы
+    /// страницы — под новый Id. Без правки буфера вкладки «Фоновые задачи»
+    /// SaveBackground вернул бы старый Id обратно в background.json
+    /// (переименование затёрлось бы при первом же сохранении вкладки).
+    /// </summary>
+    private async Task OnEndpointRenamed((string OldId, string NewId) rename)
+    {
+        // Кэш ping-результатов таблицы — под новым Id.
+        if (pingResults.TryGetValue(rename.OldId, out var ping))
+        {
+            pingResults.Remove(rename.OldId);
+            pingResults[rename.NewId] = ping;
+        }
+
+        // Буфер вкладки «Фоновые задачи» — под новым Id (иначе SaveBackground
+        // вернул бы старый Id обратно в background.json).
+        await OnBackgroundRename.InvokeAsync((rename.OldId, rename.NewId));
+    }
+
+    /// <summary>
+    /// Вкл/выкл маршрутизации endpoint'а (SERVER_TOGGLE): выключенный сервер
+    /// не выбирается ни в авто-режиме, ни для пиннинга; пины на него мягко
+    /// фолбэкаются. Конфиг сохраняется — «быстро выключить» вместо удаления.
+    /// </summary>
+    private async Task ToggleServerEnabled(string id, bool turningOn)
+    {
+        var endpoint = Slots.Endpoints.FirstOrDefault(e => e.Id == id);
+        if (endpoint is null)
+        {
+            return;
+        }
+
+        Slots.SetEnabled(id, turningOn);
+        ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
+        await OnStatus.InvokeAsync($"Настройка маршрутизации для сервера '{id}' сохранена.");
+    }
+
+    // ── Импорт конфигов (экспорт бота /provider shoggoth_config) ───────────
+
+    private string ImportJson = "";
+
+    private void ClearImport() => ImportJson = "";
+
+    private async Task ImportServers()
+    {
+        if (string.IsNullOrWhiteSpace(ImportJson))
+        {
+            await OnStatus.InvokeAsync("Ошибка: вставь JSON для импорта.");
+            return;
+        }
+
+        var parsed = ServerConfigStore.TryParse(ImportJson, out var error);
+        if (parsed is null)
+        {
+            await OnStatus.InvokeAsync($"Ошибка импорта: {error}");
+            return;
+        }
+
+        var added = 0;
+        var skipped = 0;
+        foreach (var endpoint in parsed)
+        {
+            if (Slots.Endpoints.Any(e => e.Id == endpoint.Id))
+            {
+                skipped++;
+                continue;
+            }
+
+            Slots.AddEndpoint(endpoint);
+            // Цензура секретов: ключ импортированного endpoint'а — в реестр
+            // Redact'а (иначе не редактировался бы из history/inbox).
+            SecretRedactor.Register(endpoint.ApiKey);
+            added++;
+        }
+
+        if (added > 0)
+            ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
+
+        ImportJson = "";
+        await OnStatus.InvokeAsync(added > 0
+            ? $"Импортировано endpoint'ов: {added}" +
+              (skipped > 0 ? $", пропущено (уже есть): {skipped}." : ".")
+            : $"Ничего не импортировано: endpoint'ов в конфиге уже есть все ({skipped}).");
+    }
+
+    // Глобальные приоритеты серверов (SERVER_PREFERENCE): правка из UI действует
+    // немедленно — супервайзеры читают мутабельный синглтон на каждом ходе.
+    private IReadOnlyList<string> _globalServerPreference = [];
+    private bool _globalSoft;
+
+    private async Task SaveGlobalServerPreference()
+    {
+        ServerPref.AllowedEndpoints = [.. _globalServerPreference];
+        // Мягкость без списка бессмысленна: не сохраняем «липкий» флаг при
+        // пустом списке (иначе он воскреснет при добавлении первого сервера).
+        ServerPref.SoftGlobal = _globalSoft && _globalServerPreference.Count > 0;
+        ServerPreferenceStore.Save(Paths.ServerPreferenceFile, ServerPref);
+    }
+
+    /// <summary>Позиция Id в глобальном списке (1-based) или null, если вне списка.</summary>
+    private int? GlobalOrderPosition(string id)
+    {
+        var index = ServerPref.AllowedEndpoints.IndexOf(id);
+        return index >= 0 ? index + 1 : null;
+    }
+
+    private bool SavePrompts;
+    private int LlmIdleTimeout;
+    private int MaxTurns;
+
+    // Политика ретраев хода (issue #48): серверные настройки рантайма
+    // (config/settings.json), write-through в HostOptions + SlotManager.
+    private string RetryMode = "bounded";
+    private int RetryMaxAttempts;
+    private int RetryBackoffBaseMs;
+    private int RetryBackoffMaxMs;
+    private int PersistentRetryMaxMinutes;
+    private int SlotWaitTimeoutSeconds;
+
+    // Стратегия выбора серверов (SERVER_PREFERENCE): стратегия сжатия + «пропускать
+    // занятые». Рантайм-настройки (config/settings.json), write-through в HostOptions.
+    private string CompactionStrategy = "compress_on_first_match";
+    private bool SkipBusyServers;
+
+    private async Task PersistSavePrompts()
+    {
+        // Write-through: мутабельный синглтон + файл. Супервайзер читает
+        // значение при каждом ходе — действует немедленно, без рестарта.
+        HostOptions.SavePrompts = SavePrompts;
+        HostSettingsStore.Save(Paths.SettingsFile, HostOptions);
+        await OnStatus.InvokeAsync(SavePrompts
+            ? "Сохранение промптов включено (действует на новые сообщения)."
+            : "Сохранение промптов выключено.");
+    }
+
+    private async Task PersistLlmIdleTimeout()
+    {
+        if (LlmIdleTimeout is 0 or < -1)
+        {
+            await OnStatus.InvokeAsync("Ошибка: idle-таймаут LLM-стрима — положительное значение (секунды) или -1 (без таймаута).");
+            LlmIdleTimeout = HostOptions.LlmStreamIdleTimeoutSeconds; // откат поля
+            return;
+        }
+
+        // Write-through: мутабельный синглтон + файл. Фабрика клиентов читает
+        // значение при создании клиента (idle — в ключе кэша): правка действует
+        // на новые генерации, закэшированные клиенты подменяются.
+        HostOptions.LlmStreamIdleTimeoutSeconds = LlmIdleTimeout;
+        HostSettingsStore.Save(Paths.SettingsFile, HostOptions);
+        await OnStatus.InvokeAsync(LlmIdleTimeout < 0
+            ? "Idle-таймаут LLM-стрима выключен (действует на новые генерации)."
+            : $"Idle-таймаут LLM-стрима: {LlmIdleTimeout}с (действует на новые генерации).");
+    }
+
+    private async Task PersistMaxTurns()
+    {
+        if (MaxTurns is 0 or < -1)
+        {
+            await OnStatus.InvokeAsync("Ошибка: макс. ходов — положительное значение или -1 (без лимита).");
+            MaxTurns = HostOptions.MaxTurns; // откат поля
+            return;
+        }
+
+        // Write-through: мутабельный синглтон + файл. Потолок итераций читается
+        // при сборке запроса цикла (AgentSupervisor.BuildLoopRequest): правка
+        // действует со следующего хода, без рестарта.
+        HostOptions.MaxTurns = MaxTurns;
+        HostSettingsStore.Save(Paths.SettingsFile, HostOptions);
+        await OnStatus.InvokeAsync(MaxTurns < 0
+            ? "Лимит ходов выключен (действует со следующего хода)."
+            : $"Макс. ходов на задачу: {MaxTurns} (действует со следующего хода).");
+    }
+
+    private async Task PersistRetryPolicy()
+    {
+        var mode = RetryModes.Normalize(RetryMode);
+        if (RetryMaxAttempts is < 0 or > 1000)
+        {
+            await OnStatus.InvokeAsync("Ошибка: бюджет повторов — 0..1000.");
+            RetryMaxAttempts = HostOptions.RetryMaxAttempts; // откат поля
+            return;
+        }
+
+        if (RetryBackoffBaseMs is < 1 or > 60_000 || RetryBackoffMaxMs is < 1 or > 600_000)
+        {
+            await OnStatus.InvokeAsync("Ошибка: бэкофф — база 1..60000 мс, кэп 1..600000 мс.");
+            RetryBackoffBaseMs = HostOptions.RetryBackoffBaseMs;
+            RetryBackoffMaxMs = HostOptions.RetryBackoffMaxMs;
+            return;
+        }
+
+        if (PersistentRetryMaxMinutes is < 1 or > 1440)
+        {
+            await OnStatus.InvokeAsync("Ошибка: кап persistent-ретраев — 1..1440 минут.");
+            PersistentRetryMaxMinutes = HostOptions.PersistentRetryMaxMinutes;
+            return;
+        }
+
+        if (SlotWaitTimeoutSeconds is < 1 or > 86_400)
+        {
+            await OnStatus.InvokeAsync("Ошибка: таймаут ожидания слота — 1..86400 секунд.");
+            SlotWaitTimeoutSeconds = HostOptions.SlotWaitTimeoutSeconds;
+            return;
+        }
+
+        // Write-through: мутабельный синглтон + файл. Политика ретраев пишется
+        // одним набором под тем же локом, что и снапшот хода (issue #51):
+        // супервайзер снимает её на старте хода — действует со следующего хода;
+        // SlotManager читает таймаут слота при каждой аренде.
+        HostOptions.ApplyRetryPolicy(mode, RetryMaxAttempts, RetryBackoffBaseMs, RetryBackoffMaxMs, PersistentRetryMaxMinutes);
+        HostOptions.SlotWaitTimeoutSeconds = SlotWaitTimeoutSeconds;
+        Slots.SlotWaitTimeout = TimeSpan.FromSeconds(SlotWaitTimeoutSeconds);
+        HostSettingsStore.Save(Paths.SettingsFile, HostOptions);
+        RetryMode = mode; // нормализованное имя в select
+        await OnStatus.InvokeAsync($"Политика ретраев хода: {mode} (действует со следующего хода).");
+    }
+
+    private async Task PersistServerSelection()
+    {
+        var strategy = CompactionStrategies.Normalize(CompactionStrategy);
+        HostOptions.CompactionStrategy = strategy;
+        HostOptions.SkipBusyServers = SkipBusyServers;
+        HostSettingsStore.Save(Paths.SettingsFile, HostOptions);
+        CompactionStrategy = strategy; // нормализованное имя в select
+        await OnStatus.InvokeAsync($"Выбор серверов: {strategy}, пропуск занятых: {(SkipBusyServers ? "да" : "нет")} (действует со следующего хода).");
+    }
+}

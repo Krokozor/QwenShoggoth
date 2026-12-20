@@ -1779,6 +1779,8 @@
             // Оверрайды мержим: перестройка не стирает размеры пользователя.
             state.saved[id] = { ...(state.saved[id] || {}), x: p.x, y: p.y };
         });
+        // Перестройка переехала ноды — панели приоритетов едут с ними.
+        syncPrioritiesPanels();
         saveSaved();
         drawEdges();
         if (animate) {
@@ -1902,12 +1904,31 @@
         applyTransform();
     }
 
+    // Панель «приоритеты» (Workspace.razor): sibling нод в .ws-world,
+    // координаты в мировых — панорама/зум её не трогают, а драг ноды и
+    // перестройки раскладки меняют left/top ноды, поэтому панель
+    // перепривязываем к фактической позиции ноды (offsetLeft/Top).
+    // Всегда НАД нодой (transform translateY(-100%) в CSS, top = верха
+    // ноды − 8): переворота вниз нет — проверка по мировым координатам
+    // давала ложные срабатывания (нода высоко в мире, но низко на экране
+    // из-за панорамы), и панель «перескакивала» под ноду.
+    function syncPrioritiesPanels() {
+        if (!world) return;
+        world.querySelectorAll('.ws-priorities-panel').forEach((panel) => {
+            const node = world.querySelector('.ws-node[data-agent-id="' + panel.dataset.prioritiesFor + '"]');
+            if (!node) return;
+            panel.style.left = node.offsetLeft + 'px';
+            panel.style.top = (node.offsetTop - 8) + 'px';
+        });
+    }
+
     function bind() {
         // Зум колесом к курсору.
         container.addEventListener('wheel', (e) => {
             // Колесо над телом ноды (или над замком скролла на нём) скроллит
-            // чат, а не зумит канву.
-            if (e.target.closest('.ws-node-body, .ws-node-log')) return;
+            // чат, а не зумит канву. Над панелью «приоритеты» — скроллит её
+            // список серверов (ServerPicker), а не зумит канву.
+            if (e.target.closest('.ws-node-body, .ws-node-log, .ws-priorities-panel')) return;
             // Зум отменяет авто-пан спавна (animatePan) — анимация не спорит.
             if (state.panAnim) {
                 cancelAnimationFrame(state.panAnim);
@@ -1926,6 +1947,13 @@
         }, { passive: false });
 
         container.addEventListener('pointerdown', (e) => {
+            // Панель «приоритеты» живёт вне ноды (sibling в .ws-world, над
+            // шапкой), но драг ServerPicker внутри неё нельзя перехватывать:
+            // grip — <span>, а не кнопка, и ниже header-драг/панорама с
+            // setPointerCapture съели бы жест (нода уезжала бы вместо
+            // реордера списка). Отдаём жест полностью Blazor/JS пикера.
+            if (e.target.closest('.ws-priorities-panel')) return;
+
             // z-order (E): любое взаимодействие с нодой (включая кнопки внутри)
             // поднимает её наверх — до раннего выхода ниже.
             const nodeEl = e.target.closest('.ws-node');
@@ -2012,6 +2040,8 @@
                 const y = state.dragging.origY + dy;
                 state.dragging.node.style.left = x + 'px';
                 state.dragging.node.style.top = y + 'px';
+                // Открытая панель приоритетов едет вместе с нодой.
+                if (world.querySelector('.ws-priorities-panel')) syncPrioritiesPanels();
                 // Оверрайды мержим: перетаскивание не должно стирать w/h.
                 state.saved[state.dragging.id] = {
                     ...(state.saved[state.dragging.id] || {}),
@@ -2028,6 +2058,7 @@
         });
 
         container.addEventListener('pointerup', () => {
+            if (state.dragging) syncPrioritiesPanels();
             if (state.dragging && state.dragging.moved) saveSaved();
             if (state.resizing) {
                 if (state.resizing.w) {
@@ -3270,6 +3301,12 @@
         },
         fit() {
             fitView();
+        },
+        // Привязка открытых панелей «приоритеты» к фактическим позициям
+        // нод — после рендера Blazor (AutoX/AutoY — только дефолт, JS мог
+        // переопределить из сохранённой раскладки).
+        syncPrioritiesPanels() {
+            syncPrioritiesPanels();
         },
         // TEAM_SETUP волна 2: id ноды под точкой вьюпорта (clientX/clientY)
         // или null. Нужно drop-обработчику, чтобы понять — бросили на ноду

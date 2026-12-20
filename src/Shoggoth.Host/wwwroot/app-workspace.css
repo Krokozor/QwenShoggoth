@@ -1,0 +1,3081 @@
+/* ── Рабочее пространство V2: граф чатов (WORKSPACE_V2.md) ────────────── */
+
+/* Раскладка workspace: граф (слева) + правый релс с док-виджетами (справа,
+   WORKSPACE_RAIL). .ws-layout — flex-строка, заполняет content;
+   .ws-main — колонка (канва); .ws-rail-wrap — релс. */
+.ws-layout {
+    flex: 1;
+    display: flex;
+    gap: 12px;
+    min-height: 0;
+    position: relative;
+}
+
+.ws-main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    position: relative;
+}
+
+.ws-palette-hint {
+    font-size: 11px;
+    line-height: 1.35;
+}
+
+.ws-palette-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.ws-palette-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    cursor: grab;
+    user-select: none;
+}
+
+.ws-palette-item:hover { border-color: var(--accent); }
+.ws-palette-item:active { cursor: grabbing; }
+
+.ws-palette-swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    flex-shrink: 0;
+}
+
+.ws-palette-item-body {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.ws-palette-name {
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ws-palette-role {
+    font-size: 11px;
+}
+
+/* ── WORKSPACE_RAIL: правый релс — док-виджеты ────────────────────────── */
+
+/* Обёртка релса: flex-сосед .ws-main. Видима — колонка виджетов + вкладка
+   скрытия на левом краю; скрыта — только вкладка восстановления у края. */
+.ws-rail-wrap {
+    position: relative;
+    flex-shrink: 0;
+    display: flex;
+}
+
+.ws-rail-wrap.rail-hidden {
+    align-items: flex-start;
+}
+
+.ws-rail {
+    width: var(--rail-width, 264px);
+    /* Кламп ширины (WORKSPACE_RAIL #6): минимум — не уже 220px и 18vw,
+       максимум — 40vw. Ресайз окна не ломает релс без JS. */
+    min-width: max(220px, 18vw);
+    max-width: 40vw;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+/* Релс скроллится целиком; виджеты внутренних скроллов не имеют (#7). */
+.ws-rail-scroll {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-y: auto;
+    min-height: 0;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+    scrollbar-gutter: stable;
+}
+
+.ws-rail-scroll::-webkit-scrollbar { width: 8px; }
+.ws-rail-scroll::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 4px;
+}
+.ws-rail-scroll::-webkit-scrollbar-track { background: transparent; }
+
+/* Вкладка скрытия/восстановления: на левом краю релса (видимый) либо
+   самостоятельный пилюль-таб у правого края (скрытый). */
+.ws-rail-tab {
+    position: absolute;
+    left: -13px;
+    top: 12px;
+    z-index: 30;
+    width: 22px;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--muted);
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.ws-rail-tab:hover {
+    border-color: var(--accent);
+    color: var(--text);
+}
+
+.ws-rail-wrap.rail-hidden .ws-rail-tab {
+    position: static;
+    margin: 12px 0 0 4px;
+}
+
+/* Виджет: карточка (палитра дизайн-системы: var(--panel)/var(--border)). */
+.rail-widget {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.rail-widget-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    cursor: pointer;
+    user-select: none;
+}
+
+.rail-widget-head:hover {
+    background: color-mix(in srgb, var(--border) 35%, transparent);
+}
+
+.rail-widget-icon { font-size: 14px; flex-shrink: 0; }
+
+.rail-widget-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.rail-widget-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.rail-widget-chevron {
+    color: var(--muted);
+    font-size: 11px;
+    flex-shrink: 0;
+}
+
+/* Свёрнутый виджет: саммари вместо тела (контракт WORKSPACE_RAIL). */
+.rail-widget-summary {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.rail-widget-body {
+    padding: 0 10px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+/* ── KANBAN_VISIBILITY волна 2: гаечный ключ + панель настроек виджета ───── */
+
+.rail-wrench {
+    flex-shrink: 0;
+    border: none;
+    background: none;
+    padding: 2px 4px;
+    border-radius: 6px;
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.55;
+    filter: grayscale(0.4);
+}
+
+.rail-wrench:hover {
+    opacity: 1;
+    filter: none;
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+}
+
+.rail-wrench.on {
+    opacity: 1;
+    filter: none;
+}
+
+.rail-widget-settings {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--border) 18%, transparent);
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.rail-setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+}
+
+.rail-setting-label {
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+.rail-setting-row select {
+    flex: 1;
+    min-width: 0;
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 3px 6px;
+    font-size: 12px;
+}
+
+/* ── Виджет «📋 Канбан» (KANBAN_VISIBILITY волна 2) ──────────────────────── */
+
+.kanban-widget {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+/* Компакт: счётчики по статусам. */
+.kanban-counts {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.kanban-count-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 6px;
+    border-radius: 6px;
+    text-decoration: none;
+    color: var(--text);
+    font-size: 12px;
+}
+
+.kanban-count-row:hover {
+    background: color-mix(in srgb, var(--border) 35%, transparent);
+}
+
+.kanban-count-name {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.kanban-count-num {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+}
+
+/* Категории, требующие внимания (Ревью/Заблокировано при count>0). */
+.kanban-count-row.attention {
+    background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+
+.kanban-count-row.attention .kanban-count-num {
+    color: var(--warn);
+}
+
+/* Точка статуса — паритет с .col-* точками канбана. */
+.kanban-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--muted);
+}
+
+.kanban-dot.dot-InProgress { background: var(--accent); }
+.kanban-dot.dot-Review { background: var(--warn); }
+.kanban-dot.dot-Done { background: var(--ok); }
+.kanban-dot.dot-Blocked { background: var(--err); }
+
+/* Детально: список карточек по статусам (скролл внутри — длинные списки). */
+.kanban-widget.mode-detailed {
+    max-height: 320px;
+    overflow-y: auto;
+    gap: 10px;
+}
+
+.kanban-section {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.kanban-section-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    padding-bottom: 2px;
+    border-bottom: 1px solid var(--border);
+}
+
+.kanban-section-name {
+    flex: 1;
+    min-width: 0;
+}
+
+.kanban-section-count {
+    font-variant-numeric: tabular-nums;
+}
+
+.kanban-empty {
+    font-size: 11px;
+    color: var(--muted);
+    padding: 2px 6px;
+}
+
+.kanban-card {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 3px 6px;
+    border-radius: 6px;
+    text-decoration: none;
+    color: var(--text);
+    font-size: 12px;
+}
+
+.kanban-card:hover {
+    background: color-mix(in srgb, var(--border) 35%, transparent);
+}
+
+.kanban-card-id {
+    flex-shrink: 0;
+    font-size: 10px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.kanban-card-title {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ── WORKSPACE_RAIL волна 2: реордер (grip) + ресайз (кромка) ─────────── */
+
+/* Grip реордера: единственная зона, откуда можно тянуть виджет. */
+.rail-grip {
+    cursor: grab;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1;
+    padding: 2px;
+    flex-shrink: 0;
+    user-select: none;
+}
+
+.rail-grip:active { cursor: grabbing; }
+
+/* Призрак при перетаскивании — клон виджета, следует за курсором. */
+.rail-ghost {
+    position: fixed;
+    z-index: 1000;
+    pointer-events: none;
+    opacity: 0.92;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    border-radius: 8px;
+}
+
+/* Плейсхолдер — место, куда ляжет виджет (занят в потоке, сдвигает соседей). */
+.rail-placeholder {
+    border: 1px dashed var(--border);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--border) 25%, transparent);
+    flex-shrink: 0;
+}
+
+/* Ручка ресайза: левая кромка релса, на всю высоту. */
+.ws-rail-resize {
+    position: absolute;
+    left: -4px;
+    top: 0;
+    bottom: 0;
+    width: 8px;
+    cursor: col-resize;
+    z-index: 5;
+}
+
+.ws-rail-resize:hover,
+.ws-rail-resize:active {
+    background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+/* Во время перетаскивания — блокируем выделение текста и ставим курсор. */
+body.rail-resizing { cursor: col-resize; user-select: none; }
+body.rail-reordering { cursor: grabbing; user-select: none; }
+
+.ws-canvas {
+    position: relative;
+    height: calc(100vh - 180px);
+    min-height: 420px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background-color: var(--bg);
+    /* Фон канвы (workspace.js: BG_STYLES): паттерн выбирается через
+       data-ws-bg, а --ws-bg-ox/oy/size проставляет JS, когда фон привязан
+       к графу (панорама/зум); без них паттерн стоит на месте ('screen').
+       Цвета сцен canvas (пыль бездны) — тоже здесь: тема dark/light. */
+    --ws-bg-dust: rgba(148, 180, 235, 0.65);
+    --ws-bg-vignette: rgba(0, 0, 0, 0.30);
+    --ws-grid-line: color-mix(in srgb, var(--border) 55%, transparent);
+    --ws-grid-line-major: color-mix(in srgb, var(--border) 90%, transparent);
+    cursor: grab;
+    touch-action: none;
+}
+
+/* Светлая тема: пыль темнее, виньетка мягче (canvas читает эти же
+   переменные через getComputedStyle — см. bgColors в workspace.js). */
+[data-theme="light"] .ws-canvas {
+    --ws-bg-dust: rgba(60, 85, 130, 0.5);
+    --ws-bg-vignette: rgba(70, 90, 120, 0.14);
+}
+
+/* Точки — классический паттерн (бывший дефолт .ws-canvas). */
+.ws-canvas[data-ws-bg="dots"] {
+    background-image: radial-gradient(circle, var(--border) 1px, transparent 1px);
+    background-size: var(--ws-bg-size, 24px) var(--ws-bg-size, 24px);
+    background-position: var(--ws-bg-ox, 0px) var(--ws-bg-oy, 0px);
+}
+
+/* Мелкая миллиметровка-чертёж. */
+.ws-canvas[data-ws-bg="grid"] {
+    background-image:
+        linear-gradient(to right, var(--ws-grid-line) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--ws-grid-line) 1px, transparent 1px);
+    background-size: var(--ws-bg-size, 28px) var(--ws-bg-size, 28px);
+    background-position: var(--ws-bg-ox, 0px) var(--ws-bg-oy, 0px);
+}
+
+/* Каждая 10-я линия — жирнее и темнее («юбилейные» линейки миллиметровки).
+   Major-сетка = 10× шаг; общий background-position совмещает её линии с
+   минорными (каждая 10-я минорная попадает под жирную). */
+.ws-canvas[data-ws-bg="grid"][data-ws-grid-major="on"] {
+    background-image:
+        linear-gradient(to right, var(--ws-grid-line-major) 2px, transparent 2px),
+        linear-gradient(to bottom, var(--ws-grid-line-major) 2px, transparent 2px),
+        linear-gradient(to right, var(--ws-grid-line) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--ws-grid-line) 1px, transparent 1px);
+    background-size:
+        calc(var(--ws-bg-size, 28px) * 10) calc(var(--ws-bg-size, 28px) * 10),
+        calc(var(--ws-bg-size, 28px) * 10) calc(var(--ws-bg-size, 28px) * 10),
+        var(--ws-bg-size, 28px) var(--ws-bg-size, 28px),
+        var(--ws-bg-size, 28px) var(--ws-bg-size, 28px);
+    background-position: var(--ws-bg-ox, 0px) var(--ws-bg-oy, 0px);
+}
+
+/* Слой canvas-сцены (пыль бездны): под .ws-world (вставляется перед ним),
+   не перехватывает указатель. */
+.ws-bg-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+/* BIOLUMINESCENCE: в светлой теме блок биолюминесценции гаснет (фича только
+   для тёмной темы — при свете свечения не видно) + показывается приписка
+   «опция тёмной темы». Реактивно через data-theme на <html> (theme.js), без
+   ре-рендера Blazor. pointer-events гасит взаимодействие с неактивной фичей. */
+.ws-bio-note { display: none; }
+[data-theme="light"] .ws-bio-note { display: inline; }
+[data-theme="light"] .ws-bio-options {
+    opacity: 0.45;
+    pointer-events: none;
+}
+
+.ws-canvas:active { cursor: grabbing; }
+
+/* Workspace: канвас заполняет всё оставшееся место (низ страницы — фикс.
+   высота). Кап ширины снят глобально у .content, остаётся только флекс-колонка. */
+.content:has(.ws-canvas) {
+    display: flex;
+    flex-direction: column;
+    /* Канва — рабочее место: поля ужимает к краям, чтобы не «пропадало» место. */
+    padding: 10px;
+}
+
+/* Настройки, /agents и чат агента рассчитаны на растяжение (.data-table
+   width:100%, .form-grid/.agent-grid auto-fill) — кап ширины снят глобально,
+   отдельные оверрайды больше не нужны. */
+
+.content:has(.ws-canvas) .ws-canvas {
+    flex: 1;
+    height: auto;
+}
+
+.ws-world {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+    will-change: transform;
+}
+
+.ws-edges {
+    position: absolute;
+    top: 0;
+    left: 0;
+    overflow: visible;
+    pointer-events: none;
+    width: 1px;
+    height: 1px;
+}
+
+.ws-edge {
+    stroke: var(--accent);
+    stroke-width: 2;
+    opacity: 0.5;
+    fill: none; /* path-пресеты (CHAT_STYLE_EDGES волна 4): без заливки контура */
+}
+
+.ws-node {
+    position: absolute;
+    /* Дефолт = минимум: ширина не может быть уже --ws-node-min-w (иначе
+       min-width молча перебивал бы width — мёртвое объявление). */
+    width: var(--ws-node-min-w);
+    height: 420px;
+    min-width: var(--ws-node-min-w);
+    min-height: var(--ws-node-min-h);
+    display: flex;
+    flex-direction: column;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+    user-select: none;
+}
+
+.ws-node-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    cursor: grab;
+}
+
+.ws-node-header:active { cursor: grabbing; }
+
+.ws-node-title {
+    font-weight: 600;
+    flex: 0 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ws-node-title small { font-weight: 400; margin-left: 6px; }
+
+/* TEAM_SETUP: маркер «создано вручную» (корень, не директор) — «важная» нода. */
+.ws-human-marker {
+    font-size: 11px;
+    margin-right: 4px;
+    opacity: 0.85;
+}
+
+/* TEAM_SETUP: замок залоченной ноды — визуально отличается от обычных
+   (килл её не тронет; лок ставится/снимается в «Настройках ноды»). */
+.ws-lock-marker {
+    font-size: 11px;
+    margin-right: 4px;
+    opacity: 0.9;
+}
+
+/* Перенос на новую строку, а не выход за границы ноды: маркер внимания и
+   прочие кнопки никогда не наезжают друг на друга при узкой ноде. */
+.ws-header-actions { display: flex; gap: 4px; flex-wrap: wrap; margin-left: auto; }
+
+/* TOOLBAR_WIDGETS: действия над канвой в виджете правого рельса. */
+.rail-canvas-actions { display: flex; flex-direction: column; gap: 6px; }
+.rail-canvas-actions .btn { width: 100%; }
+
+/* TOOLBAR_WIDGETS: конструктор тулбара — палитра + полоса-хедер (дроп-зоны) + живое превью мок-шапки. */
+.toolbar-constructor { display: flex; flex-direction: column; gap: 12px; }
+.toolbar-constructor .tc-palette { display: flex; flex-direction: column; gap: 6px; }
+.toolbar-constructor .tc-palette-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.toolbar-constructor .tc-palette-item,
+.toolbar-constructor .tc-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel-2);
+    cursor: grab;
+}
+.toolbar-constructor .tc-item:active { cursor: grabbing; }
+.toolbar-constructor .tc-grip { color: var(--muted); }
+.toolbar-constructor .tc-item-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toolbar-constructor .tc-remove {
+    border: none; background: none; color: var(--muted); cursor: pointer; border-radius: 4px;
+}
+.toolbar-constructor .tc-remove:hover { color: var(--err); }
+
+/* Полоса-хедер: левая зона — виджеты стороны left, правая — right. */
+.toolbar-constructor .tc-bar {
+    display: flex; align-items: stretch; gap: 8px;
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 10px; background: var(--panel-2);
+}
+.toolbar-constructor .tc-bar-zone {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    flex: 1 1 0; min-width: 80px; min-height: 34px;
+    border: 1px dashed var(--border); border-radius: 6px; padding: 4px;
+}
+.toolbar-constructor .tc-zone-tag {
+    font-size: 11px; color: var(--muted); padding: 0 2px; white-space: nowrap;
+}
+.toolbar-constructor .tc-bar-empty { padding: 4px 8px; font-size: 12px; }
+
+/* Живое превью: мок хедера ноды как на канве (имя слева, виджеты справа). */
+.toolbar-constructor .tc-preview { display: flex; flex-direction: column; gap: 6px; }
+.toolbar-constructor .tc-mock-node {
+    border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+}
+.toolbar-constructor .tc-mock-header {
+    display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+    background: var(--panel-2);
+}
+.toolbar-constructor .tc-mock-title {
+    font-weight: 600; flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.toolbar-constructor .tc-mock-title small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+.toolbar-constructor .tc-mock-spacer { flex: 1; }
+.toolbar-constructor .tc-icon { line-height: 1; }
+
+/* TOOLBAR_WIDGETS: пикер стиля рёбер («Настройки → Интерфейс → Пространство»).
+   Превью переиспользует настоящие CSS-классы рёбер (ws-edge--*), поэтому
+   картинка совпадает с канвой включая ползущий пульс и свечение. */
+.edge-style-block { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.edge-style-title { font-weight: 600; }
+.edge-style-picker { display: flex; flex-wrap: wrap; gap: 8px; }
+.edge-style-card {
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    padding: 8px 10px; min-width: 120px;
+    border: 1px solid var(--border); border-radius: 8px;
+    background: var(--panel-2); cursor: pointer; color: inherit; font: inherit;
+}
+.edge-style-card:hover { border-color: var(--accent); }
+.edge-style-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.edge-style-preview { width: 150px; height: 44px; display: block; }
+.board-style-preview { width: 60px; height: 44px; display: block; }
+.edge-style-card span { font-size: 12px; color: var(--muted); }
+.edge-style-card.selected span { color: inherit; }
+.esp-node { fill: var(--muted); }
+
+/* Слайдер «Частиц» фона канвы («Пыль бездны») — строка как у
+   .attention-size-row: подписанная метка + range. */
+.bg-option-row { display: flex; align-items: center; gap: 12px 24px; flex-wrap: wrap; margin: 10px 0; }
+.bg-option-row label { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.bg-option-row input[type="range"] { width: 220px; accent-color: var(--accent); }
+
+.ws-node-body {
+    padding: 8px 10px;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+/* Обёртка лога ноды: контейнер позиционирования для замка скролла (🔒/🔓) —
+   паритет с .chat-log-wrap на странице чата агента. Забирает остаток высоты
+   ноды (flex:1), тело лога скроллится внутри неё. */
+.ws-node-log {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+/* Свёрнутая нода — прячем обёртку вместе с замком (кнопка внутри неё). */
+.ws-node.collapsed .ws-node-log { display: none; }
+
+/* Замок ноды — чуть левее края, чтобы не наезжать на скроллбар лога
+   (на странице чата он прибит к правому нижнему углу, здесь — отдельно). */
+.ws-node-log .chat-lock {
+    right: 14px;
+}
+
+/* Свёрнутая нода — только заголовок: минимумы не применяем. */
+.ws-node.collapsed { height: auto !important; min-height: 0; }
+.ws-node.collapsed .ws-node-body { display: none; }
+.ws-node.collapsed .ws-node-footer { display: none; }
+.ws-node.collapsed .ws-resize { display: none; }
+
+/* Плавный переезд нод при «Навести порядок» (workspace.js resetLayout). */
+.ws-node--moving { transition: left 0.3s ease, top 0.3s ease; }
+
+/* Пульс свежесозданной ноды: умный спавн ставит её в свободное место и
+   поднимает наверх; пульс — «вот она, новая». */
+.ws-node--spawn { animation: ws-spawn-pulse 1.6s ease-out; }
+
+@keyframes ws-spawn-pulse {
+    0% {
+        box-shadow: 0 0 0 3px var(--accent), 0 2px 8px rgba(0, 0, 0, 0.3);
+    }
+    100% {
+        box-shadow: 0 0 0 0 rgba(0, 0, 0, 0), 0 2px 8px rgba(0, 0, 0, 0.3);
+    }
+}
+
+/* ── WORKSPACE_AESTHETICS волна 2: рождение и смерть нод ─────────────────── */
+
+/* Рождение (раскадровка владельца, §4.1): щупальце выдвигается из родителя
+   (ребро — JS: drawEdges/syncSquirm) → на кончике появляется «зерно» → зерно
+   раскрывается в окно. Нода скрыта, пока растёт щупальце (~300 мс), затем
+   зерно (scale 0.06) и раскрытие с overshoot. transform-origin ставит JS —
+   точка на периметре, обращённая к родителю, поэтому окно разворачивается из
+   места соединения. --birth-delay — стаггер массового спавна (наследуется
+   контенту). Пульс-кольцо «вот она, новая» — второй анимацией в списке. */
+.ws-node--birthing {
+    --birth-delay: 0ms;
+    animation:
+        ws-birth 760ms cubic-bezier(0.34, 1.3, 0.64, 1) var(--birth-delay) both,
+        ws-spawn-pulse 1.6s ease-out var(--birth-delay);
+}
+
+.ws-node--birthing > * {
+    animation: ws-birth-content 760ms ease var(--birth-delay) both;
+}
+
+@keyframes ws-birth {
+    /* щупальце растёт — нода ещё невидима */
+    0%, 38% { transform: scale(0.06); opacity: 0; }
+    /* зерно появляется на кончике щупальца */
+    42% { transform: scale(0.06); opacity: 1; }
+    /* зерно «подержано» — читается как крошечное окошко */
+    58% { transform: scale(0.06); opacity: 1; }
+    /* раскрытие в полноценное окно (oversoot даёт cubic-bezier выше) */
+    100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes ws-birth-content {
+    0%, 60% { opacity: 0; }
+    100% { opacity: 1; }
+}
+
+/* Смерть-«оболочка» (раскадровка §4.2, симметрично рождению): окно сжимается
+   в зерно у места касания щупальца → щупальце втягивает зерно в родителя.
+   transform-origin (точку касания) и --tx/--ty (вектор «касание → якорь
+   родителя») ставит JS. Фазы: 0–40% сжатие на месте, 40–100% втягивание к
+   родителю с затуханием. Если родителя нет — tx=ty=0, сжимается и тает на месте.
+   Не рабочая нода: pointer-events none, в nodes() не попадает (нет ws-node). */
+.ws-ghost {
+    position: absolute;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+    pointer-events: none;
+    z-index: 100000;
+    overflow: hidden;
+    animation: ws-ghost-absorb 700ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+.ws-ghost-title {
+    padding: 8px 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    animation: ws-ghost-dissolve 0.2s ease both;
+}
+
+@keyframes ws-ghost-dissolve {
+    to { opacity: 0; }
+}
+
+@keyframes ws-ghost-absorb {
+    0% {
+        transform: translate(0px, 0px) scale(1);
+        opacity: 1;
+    }
+    40% {
+        /* сжато в зерно у места касания щупальца (≈280 мс) */
+        transform: translate(0px, 0px) scale(0.06);
+        opacity: 1;
+    }
+    100% {
+        /* зерно втянуто в родителя (--tx/--ty), растворяется */
+        transform: translate(var(--tx, 0px), var(--ty, 0px)) scale(0.06);
+        opacity: 0;
+    }
+}
+
+/* Временный слой «втягивающегося» щупальца смерти: копия .ws-edges (те же
+   координаты графа), но drawEdges его не чистит — щупальце доживает анимацию. */
+.ws-edges-transient {
+    position: absolute;
+    top: 0;
+    left: 0;
+    overflow: visible;
+    pointer-events: none;
+    width: 1px;
+    height: 1px;
+}
+
+/* Уменьшение движения: ни рождения, ни смерти (JS тоже их не запускает). */
+@media (prefers-reduced-motion: reduce) {
+    html:not(.motion-override) .ws-node--birthing { animation: none; }
+    html:not(.motion-override) .ws-node--birthing > * { animation: none; }
+    html:not(.motion-override) .ws-ghost { display: none; }
+    html:not(.motion-override) .ws-edges-transient { display: none; }
+}
+
+/* Тост с «Отменить» после перестройки раскладки. Поверх .ws-world:
+   transform канвы — stacking context, z-index нод до тоста не достаёт. */
+.ws-toast {
+    position: absolute;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+    font-size: 13px;
+    z-index: 500;
+}
+
+/* Панель «приоритеты» ноды (виджет хедера): sibling нод в .ws-world,
+   НАД шапкой ноды, а не внутри неё — иначе драг ServerPicker уезжал в
+   перетаскивание ноды, а сама панель перекрывала чат. Позицию (left/top
+   в мировых координатах) держит workspace.js:syncPrioritiesPanels;
+   здесь — только вид.
+   Ширина — как в «Серверы → Прочее»: ServerPicker целиком, без обрезки
+   длинных Id и подсказок. */
+.ws-priorities-panel {
+    position: absolute;
+    width: 384px;
+    max-width: 92vw;
+    max-height: 640px;
+    overflow-y: auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.5);
+    padding: 10px 12px;
+    z-index: 1000;
+    /* Внутри .ws-world: панорама/зум двигают панель вместе с нодой,
+       user-select: none у .ws-node здесь не наследуется — поля пикера
+       и текст работают как обычно. */
+    cursor: default;
+    text-align: left;
+    /* Всегда над шапкой: JS ставит top = верха ноды − 8, transform
+       сдвигает панель вверх на свою высоту (нижний край — на 8px выше
+       верха ноды). Переворота вниз нет. */
+    transform: translateY(-100%);
+}
+.ws-priorities-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-weight: 600;
+    margin-bottom: 8px;
+}
+.ws-priorities-head button { cursor: pointer; }
+/* [?] — переключатель пояснения механики (блок «Сейчас: …» + цепочка). */
+.ws-priorities-help.on {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+.ws-priorities-panel .field { margin-bottom: 8px; }
+.ws-priorities-panel .field input { width: 100%; }
+.ws-priorities-panel small.muted { display: block; margin-top: 6px; }
+
+/* .motion-override на <html> — глобальная опция приложения «игнорировать
+   системное уменьшение движения» (Настройки → Анимации, UiPrefs). */
+@media (prefers-reduced-motion: reduce) {
+    html:not(.motion-override) .ws-node--moving { transition: none; }
+    html:not(.motion-override) .ws-node--spawn { animation: none; }
+}
+
+.ws-msg {
+    display: flex;
+    gap: 8px;
+    font-size: 12px;
+    align-items: baseline;
+}
+
+.ws-msg-role {
+    flex-shrink: 0;
+    min-width: 60px;
+    font-size: 10px;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.ws-msg-user .ws-msg-role { color: var(--accent); }
+
+.ws-msg-text {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.ws-live .ws-msg-text { color: var(--accent); }
+
+.ws-empty { font-size: 12px; margin: 0; }
+
+.ws-node-files { border-color: var(--accent); height: auto; }
+
+.ws-file {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: none;
+    border-bottom: 1px solid var(--border);
+    padding: 6px 4px;
+    cursor: pointer;
+    color: var(--text);
+}
+
+.ws-file:hover { background: var(--panel-2); }
+
+.ws-file-agent { font-size: 11px; color: var(--accent); }
+
+.ws-file-path { font-family: var(--font-mono, monospace); font-size: 12px; }
+
+/* Закреплённые файлы: редактирование человеком (анпин + пикер, WORKSPACE_V2) */
+.ws-file-row {
+    display: flex;
+    align-items: stretch;
+    border-bottom: 1px solid var(--border);
+}
+
+.ws-file-row .ws-file { flex: 1; border-bottom: none; }
+
+.ws-file-unpin {
+    flex-shrink: 0;
+    background: none;
+    border: none;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 0 8px;
+    font-size: 12px;
+}
+
+.ws-file-unpin:hover { color: var(--err); }
+
+/* Кнопка открытия пикера (PinFileModal — модальное окно с обзором диска). */
+.ws-pin-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px 2px 2px;
+}
+
+/* Resize handle (bottom-right corner) and message input in the node footer. */
+.ws-resize {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 16px;
+    height: 16px;
+    cursor: nwse-resize;
+    z-index: 2;
+}
+
+.ws-resize::after {
+    content: "";
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    width: 7px;
+    height: 7px;
+    border-right: 2px solid var(--muted);
+    border-bottom: 2px solid var(--muted);
+    opacity: 0.7;
+}
+
+.ws-resize:hover::after { border-color: var(--accent); opacity: 1; }
+
+.ws-node-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 6px;
+    padding: 6px 8px;
+    border-top: 1px solid var(--border);
+}
+
+.ws-node-footer input,
+.ws-node-footer textarea {
+    flex: 1;
+    min-width: 0;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    padding: 4px 8px;
+    font: inherit;
+    font-size: 12px;
+    user-select: text;
+}
+
+/* Многострочный ввод: текст переносится, высота растёт по контенту (до
+   потолка — дальше внутренний скролл). Растягивание вверх «съедает» область
+   сообщений (flex:1), т.е. поле визуально увеличивается вверх. */
+.ws-node-footer textarea {
+    /* Поле занимает свою строку даже при двух списках и кнопках в узкой ноде. */
+    flex-basis: 100%;
+    resize: none;
+    overflow-y: auto;
+    max-height: 160px;
+    line-height: 1.45;
+    /* Поле у нижнего края ноды — якорим рост вверх. */
+    align-self: flex-end;
+}
+
+.ws-node-footer input:focus,
+.ws-node-footer textarea:focus { outline: none; border-color: var(--accent); }
+
+/* MULTIMODAL (паритет с чатом агента): чипы прикреплённых (ещё не
+   отправленных) картинок в ноде workspace — над футером ввода. */
+.ws-attach-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 4px 8px 0;
+}
+
+.ws-attach-chips .attach-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 12px;
+}
+
+.ws-attach-chips .attach-chip button {
+    border: none;
+    background: none;
+    cursor: pointer;
+    color: inherit;
+    padding: 0;
+}
+
+/* Миниатюра прикреплённой картинки (композер ноды и чата агента):
+   маленькое превью из uploads/ (/api/agents/{id}/data). */
+.attach-thumb {
+    width: 36px;
+    height: 36px;
+    object-fit: cover;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    flex-shrink: 0;
+}
+
+.attach-chip-image {
+    gap: 6px !important;
+}
+
+/* Общий оверлей-ридер (ReaderOverlay.razor): закреплённые файлы workspace
+   и результаты тулз в чате — одна реализация (TOOL_VISIBILITY волна 1). */
+
+.reader-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+}
+
+.reader {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    width: min(860px, 92vw);
+    max-height: 84vh;
+    display: flex;
+    flex-direction: column;
+}
+
+.reader-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+}
+
+.reader-head code { flex: 1; }
+
+.reader-body {
+    margin: 0;
+    padding: 14px;
+    overflow: auto;
+    white-space: pre-wrap;
+    font-size: 13px;
+}
+
+/* Модальный пикер закреплённых файлов (PinFileModal.razor): обзор диска
+   (каталоги + текстовые файлы) слева, превью текста справа. */
+
+.pin-modal {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    width: min(1080px, 94vw);
+    max-height: 86vh;
+    display: flex;
+    flex-direction: column;
+}
+
+.pin-modal-nav {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border);
+}
+
+.pin-modal-path {
+    flex: 1;
+    min-width: 240px;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 8px;
+    font: inherit;
+}
+
+.pin-modal-path:focus { outline: none; border-color: var(--accent); }
+
+.pin-modal-body {
+    display: flex;
+    flex: 1;
+    /* min(320px, 50vh): на экранах ≥640px — как раньше; на коротких вьюпортах
+       тело ужимается, чтобы футер модалки (max-height: 86vh) не срезался. */
+    min-height: min(320px, 50vh);
+}
+
+.pin-modal-list {
+    width: 320px;
+    flex-shrink: 0;
+    overflow-y: auto;
+    border-right: 1px solid var(--border);
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    align-content: flex-start;
+}
+
+.pin-modal-entry {
+    text-align: left;
+    background: none;
+    border: none;
+    color: inherit;
+    font: inherit;
+    padding: 3px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pin-modal-entry:hover { background: var(--panel-2); }
+.pin-modal-entry.selected { background: var(--accent); color: #fff; }
+
+.pin-modal-preview {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+    padding: 10px 14px;
+}
+
+.pin-modal-preview pre {
+    margin: 0;
+    white-space: pre-wrap;
+    font-size: 13px;
+}
+
+.pin-modal-footer {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    border-top: 1px solid var(--border);
+}
+
+.pin-modal-selected {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+}
+
+/* --- Видимость компакции (слои L1/L2/L3): баннер, live-превью, панель памяти --- */
+
+.compaction-banner {
+    margin: 0 0 12px;
+    padding: 8px 12px;
+    border: 1px dashed var(--border);
+    border-radius: 6px;
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.compaction-preview {
+    margin: 8px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    background: var(--panel);
+}
+
+.compaction-preview-head {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    margin-bottom: 6px;
+}
+
+.compaction-preview pre {
+    margin: 0;
+    max-height: 160px;
+    overflow: auto;
+    white-space: pre-wrap;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.agent-memory details {
+    margin: 6px 0;
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel-2);
+}
+
+.agent-memory summary { cursor: pointer; color: var(--muted); }
+
+.agent-memory .markdown { margin-top: 6px; font-size: 13px; }
+
+/* --- Волна 4b: комбо «усилие» у ввода, редактор сообщений, ссылка на воркера --- */
+
+.effort-select {
+    flex: 0 0 auto;
+    max-width: 160px;
+}
+
+.message-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    background: var(--panel);
+}
+
+.message-editor label {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.message-editor textarea {
+    width: 100%;
+    resize: vertical;
+    font: inherit;
+}
+
+.spawn-link {
+    display: inline-block;
+    margin-top: 6px;
+    font-size: 13px;
+}
+
+/* ── Рабочее пространство: паритет с чатом агента — бейджи ноды, панели,
+   действия сообщений, статусная строка ─────────────────────────────────── */
+
+/* Ряд бейджей под шапкой ноды: токены / inbox / задача / сжатие / процессы. */
+.ws-node-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 5px 10px;
+    border-bottom: 1px solid var(--border);
+}
+
+.ws-node-meta .badge { font-size: 11px; }
+
+/* Кликабельный бейдж (☑ TODO-план — открывает/закрывает панель ноды):
+   button-сброс шрифта/курсора поверх вида .badge. */
+.ws-node-meta button.badge { font-family: inherit; font-size: 11px; cursor: pointer; }
+.ws-node-meta button.badge:hover { border-color: var(--accent); }
+
+/* Компактная кнопка в шапке ноды («стоп» — отмена хода). */
+.btn-xs {
+    padding: 1px 6px;
+    font-size: 11px;
+}
+
+/* Панели ноды (память / файлы / события) между телом чата и вводом. */
+.ws-node-panels {
+    border-top: 1px solid var(--border);
+    max-height: 45%;
+    overflow-y: auto;
+    padding: 6px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ws-panel {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 8px;
+    background: var(--panel-2);
+}
+
+.ws-panel-title {
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 4px;
+}
+
+.ws-panel-title small { font-weight: 400; }
+
+.ws-panel details { margin: 4px 0; }
+.ws-panel summary { cursor: pointer; color: var(--muted); }
+.ws-panel .markdown { font-size: 12px; margin-top: 4px; }
+
+.ws-panel-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 120px;
+    overflow-y: auto;
+}
+
+.ws-panel-list button {
+    text-align: left;
+    background: none;
+    border: none;
+    color: var(--accent);
+    cursor: pointer;
+    font-size: 12px;
+    padding: 2px 4px;
+    border-radius: 4px;
+}
+
+.ws-panel-list button:hover { background: var(--panel); }
+
+.ws-panel-file {
+    margin: 6px 0 0;
+    max-height: 140px;
+    overflow: auto;
+    font-size: 11px;
+    white-space: pre-wrap;
+    border-top: 1px solid var(--border);
+    padding-top: 6px;
+}
+
+.ws-panel .event-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 140px;
+    overflow-y: auto;
+}
+
+.ws-panel .event-list li {
+    font-size: 11px;
+    padding: 2px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.ws-panel .event-list code {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* Фоновые процессы ноды (TOOL_VISIBILITY волна 4): строки pid/команда/
+   статус/лог. */
+.ws-process-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 160px;
+    overflow-y: auto;
+}
+
+.ws-process-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    padding: 3px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.ws-process-row:last-child { border-bottom: none; }
+
+.ws-process-pid {
+    color: var(--muted);
+    flex-shrink: 0;
+}
+
+.ws-process-cmd {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ws-process-row .badge { flex-shrink: 0; font-size: 10px; }
+
+/* Ряд действий сообщения: копировать / правка / откат / реролл. */
+.msg-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 4px;
+}
+
+.msg-actions .btn-copy { margin-top: 0; }
+
+/* Статусная строка ноды: ошибка хода + отчёты о действиях. */
+.ws-node-status {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px 10px 6px;
+    font-size: 11px;
+    border-top: 1px solid var(--border);
+}
+
+/* Компактный селектор усилия в футере ноды (узел 320px — тесно). */
+.ws-node-footer .effort-select {
+    max-width: 96px;
+    font-size: 11px;
+    padding: 4px;
+}
+
+.ws-node-footer .btn { padding: 4px 8px; }
+/* Правая группа кнопок композера ([Отправить][▶][⏹]) прижата вправо:
+   auto-margin на первой кнопке группы (отправка). */
+.ws-node-footer .btn-primary { margin-left: auto; }
+
+/* ── CHAT_STYLE_EDGES: цвета профилей, настройки, рёбра графа ────────────── */
+
+/* Чип цвета профиля (Настройки → Профили агентов). */
+.color-chip {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    margin-left: 6px;
+    vertical-align: middle;
+    border: 1px solid var(--border);
+}
+
+/* Ряд «пикер + hex-инпут» в форме профиля (простой путь: нативный
+   input type=color + текстовое поле, синхронизированы через одно поле). */
+.color-picker-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+.color-picker-row input[type="color"] {
+    width: 42px;
+    height: 30px;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--panel-2);
+    cursor: pointer;
+    flex-shrink: 0;
+}
+.color-picker-row input:not([type="color"]) { flex: 1; }
+
+/* Тумблеры настроек (Настройки → Интерфейс). */
+.checkbox-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    user-select: none;
+}
+.checkbox-row input[type="checkbox"] { accent-color: var(--accent); }
+
+/* Чекбокс внутри form-grid: сетка растягивает все input на 100% и ставит
+   label в колонку — для чекбоксов это не нужно (естественная ширина,
+   текст рядом). */
+.form-grid input[type="checkbox"] { width: auto; }
+.form-grid label.checkbox-row { flex-direction: row; align-items: center; }
+
+/* Селектор стиля рёбер в тулбаре /workspace (волна 4). */
+.ws-edge-style-select {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 8px;
+    font: inherit;
+    font-size: 12px;
+}
+
+/* Рёбра графа: пресеты (реестр в workspace.js: line/tentacle/pulse/glow/squirm)
+   и потоки сообщений. Иерархия спавна — «толстые ленивые щупальца»,
+   поток — «тонкие дёргающиеся» (открытый вопрос №1 WORKSPACE_V2 закрыт).
+   Анимации — только CSS (GPU-friendly): drawEdges вызывается на каждый
+   pointermove при драге, фильтры SVG в пресетах не используем.
+   Исключение — squirm: его анимирует JS-физика (rAF), CSS только рисует. */
+/* Статичное щупальце: залитый сужающийся конус (язык формы squirm-а,
+   но без физики) + жало-стрелка на кончике (ws-edge-stinger). */
+.ws-edge--tentacle {
+    fill: var(--accent);
+    stroke: none;
+    opacity: 0.65;
+}
+
+.ws-edge-stinger {
+    fill: var(--accent);
+    stroke: none;
+    opacity: 0.65;
+}
+
+.ws-edge--pulse {
+    stroke-dasharray: 6 6;
+    animation: ws-edge-crawl 1.2s linear infinite;
+}
+@keyframes ws-edge-crawl { to { stroke-dashoffset: -12; } }
+
+.ws-edge--glow {
+    opacity: 0.85;
+    filter: drop-shadow(0 0 3px var(--accent));
+}
+
+/* Живое щупальце (squirm): форму каждый кадр считает физика Верле
+   (workspace.js), CSS только рисует. Это ЗАЛИТНЫЙ конус (толстое основание
+   у родителя → тонкий кончик у ребёнка), а не штрих — именно сужение делает
+   его похожим на щупальце. Без фильтров: дёргаем много путей, drop-shadow
+   дороже. */
+.ws-edge--squirm {
+    fill: var(--accent);
+    stroke: none;
+    opacity: 0.55;
+}
+
+/* «Комета» — бегущий импульс director↔подчиненный по щупальцу. Светлый
+   отрезок осевой, цвет задаёт JS (вниз — голубой, вверх — зелёный), свечение
+   через currentColor. Поверх щупальца, не ловит указатель. */
+.ws-tentacle-comet {
+    fill: none;
+    stroke-width: 3.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+    filter: drop-shadow(0 0 5px currentColor);
+}
+
+/* Ребро-поток: кто кому писал (data-flow-in на нодах → workspace.js). */
+.ws-edge-flow {
+    stroke: var(--warn);
+    stroke-width: 1.2;
+    opacity: 0.4;
+    stroke-dasharray: 3 5;
+}
+
+/* Свежий поток (последние ~10 c): зелёный = «недавно» (состояние, без
+   анимации). Пульс + бегущий штрих добавляет workspace.js только при
+   включённой анимации (animEnabled) — «анимации опциональны». Штрих бежит
+   от источника к цели (направление активности). Свежесть считает JS по
+   data-атрибутам (epochMs). */
+.ws-edge-fresh {
+    stroke: var(--ok);
+    opacity: 0.9;
+}
+.ws-edge-fresh.ws-edge-flowing {
+    animation:
+        ws-edge-fresh-pulse 0.9s ease-in-out infinite,
+        ws-edge-flow-dash 1s linear infinite;
+}
+@keyframes ws-edge-fresh-pulse {
+    0%, 100% { opacity: 0.9; }
+    50% { opacity: 0.25; }
+}
+@keyframes ws-edge-flow-dash {
+    to { stroke-dashoffset: -8; }
+}
+/* Уменьшение движения: свежее ребро остаётся зелёным (состояние), анимация гаснет. */
+@media (prefers-reduced-motion: reduce) {
+    html:not(.motion-override) .ws-edge-fresh.ws-edge-flowing {
+        animation: none;
+    }
+}
+
+/* ── TODO-панель агента (AGENT_TODO.md) ─────────────────────────────────
+   Панель QP-стиля над чатом: заголовок+счётчик, список пунктов (чекбокс
+   completed, ▶ in_progress, inline-правка текста, × удаление), поле добавления.
+   Палитра: заголовок — QP gold (#e0af68), рамка — QP olive (#8a7a4a). */
+
+.todo-panel {
+    margin-bottom: 12px;
+    background: var(--panel);
+    border: 1px solid #8a7a4a;
+    border-radius: 8px;
+    padding: 10px;
+}
+
+.todo-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.todo-title {
+    font-weight: 700;
+    font-size: 13px;
+    color: #e0af68;
+}
+
+.todo-count { color: var(--muted); font-size: 12px; }
+
+.todo-clear { font-size: 11px; padding: 2px 8px; }
+
+.todo-empty { margin: 4px 0; font-size: 13px; }
+
+.todo-list {
+    max-height: 220px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 4px 0;
+}
+
+.todo-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 4px;
+    border-radius: 4px;
+}
+
+.todo-item:hover { background: var(--panel-2); }
+
+.todo-num {
+    color: var(--muted);
+    font-size: 12px;
+    width: 22px;
+    text-align: right;
+    flex-shrink: 0;
+}
+
+.todo-text {
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text);
+    font-size: 13px;
+    padding: 2px 4px;
+}
+
+.todo-text:focus { border-color: var(--border); background: var(--bg); }
+
+.todo-item.done .todo-text {
+    color: #777;
+    text-decoration: line-through;
+}
+
+.todo-item.progress .todo-text { color: var(--accent); }
+
+.todo-progress-btn {
+    font-size: 10px;
+    padding: 2px 5px;
+    color: var(--muted);
+    flex-shrink: 0;
+}
+
+.todo-item.progress .todo-progress-btn { color: var(--warn); }
+
+.todo-remove {
+    color: var(--err);
+    font-size: 11px;
+    padding: 2px 6px;
+    flex-shrink: 0;
+}
+
+.todo-add {
+    display: flex;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.todo-add input { flex: 1; font-size: 13px; }
+
+.btn-todo { font-size: 12px; }
+
+/* ── Системный док (SYSTEM_DOCK → контент виджета «Система» правого релса,
+   WORKSPACE_RAIL): серверные слоты (§5.2/§16.2) — занятость/ёмкость, очередь,
+   держатели аренды. Хедер/сворачивание/персистентность — на релсе; отсюда
+   только тело виджета и статус-точки. */
+
+/* Статус-точка endpoint'а: ok — доступен, down — лёг (пассивное здоровье),
+   off — выключен вручную (SERVER_TOGGLE). Занятость/очередь — в строке слота. */
+.sysdock-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ok);
+    flex-shrink: 0;
+}
+
+.sysdock-dot.down { background: var(--err); }
+.sysdock-dot.off { background: var(--muted); }
+
+.sysdock-body {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.sysdock-section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--muted);
+    margin-bottom: 6px;
+}
+
+.sysdock-link {
+    font-size: 11px;
+    font-weight: 400;
+    text-transform: none;
+    letter-spacing: 0;
+    text-decoration: none;
+}
+
+.sysdock-empty { margin: 4px 0; font-size: 12px; }
+
+/* Строка endpoint'а в секции «Серверные слоты». */
+.slot-row {
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.slot-row:last-child { border-bottom: none; }
+
+.slot-row-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.slot-row-id { font-size: 12px; flex-shrink: 0; }
+.slot-row-model.slot-row-gateway { font-size: 13px; font-weight: 600; }
+.slot-row-owners { margin-left: 16px; font-size: 12px; overflow-wrap: anywhere; color: var(--muted); }
+
+.slot-row-model {
+    flex: 1;
+    min-width: 0;
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.slot-row-count {
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+    flex-shrink: 0;
+}
+
+.slot-row-count.full { color: var(--warn); font-weight: 600; }
+
+/* Быстрый вкл/выкл маршрутизации endpoint'а (SERVER_TOGGLE) прямо в строке
+   дока — та же кнопка ⏻, что в дропдауне сервера ноды и в настройках. */
+.slot-row-toggle {
+    flex-shrink: 0;
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 2px 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.slot-row-toggle:hover {
+    color: var(--text);
+    background: var(--panel-2);
+}
+
+/* Полоса занятости: ёмкость endpoint'а (MaxParallel, llama.cpp -np). */
+.slot-bar {
+    height: 4px;
+    margin: 5px 0;
+    background: var(--panel-2);
+    border-radius: 2px;
+    overflow: hidden;
+}
+
+.slot-bar-fill {
+    height: 100%;
+    background: var(--accent);
+    border-radius: 2px;
+    transition: width 0.3s ease;
+}
+
+.slot-bar-fill.full { background: var(--warn); }
+
+.slot-wait {
+    font-size: 11px;
+    color: var(--warn);
+    margin-bottom: 2px;
+}
+
+/* Держатели аренды (§16.2): имя + возраст; клик — чат агента. */
+.slot-holders {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 4px;
+}
+
+.slot-holders .slot-holder {
+    font-size: 11px;
+    color: var(--muted);
+    text-decoration: none;
+}
+
+.slot-holders .slot-holder:hover {
+    color: var(--accent);
+    border-color: var(--accent);
+}
+
+/* PROJECTS (wave 3, PROJECTS.md): project switcher + dialogs */
+
+.project-switcher { margin: 0 10px 12px; }
+
+.project-switcher > .btn {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.project-switcher .project-name {
+    flex: 1;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Menu in the sidebar opens to the RIGHT of the button (.popup-menu has
+   right:0 — it would go off-screen). */
+.project-menu { left: 0; right: auto; min-width: 220px; }
+
+.project-menu button.active { color: var(--accent); }
+
+/* REPOS: репозитории активного проекта в сайдбаре (имя + путь). */
+.repo-section { margin: 0 10px 12px; }
+
+.repo-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 2px 4px;
+}
+
+.repo-section-title {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: var(--muted);
+}
+
+.repo-section-more {
+    color: var(--muted);
+    text-decoration: none;
+    padding: 0 6px;
+    border-radius: 4px;
+    line-height: 1;
+}
+
+.repo-section-more:hover { color: var(--text); background: var(--panel-2); }
+
+/* .sidebar a задаёт padding 8px 10px — перебиваем специфичностью. */
+.sidebar .repo-item {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 5px 8px;
+    border-radius: 6px;
+}
+
+.sidebar .repo-item .repo-name {
+    font-size: 12px;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sidebar .repo-item .repo-path {
+    font-size: 10px;
+    font-family: var(--font-mono);
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Поле «папка проекта» в диалоге создания — второй field, нужен отступ.
+   Ряд с кнопкой «📁»: нативный диалог выбора папки (FolderPicker). */
+.modal .repo-path-row { display: flex; gap: 8px; margin-top: 8px; }
+.modal .repo-path-row .repo-path-field { flex: 1; margin-top: 0; }
+.modal .repo-path-row .btn { flex: none; padding-inline: 12px; }
+
+.repo-path-hint { margin: 6px 0 0; font-size: 12px; }
+
+.modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+}
+
+.modal {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    width: min(460px, 92vw);
+    /* Высокие модалки (NodeSettingsModal ~500px) на коротких вьюпортах
+       обрезались бы: overlay центрирует и не скроллит — верх недоступен.
+       Кап + внутренний скролл решают; коротким модалкам скролл не виден. */
+    max-height: 90vh;
+    overflow-y: auto;
+    padding: 16px;
+}
+
+.modal h3 { margin: 0 0 12px; font-size: 15px; }
+
+.modal .field { width: 100%; }
+
+.modal p { margin: 10px 0 0; }
+
+.modal-actions {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+    margin-top: 14px;
+}
+
+/* ── Воркфлоу команды (TEAM_SETUP волна 3): модалка управления шаблонами ── */
+.wf-modal {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    width: min(640px, 94vw);
+    max-height: 86vh;
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.wf-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.wf-error {
+    background: color-mix(in srgb, var(--err) 12%, transparent);
+    border: 1px solid var(--err);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 13px;
+    color: var(--err);
+}
+
+.wf-status {
+    background: color-mix(in srgb, var(--ok) 12%, transparent);
+    border: 1px solid var(--ok);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 13px;
+    color: var(--ok);
+}
+
+.wf-confirm {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px;
+    background: var(--panel-2);
+}
+
+.wf-warn {
+    background: color-mix(in srgb, var(--warn) 12%, transparent);
+    border: 1px solid var(--warn);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 12px;
+}
+
+.wf-warn ul { margin: 6px 0 0; padding-left: 18px; }
+
+.wf-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    border-top: 1px solid var(--border);
+    padding-top: 12px;
+}
+
+.wf-section-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+}
+
+.wf-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.wf-row .field { flex: 1; }
+
+.wf-empty { font-size: 12px; margin: 4px 0; }
+
+.wf-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+}
+
+.wf-item-info {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.wf-item-name { font-size: 13px; font-weight: 600; }
+.wf-item-meta { font-size: 11px; }
+
+.wf-item-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.wf-import {
+    width: 100%;
+    font-family: monospace;
+    font-size: 12px;
+    resize: vertical;
+}
+
+/* ── Браузер агента (BROWSER.md волна 3) ─────────────────────────────── */
+
+/* Нода 🌐 рядом с агентом: превью-скриншот вкладки + кнопка оверлея.
+   Компактное превью: свои минимумы ресайза (уже глобальных 400×300). */
+.ws-node-browser {
+    width: 260px;
+    height: auto;
+    min-width: 0;
+    min-height: 0;
+    border-color: var(--accent);
+    --ws-node-min-w: 200px;
+    --ws-node-min-h: 140px;
+}
+
+.ws-browser-thumb {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    object-fit: cover;
+    object-position: top center;
+    background: var(--bg);
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.ws-browser-open { margin-top: 6px; }
+
+/* Issue #46: ✕ закрытия вкладки в заголовке ноды 🌐 (единственный способ
+   убить вкладку из интерфейса; раньше нода жила вечно). Стиль — как у
+   .ws-file-unpin: приглушённый, на hover красный. */
+.ws-node-close {
+    flex-shrink: 0;
+    background: none;
+    border: none;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 0 4px;
+    font-size: 12px;
+    line-height: 1;
+}
+
+.ws-node-close:hover { color: var(--err); }
+
+/* ── KANBAN_VISIBILITY волна 3: нода-доска «аквариум» ────────────────────────
+   Пять «ёмкостей»-столбиков по статусам + глянцевые горошины-задачи. Дрейф при
+   смене статуса: CSS-переход left/top по тому же DOM-узлу (@key=Id в
+   BoardNode.razor) — Blazor обновляет style, не пересоздавая горошину. */
+
+.ws-node-board {
+    /* height: auto — как у .ws-node-files/.ws-node-browser: аквариум
+       фиксирован (300px + шапка ~38px), дефолтные 420px .ws-node давали
+       ~80px мёртвого места. min-h — чуть выше реальной высоты контента,
+       чтобы ресайз не сжимал аквариум. */
+    height: auto;
+    --ws-node-min-w: 388px;
+    --ws-node-min-h: 340px;
+}
+
+.board-aquarium {
+    position: relative;
+    margin: 2px auto 0;
+}
+
+.board-vessels {
+    position: absolute;
+    inset: 0;
+    display: flex;
+}
+
+.board-vessel {
+    position: relative;
+    border-radius: 8px;
+    /* Без margin: 5 ёмкостей по 72px ровно покрывают аквариум (360px),
+       горошины в BoardNode считаются от того же VesselW — иначе flex
+       сжал бы ёмкости и горошины съехали бы от границ. */
+    background: color-mix(in srgb, var(--vessel-color, var(--muted)) 7%, transparent);
+    border: 1px solid color-mix(in srgb, var(--vessel-color, var(--muted)) 22%, transparent);
+    overflow: hidden;
+}
+
+.vessel-Backlog { --vessel-color: var(--muted); }
+.vessel-InProgress { --vessel-color: var(--accent); }
+.vessel-Review { --vessel-color: var(--warn); }
+.vessel-Done { --vessel-color: var(--ok); }
+.vessel-Blocked { --vessel-color: var(--err); }
+
+.board-vessel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 4px 6px;
+    font-size: 9px;
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    border-bottom: 1px solid color-mix(in srgb, var(--vessel-color, var(--muted)) 18%, transparent);
+}
+
+/* Имя статуса может не влезть в узкую ёмкость («Заблокировано») — ellipsis,
+   полный ярлык + счётчик видны в тултипе ёмкости. */
+.board-vessel-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.board-vessel-count {
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+    color: var(--vessel-color, var(--muted));
+}
+
+/* Слой горошин поверх ёмкостей; сам слой не перехватывает события, горошины —
+   могут (hover → тултип с задачей). */
+.board-pea-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.board-pea {
+    position: absolute;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background-color: var(--muted);
+    background-image: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.5), transparent 45%);
+    box-shadow: inset -1px -2px 3px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.4);
+    transition: left 0.7s cubic-bezier(0.35, 0, 0.25, 1),
+                top 0.7s cubic-bezier(0.35, 0, 0.25, 1),
+                background-color 0.7s ease,
+                filter 0.15s ease;
+    pointer-events: auto;
+    cursor: pointer;
+    /* transform ставит board.js (попавание) — каждый кадр, без перехода. */
+}
+
+/* Hover-фидбек: горошина — ссылка на карточку (волна 4). brightness не
+   конфликтует с transform из board.js. */
+.board-pea:hover {
+    filter: brightness(1.35);
+}
+
+.board-pea:focus-visible {
+    outline: 2px solid var(--pea-glow, var(--accent));
+    outline-offset: 2px;
+}
+
+/* Пустая ёмкость: пунктирный «фон» вместо мертвой заливки. ::after в
+   стилях вода/бездна занят каустикой/снегом — там правило перекрывается. */
+.board-vessel.is-empty::after {
+    content: '';
+    position: absolute;
+    inset: 22px 6px 6px;
+    border: 1px dashed color-mix(in srgb, var(--vessel-color, var(--muted)) 20%, transparent);
+    border-radius: 6px;
+    pointer-events: none;
+}
+
+/* Наведение на горошину подсвечивает её статус-ёмкость. */
+.board-aquarium:has(.pea-Backlog:hover) .vessel-Backlog,
+.board-aquarium:has(.pea-InProgress:hover) .vessel-InProgress,
+.board-aquarium:has(.pea-Review:hover) .vessel-Review,
+.board-aquarium:has(.pea-Done:hover) .vessel-Done,
+.board-aquarium:has(.pea-Blocked:hover) .vessel-Blocked {
+    border-color: color-mix(in srgb, var(--vessel-color, var(--muted)) 55%, transparent);
+}
+
+/* Классика: «В работе» чуть светится, остальные остаются плоскими. */
+.style-classic .pea-InProgress {
+    box-shadow: 0 0 6px color-mix(in srgb, var(--pea-glow) 45%, transparent),
+                inset -1px -2px 3px rgba(0, 0, 0, 0.35);
+}
+
+.pea-Backlog { background-color: var(--muted); --pea-glow: var(--muted); }
+.pea-InProgress { background-color: var(--accent); --pea-glow: var(--accent); }
+.pea-Review { background-color: var(--warn); --pea-glow: var(--warn); }
+.pea-Done { background-color: var(--ok); --pea-glow: var(--ok); }
+.pea-Blocked { background-color: var(--err); --pea-glow: var(--err); }
+
+/* Пульс внимания Review/Blocked: расходящееся кольцо (::after, чтобы не
+   конфликтовать с box-shadow-свечением стилей). Фаза — --pulse-delay из
+   BoardNode (хэш id), кольцо не синхронно по доске. */
+.pea-Review::after,
+.pea-Blocked::after {
+    content: '';
+    position: absolute;
+    inset: -4px;
+    border-radius: 50%;
+    border: 2px solid var(--pea-glow);
+    animation: board-attention-pulse 2.4s ease-out var(--pulse-delay, 0s) infinite;
+    pointer-events: none;
+}
+
+@keyframes board-attention-pulse {
+    0% { transform: scale(0.7); opacity: 0.85; }
+    70%, 100% { transform: scale(1.6); opacity: 0; }
+}
+
+/* ── KANBAN_VISIBILITY волна 5: стили ноды-доски ────────────────────────────
+   База (classic) — .board-vessel/.board-pea выше. Класс style-* на аквариуме
+   (BoardNode вешает `style-{BoardStyle}`) переопределяет внешний вид: ёмкость
+   (вода / мембрана / жёлоб), свечение горошин, кастики, морфинг блобов. Плавание
+   (transform) — board.js, читает data-board-style и подкручивает параметры. */
+
+/* — Аквариум: глубоководный резервуар (вода, кастики, свечение пузырьков) — */
+/* --fill: уровень «воды» от числа карточек (BoardNode.FillFor, inline).
+   @property делает его интерполируемым — ёмкость плавно наливается при
+   смене статуса; без поддержки @property уровень просто меняется скачком. */
+@property --fill {
+    syntax: '<percentage>';
+    inherits: false;
+    initial-value: 30%;
+}
+
+.style-aquarium .board-vessel {
+    background: linear-gradient(to top,
+        color-mix(in srgb, var(--vessel-color) 22%, #0d2330) 0 var(--fill, 30%),
+        color-mix(in srgb, var(--vessel-color) 5%, #07131b) var(--fill, 30%) 100%);
+    border-color: color-mix(in srgb, var(--vessel-color) 40%, transparent);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1),
+                inset 0 -10px 20px rgba(0, 0, 0, 0.35);
+    transition: --fill 0.7s cubic-bezier(0.35, 0, 0.25, 1);
+}
+
+/* Линия воды: светлая кромка точно на --fill (тот же уровень, что у
+   заливки и у кластера горошин из BoardNode). */
+.style-aquarium .board-vessel::before {
+    content: '';
+    position: absolute;
+    top: calc(100% - var(--fill, 30%));
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent,
+        color-mix(in srgb, var(--vessel-color) 75%, transparent) 30% 70%, transparent);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--vessel-color) 45%, transparent);
+    pointer-events: none;
+}
+
+/* Кастики: мягкие пятна света на поверхности воды (не штриховка, и не
+   фиксированные вверху, а на --fill). */
+.style-aquarium .board-vessel::after {
+    content: '';
+    position: absolute;
+    top: calc(100% - var(--fill, 30%) - 6px);
+    left: 5px;
+    right: 5px;
+    height: 10px;
+    border-radius: 5px;
+    background:
+        radial-gradient(ellipse 18px 6px at 22% 50%, color-mix(in srgb, var(--vessel-color) 45%, transparent), transparent 70%),
+        radial-gradient(ellipse 14px 5px at 55% 50%, color-mix(in srgb, var(--vessel-color) 35%, transparent), transparent 70%),
+        radial-gradient(ellipse 16px 6px at 82% 50%, color-mix(in srgb, var(--vessel-color) 40%, transparent), transparent 70%);
+    opacity: 0.4;
+    animation: board-caustics 7s ease-in-out infinite;
+    pointer-events: none;
+}
+
+/* Каустики ёмкостей не в такт: сдвиги фаз по порядку колонок (период 7 с). */
+.style-aquarium .board-vessel:nth-child(2)::after { animation-delay: -1.4s; }
+.style-aquarium .board-vessel:nth-child(3)::after { animation-delay: -2.8s; }
+.style-aquarium .board-vessel:nth-child(4)::after { animation-delay: -4.2s; }
+.style-aquarium .board-vessel:nth-child(5)::after { animation-delay: -5.6s; }
+
+@keyframes board-caustics {
+    0%, 100% { transform: translateX(-2px); opacity: 0.3; }
+    50% { transform: translateX(3px); opacity: 0.6; }
+}
+
+/* Пузырьки: поднимаются от дна ёмкости. Скрыты вне аквариума. */
+.board-bubble { display: none; }
+
+.style-aquarium .board-bubble {
+    display: block;
+    position: absolute;
+    bottom: 8px;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.6), transparent 60%);
+    opacity: 0;
+    animation: board-bubble-rise 6s linear infinite;
+    pointer-events: none;
+}
+.style-aquarium .board-bubble.b1 { left: 14px; }
+.style-aquarium .board-bubble.b2 { left: 34px; width: 3px; height: 3px; animation-delay: -2.2s; animation-duration: 7.5s; }
+.style-aquarium .board-bubble.b3 { left: 52px; width: 5px; height: 5px; animation-delay: -4s; animation-duration: 5.2s; }
+
+@keyframes board-bubble-rise {
+    0% { transform: translateY(0); opacity: 0; }
+    12% { opacity: 0.7; }
+    85% { opacity: 0.5; }
+    100% { transform: translateY(-180px); opacity: 0; }
+}
+
+.style-aquarium .board-pea {
+    box-shadow: 0 0 7px color-mix(in srgb, var(--pea-glow) 65%, transparent),
+                inset -1px -2px 3px rgba(0, 0, 0, 0.3);
+}
+
+/* — Споры: органическая мембрана + дышащие блобы — */
+.style-spores .board-vessel {
+    /* Грибница: редкие бледные пятна поверх вязкого фона. */
+    background:
+        radial-gradient(circle at 25% 65%, color-mix(in srgb, var(--vessel-color) 14%, transparent), transparent 22px),
+        radial-gradient(circle at 70% 35%, color-mix(in srgb, var(--vessel-color) 10%, transparent), transparent 16px),
+        radial-gradient(ellipse at 50% 30%,
+            color-mix(in srgb, var(--vessel-color) 10%, #16101e) 0%,
+            #0d0812 100%);
+    border: 1.5px solid color-mix(in srgb, var(--vessel-color) 30%, transparent);
+    border-radius: 14px 10px 16px 9px / 10px 16px 9px 14px;
+    box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.5);
+}
+
+/* Блоб: морфинг border-radius (форма) + свечение. Дыхание squash&stretch
+   — board.js. --blob-delay / --blob-duration из BoardNode (хэш id):
+   блобы морфятся не в такт и с разной скоростью. */
+.style-spores .board-pea {
+    animation: board-blob var(--blob-duration, 5s) ease-in-out var(--blob-delay, 0s) infinite;
+    box-shadow: 0 0 8px color-mix(in srgb, var(--pea-glow) 55%, transparent),
+                inset -1px -2px 3px rgba(0, 0, 0, 0.35);
+}
+
+/* Ядро споры (::before — ::after занят пульсом Review/Blocked). */
+.style-spores .board-pea::before {
+    content: '';
+    position: absolute;
+    left: 34%;
+    top: 32%;
+    width: 30%;
+    height: 30%;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--pea-glow) 85%, #fff);
+    box-shadow: 0 0 4px color-mix(in srgb, var(--pea-glow) 80%, transparent);
+    opacity: 0.85;
+    pointer-events: none;
+}
+
+@keyframes board-blob {
+    0%, 100% { border-radius: 62% 38% 58% 42% / 42% 62% 38% 58%; }
+    33% { border-radius: 38% 62% 42% 58% / 58% 42% 62% 38%; }
+    66% { border-radius: 55% 45% 52% 48% / 48% 55% 45% 52%; }
+}
+
+/* — Бездна: тёмные жёлоба + биолюминесценция — */
+.style-abyss .board-vessel {
+    /* Тинт по статусу сверху + туман у дна: колонки читаются, но остаются
+       тёмными. */
+    background:
+        linear-gradient(180deg, transparent 55%, rgba(140, 180, 220, 0.06)),
+        linear-gradient(180deg,
+            color-mix(in srgb, var(--vessel-color) 12%, #060a10) 0%,
+            #020407 72%);
+    border-color: color-mix(in srgb, var(--vessel-color) 30%, transparent);
+    box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.7),
+                inset 0 -18px 24px rgba(0, 0, 0, 0.8);
+}
+
+/* Световые лучи сверху, затухающие к середине. */
+.style-abyss .board-vessel::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 55%;
+    background:
+        linear-gradient(105deg, transparent 30%, rgba(200, 230, 255, 0.07) 45%, transparent 60%),
+        linear-gradient(75deg, transparent 60%, rgba(200, 230, 255, 0.05) 75%, transparent 90%);
+    pointer-events: none;
+}
+
+/* Морской снег: повторяющийся узор точек, падающий на один период
+   background-size (бесшовно). */
+.style-abyss .board-vessel::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background-image:
+        radial-gradient(circle, rgba(180, 220, 255, 0.55) 1px, transparent 1.6px),
+        radial-gradient(circle, rgba(180, 220, 255, 0.35) 1px, transparent 1.6px);
+    background-size: 43px 59px;
+    background-position: 0 0, 21px 29px;
+    opacity: 0.55;
+    animation: board-snow 9s linear infinite;
+    pointer-events: none;
+}
+
+@keyframes board-snow {
+    to { background-position: 0 59px, 21px 88px; }
+}
+
+/* Биолюминесценция: пульс свечения у всех горошин, не только Review/Blocked.
+   Фаза — --pulse-delay из BoardNode. */
+.style-abyss .board-pea {
+    animation: board-abyss-glow 4s ease-in-out var(--pulse-delay, 0s) infinite;
+}
+
+@keyframes board-abyss-glow {
+    0%, 100% {
+        box-shadow: 0 0 10px color-mix(in srgb, var(--pea-glow) 55%, transparent),
+                    0 0 20px color-mix(in srgb, var(--pea-glow) 25%, transparent),
+                    inset -1px -2px 3px rgba(0, 0, 0, 0.4);
+    }
+    50% {
+        box-shadow: 0 0 16px color-mix(in srgb, var(--pea-glow) 90%, transparent),
+                    0 0 34px color-mix(in srgb, var(--pea-glow) 50%, transparent),
+                    inset -1px -2px 3px rgba(0, 0, 0, 0.4);
+    }
+}
+
+/* prefers-reduced-motion (паритет с остальной канвой): каустика, морфинг
+   блобов и дрейф горошин — мгновенно/статично, пока не включён
+   motion-override («игнорировать уменьшение движения»). */
+@media (prefers-reduced-motion: reduce) {
+    html:not(.motion-override) .style-aquarium .board-vessel::after,
+    html:not(.motion-override) .style-aquarium .board-bubble,
+    html:not(.motion-override) .style-abyss .board-vessel::after,
+    html:not(.motion-override) .style-abyss .board-pea,
+    html:not(.motion-override) .style-spores .board-pea,
+    html:not(.motion-override) .pea-Review::after,
+    html:not(.motion-override) .pea-Blocked::after,
+    html:not(.motion-override) .ws-task-chip-dot {
+        animation: none;
+    }
+
+    html:not(.motion-override) .board-pea {
+        transition: none;
+    }
+}
+
+/* Оверлей браузера: крупный вид вкладки, URL-бар, навигация, takeover. */
+.browser-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+}
+
+.browser-overlay-panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    width: min(1340px, 96vw);
+    max-height: 94vh;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+}
+
+.browser-overlay-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.browser-overlay-url {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+}
+
+.browser-overlay-nav {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.browser-goto {
+    flex: 1;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text);
+    padding: 4px 8px;
+    font-family: Consolas, monospace;
+    font-size: 12px;
+}
+
+.browser-overlay-view {
+    position: relative;
+    flex: 1;
+    min-height: 320px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #0d0f12;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+.browser-frame {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+}
+
+/* Takeover: контейнер кадров принимает мышь/клавиатуру (tabindex). */
+.browser-frame-wrap {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    outline: none;
+}
+
+.browser-frame-wrap:focus {
+    box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.browser-takeover-banner {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(20, 22, 26, 0.92);
+    color: #ffd479;
+    padding: 6px 10px;
+    font-size: 12px;
+}
+
+.browser-return {
+    background: #2d4a2d;
+    border-color: #3d6a3d;
+}
+
+.browser-error {
+    color: #ff8f8f;
+    font-size: 12px;
+}
+
+/* ── Летающая нода фонового процесса (shell detach / PTY) ──────────────────
+   «Чем агент занят» на канвасе — по аналогии с нодой 🌐. Компактная: свои
+   минимумы ресайза (глобальные 400×300 ей велики). */
+.ws-node-process {
+    width: 300px;
+    height: auto;
+    min-width: 0;
+    min-height: 0;
+    border-color: var(--accent);
+    --ws-node-min-w: 220px;
+    --ws-node-min-h: 120px;
+}
+
+/* ── Нода TODO-плана (T-5): «тентакль с записной книжкой» ───────────────── */
+.ws-node-todo {
+    width: 320px;
+    height: auto;
+    min-width: 0;
+    min-height: 0;
+    border-color: var(--warn);
+    --ws-node-min-w: 240px;
+    --ws-node-min-h: 120px;
+}
+
+.ws-node-todo .todo-panel {
+    border: none;
+    background: transparent;
+    padding: 4px 2px;
+}
+
+.ws-node-todo .todo-list {
+    max-height: 260px;
+    overflow-y: auto;
+}
+
+/* Щупальце-хвост: свечение по левому краю — «нода держится за агента». */
+.ws-node-todo::before {
+    content: "";
+    position: absolute;
+    left: -3px;
+    top: 12%;
+    bottom: 12%;
+    width: 3px;
+    border-radius: 3px;
+    background: linear-gradient(180deg, transparent, var(--warn), transparent);
+    opacity: 0.7;
+    pointer-events: none;
+}
+
+/* Кнопка «×» (скрыть ноду) — прижата вправо в шапке. */
+.ws-todo-close {
+    margin-left: auto;
+}
+
+/* Живой хвост лога: моноширинный, фикс-высота, скролл. */
+.ws-process-tail {
+    margin: 0;
+    padding: 6px 8px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font-family: Consolas, monospace;
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--text);
+    height: 120px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.ws-process-open {
+    margin-top: 6px;
+}
+
+/* ── Оверлей консоли процесса: полный живой лог + убийство ─────────────── */
+.console-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+}
+
+.console-overlay-panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    width: min(1000px, 94vw);
+    max-height: 90vh;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+}
+
+.console-overlay-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.console-overlay-cmd {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+}
+
+.console-overlay-log {
+    flex: 1;
+    min-height: 320px;
+    margin: 0;
+    padding: 10px;
+    background: #0d0f12;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: auto;
+    font-family: Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--text);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* ── UI-ревью 2026-12-16: новые элементы ─────────────────────────────── */
+
+/* Палитра команд (Cmd/Ctrl+K): оверлей + диалог по центру сверху. */
+.palette-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    background: rgba(0, 0, 0, 0.45);
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding-top: 12vh;
+}
+
+.palette {
+    width: min(560px, 92vw);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+.palette-input {
+    width: 100%;
+    border: none;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    padding: 12px 14px;
+}
+
+.palette-input:focus { outline: none; }
+
+.palette-list {
+    max-height: 50vh;
+    overflow-y: auto;
+    padding: 6px;
+}
+
+.palette-group {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--muted);
+    padding: 8px 10px 4px;
+}
+
+.palette-item {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    width: 100%;
+    padding: 8px 10px;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    border-radius: 6px;
+    cursor: pointer;
+    text-align: left;
+    font: inherit;
+}
+
+.palette-item.selected {
+    background: color-mix(in srgb, var(--accent) 18%, var(--panel));
+}
+
+.palette-item-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.palette-item-hint {
+    color: var(--muted);
+    font-size: 12px;
+    font-family: Consolas, monospace;
+    flex-shrink: 0;
+}
+
+.palette-empty { padding: 14px; color: var(--muted); text-align: center; }
+
+.palette-foot {
+    padding: 6px 12px;
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 11px;
+    display: flex;
+    gap: 12px;
+}
+
+/* Токен-метр на карточке агента: числа + полоса заполненности контекста. */
+.agent-token-info {
+    display: inline-flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 120px;
+}
+
+.agent-tokens { font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* Текущее использование контекста: «12,345 / 32,768» — мелким шрифтом,
+   табулярные цифры для alinhации. */
+.agent-context-tokens {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+}
+
+.token-meter {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--panel-2);
+    overflow: hidden;
+    display: block;
+}
+
+.token-meter-fill {
+    height: 100%;
+    border-radius: 2px;
+    background: var(--ok);
+    display: block;
+    transition: width 0.3s;
+}
+
+.token-meter-fill.warn { background: var(--warn); }
+.token-meter-fill.crit { background: var(--err); }
+
+/* Id агента: обрезка с многоточием + клик-копирование (UI-ревью #6). */
+.agent-id-copy {
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    color: var(--muted);
+    cursor: pointer;
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+}
+
+.agent-id-copy:hover { color: var(--accent); }
+
+/* Моно-бейдж пути (Сборки): полный путь — в тултипе (UI-ревью #10). */
+.path-badge {
+    font-family: Consolas, monospace;
+    font-size: 12px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1px 6px;
+    cursor: help;
+    margin-left: 6px;
+}
+
+/* Чипсы-фильтры поиска (UI-ревью #11). */
+.chip-row { align-items: center; }
+
+.chip {
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    border-radius: 999px;
+    padding: 3px 12px;
+    cursor: pointer;
+    font: inherit;
+    font-size: 13px;
+}
+
+.chip:hover { border-color: var(--accent); color: var(--text); }
+
+.chip.on {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.search-hint { font-size: 12px; margin: 4px 0 12px; }
+
+/* Payload события: обрезка + раскрытие по клику (UI-ревью #4). */
+.payload-cell { cursor: pointer; display: block; }
+.payload-cell:hover { color: var(--accent); }
+
+.payload-full {
+    margin: 6px 0 0;
+    padding: 8px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font: 12px/1.5 Consolas, monospace;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-width: 480px;
+    max-height: 240px;
+    overflow: auto;
+}
+
+/* Подпись URL под превью ноды браузера (UI-ревью #15). */
+.ws-browser-status {
+    font-size: 11px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
+}
+
+/* ── Drag&drop файлов в композер: подсветка поля ───────────────────────────
+   scroll.js вешает класс на dragover (только когда тащат файлы) и снимает на
+   dragleave/drop/dragend. Пунктирный акцент — отличается от фокуса (сплошной
+   акцент). Селектор в конце файла: специфичность (0,1,1) при более поздней
+   позиции перебивает border всех трёх композеров (.chat-input, .agent-send,
+   .ws-node-footer). color-mix без поддержки браузером просто отбрасывается —
+   останется фон из правил композера. */
+textarea.paste-drop-hover {
+    border: 1px dashed var(--accent);
+    background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+}
+
