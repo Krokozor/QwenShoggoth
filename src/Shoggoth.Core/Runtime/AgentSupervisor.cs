@@ -2340,8 +2340,9 @@ public sealed class AgentSupervisor
         return line;
     }
 
-    /// <summary>Склонение существительного «агент» по числу (1 агент / 2 агента / 5 агентов).</summary>
-    private static string AgentCountNoun(int count)
+    /// <summary>Склонение существительного «агент» по числу (1 агент / 2 агента / 5 агентов).
+    /// internal — characterization-тесты (CONSOLIDATION, фронт AgentSupervisor).</summary>
+    internal static string AgentCountNoun(int count)
     {
         var mod100 = count % 100;
         if (mod100 is >= 11 and <= 14)
@@ -2357,7 +2358,7 @@ public sealed class AgentSupervisor
         };
     }
 
-    private static string TruncateText(string text, int max) =>
+    internal static string TruncateText(string text, int max) =>
         text.Length <= max ? text : text[..max] + "…";
 
     /// <summary>

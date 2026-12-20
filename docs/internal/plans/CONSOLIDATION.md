@@ -67,6 +67,13 @@ Guard-тесты слоёв (`ArchitectureGuardTests`) — 5 проверок cs
 (`RunClaimedTurnAsync`, ~400 строк) трогать последним — он самый
 связанный с `AgentLoop` и состоянием сессии. Не «побочный рефакторинг».
 
+- ✅ Первый срез (2026-12-20): `AgentSupervisorCharacterizationTests`
+  (26 тестов) — `ValidateServerPreference` (раньше 0 прямых тестов),
+  `AgentCountNoun`, `TruncateText`. Хелперы переведены `private` →
+  `internal` только ради тестов. Следующий шаг фронта: вынос
+  разрешения серверных предпочтений (`Validate` + `Effective` +
+  `IsSoft` + `Normalize`) в отдельный резолвер.
+
 ### 2. Страницы хоста после Workspace
 
 По образцу Workspace: `@code` → partial-классы, разметка →
