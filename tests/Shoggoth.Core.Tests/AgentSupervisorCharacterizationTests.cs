@@ -100,19 +100,19 @@ public class AgentSupervisorCharacterizationTests : IDisposable
     [InlineData(111, "агентов")]
     [InlineData(121, "агент")]
     public void AgentCountNoun_PicksRussianPlural(int count, string expected)
-        => Assert.Equal(expected, AgentSupervisor.AgentCountNoun(count));
+        => Assert.Equal(expected, FinalTextRouter.AgentCountNoun(count));
 
     // ── TruncateText ─────────────────────────────────────────────────────────
 
     [Fact]
     public void TruncateText_ShorterThanMax_ReturnsAsIs()
-        => Assert.Equal("abc", AgentSupervisor.TruncateText("abc", 5));
+        => Assert.Equal("abc", FinalTextRouter.TruncateText("abc", 5));
 
     [Fact]
     public void TruncateText_ExactlyMax_ReturnsAsIs()
-        => Assert.Equal("abc", AgentSupervisor.TruncateText("abc", 3));
+        => Assert.Equal("abc", FinalTextRouter.TruncateText("abc", 3));
 
     [Fact]
     public void TruncateText_LongerThanMax_CutsWithEllipsis()
-        => Assert.Equal("abc…", AgentSupervisor.TruncateText("abcdef", 3));
+        => Assert.Equal("abc…", FinalTextRouter.TruncateText("abcdef", 3));
 }
