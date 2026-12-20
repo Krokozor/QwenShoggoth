@@ -1,0 +1,147 @@
+// Дымовой прогон канвы /workspace после декомпозиции (WORKSPACE_DECOMPOSE).
+// Запуск: dotnet publish src/Shoggoth.Host -c Release -o <dir> &&
+//   node tests/workspace-smoke.cjs <dir>/Shoggoth.Host.dll
+// CHROME_BIN — chrome-headless-shell.exe (по умолчанию ищется в
+// ms-playwright, версия берётся из окружения, не захардкожена).
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const {spawn} = require('node:child_process')
+
+const dll = path.resolve(process.argv[2])
+const chromePath = process.env.CHROME_BIN ||
+  fs.readdirSync(path.join(process.env.LOCALAPPDATA, 'ms-playwright'))
+    .filter(d => d.startsWith('chromium_headless_shell-'))
+    .map(d => path.join(process.env.LOCALAPPDATA, 'ms-playwright', d,
+      'chrome-headless-shell-win64', 'chrome-headless-shell.exe'))
+    .find(p => fs.existsSync(p))
+assert(fs.existsSync(dll), 'dll not found: ' + dll)
+assert(chromePath && fs.existsSync(chromePath), 'chrome-headless-shell not found')
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qs-workspace-smoke-'))
+const dataDir = path.join(root, 'data')
+const configDir = path.join(root, 'config')
+fs.mkdirSync(dataDir, {recursive: true})
+fs.mkdirSync(configDir, {recursive: true})
+// Виджет приоритетов выключен по дефолту — включаем для smoke.
+fs.writeFileSync(path.join(configDir, 'toolbar.json'), JSON.stringify({widgets: [
+  {surface: 'workspace-node', id: 'priorities', side: 'right', visible: true, order: 1},
+]}))
+
+const host = spawn('dotnet', [dll, '--urls', 'http://127.0.0.1:0',
+  '--Shoggoth:RepoRoot', root, '--Shoggoth:DataDirectory', dataDir,
+  '--Shoggoth:ConfigDirectory', configDir,
+  '--Shoggoth:ServerUrl', 'http://127.0.0.1:1/v1'],
+  {cwd: path.dirname(dll), windowsHide: true, env: {...process.env, ASPNETCORE_ENVIRONMENT: 'Production'}})
+const chrome = spawn(chromePath, ['--no-first-run', '--disable-gpu', '--remote-debugging-port=0',
+  '--user-data-dir=' + path.join(root, 'profile'), 'about:blank'], {windowsHide: true})
+
+let origin, port, socket, requestId = 0
+const waiting = new Map()
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+host.stdout.on('data', chunk => {
+  origin ??= String(chunk).match(/Now listening on: (http:\/\/127\.0\.0\.1:\d+)/)?.[1]
+})
+chrome.stderr.on('data', chunk => {
+  port ??= String(chunk).match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/)?.[1]
+})
+
+async function until(predicate, label) {
+  for (let i = 0; i < 150; i++) {
+    if (await predicate()) return
+    await delay(100)
+  }
+  throw Error('Timeout waiting for ' + label)
+}
+
+function send(method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const id = ++requestId
+    waiting.set(id, {resolve, reject})
+    socket.send(JSON.stringify({id, method, params}))
+  })
+}
+
+async function run(expression) {
+  const response = await send('Runtime.evaluate', {expression, returnByValue: true})
+  if (response.exceptionDetails) throw Error(response.exceptionDetails.exception.description)
+  return response.result.value
+}
+
+async function api(url, body) {
+  const res = await fetch(origin + url, body === undefined ? {} : {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+  })
+  assert(res.ok, url + ' HTTP ' + res.status)
+  return res.json()
+}
+
+async function check() {
+  await until(() => origin && port, 'host and browser')
+  assert.equal((await api('/health')).dataDirectory, dataDir)
+  const [page] = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json()
+  socket = new WebSocket(page.webSocketDebuggerUrl)
+  socket.onmessage = ({data}) => {
+    const msg = JSON.parse(data)
+    if (!waiting.has(msg.id)) return
+    const {resolve, reject} = waiting.get(msg.id)
+    waiting.delete(msg.id)
+    if (msg.error) reject(Error(msg.error.message))
+    else resolve(msg.result)
+  }
+  await new Promise(resolve => { socket.onopen = resolve })
+
+  await send('Page.navigate', {url: origin + '/workspace'})
+  await until(() => run(`!!window.workspace && document.querySelector('.ws-world')?.style.transform
+    && document.querySelector('.ws-node[data-agent-id]')`), 'interactive workspace')
+
+  // Пресеты канвы: window.workspace API + localStorage.
+  await run(`window.workspace.setEdgeStyle('squirm')`)
+  assert.equal(await run('window.workspace.getEdgeStyle()'), 'squirm')
+  assert.equal(await run("localStorage.getItem('shoggoth.workspace-edge-style-v1')"), 'squirm')
+  await run(`window.workspace.setSpawnStyle('spiral')`)
+  assert.equal(await run('window.workspace.getSpawnStyle()'), 'spiral')
+  await run('window.workspace.setAnimEnabled(false)')
+  assert.equal(await run('window.workspace.getAnimEnabled()'), false)
+  await run('window.workspace.setSquirmEco(true)')
+  assert.equal(await run('window.workspace.getSquirmEco()'), true)
+  await run('window.workspace.setBg({dustCount: 42})')
+  assert.equal(await run('window.workspace.getBg().dustCount'), 42)
+  await run('window.workspace.setNodeSep(false)')
+  assert.equal(await run("window.workspace.getNodeSepSaved()"), '0')
+
+  // Композер ноды: атрибуты контракта scroll.js + сохранение драфта.
+  const nodeId = await run("document.querySelector('.ws-node[data-agent-id]:not(.ws-node-files)').dataset.agentId")
+  const composer = `document.querySelector('.ws-node[data-agent-id="${nodeId}"] textarea[data-autogrow]')`
+  await until(() => run(`!!${composer}`), 'node composer')
+  assert.equal(await run(`${composer}.dataset.pasteAgent`), nodeId)
+  assert.equal(await run(`${composer}.dataset.draftKey`), 'shoggoth.chat.draft.' + nodeId)
+  await run(`${composer}.focus()`)
+  await send('Input.insertText', {text: 'привет'})
+  await delay(2600) // троттл драфта ChatComposer — 2 с
+  assert.equal(await run(`localStorage.getItem('shoggoth.chat.draft.${nodeId}')`), 'привет')
+
+  // Панель приоритетов: кнопка в шапке ноды → панель с data-priorities-for.
+  await run(`document.querySelector('.ws-node[data-agent-id="${nodeId}"] [aria-label="Приоритеты агента"]').click()`)
+  await until(() => run(`!!document.querySelector('.ws-priorities-panel')`), 'priorities panel')
+  assert.equal(await run("document.querySelector('.ws-priorities-panel').dataset.prioritiesFor"), nodeId)
+
+  // fit/resetLayout вызываются без исключений.
+  await run('window.workspace.fit()')
+  await run('window.workspace.resetLayout()')
+  await delay(300)
+
+  // Спавн через API → нода появляется на канве.
+  const worker = await api('/api/agents', {name: 'Smoke worker', profileId: 'worker', persistent: true})
+  await until(() => run(`!!document.querySelector('.ws-node[data-agent-id="${worker.id}"]')`), 'spawned node')
+}
+
+check().catch(error => {
+  console.error(error)
+  process.exitCode = 1
+}).finally(() => {
+  socket?.close()
+  chrome.kill()
+  host.kill()
+})
