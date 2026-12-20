@@ -94,8 +94,17 @@ Guard-тесты слоёв (`ArchitectureGuardTests`) — 5 проверок cs
   raise SessionsChanged — делегатами, полки — через `ShelfManager`).
   5 тестов `RecordServerFallback` (анти-спам, flush при смене сервера).
   Полный Core: 1775 зелёных.
-- Остался ход (`RunClaimedTurnAsync`) — последний и самый связанный
-  с `AgentLoop` и состоянием сессии.
+- ✅ Ход (`RunClaimedTurnAsync`): characterization-тесты исходов
+  (`RunClaimedTurnCharacterizationTests`, 6 тестов) — предотменённый
+  токен, пауза, Kill во время хода (состояние остаётся Dead), таймаут
+  HttpClient vs отмена, `LastError`/уведомление спавнера при ошибке.
+  Полный Core: 1781 зелёных.
+- Вынос хода — **отклонён осознанно**: метод зависит от ~20
+  коллабораторов и разделяет с finally мутабельные локальные состояния
+  (`request`/`migrator`/`holdLease`/`trace`). Вынос дал бы god-метод в
+  другом классе при том же риске; страховка-тесты — достаточная
+  подготовка, если когда-нибудь понадобится. Фронт `AgentSupervisor`
+  закрыт.
 
 ### Промпт: модульность (`SHELF_PROMPT.md`)
 
