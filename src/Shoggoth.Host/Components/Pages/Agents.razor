@@ -1,4 +1,4 @@
-@page "/agents"
+﻿@page "/agents"
 @inject ProjectRegistry Projects
 @inject LiveHub Hub
 @inject DetachedProcessManager Detached
@@ -327,49 +327,7 @@ else
                                 }
                                 @if (ui.ProcessesOpen)
                                 {
-                                    <div class="ws-panel">
-                                        <div class="ws-panel-title">
-                                            Процессы <small class="muted">shell detach · PTY</small>
-                                        </div>
-                                        @{
-                                            var processRecords = Detached.ListRecords(new AgentId(id));
-                                        }
-                                        @if (processRecords.Count == 0)
-                                        {
-                                            <p class="muted ws-empty">
-                                                Фоновых процессов нет: агент ничего не запускал
-                                                (shell detach / pty_start).
-                                            </p>
-                                        }
-                                        else
-                                        {
-                                            <ul class="ws-process-list">
-                                                @foreach (var record in processRecords)
-                                                {
-                                                    <li class="ws-process-row">
-                                                        <code class="ws-process-pid"
-                                                              title="PID процесса">@record.Pid</code>
-                                                        <code class="ws-process-cmd"
-                                                              title="@record.Command">@ChatExport.Truncate(record.Command, 50)</code>
-                                                        @if (record.Alive)
-                                                        {
-                                                            <span class="badge badge-ok"
-                                                                  title="Процесс жив (аптайм от момента запуска)">
-                                                                жив @FormatUptime(record.StartedAt)
-                                                            </span>
-                                                        }
-                                                        else
-                                                        {
-                                                            <span class="badge"
-                                                                  title="Процесс завершился">
-                                                                @ToolResult.DetachedExitLabel(record.ExitCode)
-                                                            </span>
-                                                        }
-                                                    </li>
-                                                }
-                                            </ul>
-                                        }
-                                    </div>
+                                    <AgentProcessesPanel Records="@Detached.ListRecords(new AgentId(id))" />
                                 }
                                 @if (ui.EventsOpen)
                                 {
@@ -382,65 +340,45 @@ else
                             </div>
                         }
 
-                        @* MULTIMODAL (волна 2, паритет с чатом): чипы прикреплённых
-                           (ещё не отправленных) картинок. *@
-                        @if (GetPendingAttachments(id).Count > 0)
-                        {
-                            <div class="ws-attach-chips">
-                                @foreach (var att in GetPendingAttachments(id))
-                                {
-                                    <span class="attach-chip">
-                                        <span>@(att.Caption ?? att.Path)</span>
-                                        <button type="button" aria-label="Убрать вложение" title="Убрать вложение"
-                                                @onclick="() => RemoveAttachment(id, att)">✕</button>
-                                    </span>
-                                }
-                            </div>
-                        }
-
-                        <div class="agent-send">
-                            @* MULTIMODAL (волна 2 + слияние кнопок 2026-12-17):
-                               📎 — единая кнопка вложений ЛЮБОГО типа (мультивыбор).
-                               Картинки-whitelist при отправке уходят multimodal-частью
-                               запроса, прочее — анонсом <attachment path> в тексте
-                               (ChatAttachments.PrepareSend) — сервер различает сам,
-                               две кнопки (📎 картинка / 📄 файл) были избыточны. *@
-                            <label class="btn btn-attach" title="Прикрепить файл(ы): картинки (png/jpeg/gif/webp) уходят модель как изображение, прочее агент читает сам (@AttachLimitHint)"
-                                   aria-label="Прикрепить файл(ы)"
-                                   style="display:inline-flex;align-items:center;cursor:pointer;">
-                                📎
-                                <InputFile OnChange="e => OnFileSelected(id, e)"
-                                           multiple style="display:none;" />
-                            </label>
-                            <select class="effort-select" value="@(session.ReasoningEffortOverride ?? "")"
-                                    @onchange="e => OnEffortChanged(session, e)"
-                                    title="Усилие размышления для ходов этого агента: оверрайд значения профиля, действует со следующего хода. «профиль» — без оверрайда.">
-                                <option value="">профиль@(session.Profile.Limits.ReasoningEffort is { } profileEffort ? $" ({profileEffort})" : "")</option>
-                                <option value="low">low</option>
-                                <option value="medium">medium</option>
-                                <option value="high">high</option>
-                            </select>
-                            <select class="effort-select" value="@(session.FinalAnswerToUser ? "user" : "spawner")"
-                                    @onchange="e => OnFinalAnswerToUserChanged(session, e)"
-                                    title="Куда уходит конечный ответ агента на юзер-ходы (когда вы пишете агенту). «Юзер» — остаётся в чате; «Спавнер» — уходит директору/спавнеру. Автономные ходы всегда уходят спавнеру — тогл на них не влияет.">
-                                <option value="spawner">Спавнер</option>
-                                <option value="user">Юзер</option>
-                            </select>
-                            <textarea data-autogrow rows="1"
-                                      data-paste-agent="@id"
-                                      value="@drafts.GetValueOrDefault(id, "")"
-                                      @oninput="e => OnDraftInput(id, e)"
-                                      @onkeydown="e => OnSendKey(e, session)"
-                                      placeholder="Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)" />
-                            <button class="btn btn-primary" title="@(ui.Uploads > 0 ? "Загружаются вложения… — дождитесь окончания загрузки." : "Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе.")"
-                                    aria-label="Отправить сообщение агенту"
-                                    disabled="@(ui.Uploads > 0)"
-                                    @onclick="() => Send(session)">@(ui.Uploads > 0 ? "…" : "➤")</button>
-                            <button class="btn btn-continue" title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход."
-                                    aria-label="Продолжить генерацию"
-                                    disabled="@(!CanContinue(session))"
-                                    @onclick="() => ContinueAsync(session)">▶</button>
-                        </div>
+                        @* Композер (Фаза 2 WORKSPACE_DECOMPOSE): чипы, 📎,
+                           textarea — ChatComposer (AttachFirst: 📎 первым, как
+                           было); селекты — BeforeTextarea, кнопки хода —
+                           AfterTextarea. *@
+                        <ChatComposer AgentId="@id"
+                                      Store="Store"
+                                      AttachFirst="true"
+                                      RowClass="agent-send"
+                                      OnSend="req => OnComposerSend(session, req)"
+                                      OnUploadsChanged="n => Ui(id).Uploads = n"
+                                      OnStatusText="text => OnComposerStatusText(id, text)"
+                                      OnReady="c => _composers[id] = c">
+                            <BeforeTextarea>
+                                <select class="effort-select" value="@(session.ReasoningEffortOverride ?? "")"
+                                        @onchange="e => OnEffortChanged(session, e)"
+                                        title="Усилие размышления для ходов этого агента: оверрайд значения профиля, действует со следующего хода. «профиль» — без оверрайда.">
+                                    <option value="">профиль@(session.Profile.Limits.ReasoningEffort is { } profileEffort ? $" ({profileEffort})" : "")</option>
+                                    <option value="low">low</option>
+                                    <option value="medium">medium</option>
+                                    <option value="high">high</option>
+                                </select>
+                                <select class="effort-select" value="@(session.FinalAnswerToUser ? "user" : "spawner")"
+                                        @onchange="e => OnFinalAnswerToUserChanged(session, e)"
+                                        title="Куда уходит конечный ответ агента на юзер-ходы (когда вы пишете агенту). «Юзер» — остаётся в чате; «Спавнер» — уходит директору/спавнеру. Автономные ходы всегда уходят спавнеру — тогл на них не влияет.">
+                                    <option value="spawner">Спавнер</option>
+                                    <option value="user">Юзер</option>
+                                </select>
+                            </BeforeTextarea>
+                            <AfterTextarea>
+                                <button class="btn btn-primary" title="@(ui.Uploads > 0 ? "Загружаются вложения… — дождитесь окончания загрузки." : "Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе.")"
+                                        aria-label="Отправить сообщение агенту"
+                                        disabled="@(ui.Uploads > 0)"
+                                        @onclick="() => SendButton(id)">@(ui.Uploads > 0 ? "…" : "➤")</button>
+                                <button class="btn btn-continue" title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход."
+                                        aria-label="Продолжить генерацию"
+                                        disabled="@(!CanContinue(session))"
+                                        @onclick="() => ContinueAsync(session)">▶</button>
+                            </AfterTextarea>
+                        </ChatComposer>
 
                         @if (session.LastError is not null || !string.IsNullOrEmpty(ui.StatusText))
                         {
@@ -506,7 +444,6 @@ else
 
     private readonly HashSet<string> pinned = [];
     private readonly HashSet<string> collapsed = [];
-    private readonly Dictionary<string, string> drafts = new();
     private string? focused;
 
     /// <summary>UI-состояние карточки агента (меню, панели, статус) — по id.</summary>
@@ -529,8 +466,6 @@ else
 
     private readonly Dictionary<string, AgentUi> _uis = [];
 
-    /// <summary>Прикреплённые (ещё не отправленные) картинки по агентам.</summary>
-    private readonly Dictionary<string, List<ChatAttachment>> _pendingAttachments = [];
 
     /// <summary>
     /// MULTIMODAL волна 5: Ctrl+V — page-level paste-обработчик (chatPaste.
@@ -540,14 +475,6 @@ else
     /// </summary>
     private DotNetObjectReference<Agents>? _selfRef;
 
-    private DateTime _lastDraftSave = DateTime.MinValue;
-
-    /// <summary>
-    /// Драфт загружен из localStorage и ждёт отрисовки — после следующего рендера
-    /// подгоняем высоту textarea (иначе загруженный многострочный драфт висит
-    /// в одну строку до первого нажатия клавиши).
-    /// </summary>
-    private bool _autoGrowPending;
 
     protected override void OnInitialized()
     {
@@ -559,25 +486,6 @@ else
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender)
-        {
-            // Драфт отрисован — высота поля подогнана под контент.
-            if (_autoGrowPending)
-            {
-                _autoGrowPending = false;
-                try
-                {
-                    await JS.InvokeVoidAsync("autoGrowAll", "[data-autogrow]");
-                }
-                catch
-                {
-                    // автовысота — best-effort
-                }
-            }
-
-            return;
-        }
-
         // MULTIMODAL волна 5: Ctrl+V в композеры карточек — привязка один раз
         // (page-level ref живёт вместе с компонентом; перерисовка списка его
         // не сбрасывает, в отличие от per-element ссылок).
@@ -602,34 +510,6 @@ else
         catch
         {
             // localStorage недоступен — пины не критичны
-        }
-
-        // Драфты ввода — те же ключи, что у чата агента и /workspace: набранное
-        // переживает перезагрузку и видно на всех трёх страницах.
-        var loadedDraft = false;
-        foreach (var session in Supervisor.Sessions)
-        {
-            try
-            {
-                var saved = await JS.InvokeAsync<string?>("getItem", DraftKey(session.Agent.Id.Value));
-                if (!string.IsNullOrEmpty(saved))
-                {
-                    drafts[session.Agent.Id.Value] = saved;
-                    loadedDraft = true;
-                }
-            }
-            catch
-            {
-                // localStorage недоступен — драфт не критичен.
-            }
-        }
-
-        if (loadedDraft)
-        {
-            // Загруженные драфты будут отрисованы на следующем рендере — после
-            // него подгоняем высоту textarea.
-            _autoGrowPending = true;
-            StateHasChanged();
         }
     }
 
@@ -1141,264 +1021,52 @@ else
     private static bool SameServerPreference(IReadOnlyList<string>? a, IReadOnlyList<string>? b) =>
         a is null == b is null && (a is null || a.SequenceEqual(b!));
 
-    // — Драфт ввода (паритет с чатом: localStorage, тот же ключ) —
+    private readonly Dictionary<string, ChatComposer?> _composers = [];
 
-    private static string DraftKey(string agentId) => "shoggoth.chat.draft." + agentId;
+    private void OnComposerStatusText(string id, string? text) => Ui(id).StatusText = text ?? "";
 
-    private static readonly TimeSpan DraftSaveInterval = TimeSpan.FromSeconds(2);
-
-    private void OnDraftInput(string agentId, ChangeEventArgs e)
-    {
-        drafts[agentId] = e.Value?.ToString() ?? "";
-
-        var now = DateTime.UtcNow;
-        if (now - _lastDraftSave < DraftSaveInterval)
-        {
-            return;
-        }
-
-        _lastDraftSave = now;
-        _ = SaveDraftAsync(agentId, drafts[agentId]);
-    }
-
-    private async Task SaveDraftAsync(string agentId, string value)
-    {
-        try
-        {
-            await JS.InvokeVoidAsync("setItem", DraftKey(agentId), value);
-        }
-        catch
-        {
-            // сейв драфта — best-effort
-        }
-    }
-
-    // — Вложения (MULTIMODAL, паритет с чатом; общее ядро — ChatAttachments) —
-
-    private List<ChatAttachment> GetPendingAttachments(string agentId) =>
-        _pendingAttachments.TryGetValue(agentId, out var list) ? list : [];
-
-    /// <summary>
-    /// 📎 — файлы ЛЮБОГО типа (мультивыбор, паттерн QP AttachFiles; единая
-    /// кнопка слияние 2026-12-17). MIME не фильтруем: не-картинки уходят
-    /// агенту анонсом &lt;attachment&gt; при отправке
-    /// (ChatAttachments.PrepareSend).
-    /// </summary>
-    /// <summary>Подсказка лимита мультивыбора для title 📎 (-1 = без лимита).</summary>
-    private string AttachLimitHint => Multimodal.MaxFilesPerPick < 0
-        ? "мультивыбор без лимита"
-        : $"мультивыбор до {Multimodal.MaxFilesPerPick} файлов";
-
-    private async Task OnFileSelected(string agentId, InputFileChangeEventArgs e)
-    {
-        var limit = Multimodal.MaxFilesPerPick;
-        IReadOnlyList<IBrowserFile> files;
-        if (limit < 0)
-        {
-            // -1 = без лимита: int.MaxValue никогда не сработает как «слишком много».
-            files = e.GetMultipleFiles(int.MaxValue);
-        }
-        else
-        {
-            try
-            {
-                files = e.GetMultipleFiles(limit);
-            }
-            catch (InvalidOperationException)
-            {
-                Ui(agentId).StatusText =
-                    $"Слишком много файлов за раз (лимит {limit})";
-                StateHasChanged();
-                return;
-            }
-        }
-
-        // #101: блокируем отправку карточки на время обработки пакета.
-        // try/finally — паритет с AgentChat: разряд счётчика ГАРАНТИРОВАН, даже
-        // если AddBrowserFileAsync выбросит наружу (его StateHasChanged — вне
-        // внутреннего try). Иначе Uploads останется >0 и отправка карточки
-        // зависнет заблокированной навсегда.
-        OnUploadState(agentId, true, null);
-        try
-        {
-            foreach (var file in files)
-            {
-                await AddBrowserFileAsync(agentId, file);
-            }
-        }
-        finally
-        {
-            OnUploadState(agentId, false, null);
-        }
-    }
-
-    /// <summary>
-    /// Прочитать выбранный файл и положить в вложения ноды (общий путь
-    /// 📎/Ctrl+V; MIME не фильтруем — сервер различает multimodal/attachment
-    /// при отправке). Ошибки — в StatusText, рендер явный (вызовы из
-    /// обработчиков событий Blazor).
-    /// </summary>
-    private async Task AddBrowserFileAsync(string agentId, IBrowserFile file)
-    {
-        var ui = Ui(agentId);
-        if (file.Size > Multimodal.MaxUploadBytes)
-        {
-            ui.StatusText =
-                $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ): {file.Name}";
-            StateHasChanged();
-            return;
-        }
-
-        try
-        {
-            await using var ms = new MemoryStream();
-            await file.OpenReadStream(Multimodal.MaxUploadBytes).CopyToAsync(ms);
-            var bytes = ms.ToArray();
-
-            if (!_pendingAttachments.TryGetValue(agentId, out var list))
-            {
-                _pendingAttachments[agentId] = list = [];
-            }
-
-            list.Add(ChatAttachments.NewAttachment(Store, agentId, file.Name, file.ContentType, bytes));
-            ui.StatusText = "";
-        }
-        catch (Exception ex)
-        {
-            ui.StatusText = $"Не удалось прикрепить {file.Name}: {ex.Message}";
-        }
-
-        StateHasChanged();
-    }
-
-    /// <summary>
-    /// MULTIMODAL волна 5: Ctrl+V — файл из буфера в композер конкретного
-    /// агента (page-level обработчик chatPaste: textarea помечена
-    /// data-paste-agent, JS маршрутизирует по атрибуту). Байты уже сохранены
-    /// сервером (JS грузит multipart-запросом в uploads/, фикс падения на
-    /// больших скриншотах) — сюда приходят метаданные. Картинка-whitelist —
-    /// multimodal-вложение; прочее — анонсируемый файл (&lt;attachment&gt; при
-    /// отправке). Вызывается из JS — перерисовка явная.
-    /// </summary>
-    [JSInvokable]
-    public void OnUploadedFileForAgent(
-        string agentId,
-        string path,
-        string mime,
-        long size,
-        string fileName)
-    {
-        var ui = Ui(agentId);
-
-        try
-        {
-            if (!_pendingAttachments.TryGetValue(agentId, out var list))
-            {
-                _pendingAttachments[agentId] = list = [];
-            }
-
-            list.Add(ChatAttachments.NewAttachmentFromSaved(fileName, mime, path, size));
-            ui.StatusText = "";
-        }
-        catch (Exception ex)
-        {
-            ui.StatusText = $"Не удалось прикрепить: {ex.Message}";
-        }
-
-        StateHasChanged();
-    }
-
-    /// <summary>
-    /// Состояние загрузки вложений (#101): JS сигналит о старте/финише пакета
-    /// paste/drag&drop конкретного агента. Счётчик >0 блокирует отправку карточки
-    /// (кнопка disabled + guard в Send). Вызывается из JS (scroll.js).
-    /// </summary>
-    [JSInvokable]
-    public void OnUploadState(string agentId, bool started, string? error)
-    {
-        var ui = Ui(agentId);
-        ui.Uploads = Math.Max(0, ui.Uploads + (started ? 1 : -1));
-        if (error is not null)
-        {
-            ui.StatusText = error;
-        }
-        StateHasChanged();
-    }
-
-    private void RemoveAttachment(string agentId, ChatAttachment att)
-    {
-        if (_pendingAttachments.TryGetValue(agentId, out var list))
-        {
-            list.Remove(att);
-        }
-
-        StateHasChanged();
-    }
-
-    // — Отправка, отмена, убийство —
-
-    private void OnSendKey(KeyboardEventArgs e, AgentSession session)
-    {
-        // Enter — отправить; Shift+Enter — перенос строки (textarea многострочный).
-        // #101: !e.Repeat — автоповтор зажатой Enter не дублирует отправку.
-        if (e.Key == "Enter" && !e.ShiftKey && !e.Repeat)
-        {
-            Send(session);
-        }
-    }
-
-    private void Send(AgentSession session)
+    private void OnComposerSend(AgentSession session, (string Text, IReadOnlyList<ChatAttachment> Attachments) payload)
     {
         var key = session.Agent.Id.Value;
-        // #101: не отправляем, пока идут загрузки вложений этого агента.
         if (Ui(key).Uploads > 0)
         {
             return;
         }
-        drafts.TryGetValue(key, out var text);
-
-        // MULTIMODAL: отправить можно и без текста, если есть вложения.
-        var attachments = GetPendingAttachments(key);
-        if (string.IsNullOrWhiteSpace(text) && attachments.Count == 0)
+        if (string.IsNullOrWhiteSpace(payload.Text) && payload.Attachments.Count == 0)
         {
             return;
         }
-
-        // Агент мог быть убит между рендером и кликом (волна 2, P3-23):
-        // Send бросил бы необработанное исключение в обработчике.
         if (Supervisor.FindSession(session.Agent.Id) is null)
         {
             return;
         }
-
-        // Вложения уходят в inbox ссылками (path/mime/size), не base64.
-        // Картинки-whitelist — multimodal-частью запроса; файлы прочего типа —
-        // анонсом <attachment path> в ТЕКСТЕ (ChatAttachments, паттерн QP
-        // SendNowAsync: агент читает read_file'ом).
-        var (message, images) = ChatAttachments.PrepareSend(
-            text ?? "", attachments, Store, key, Multimodal);
-        Supervisor.Send(session.Agent.Id, message, "human",
-            attachments: images.Count > 0 ? images : null);
-        drafts[key] = "";
-        _pendingAttachments.Remove(key);
-
-        // Драфт очищен — пересчитаем высоту поля после рендера. Blazor ставит
-        // value="" программно, БЕЗ события `input`, поэтому autoGrow сам не
-        // запустится и очищенное поле осталось бы распухшим на прежней высоте.
-        _autoGrowPending = true;
-
-        _ = ClearDraftAsync(key);
+        var (message, images) = ChatAttachments.PrepareSend(payload.Text, payload.Attachments, Store, key, Multimodal);
+        Supervisor.Send(session.Agent.Id, message, "human", attachments: images.Count > 0 ? images : null);
+        if (_composers.TryGetValue(key, out var composer) && composer is not null)
+        {
+            _ = composer.ClearAfterSend();
+        }
     }
 
-    private async Task ClearDraftAsync(string agentId)
+    private Task SendButton(string id) => _composers.TryGetValue(id, out var composer) && composer is not null
+        ? composer.SendNow()
+        : Task.CompletedTask;
+
+    [JSInvokable]
+    public void OnUploadedFileForAgent(string agentId, string path, string mime, long size, string fileName)
     {
-        try
+        if (_composers.TryGetValue(agentId, out var composer) && composer is not null)
         {
-            await JS.InvokeVoidAsync("removeItem", DraftKey(agentId));
+            composer.AddUploadedFile(path, mime, size, fileName);
         }
-        catch
+    }
+
+    [JSInvokable]
+    public void OnUploadState(string agentId, bool started, string? error)
+    {
+        if (_composers.TryGetValue(agentId, out var composer) && composer is not null)
         {
-            // best-effort
+            composer.NotifyUploadState(started, error);
         }
     }
 
@@ -1548,21 +1216,6 @@ else
 
     private static string Truncate(string text, int max) =>
         string.IsNullOrEmpty(text) ? "" : text.Length <= max ? text : text[..max] + "…";
-
-    private static string FormatUptime(DateTimeOffset startedAt)
-    {
-        var span = DateTimeOffset.UtcNow - startedAt;
-        if (span.TotalSeconds < 0)
-        {
-            return "0s";
-        }
-
-        return span.TotalHours >= 1
-            ? $"{(int)span.TotalHours}ч {(int)span.Minutes}м"
-            : span.TotalMinutes >= 1
-                ? $"{(int)span.TotalMinutes}м {span.Seconds}с"
-                : $"{(int)span.TotalSeconds}с";
-    }
 
     public void Dispose()
     {

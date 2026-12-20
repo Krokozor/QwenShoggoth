@@ -1,0 +1,75 @@
+@* Фоновые процессы агента (shell detach / PTY, DetachedProcessManager):
+   один список для /workspace и /agents. Обновление — на каждом Hub.Changed
+   (выходы процессов приходят через wake-события). Кнопка «лог» — только
+   когда хост передал OnOpenLog (в /workspace открывается ридер; на
+   /agents лога нет — поведение сохранено). *@
+<div class="ws-panel">
+    <div class="ws-panel-title">
+        Процессы <small class="muted">shell detach · PTY</small>
+    </div>
+    @if (Records.Count == 0)
+    {
+        <p class="muted ws-empty">
+            Фоновых процессов нет: агент ничего не запускал
+            (shell detach / pty_start).
+        </p>
+    }
+    else
+    {
+        <ul class="ws-process-list">
+            @foreach (var record in Records)
+            {
+                <li class="ws-process-row">
+                    <code class="ws-process-pid"
+                          title="PID процесса">@record.Pid</code>
+                    <code class="ws-process-cmd"
+                          title="@record.Command">@ChatExport.Truncate(record.Command, 50)</code>
+                    @if (record.Alive)
+                    {
+                        <span class="badge badge-ok"
+                              title="Процесс жив (аптайм от момента запуска)">
+                            жив @FormatUptime(record.StartedAt)
+                        </span>
+                    }
+                    else
+                    {
+                        <span class="badge"
+                              title="Процесс завершился">
+                            @ToolResult.DetachedExitLabel(record.ExitCode)
+                        </span>
+                    }
+                    @if (OnOpenLog.HasDelegate)
+                    {
+                        <button class="btn btn-xs"
+                                @onclick="() => OnOpenLog.InvokeAsync(record)"
+                                title="Открыть лог процесса (хвост файла, до 64 КБ)">лог</button>
+                    }
+                </li>
+            }
+        </ul>
+    }
+</div>
+
+@code {
+    /// <summary>Живые и завершённые (в буфере) записи процессов агента.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<DetachedProcessRecord> Records { get; set; } = [];
+
+    /// <summary>Клик «лог» (хост открывает содержимое лога). Нет делегата — кнопки нет.</summary>
+    [Parameter] public EventCallback<DetachedProcessRecord> OnOpenLog { get; set; }
+
+    /// <summary>Аптайм живого процесса: «3м 20с» / «1ч 05м» / «45с».</summary>
+    private static string FormatUptime(DateTimeOffset startedAt)
+    {
+        var span = DateTimeOffset.UtcNow - startedAt;
+        if (span.TotalSeconds < 0)
+        {
+            return "0s";
+        }
+
+        return span.TotalHours >= 1
+            ? $"{(int)span.TotalHours}ч {(int)span.Minutes}м"
+            : span.TotalMinutes >= 1
+                ? $"{(int)span.TotalMinutes}м {(int)span.Seconds}с"
+                : $"{(int)span.TotalSeconds}с";
+    }
+}
