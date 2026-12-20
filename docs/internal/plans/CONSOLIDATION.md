@@ -50,9 +50,9 @@ Guard-тесты слоёв (`ArchitectureGuardTests`) — 5 проверок cs
 
 - ✅ Реестр ключей localStorage + `WorkspaceJsStorageKeysTests`
   (WORKSPACE_DECOMPOSE, чекпойнт).
-- Guard-тест `data-*` контракта: `WorkspaceNode.razor` ↔ `workspace.js`
-  (`dataset.*`).
-- Guard-тест `window.workspace` API: каждое имя, вызываемое из
+- ✅ Guard-тест `data-*` контракта: `WorkspaceNode.razor` ↔ `workspace.js`
+  (`dataset.*`) — `WorkspaceJsContractTests`.
+- ✅ Guard-тест `window.workspace` API: каждое имя, вызываемое из
   Razor/C#, определено в блоке `window.workspace = { ... }`.
 - Дальше по той же схеме, если контракт подтвердится grep'ом:
   `data-draft-key`/`data-autogrow`/`data-paste-agent` (scroll.js),
