@@ -368,6 +368,7 @@ public sealed class AgentSupervisor
     // связный класс; супервайзер оркестрирует и делегирует публичный API.
     private readonly AgentHistorySurgery _history;
     private readonly ShelfManager _shelves;
+    private readonly TurnLeaseAcquirer _leases;
     private readonly AgentCompactionCoordinator _compactionCoordinator;
     private readonly AgentInbox _inbox;
     private readonly FinalTextRouter _finalTextRouter;
@@ -440,6 +441,12 @@ public sealed class AgentSupervisor
         // об изменении оповещает безопасным raise'ом SessionsChanged.
         _shelves = new ShelfManager(
             FindSession, store, tools, () => SafeEvents.Invoke(SessionsChanged, OnEventError));
+
+        // Аренда слота хода: предпочтения резолвит супервайзер (резолвер),
+        // SessionsChanged — безопасным raise'ом (D-8).
+        _leases = new TurnLeaseAcquirer(
+            slots, EffectiveServerPreference, IsSoftPreference, store, events, _shelves,
+            () => SafeEvents.Invoke(SessionsChanged, OnEventError));
 
         // Компакция: тот же резолв LLM, что и у хода (слот/фолбэк/подпись),
         // оповещение UI — безопасным raise'ом события CompactionChanged.
@@ -1656,7 +1663,7 @@ public sealed class AgentSupervisor
             // «Список исчерпан» (SERVER_PREFERENCE) — ретраится политикой: агент ЖДЁТ
             // восстановления сервера, а не падает на авто-выбор. requirements уходят
             // в аренду — без них device-routing (#73) для хода мёртв.
-            turnLease = await AcquireTurnLeaseWithRetryAsync(
+            turnLease = await _leases.AcquireWithRetryAsync(
                 session, requirements, strategy, skipBusy, retryPolicy, linkedCts.Token);
 
             // Горячая смена сервера (CHAT_SLOTS волна 4): перед каждым шагом
@@ -2635,7 +2642,7 @@ public sealed class AgentSupervisor
             _slots.ResolveWithEndpointFromPreference(preference, session.Agent.SlotPriority, session.Agent.Id.Value,
                 soft: IsSoftPreference(session));
 
-        RecordServerFallback(session, preference, endpoint.Id);
+        _leases.RecordServerFallback(session, preference, endpoint.Id);
 
         // D-10 (волна 4): пустая модель (одномодельный сервер) — не отправляем.
         // CHAT_STYLE_EDGES (волна 2): endpoint.Id — цепляется к assistant-
@@ -2645,114 +2652,6 @@ public sealed class AgentSupervisor
         return (endpoint, client);
     }
 
-    /// <summary>
-    /// Аренда хода с ретраем на «список исчерпан» (SERVER_PREFERENCE): если в
-    /// явном списке приоритетов нет доступных серверов, агент ЖДЁТ с бэкоффом
-    /// (политика ретраев, issue #48), а не падает на авто-выбор — юзер знает,
-    /// какая модель нужна задаче.
-    /// </summary>
-    private async Task<SlotManager.TurnSlotLease> AcquireTurnLeaseWithRetryAsync(
-        AgentSession session, TurnRequirements requirements, SlotManager.CompactionStrategy strategy,
-        bool skipBusy, RetryPolicySnapshot retryPolicy, CancellationToken cancellationToken)
-    {
-        var budget = new TurnRetryBudget { Policy = retryPolicy };
-        while (true)
-        {
-            try
-            {
-                return AcquireOrReuseTurnLease(session, requirements, strategy, skipBusy);
-            }
-            catch (ServerListUnavailableException) when (
-                budget.CanRetry && !cancellationToken.IsCancellationRequested)
-            {
-                session.SetWaitingForSlot(true);
-                SafeEvents.Invoke(SessionsChanged, OnEventError);
-                try
-                {
-                    await Task.Delay(budget.NextDelay(), cancellationToken);
-                }
-                finally
-                {
-                    session.SetWaitingForSlot(false);
-                    SafeEvents.Invoke(SessionsChanged, OnEventError);
-                }
-            }
-        }
-    }
-
-    /// <summary>
-    /// Аренда слота на ВЕСЬ ход (SLOT_LIFETIME) + честный фолбэк (CHAT_SLOTS волна 1):
-    /// пиннутый endpoint упал — ход уходит на доступный, событие slot.fallback только
-    /// при смене цели. В отличие от <see cref="ResolveLlm"/> (per-stream, для компакции
-    /// и сервисных вызовов) возвращает <see cref="SlotManager.TurnSlotLease"/>: слот
-    /// держится между итерациями хода и освобождается явно по интенту финального ответа.
-    /// </summary>
-    private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(
-        AgentSession session, TurnRequirements requirements, SlotManager.CompactionStrategy strategy, bool skipBusy)
-    {
-        var preference = EffectiveServerPreference(session);
-        var soft = IsSoftPreference(session);
-        // Тёплую аренду проверяем по тем же условиям нового хода, что и свежую.
-        var held = session.TakeHeldSlot();
-        if (held is { IsHeld: true })
-        {
-            if (held.CanReuseForTurn(preference, requirements, strategy, skipBusy, soft)) return held;
-            held.Release();
-        }
-
-        var lease = _slots.AcquireTurnLeaseFromPreference(
-            preference, session.Agent.SlotPriority, session.Agent.Id.Value, requirements, strategy, skipBusy, soft);
-        try
-        {
-            RecordServerFallback(session, preference, lease.ServerId);
-            return lease;
-        }
-        catch
-        {
-            lease.Release();
-            throw;
-        }
-    }
-
-    /// <summary>
-    /// Фиксирует endpoint хода в <see cref="AgentSession.LastServerId"/> и пишет событие
-    /// slot.fallback, только если список приоритетов задан, фактический endpoint !=
-    /// головы списка и цель сменилась с прошлого хода (анти-спам при лежащей голове).
-    /// </summary>
-    private void RecordServerFallback(
-        AgentSession session, IReadOnlyList<string>? preference, string actualServerId)
-    {
-        var pinned = preference is { Count: > 0 } ? preference[0] : null;
-        var previous = session.LastServerId;
-        session.LastServerId = actualServerId;
-
-        // TOOL_SHELVES: смена сервера = естественная смена промпта (на новом
-        // сервере нет KV-кеша разговора — префилл в любом случае полный).
-        // Батчим с ней staged-деактивации полок бесплатно.
-        if (previous is not null
-            && !string.Equals(previous, actualServerId, StringComparison.Ordinal)
-            && _shelves.FlushPending(session))
-        {
-            _store?.SaveState(ToRecord(session));
-        }
-
-        if (pinned is not null && actualServerId != pinned && previous != actualServerId)
-        {
-            _events.Append(new DomainEvent
-            {
-                Type = DomainEventTypes.SlotFallback,
-                PayloadJson = JsonSerializer.Serialize(
-                    new
-                    {
-                        agent = session.Agent.Id.Value,
-                        pinned,
-                        actual = actualServerId,
-                    },
-                    DomainJson.Options),
-                Actor = Actors.System,
-            });
-        }
-    }
 
     /// <summary>
     /// Горячая смена сервера посредине хода (CHAT_SLOTS волна 4): обновить
@@ -2767,7 +2666,7 @@ public sealed class AgentSupervisor
         request.ServerId = endpoint.Id;
         request.AllowImages = endpoint.Vision;
 
-        RecordServerFallback(
+        _leases.RecordServerFallback(
             session,
             EffectiveServerPreference(session),
             endpoint.Id);

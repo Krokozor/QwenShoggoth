@@ -89,8 +89,13 @@ Guard-тесты слоёв (`ArchitectureGuardTests`) — 5 проверок cs
   включая недостижимые через публичный API (мёртвый спавнер, сам себе
   спавнер, подавление сигнала внимания при активном потомке).
   Полный Core: 1765 зелёных.
-- Дальше по тому же шаблону: аренда слотов хода. Ход
-  (`RunClaimedTurnAsync`) — последним.
+- ✅ Аренда слотов хода — `TurnLeaseAcquirer` (AcquireWithRetry /
+  AcquireOrReuse / RecordServerFallback, тела дословно; предпочтения и
+  raise SessionsChanged — делегатами, полки — через `ShelfManager`).
+  5 тестов `RecordServerFallback` (анти-спам, flush при смене сервера).
+  Полный Core: 1775 зелёных.
+- Остался ход (`RunClaimedTurnAsync`) — последний и самый связанный
+  с `AgentLoop` и состоянием сессии.
 
 ### Промпт: модульность (`SHELF_PROMPT.md`)
 
