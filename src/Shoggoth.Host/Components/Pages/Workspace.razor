@@ -812,7 +812,7 @@
                                 title="@(Ui(node.Id).PrioritiesExtraOpen ? "Скрыть пояснение" : "Показать пояснение: какое состояние сейчас действует")"
                                 @onclick="() => Ui(node.Id).PrioritiesExtraOpen = !Ui(node.Id).PrioritiesExtraOpen">[?]</button>
                     </div>
-                    <label class="field">Приоритет внутри слота (больше = выше)
+                    <label class="field">Приоритет в очереди на слот сервера (больше = раньше)
                         <input type="number" value="@prioSession.Agent.SlotPriority"
                                title="При нехватке слотов агенты с большим приоритетом обслуживаются раньше — порядок внутри очереди на слот, а не выбор сервера"
                                @onchange="e => SetSlotPriorityQuick(node.Id, e)" />

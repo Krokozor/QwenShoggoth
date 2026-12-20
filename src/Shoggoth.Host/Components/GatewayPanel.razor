@@ -84,16 +84,36 @@
                 <tbody>
                 @foreach (var m in Gateway.Status.Models)
                 {
-                    @* Вся строка — кнопка настроек профиля модели: клик открывает EndpointEditor
-                       ниже таблицы (отдельной кнопки «профиль» больше нет). *@
-                    <tr class="gateway-row @(editingGateway == m.Id ? "selected" : "")"
-                        tabindex="0" role="button" title="Нажмите, чтобы настроить профиль модели"
-                        aria-label="Настройки модели @m.Model"
-                        @onclick="() => editingGateway = m.Id"
-                        @onkeydown="(e => OnGatewayRowKey(e, m.Id))">
+                    @* Строка — кнопка настроек профиля модели, но только если под ней есть
+                       endpoint: профиль хранится на endpoint'е. Когда шлюз не отдал устройство
+                       для модели (старый коннектор / снимок не сошёлся), endpoint'а нет —
+                       настраивать нечего, поэтому строка неактивна с пояснением, а не «мёртвая»
+                       кнопка, которая ничего не открывает. *@
+                    var hasEndpoint = Slots.Endpoints.Any(e => e.Id == m.Id);
+                    var rowClass = "gateway-row"
+                        + (hasEndpoint && editingGateway == m.Id ? " selected" : string.Empty)
+                        + (hasEndpoint ? string.Empty : " gateway-row-off");
+                    var rowTitle = hasEndpoint
+                        ? "Нажмите, чтобы настроить профиль модели"
+                        : "Нет endpoint'а: шлюз не отдал устройство для этой модели. Обновите коннекторы или включите режим совместимости.";
+                    var rowAria = hasEndpoint
+                        ? $"Настройки модели {m.Model}"
+                        : $"Модель {m.Model} — endpoint'а нет";
+                    var rowTabindex = hasEndpoint ? "0" : null;
+                    var rowRole = hasEndpoint ? "button" : null;
+                    <tr class="@rowClass"
+                        tabindex="@rowTabindex"
+                        role="@rowRole"
+                        title="@rowTitle"
+                        aria-label="@rowAria"
+                        @onclick="() => OnGatewayRowClick(m.Id, hasEndpoint)"
+                        @onkeydown="(e => OnGatewayRowKey(e, m.Id, hasEndpoint))">
                         <td>
                             <strong>@m.Model</strong>
-                            <span class="gateway-edit-hint">⚙ настроить</span>
+                            @if (hasEndpoint)
+                            {
+                                <span class="gateway-edit-hint">⚙ настроить</span>
+                            }
                             <br /><code>@m.Id</code>
                             @foreach (var server in m.Providers ?? [])
                             {
@@ -240,14 +260,17 @@
         finally { detailsBusy = false; }
     }
 
-    /// <summary>Строка модели как кнопка: Enter открывает профиль. Пробел не
-    /// берём: KeyboardEventArgs не подавляет дефолтный скролл страницы.</summary>
-    private void OnGatewayRowKey(KeyboardEventArgs e, string id)
+    /// <summary>Строка модели как кнопка: клик/Enter открывают профиль. Пробел не
+    /// берём: KeyboardEventArgs не подавляет дефолтный скролл страницы. Срабатывают
+    /// только когда под моделью есть endpoint'а — иначе открывать нечего.</summary>
+    private void OnGatewayRowClick(string id, bool hasEndpoint)
     {
-        if (e.Key == "Enter")
-        {
-            editingGateway = id;
-        }
+        if (hasEndpoint) editingGateway = id;
+    }
+
+    private void OnGatewayRowKey(KeyboardEventArgs e, string id, bool hasEndpoint)
+    {
+        if (hasEndpoint && e.Key == "Enter") editingGateway = id;
     }
 
     private void SetCompatibility(ChangeEventArgs args)

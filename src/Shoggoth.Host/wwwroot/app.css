@@ -276,6 +276,10 @@ summary:focus-visible,
 .gateway-connect input { width: 100%; }
 /* Строка модели = кнопка настройки профиля (без отдельной кнопки «профиль»). */
 .gateway-row { cursor: pointer; }
+/* Строка без endpoint'а (шлюз не отдал устройство для модели): не кликабельна —
+   открывать нечего, поэтому без курсора-руки и без hover-подсветки. */
+.gateway-row.gateway-row-off { cursor: default; }
+.gateway-row.gateway-row-off:hover td { background: none; }
 .gateway-row:hover td { background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .gateway-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .gateway-row.selected td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
