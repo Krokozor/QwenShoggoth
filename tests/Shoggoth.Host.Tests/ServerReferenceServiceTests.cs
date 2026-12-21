@@ -32,6 +32,7 @@ public class ServerReferenceServiceTests : IDisposable
         BrowserFile: Path.Combine(_dir, "browser.json"),
         RoslynFile: Path.Combine(_dir, "roslyn.json"),
         ServerPreferenceFile: Path.Combine(_dir, "server-preference.json"),
+        ServerStatesFile: Path.Combine(_dir, "server-states.json"),
         ToolbarFile: Path.Combine(_dir, "toolbar.json"));
 
     private ServerReferenceService NewService(BackgroundJobOptions background) =>

@@ -90,8 +90,9 @@ public partial class Agents
             return;
         }
 
-        Slots.SetEnabled(command.Id, command.Enabled);
-        ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
+        // Единая точка toggle'а (ServerStateService → server-states.json), как в
+        // виджете «Система» и настройках — состояние «включён» не разъезжается.
+        States.SetEnabled(command.Id, command.Enabled);
     }
 
     // — Полки инструментов (TOOL_SHELVES): бейдж карточки + тумблеры меню «⋮» —

@@ -11,6 +11,7 @@
 @inject ProjectRegistry Projects
 @inject LiveHub Hub
 @inject ConfigPaths Paths
+@inject ServerStateService States
 @implements IDisposable
 
 @{
@@ -172,8 +173,9 @@
     /// <summary>
     /// Быстрый вкл/выкл маршрутизации endpoint'а (SERVER_TOGGLE) прямо из дока:
     /// выключенный сервер не выбирается ни в авто-режиме, ни для пиннинга (пины
-    /// на него мягко фолбэкаются). Персист в servers.json — как в настройках и
-    /// в дропдауне сервера ноды workspace.
+    /// на него мягко фолбэкаются). Персист — через <see cref="ServerStateService"/>
+    /// (server-states.json): единая точка toggle'а с настройками, поэтому состояние
+    /// «включён» не разъезжается между виджетом и настройками.
     /// </summary>
     private void ToggleServerEnabled(string serverId, bool enabled)
     {
@@ -183,8 +185,7 @@
             return;
         }
 
-        Slots.SetEnabled(serverId, enabled);
-        ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
+        States.SetEnabled(serverId, enabled);
     }
 
     private static string Elapsed(DateTimeOffset since)
