@@ -236,7 +236,8 @@ public class BackgroundJobTests : IDisposable
         };
         var job = runner.Enqueue("test", "{}", [new() { Instruction = "1" }, new() { Instruction = "2" }]);
         await RunUntilTerminalAsync(runner, job.Id, cts.Token);
-        Assert.Equal(BackgroundJobStatus.Failed, job.Status);
+        Assert.Equal(BackgroundJobStatus.Unknown, job.Status);
+        Assert.Null(job.DispatchingStep);
         Assert.Single(llm.Requests);
         Assert.Null(type.AppliedOutput);
     }

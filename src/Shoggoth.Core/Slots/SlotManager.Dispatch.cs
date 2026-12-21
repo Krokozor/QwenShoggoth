@@ -265,10 +265,11 @@ public sealed partial class SlotManager
                                 CheckServerPermission();
                                 _manager.ValidateGrant(wait, grant);
                             }, request.MarkDispatch,
-                            () =>
+                            slot =>
                             {
                                 request.ReportDispatch?.Invoke(_serverId, Endpoint.Model, waited, retryDelay);
-                                ReportRoute?.Invoke($"{_serverId} (владелец {grant.Device.Owner}, слот {grant.Device.Id})");
+                                var load = slot.LoadModel ? ", загрузка по запросу" : "";
+                                ReportRoute?.Invoke($"{_serverId} (владелец {grant.Device.Owner}, слот {slot.Id}{load})");
                             });
                         var addressed = request with { Assignment = assignment, Model = Endpoint.Model,
                             AllowImages = wait.Needs.Images, ReportGatewayPosition = null };

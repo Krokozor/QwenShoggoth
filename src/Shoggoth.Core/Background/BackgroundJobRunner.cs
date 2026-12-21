@@ -183,8 +183,8 @@ public sealed class BackgroundJobRunner
                 var step = i;
                 previous = await CompleteAsync(client, endpoint.Model, options.SystemPrompt, prompt,
                     started => _queue.MarkDispatch(job.Id, step, started), cancellationToken);
-                completedSteps++;
                 Emit(DomainEventTypes.JobStepDone, job, $"шаг {i + 1}/{job.Steps.Count} на {endpoint.Id}");
+                completedSteps++;
             }
 
             await type.ApplyAsync(job, previous, endpoint.Id, cancellationToken);
@@ -196,16 +196,17 @@ public sealed class BackgroundJobRunner
             _queue.MarkUnknown(job.Id);
             Emit(DomainEventTypes.JobFailed, job, job.LastError);
         }
-        catch (ServerListUnavailableException ex)
+        catch (ServerListUnavailableException)
         {
-            // Очередь возобновляет задание с нуля. Не повторяем уже выполненные шаги на другом сервере.
+            // Очередь возобновляет задание с нуля. После успешного шага нужен ручной разбор.
             if (completedSteps > 0)
             {
-                _queue.Fail(job.Id, ex.Message, job.Attempts + 1);
-                Emit(DomainEventTypes.JobFailed, job, ex.Message);
+                _queue.MarkUnknown(job.Id);
+                Emit(DomainEventTypes.JobFailed, job, job.LastError);
                 return;
             }
             _queue.Requeue(job.Id, countAttempt: false, TimeSpan.FromSeconds(_options.RetryCooldownSeconds), job.LastError);
+            return;
         }
         catch (SlotRejectedException ex)
         {
