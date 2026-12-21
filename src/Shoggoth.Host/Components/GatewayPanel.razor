@@ -2,6 +2,7 @@
 @inject GatewayDiscovery Gateway
 @inject RoutingConfig Routing
 @inject SlotManager Slots
+@inject ServerStateService States
 
 @* Две секции: «Шлюз» (подключение и его сведения) и «Модели шлюза» (список и
    настройки профилей). Сведения — сырой ответ текущего шлюза, попап. *@
@@ -80,7 +81,7 @@
         else if (Gateway.Status.Models.Count > 0)
         {
             <table class="data-table gateway-table">
-                <thead><tr><th>Модель и ID для пина</th><th>Свободно слотов</th><th>Очередь</th><th>Контекст</th></tr></thead>
+                <thead><tr><th title="Включён ли сервер в маршрутизацию (SERVER_TOGGLE). Выключенный не выбирается ни в авто-режиме, ни для пиннинга.">Вкл</th><th>Модель и ID для пина</th><th>Свободно слотов</th><th>Очередь</th><th>Контекст</th></tr></thead>
                 <tbody>
                 @foreach (var m in Gateway.Status.Models)
                 {
@@ -89,10 +90,13 @@
                        для модели (старый коннектор / снимок не сошёлся), endpoint'а нет —
                        настраивать нечего, поэтому строка неактивна с пояснением, а не «мёртвая»
                        кнопка, которая ничего не открывает. *@
-                    var hasEndpoint = Slots.Endpoints.Any(e => e.Id == m.Id);
+                    var endpoint = Slots.Endpoints.FirstOrDefault(e => e.Id == m.Id);
+                    var hasEndpoint = endpoint is not null;
+                    var enabled = endpoint?.Enabled ?? true;
                     var rowClass = "gateway-row"
                         + (hasEndpoint && editingGateway == m.Id ? " selected" : string.Empty)
-                        + (hasEndpoint ? string.Empty : " gateway-row-off");
+                        + (hasEndpoint ? string.Empty : " gateway-row-off")
+                        + (hasEndpoint && !enabled ? " server-row-off" : string.Empty);
                     var rowTitle = hasEndpoint
                         ? "Нажмите, чтобы настроить профиль модели"
                         : "Нет endpoint'а: шлюз не отдал устройство для этой модели. Обновите коннекторы или включите режим совместимости.";
@@ -108,6 +112,17 @@
                         aria-label="@rowAria"
                         @onclick="() => OnGatewayRowClick(m.Id, hasEndpoint)"
                         @onkeydown="(e => OnGatewayRowKey(e, m.Id, hasEndpoint))">
+                        <td>
+                            @if (hasEndpoint)
+                            {
+                                <button class="server-power @(enabled ? "on" : null)"
+                                        title="@(enabled ? "Выключить сервер: маршрутизация его не выберет, пины мягко фолбэкаются" : "Включить сервер: вернётся в маршрутизацию")"
+                                        @onclick:stopPropagation="true"
+                                        @onclick="() => States.SetEnabled(m.Id, !enabled)">
+                                    <svg class="power-icon" aria-hidden="true"><use href="#i-power" /></svg>
+                                </button>
+                            }
+                        </td>
                         <td>
                             <strong>@m.Model</strong>
                             @if (hasEndpoint)
@@ -212,6 +227,7 @@
         showForm = !IsConnected;
         Gateway.Changed += OnChange;
         Routing.Changed += OnChange;
+        Slots.EnabledChanged += OnChange;
     }
 
     private void OnChange() => _ = InvokeAsync(StateHasChanged);
@@ -220,6 +236,7 @@
     {
         Gateway.Changed -= OnChange;
         Routing.Changed -= OnChange;
+        Slots.EnabledChanged -= OnChange;
     }
 
     private void OpenEditForm()

@@ -1,9 +1,27 @@
 @* Файлы рабочего каталога агента (UI_PLAN §B4): песочница — список и просмотр.
    Вынесено из AgentChat.razor (аудит: разрез бог-страницы). Клик по файлу
    поднимается наверх (OnOpenFile) — чтение содержимого остаётся на странице
-   (у неё доступ к AgentFileService и сессии). *@
-
-@if (Root is not null)
+   (у неё доступ к AgentFileService и сессии).
+   Compact — обёртка .ws-panel для нод /workspace (вид сохранён). *@
+@if (Compact)
+{
+    <div class="ws-panel">
+        <div class="ws-panel-title">
+            Файлы агента <small class="muted">@Root</small>
+        </div>
+        <div class="ws-panel-list">
+            @foreach (var path in Files)
+            {
+                <button @onclick="() => OnOpenFile.InvokeAsync(path)">@path</button>
+            }
+        </div>
+        @if (Content is not null)
+        {
+            <pre class="ws-panel-file">@Content</pre>
+        }
+    </div>
+}
+else if (Root is not null)
 {
     <details class="agent-files" open="@Open">
         <summary title="Файлы рабочего каталога агента (песочница): список и просмотр">
@@ -34,6 +52,9 @@
 
     /// <summary>Изначально раскрытое состояние <c>&lt;details&gt;</c>.</summary>
     [Parameter] public bool Open { get; set; }
+
+    /// <summary>Обёртка .ws-panel для нод /workspace вместо <c>&lt;details&gt;</c>.</summary>
+    [Parameter] public bool Compact { get; set; }
 
     /// <summary>Клик по пути файла (страница читает содержимое).</summary>
     [Parameter] public EventCallback<string> OnOpenFile { get; set; }

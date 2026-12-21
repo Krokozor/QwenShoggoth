@@ -100,6 +100,7 @@ var toolsOrderFile = Path.Combine(configDirectory, "tools-order.json");
 var settingsFile = Path.Combine(configDirectory, "settings.json");
 var backgroundFile = Path.Combine(configDirectory, "background.json");
 var serverPreferenceFile = Path.Combine(configDirectory, "server-preference.json");
+var serverStatesFile = Path.Combine(configDirectory, "server-states.json");
 var toolbarFile = Path.Combine(configDirectory, "toolbar.json");
 var mcpFile = Path.Combine(configDirectory, "mcp.json");
 var browserFile = Path.Combine(configDirectory, "browser.json");
@@ -129,6 +130,41 @@ if (serverEndpoints.Count == 0)
         ServerConfigStore.Save(serversFile, serverEndpoints);
     }
 }
+
+// Состояния серверов (config/server-states.json) — ЕДИНЫЙ источник правды toggle'а
+// «включён в маршрутизацию» (SERVER_TOGGLE) для прямых и гейтвеевых. При первом
+// запуске сидируем из servers.json (иначе выключенные там серверы воскресли бы);
+// затем применяем сохранённый Enabled к прямым эндпоинтам ДО создания SlotManager.
+// Гейтвеевые эндпоинты рождаются позже (GatewayDiscovery) — к ним Enabled навешивает
+// ServerStateService.ApplyTo при создании.
+var serverStates = ServerStateStore.Load(serverStatesFile, message => Notice("server-states", message));
+var serverStatesNow = DateTimeOffset.UtcNow;
+if (serverStates.States.Count == 0)
+{
+    foreach (var endpoint in serverEndpoints)
+    {
+        serverStates.States[endpoint.Id] = new ServerState
+        {
+            Enabled = endpoint.Enabled,
+            Kind = ServerKind.Direct,
+            LastSeen = serverStatesNow,
+        };
+    }
+}
+else
+{
+    foreach (var endpoint in serverEndpoints)
+    {
+        if (serverStates.States.TryGetValue(endpoint.Id, out var savedState))
+        {
+            endpoint.Enabled = savedState.Enabled;
+            savedState.LastSeen = serverStatesNow; // замечены на старте
+        }
+    }
+}
+
+ServerStateStore.Prune(serverStates, serverStatesNow);
+ServerStateStore.Save(serverStatesFile, serverStates);
 
 // Git-воркспейсы (DESIGN.md §9.1): repos.json настраиваем, worktree'ы — в data/workspaces.
 var repos = RepoConfigLoader.Load(reposFile, message => Notice("repos", message));
@@ -308,7 +344,11 @@ builder.Services.AddSingleton<SlotManager>(services => new SlotManager(
     }, modelProfiles: modelProfiles));
 builder.Services.AddSingleton(new ConfigPaths(
     configDirectory, profilesDir, serversFile, reposFile, toolsFile, dataDirectory, backgroundFile,
-    settingsFile, mcpFile, browserFile, roslynFile, serverPreferenceFile, toolbarFile));
+    settingsFile, mcpFile, browserFile, roslynFile, serverPreferenceFile, serverStatesFile, toolbarFile));
+// Единая точка toggle'а «включён в маршрутизацию» (виджет + настройки зовут только
+// его) + навешивание сохранённого Enabled на гейтвеевые эндпоинты при создании.
+builder.Services.AddSingleton(sp => new ServerStateService(
+    sp.GetRequiredService<SlotManager>(), serverStatesFile, serverStates));
 builder.Services.AddSingleton<IGitService>(_ => new GitService());
 builder.Services.AddSingleton<IProcessRunner>(sp =>
 {
@@ -678,7 +718,8 @@ builder.Services.AddSingleton(sp => new LiveHub(sp.GetRequiredService<ProjectReg
 builder.Services.AddSingleton(sp => new RoutingConfig(
     sp.GetRequiredService<SlotManager>(), routingFile, gatewayFile));
 builder.Services.AddSingleton(sp => new GatewayDiscovery(
-    sp.GetRequiredService<SlotManager>(), sp.GetRequiredService<RoutingConfig>(), gatewayFile));
+    sp.GetRequiredService<SlotManager>(), sp.GetRequiredService<RoutingConfig>(), gatewayFile,
+    stateService: sp.GetRequiredService<ServerStateService>()));
 builder.Services.AddHostedService(sp => sp.GetRequiredService<GatewayDiscovery>());
 builder.Services.AddHostedService<BackgroundJobRunnerService>();
 builder.Services.AddHostedService<ProjectWakeService>();
@@ -700,6 +741,31 @@ builder.Services.AddHostedService(sp => new GatewayWarmupService(
     sp.GetRequiredService<ILogger<GatewayWarmupService>>()));
 
 var app = builder.Build();
+
+// Почасовое обслуживание server-states.json: обновить lastSeen у всех СЕЙЧАС
+// видимых серверов (присутствующие не вычистятся по TTL) и вычистить пропавших
+// дольше TTL. Гейтвеевых помечает и GatewayDiscovery на каждом снимке, а прямые
+// — только на старте, так что таймер держит их lastSeen свежим и чистит файл
+// между рестартами. Best-effort: сбой обслуживания хост не касается.
+var serverStateTimer = new System.Threading.Timer(_ =>
+{
+    try
+    {
+        var slots = app.Services.GetRequiredService<SlotManager>();
+        var states = app.Services.GetRequiredService<ServerStateService>();
+        foreach (var endpoint in slots.Endpoints)
+        {
+            states.MarkSeen(endpoint.Id, endpoint.GatewayManaged ? ServerKind.Gateway : ServerKind.Direct);
+        }
+
+        states.PruneExpired();
+    }
+    catch
+    {
+        // best-effort
+    }
+}, null, TimeSpan.FromHours(1), TimeSpan.FromHours(1));
+app.Lifetime.ApplicationStopping.Register(() => serverStateTimer.Dispose());
 
 // BROWSER.md §4.3: остановка браузера на shutdown — закрыть вкладки, остановить
 // Chromium (профиль персистентен: куки переживают рестарт).

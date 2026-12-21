@@ -676,6 +676,22 @@ public sealed class AutoRoutingTests
     }
 
     [Fact]
+    public void CandidatePreviewRespectsDisabledServersWithoutLosingTheirPosition()
+    {
+        var slots = new SlotManager([new ServerEndpoint { Id = "a", BaseUrl = "http://a/v1" },
+            new ServerEndpoint { Id = "b", BaseUrl = "http://b/v1" }], _ => throw new InvalidOperationException("preview only"));
+        var options = new ServerPreferenceOptions { AllowedEndpoints = ["gone", "b", "b"], SoftGlobal = true };
+        slots.SetEnabled("b", false);
+        Assert.Empty(slots.CandidateIds(options.Resolve()));
+        Assert.Null(slots.TryResolveFromPreference(options.AllowedEndpoints));
+        options.AllowAutoSelection = true;
+        Assert.Equal(["a"], slots.CandidateIds(options.Resolve()));
+        slots.SetEnabled("b", true);
+        Assert.Equal(["b", "a"], slots.CandidateIds(options.Resolve()));
+        Assert.Equal(["gone", "b", "b"], options.AllowedEndpoints);
+    }
+
+    [Fact]
     public void SoftExpansionRequiresPermissionForBusyAndUnavailableGateways()
     {
         var direct = new ServerEndpoint { Id = "c", BaseUrl = "http://direct/v1" };
@@ -1047,7 +1063,9 @@ public sealed class AutoRoutingTests
         var receiver = new Receiver { Reply = n => n == 1 ? ReplyText(new string('x', 1600))
             : Response(HttpStatusCode.OK, "") };
         var slots = Setup(receiver);
-        slots.ModelProfiles.Save(slots.Endpoints.Single(), new() { ContextLimit = 5300 });
+        // +254: собранный промпт на ход включает индекс полок (~1020 символов),
+        // бюджет считается по нему (SHELF_PROMPT), а не по запечённому «test».
+        slots.ModelProfiles.Save(slots.Endpoints.Single(), new() { ContextLimit = 5554 });
         var root = Directory.CreateTempSubdirectory("shoggoth-supervisor");
         try
         {
@@ -1116,7 +1134,9 @@ public sealed class AutoRoutingTests
     {
         var receiver = new Receiver { Reply = n => ReplyText(n == 1 ? "summary" : "answer") };
         var slots = Setup(receiver);
-        slots.ModelProfiles.Save(slots.Endpoints.Single(), new() { ContextLimit = 5600 });
+        // +254: собранный промпт на ход включает индекс полок (~1020 символов),
+        // бюджет считается по нему (SHELF_PROMPT), а не по запечённому «test».
+        slots.ModelProfiles.Save(slots.Endpoints.Single(), new() { ContextLimit = 5854 });
         var root = Directory.CreateTempSubdirectory("shoggoth-supervisor");
         try
         {
@@ -1265,7 +1285,8 @@ public sealed class AutoRoutingTests
             Snapshot(Device(1, "a") with { Available = false }, Device(2, "b")));
         Group(slots);
         slots.ModelProfiles.Save(slots.Endpoints.Single(e => e.Model == "b"),
-            new() { SubstitutionGroup = "fast", ContextLimit = 5300, Temperature = 0.73, MaxTokens = 4096 });
+            // +254: собранный промпт на ход включает индекс полок (~1020 символов).
+            new() { SubstitutionGroup = "fast", ContextLimit = 5554, Temperature = 0.73, MaxTokens = 4096 });
         var root = Directory.CreateTempSubdirectory("shoggoth-supervisor");
         try
         {

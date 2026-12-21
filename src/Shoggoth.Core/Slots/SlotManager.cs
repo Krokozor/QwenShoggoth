@@ -337,11 +337,19 @@ public sealed partial class SlotManager
     {
         if (selection.Blocked) return [];
         var listed = selection.Listed ?? [];
-        if (listed.Count > 0 && !selection.ExpandList) return listed;
         lock (_gate)
         {
-            var pool = _endpoints.Where(e => !listed.Contains(e.Id) && IsAvailable(e));
-            return [.. listed, .. AutoOrder(pool).Select(e => e.Id)];
+            // Отключение скрывает кандидата, но сохраняет его место в настройках.
+            var available = _endpoints.Where(IsAvailable).ToArray();
+            var ids = available.Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
+            var preferred = new List<string>();
+            foreach (var id in listed)
+            {
+                if (ids.Remove(id)) preferred.Add(id);
+            }
+            if (listed.Count > 0 && !selection.ExpandList) return preferred;
+            var pool = available.Where(e => ids.Contains(e.Id));
+            return [.. preferred, .. AutoOrder(pool).Select(e => e.Id)];
         }
     }
 

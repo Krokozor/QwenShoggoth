@@ -1,7 +1,23 @@
 @* Последние события агента (кольцевой буфер LiveHub): ходы, tool-вызовы,
    ошибки. Вынесено из AgentChat.razor (аудит: разрез бог-страницы — панель
-   связна и только отображает события). *@
+   связна и только отображает события).
+   Compact — только список событий в обёртке .ws-panel для нод /workspace
+   (без блока ходов; вид сохранён). *@
 
+@if (Compact)
+{
+    <div class="ws-panel">
+        <div class="ws-panel-title">Последние события</div>
+        <ul class="event-list">
+            @foreach (var agentEvent in Events)
+            {
+                <li><code>@ChatExport.DescribeEvent(agentEvent)</code></li>
+            }
+        </ul>
+    </div>
+}
+else
+{
 <details class="events-block" open="@TurnsOpen">
     <summary>Последние ходы (@Turns.Count)</summary>
     @if (Turns.Count == 0)
@@ -90,8 +106,12 @@
         </ul>
     }
 </details>
+}
 
 @code {
+    /// <summary>Обёртка .ws-panel для нод /workspace: только события, без ходов.</summary>
+    [Parameter] public bool Compact { get; set; }
+
     [Parameter] public IReadOnlyList<TurnTrace> Turns { get; set; } = [];
     [Parameter] public bool TurnsOpen { get; set; }
 
