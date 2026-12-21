@@ -55,10 +55,14 @@ public sealed class SlotRejectedException(TimeSpan delay) : Exception("Шлюз 
 }
 
 /// <summary>Причина остановки не доказывает, что движок не принял задание.</summary>
-public sealed class UnknownGenerationException(Exception cause, CancellationToken turnToken = default)
-    : Exception(Describe(cause, turnToken) +
-        "Исход отправки на шлюз неизвестен. Автоматический повтор отключён. Проверьте результат вручную.", cause)
+public sealed class UnknownGenerationException : Exception
 {
+    public UnknownGenerationException(Exception cause, CancellationToken turnToken = default)
+        : this(cause, Describe(cause, turnToken)) { }
+
+    internal UnknownGenerationException(Exception cause, string reason)
+        : base(reason + "Исход отправки на шлюз неизвестен. Автоматический повтор отключён. Проверьте результат вручную.", cause) { }
+
     private static string Describe(Exception cause, CancellationToken turnToken) => cause switch
     {
         OperationCanceledException when turnToken.IsCancellationRequested => "Ход отменён после отправки запроса. ",

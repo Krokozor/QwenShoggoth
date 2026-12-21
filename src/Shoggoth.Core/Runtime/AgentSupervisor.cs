@@ -2007,6 +2007,7 @@ public sealed class AgentSupervisor
     /// </summary>
     private static bool IsRetryableTurnError(Exception ex, ServerEndpoint endpoint)
     {
+        if (ex is ServerListUnavailableException) return true; // список изменён до отправки
         if (endpoint.ExactRouting) return false;
         if (ex is SlotWaitTimeoutException) return true;
         if (ex is not LlmHttpStatusException status) return false;
