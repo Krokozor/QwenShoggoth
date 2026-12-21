@@ -38,6 +38,7 @@ public sealed class BackgroundJobRunner
     private readonly BackgroundJobOptions _options;
     private readonly SlotManager _slots;
     private readonly IEventLog _events;
+    public ServerPreferenceOptions ServerPreference { get; init; } = new();
 
     public BackgroundJobRunner(
         BackgroundJobQueue queue,
@@ -140,7 +141,8 @@ public sealed class BackgroundJobRunner
             return true; // неизвестный тип — взять, ProcessJob пометит Failed
         }
 
-        return _options.GetOrAddType(job.Type).Enabled;
+        var options = _options.GetOrAddType(job.Type);
+        return options.Enabled && !ServerPreference.ResolveBackground(options.AllowedEndpoints).Blocked;
     }
 
     private async Task ProcessJobAsync(BackgroundJob job, CancellationToken cancellationToken)
@@ -154,10 +156,12 @@ public sealed class BackgroundJobRunner
         }
 
         var options = _options.GetOrAddType(job.Type);
+        var completedSteps = 0;
         try
         {
-            var resolved = _slots.TryResolveFromAllowed(
-                options.AllowedEndpoints, BackgroundSlotPriority, "bg:" + job.Type);
+            var resolved = _slots.TryResolveBackground(
+                () => ServerPreference.ResolveBackground(options.AllowedEndpoints),
+                BackgroundSlotPriority, "bg:" + job.Type);
             if (resolved is null)
             {
                 // Нет доступного endpoint'а в разрешённом списке — ждём, попытку не тратим.
@@ -180,6 +184,7 @@ public sealed class BackgroundJobRunner
                 previous = await CompleteAsync(client, endpoint.Model, options.SystemPrompt, prompt,
                     started => _queue.MarkDispatch(job.Id, step, started), cancellationToken);
                 Emit(DomainEventTypes.JobStepDone, job, $"шаг {i + 1}/{job.Steps.Count} на {endpoint.Id}");
+                completedSteps++;
             }
 
             await type.ApplyAsync(job, previous, endpoint.Id, cancellationToken);
@@ -190,6 +195,18 @@ public sealed class BackgroundJobRunner
         {
             _queue.MarkUnknown(job.Id);
             Emit(DomainEventTypes.JobFailed, job, job.LastError);
+        }
+        catch (ServerListUnavailableException)
+        {
+            // Очередь возобновляет задание с нуля. После успешного шага нужен ручной разбор.
+            if (completedSteps > 0)
+            {
+                _queue.MarkUnknown(job.Id);
+                Emit(DomainEventTypes.JobFailed, job, job.LastError);
+                return;
+            }
+            _queue.Requeue(job.Id, countAttempt: false, TimeSpan.FromSeconds(_options.RetryCooldownSeconds), job.LastError);
+            return;
         }
         catch (SlotRejectedException ex)
         {

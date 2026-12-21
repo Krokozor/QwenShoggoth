@@ -5,8 +5,8 @@ public sealed class ExactSlot
 {
     private readonly Action<bool>? _mark;
     private readonly Action _validate;
-    private readonly Action? _report;
-    internal ExactSlot(string id, string generation, Action validate, Action<bool>? mark, Action? report = null)
+    private readonly Action<ExactSlot>? _report;
+    internal ExactSlot(string id, string generation, Action validate, Action<bool>? mark, Action<ExactSlot>? report = null)
     {
         Id = id;
         Generation = generation;
@@ -17,6 +17,7 @@ public sealed class ExactSlot
 
     public string Id { get; }
     public string Generation { get; }
+    public bool LoadModel { get; internal set; }
     public bool Started { get; private set; }
 
     public void Begin(CancellationToken token)
@@ -38,7 +39,7 @@ public sealed class ExactSlot
                 throw;
             }
         }
-        Events.SafeEvents.Invoke(_report);
+        Events.SafeEvents.Invoke(_report, this);
         Started = true;
     }
 
