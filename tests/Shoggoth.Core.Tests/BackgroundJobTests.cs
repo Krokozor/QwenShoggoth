@@ -308,6 +308,22 @@ public class BackgroundJobTests : IDisposable
     }
 
     [Fact]
+    public async Task ApplyFailure_WithStoredResult_DoesNotRepeatApplication()
+    {
+        var llm = new ScriptedLlmClient().EnqueueText("final");
+        var type = new RecordingJobType { FailFirstApply = true, SaveBeforeFailure = true, CanReplayApply = true };
+        var (runner, cts) = CreateRunner(llm, type, options => options.RetryCooldownSeconds = 0);
+        var job = runner.Enqueue("test", "{}", [new()]);
+
+        await RunUntilTerminalAsync(runner, job.Id, cts.Token);
+
+        Assert.Single(llm.Requests);
+        Assert.Single(type.ApplyCalls);
+        Assert.Equal(BackgroundJobStatus.Done, job.Status);
+        Assert.Null(job.LastError);
+    }
+
+    [Fact]
     public async Task CancelDuringDispatchMarker_BeforeClientCallReturnsJobToQueue()
     {
         var llm = new ScriptedLlmClient().EnqueueText("unexpected");
@@ -654,6 +670,9 @@ public class BackgroundJobTests : IDisposable
 
         public string? AppliedOutput { get; private set; }
         public List<string> ApplyCalls { get; } = [];
+        public bool SaveBeforeFailure { get; init; }
+        private string? _storedJobId;
+        public bool HasStoredResult(BackgroundJob job) => _storedJobId == job.Id;
         public bool FailFirstApply { get; init; }
         public bool CanReplayApply { get; init; }
 
@@ -675,6 +694,7 @@ public class BackgroundJobTests : IDisposable
             CancellationToken cancellationToken = default)
         {
             ApplyCalls.Add(output);
+            if (SaveBeforeFailure) _storedJobId = job.Id;
             if (FailFirstApply && ApplyCalls.Count == 1) throw new IOException("apply failed: " + output);
             AppliedOutput = output;
             return Task.CompletedTask;

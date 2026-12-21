@@ -239,9 +239,13 @@ else
                             }
 
                             <div class="card-beautify">
-                                @if (job?.Status == BackgroundJobStatus.Unknown)
+                                @{
+                                    var result = job?.Status is BackgroundJobStatus.Done or BackgroundJobStatus.Unknown
+                                        ? KanbanBeautifyJobType.FindResult(st.Versions, job.Id)
+                                        : null;
+                                }
+                                @if (result is not null || job?.Status == BackgroundJobStatus.Unknown)
                                 {
-                                    var result = st.Versions.FirstOrDefault(v => v.JobId == job.Id);
                                     @if (result is null)
                                     {
                                         <div class="beautify-result" role="status">
@@ -289,7 +293,7 @@ else
                                     <button class="btn" @onclick="@(() => EditCard(card.Id, () => Beautify(card.Id, false)))">
                                         ✨ Бьютифай
                                     </button>
-                                    @if (job is not null && job.Status != BackgroundJobStatus.Unknown)
+                                    @if (job is not null && job.Status != BackgroundJobStatus.Unknown && result is null)
                                     {
                                         <BackgroundJobBadge Job="job" />
                                     }

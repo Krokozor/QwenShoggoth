@@ -2,6 +2,8 @@ using System.Text.Json;
 using Shoggoth.Core.Background;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Serialization;
+using Shoggoth.Core.Slots;
+using Shoggoth.Core.Testing;
 using Shoggoth.Infrastructure.Storage;
 using Xunit;
 
@@ -192,13 +194,79 @@ public class TaskDescriptionVersioningTests : IDisposable
         }
         await type.ApplyAsync(job, "answer", "server-a");
 
-        var restarted = new BackgroundJobQueue(store);
-        Assert.Null(restarted.TryDequeue());
-        Assert.Equal(BackgroundJobStatus.Unknown, Assert.Single(restarted.List()).Status);
-        Assert.Contains("применение", restarted.Get(job.Id)!.LastError);
+        await RecoverAsync();
+        var restored = Assert.Single(store.Load());
+        Assert.Equal(BackgroundJobStatus.Done, restored.Status);
+        Assert.Equal(2, restored.CompletedSteps);
+        Assert.Null(restored.LastError);
         Assert.DoesNotContain("answer", _store.ReadText("background/jobs.json"));
         Assert.Equal(card.Revision + 1, _kanban.Find(card.Id)!.Revision);
         Assert.Equal(job.Id, Assert.Single(_descriptions.List(card.Id)).JobId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SavedReroll_ResolvesExistingUnknownWithoutReplacingManualText(bool hidden)
+    {
+        var card = CreateCard("original");
+        var store = new JsonBackgroundJobStore(_store);
+        var queue = new BackgroundJobQueue(store);
+        var job = queue.Enqueue(KanbanBeautifyJobType.TypeId, CreateJob(card.Id, "polish", reroll: true).PayloadJson, [new()]);
+        queue.TryDequeue();
+        queue.MarkDispatch(job.Id, 0, true);
+        queue.MarkUnknown(job.Id);
+        var variant = _descriptions.Add(card.Id, "saved", DescriptionVersionSource.Reroll, job.Id, "worker");
+        _kanban.SetDescription(card.Id, "manual", null, "human");
+        if (hidden) Assert.True(_descriptions.Hide(card.Id, variant.Id, "human"));
+        var revision = _kanban.Find(card.Id)!.Revision;
+
+        await RecoverAsync();
+        await RecoverAsync();
+
+        var restored = Assert.Single(store.Load());
+        Assert.Equal(BackgroundJobStatus.Done, restored.Status);
+        Assert.Equal(1, restored.CompletedSteps);
+        Assert.Null(restored.DispatchingStep);
+        Assert.Null(restored.LastError);
+        Assert.Equal("manual", _kanban.Find(card.Id)!.Description);
+        Assert.Equal(revision, _kanban.Find(card.Id)!.Revision);
+        Assert.Equal(hidden, Assert.Single(_descriptions.List(card.Id)).Hidden);
+    }
+
+    [Fact]
+    public async Task UnrelatedVersions_DoNotResolveUnknown()
+    {
+        var card = CreateCard("original");
+        var other = CreateCard("other");
+        var store = new JsonBackgroundJobStore(_store);
+        var queue = new BackgroundJobQueue(store);
+        var job = queue.Enqueue(KanbanBeautifyJobType.TypeId, CreateJob(card.Id, "polish").PayloadJson, [new()]);
+        queue.TryDequeue();
+        queue.MarkDispatch(job.Id, 0, true);
+        _descriptions.Add(other.Id, "wrong task", DescriptionVersionSource.Beautify, job.Id, "worker");
+        _descriptions.Add(card.Id, "wrong job", DescriptionVersionSource.Beautify, "bg-9999", "worker");
+
+        await RecoverAsync();
+
+        Assert.Equal(BackgroundJobStatus.Unknown, Assert.Single(store.Load()).Status);
+    }
+
+    private async Task RecoverAsync()
+    {
+        var store = new JsonBackgroundJobStore(_store);
+        var registry = new BackgroundJobTypeRegistry();
+        var history = new TaskDescriptionService(new JsonTaskDescriptionStore(_store), _kanban, new FileEventLog(_store));
+        registry.Register(new KanbanBeautifyJobType(_kanban, history));
+        var llm = new ScriptedLlmClient();
+        var slots = new SlotManager([], _ => llm);
+        var runner = new BackgroundJobRunner(new BackgroundJobQueue(store), registry, new(), slots, new FileEventLog(_store));
+        using var stop = new CancellationTokenSource();
+        var running = runner.RunAsync(stop.Token);
+        stop.Cancel();
+        await running.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Empty(llm.Requests);
+        Assert.Null(new BackgroundJobQueue(store).TryDequeue());
     }
 
     [Theory]

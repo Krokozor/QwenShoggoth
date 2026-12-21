@@ -29,6 +29,15 @@ public sealed class KanbanBeautifyJobType : IBackgroundJobType
     public string Id => TypeId;
     public bool CanReplayApply => true; // TaskDescriptionService проверяет jobId и исходную ревизию.
 
+    public bool HasStoredResult(BackgroundJob job) =>
+        TaskIdFor(job) is { } taskId && _kanban.Find(taskId) is not null &&
+        FindResult(_descriptions.List(taskId), job.Id) is not null;
+
+    /// <summary>Ищем в истории конкретной карточки. Скрытие и смена текущей версии не отменяют запись.</summary>
+    public static TaskDescriptionVersion? FindResult(IReadOnlyList<TaskDescriptionVersion> versions, string jobId) =>
+        versions.FirstOrDefault(v => v.JobId == jobId &&
+            v.Source is DescriptionVersionSource.Beautify or DescriptionVersionSource.Reroll);
+
     public string DisplayName => "Бьютифай карточки";
 
     public string BuildPrompt(

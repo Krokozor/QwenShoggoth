@@ -117,6 +117,9 @@ public sealed class BackgroundJobQueue
     public void Complete(string jobId) => Mutate(jobId, job =>
     {
         job.Status = BackgroundJobStatus.Done;
+        // История может подтвердить результат даже у старой записи с незакрытым шагом.
+        job.DispatchingStep = null;
+        job.CompletedSteps = job.Steps.Count;
         job.LastError = null;
         job.CooldownUntil = null;
         job.UpdatedAt = DateTimeOffset.UtcNow;

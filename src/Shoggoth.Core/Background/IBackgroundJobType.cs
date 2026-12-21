@@ -29,6 +29,9 @@ public interface IBackgroundJobType
     /// <summary>Повтор с тем же jobId и ответом безопасен даже после частичной записи. Требует явной гарантии типа.</summary>
     bool CanReplayApply => false;
 
+    /// <summary>Подтверждает уже сохранённый результат именно этой задачи без повторного применения.</summary>
+    bool HasStoredResult(BackgroundJob job) => false;
+
     /// <summary>
     /// Применить финальный ответ. При <see cref="CanReplayApply"/> тип отвечает за идемпотентность.
     /// <paramref name="endpointId"/> — id endpoint'а (слота), выполнившего шаги:

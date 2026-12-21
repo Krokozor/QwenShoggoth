@@ -83,6 +83,14 @@ public sealed class BackgroundJobRunner
         var workers = new List<Task>();
         try
         {
+            // После восстановления очереди проверяем и старые Unknown. Запрос к модели не нужен.
+            foreach (var job in _queue.List())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (job.Status == BackgroundJobStatus.Unknown)
+                    TryCompleteFromHistory(job);
+            }
+
             while (!cancellationToken.IsCancellationRequested)
             {
                 workers.RemoveAll(task => task.IsCompleted);
@@ -121,6 +129,22 @@ public sealed class BackgroundJobRunner
         finally
         {
             await Task.WhenAll(workers);
+        }
+    }
+
+    private bool TryCompleteFromHistory(BackgroundJob job)
+    {
+        try
+        {
+            if (_registry.Find(job.Type)?.HasStoredResult(job) != true) return false;
+            _queue.Complete(job.Id);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            // Недоступное хранилище не подтверждает успех и не должно останавливать другие задания.
+            Console.Error.WriteLine($"Не удалось сверить результат {job.Id}: {ex.GetType().Name}");
+            return false;
         }
     }
 
@@ -182,6 +206,12 @@ public sealed class BackgroundJobRunner
         catch (Exception ex) when (ex is UnknownGenerationException || job.DispatchingStep is not null
                                    || job.CompletedSteps > 0)
         {
+            if (TryCompleteFromHistory(job))
+            {
+                Emit(DomainEventTypes.JobDone, job, null);
+                return;
+            }
+
             // Ошибка может содержать ответ модели. Не пишем его в очередь, события или уведомления.
             _queue.MarkUnknown(job.Id);
             Emit(DomainEventTypes.JobFailed, job, job.LastError);
@@ -236,6 +266,8 @@ public sealed class BackgroundJobRunner
             }
             catch (Exception) when (!cancellationToken.IsCancellationRequested)
             {
+                // Запись могла завершиться до исключения. Повторно выбирать версию уже нельзя.
+                if (type.HasStoredResult(job)) return;
                 _queue.RecordApplyFailure(job.Id);
                 if (!type.CanReplayApply || job.Attempts >= _options.MaxAttempts) throw;
             }
