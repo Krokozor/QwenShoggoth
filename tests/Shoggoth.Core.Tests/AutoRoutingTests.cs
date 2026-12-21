@@ -1065,7 +1065,9 @@ public sealed class AutoRoutingTests
         var receiver = new Receiver { Reply = n => n == 1 ? ReplyText(new string('x', 1600))
             : Response(HttpStatusCode.OK, "") };
         var slots = Setup(receiver);
-        slots.ModelProfiles.Save(slots.Endpoints.Single(), new() { ContextLimit = 5300 });
+        // +254: собранный промпт на ход включает индекс полок (~1020 символов),
+        // бюджет считается по нему (SHELF_PROMPT), а не по запечённому «test».
+        slots.ModelProfiles.Save(slots.Endpoints.Single(), new() { ContextLimit = 5554 });
         var root = Directory.CreateTempSubdirectory("shoggoth-supervisor");
         try
         {
@@ -1134,7 +1136,9 @@ public sealed class AutoRoutingTests
     {
         var receiver = new Receiver { Reply = n => ReplyText(n == 1 ? "summary" : "answer") };
         var slots = Setup(receiver);
-        slots.ModelProfiles.Save(slots.Endpoints.Single(), new() { ContextLimit = 5600 });
+        // +254: собранный промпт на ход включает индекс полок (~1020 символов),
+        // бюджет считается по нему (SHELF_PROMPT), а не по запечённому «test».
+        slots.ModelProfiles.Save(slots.Endpoints.Single(), new() { ContextLimit = 5854 });
         var root = Directory.CreateTempSubdirectory("shoggoth-supervisor");
         try
         {
@@ -1283,7 +1287,8 @@ public sealed class AutoRoutingTests
             Snapshot(Device(1, "a") with { Available = false }, Device(2, "b")));
         Group(slots);
         slots.ModelProfiles.Save(slots.Endpoints.Single(e => e.Model == "b"),
-            new() { SubstitutionGroup = "fast", ContextLimit = 5300, Temperature = 0.73, MaxTokens = 4096 });
+            // +254: собранный промпт на ход включает индекс полок (~1020 символов).
+            new() { SubstitutionGroup = "fast", ContextLimit = 5554, Temperature = 0.73, MaxTokens = 4096 });
         var root = Directory.CreateTempSubdirectory("shoggoth-supervisor");
         try
         {

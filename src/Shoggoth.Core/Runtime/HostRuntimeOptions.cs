@@ -27,6 +27,11 @@ public sealed class HostRuntimeOptions
     /// </summary>
     public const int DefaultLlmStreamIdleTimeoutSeconds = 120;
 
+    // CancelAfter принимает не более uint.MaxValue - 1 миллисекунд.
+    public const int MaxStreamIdleSeconds = (int)((uint.MaxValue - 1) / 1000);
+
+    public static bool IsValidStreamIdleTimeout(int seconds) => seconds is -1 or >= 1 and <= MaxStreamIdleSeconds;
+
     public int LlmStreamIdleTimeoutSeconds { get; set; } = DefaultLlmStreamIdleTimeoutSeconds;
 
     // До заголовков шлюз может ждать в очереди 75 с и выполнять задание 600 с,
@@ -143,7 +148,7 @@ public sealed class HostRuntimeOptions
         // остаются инлайн: это страховки, а не настраиваемые значения).
         var defaults = new HostRuntimeOptions();
 
-        if (LlmStreamIdleTimeoutSeconds is 0 or < -1)
+        if (!IsValidStreamIdleTimeout(LlmStreamIdleTimeoutSeconds))
         {
             LlmStreamIdleTimeoutSeconds = defaults.LlmStreamIdleTimeoutSeconds;
         }

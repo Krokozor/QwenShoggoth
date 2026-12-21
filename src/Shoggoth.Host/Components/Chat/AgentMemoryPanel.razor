@@ -1,36 +1,85 @@
 @* Слои памяти агента L1/L2/L3 (DESIGN §16.5): сводки сжатых сегментов разговора.
    L3 — свежее, L1 — глубокое (слияния). Пусто — компакций ещё не было.
    Вынесено из AgentChat.razor (аудит: разрез бог-страницы — панель связна и
-   только отображает данные, состояние слоёв остаётся на странице). *@
+   только отображает данные, состояние слоёв остаётся на странице).
+   Compact — обёртка .ws-panel для нод /workspace (вид сохранён). *@
 @using Shoggoth.Core.Compaction
 
-<div class="panel agent-memory">
-    <h2>Память агента <small class="muted">L1 / L2 / L3</small></h2>
-    @if (Layers is null || Layers.IsEmpty)
-    {
-        <p class="muted">
-            Память пуста: компакций ещё не было. После компакции здесь появятся
-            сводки сегментов разговора (L3 — свежее, L1 — глубокое).
-        </p>
-    }
-    else
-    {
-        <details open>
-            <summary>L3 (свежее)</summary>
-            <div class="markdown">@((MarkupString)AgentMarkdown.Render(Layers.L3 ?? "(пусто)"))</div>
-        </details>
-        <details open>
-            <summary>L2 (середина)</summary>
-            <div class="markdown">@((MarkupString)AgentMarkdown.Render(Layers.L2 ?? "(пусто)"))</div>
-        </details>
-        <details>
-            <summary>L1 (история)</summary>
-            <div class="markdown">@((MarkupString)AgentMarkdown.Render(Layers.L1 ?? "(пусто)"))</div>
-        </details>
-    }
-</div>
+@if (Compact)
+{
+    <div class="ws-panel">
+        <div class="ws-panel-title">
+            Память агента <small class="muted">L1 / L2 / L3</small>
+        </div>
+        @if (Layers is null || Layers.IsEmpty)
+        {
+            <p class="muted ws-empty">
+                Память пуста: компакций ещё не было.
+            </p>
+        }
+        else
+        {
+            @LayersDetails()
+        }
+    </div>
+}
+else
+{
+    <div class="panel agent-memory">
+        <h2>Память агента <small class="muted">L1 / L2 / L3</small></h2>
+        @if (Layers is null || Layers.IsEmpty)
+        {
+            <p class="muted">
+                Память пуста: компакций ещё не было. После компакции здесь появятся
+                сводки сегментов разговора (L3 — свежее, L1 — глубокое).
+            </p>
+        }
+        else
+        {
+            @LayersDetails()
+        }
+    </div>
+}
 
 @code {
     /// <summary>Слои памяти (null/пусто — компакций ещё не было).</summary>
     [Parameter] public AgentLayers? Layers { get; set; }
+
+    /// <summary>Обёртка .ws-panel для нод /workspace вместо .panel/h2.</summary>
+    [Parameter] public bool Compact { get; set; }
+
+    private RenderFragment LayersDetails() => __builder =>
+    {
+        __builder.OpenElement(0, "details");
+        __builder.AddAttribute(1, "open", true);
+        __builder.OpenElement(2, "summary");
+        __builder.AddContent(3, "L3 (свежее)");
+        __builder.CloseElement();
+        __builder.OpenElement(4, "div");
+        __builder.AddAttribute(5, "class", "markdown");
+        __builder.AddContent(6, (MarkupString)AgentMarkdown.Render(Layers!.L3 ?? "(пусто)"));
+        __builder.CloseElement();
+        __builder.CloseElement();
+
+        __builder.OpenElement(7, "details");
+        __builder.AddAttribute(8, "open", true);
+        __builder.OpenElement(9, "summary");
+        __builder.AddContent(10, "L2 (середина)");
+        __builder.CloseElement();
+        __builder.OpenElement(11, "div");
+        __builder.AddAttribute(12, "class", "markdown");
+        __builder.AddContent(13, (MarkupString)AgentMarkdown.Render(Layers!.L2 ?? "(пусто)"));
+        __builder.CloseElement();
+        __builder.CloseElement();
+
+        __builder.OpenElement(14, "details");
+        __builder.OpenElement(15, "summary");
+        __builder.AddContent(16, "L1 (история)");
+        __builder.CloseElement();
+        __builder.OpenElement(17, "div");
+        __builder.AddAttribute(18, "class", "markdown");
+        __builder.AddContent(19, (MarkupString)AgentMarkdown.Render(Layers!.L1 ?? "(пусто)"));
+        __builder.CloseElement();
+        __builder.CloseElement();
+    };
 }

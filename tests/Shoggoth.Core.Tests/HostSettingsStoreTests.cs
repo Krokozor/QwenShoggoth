@@ -77,6 +77,19 @@ public class HostSettingsStoreTests : IDisposable
         Assert.Equal(-1, options.LlmStreamIdleTimeoutSeconds);
     }
 
+    [Theory]
+    [InlineData(4_294_967, 4_294_967)]
+    [InlineData(4_294_968, 120)]
+    [InlineData(int.MaxValue, 120)]
+    public void IdleTimeoutFitsStreamCancellationTimer(int seconds, int expected)
+    {
+        var settings = new HostRuntimeOptions { LlmStreamIdleTimeoutSeconds = seconds };
+        settings.Sanitize();
+        Assert.Equal(expected, settings.LlmStreamIdleTimeoutSeconds);
+        using var timer = new CancellationTokenSource();
+        timer.CancelAfter(TimeSpan.FromSeconds(settings.LlmStreamIdleTimeoutSeconds));
+    }
+
     [Fact]
     public void Load_MinusOneIdleTimeout_KeptAsNoTimeout()
     {

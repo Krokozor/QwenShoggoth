@@ -1,0 +1,350 @@
+@* Общий композер чата (Фаза 2 WORKSPACE_DECOMPOSE): чипы вложений,
+   textarea и 📎-кнопка. Состояние (драфт, вложения, счётчик uploads,
+   sendInFlight) живёт в компоненте; драфт персистится в localStorage
+   по WorkspaceStorageKeys.Draft (троттл 2 с, как на /agents).
+
+   Хост отвечает за отправку (PrepareSend + Supervisor.Send + проверка
+   FindSession) через OnSend и обязан вызвать ClearAfterSend() после
+   успешной отправки — иначе драфт/вложения не очистятся. Селекты
+   усилия/адресата и кнопки хода — RenderFragment-слоты BeforeTextarea /
+   AfterTextarea (порядок в строке — параметр AttachFirst). Paste из
+   JS (page-level chatPaste.attachPage) хост маршрутизирует сюда через
+   AddUploadedFile / NotifyUploadState. *@
+@inject MultimodalOptions Multimodal
+@inject IJSRuntime JS
+
+@if (_pending.Count > 0)
+{
+    <div class="ws-attach-chips" @onclick:stopPropagation="true">
+        @foreach (var att in _pending)
+        {
+            <span class="attach-chip @(att.Mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ? "attach-chip-image" : "")">
+                @if (att.Mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+                {
+                    <img class="attach-thumb"
+                         src="/api/agents/@Uri.EscapeDataString(AgentId)/data?path=@Uri.EscapeDataString(att.Path)"
+                         alt="@att.Caption" title="@att.Caption" />
+                }
+                <span>@(att.Caption ?? att.Path)</span>
+                <button type="button" title="Убрать вложение"
+                        @onclick="() => RemoveAttachment(att)">✕</button>
+            </span>
+        }
+    </div>
+}
+
+<div class="@RowClass" @onclick:stopPropagation="true">
+    @if (AttachFirst)
+    {
+        @AttachButton()
+        @BeforeTextarea
+        @Textarea()
+        @AfterTextarea
+    }
+    else
+    {
+        @Textarea()
+        @AttachButton()
+        @AfterTextarea
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string AgentId { get; set; } = "";
+    [Parameter, EditorRequired] public IAgentStore Store { get; set; } = default!;
+    [Parameter] public bool AttachFirst { get; set; }
+    [Parameter] public string RowClass { get; set; } = "chat-composer-row";
+    [Parameter] public RenderFragment? BeforeTextarea { get; set; }
+    [Parameter] public RenderFragment? AfterTextarea { get; set; }
+    [Parameter] public EventCallback<(string Text, IReadOnlyList<ChatAttachment> Attachments)> OnSend { get; set; }
+    [Parameter] public EventCallback<int> OnUploadsChanged { get; set; }
+    [Parameter] public EventCallback<string?> OnStatusText { get; set; }
+    [Parameter] public EventCallback<ChatComposer> OnReady { get; set; }
+
+    private string _draft = "";
+    private readonly List<ChatAttachment> _pending = [];
+    private int _uploads;
+    private bool _sendInFlight;
+    private bool _autoGrowPending;
+    private bool _draftLoaded;
+    private DateTime _lastDraftSave;
+
+    public IReadOnlyList<ChatAttachment> Pending => _pending;
+    public int Uploads => _uploads;
+
+    private RenderFragment AttachButton() => __builder =>
+    {
+        __builder.OpenElement(0, "label");
+        __builder.AddAttribute(1, "class", "btn btn-attach");
+        __builder.AddAttribute(2, "title",
+            $"Прикрепить файл(ы): картинки ({AllowedMimeHint}) уходят модели как изображение, прочее агент читает сам ({AttachLimitHint})");
+        __builder.AddAttribute(3, "style", "display:inline-flex;align-items:center;cursor:pointer;");
+        __builder.AddContent(4, "📎");
+        __builder.OpenComponent(5, typeof(InputFile));
+        __builder.AddComponentParameter(6, nameof(InputFile.OnChange), EventCallback.Factory.Create<InputFileChangeEventArgs>(this, OnFileSelected));
+        __builder.AddComponentParameter(7, "multiple", true);
+        __builder.AddComponentParameter(8, "style", "display:none;");
+        __builder.CloseComponent();
+        __builder.CloseElement();
+    };
+
+    private RenderFragment Textarea() => __builder =>
+    {
+        __builder.OpenElement(0, "textarea");
+        __builder.AddAttribute(1, "data-autogrow", true);
+        __builder.AddAttribute(2, "data-draft-key", WorkspaceStorageKeys.Draft(AgentId));
+        __builder.AddAttribute(3, "data-paste-agent", AgentId);
+        __builder.AddAttribute(4, "value", _draft);
+        __builder.AddAttribute(5, "oninput", EventCallback.Factory.Create<ChangeEventArgs>(this, OnDraftInput));
+        __builder.AddAttribute(6, "onkeydown", EventCallback.Factory.Create<KeyboardEventArgs>(this, OnKeyDown));
+        __builder.AddAttribute(7, "rows", "1");
+        __builder.AddAttribute(8, "placeholder", "Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)");
+        __builder.CloseElement();
+    };
+
+    // ── Состояние, которое хост трогает снаружи (JS-callbacks, очистка) ──
+
+    /// <summary>Очистка после успешной отправки: драфт и вложения уходят,
+    /// ключ localStorage снимается, высота поля пересчитывается.</summary>
+    public async Task ClearAfterSend()
+    {
+        _draft = "";
+        _pending.Clear();
+        _autoGrowPending = true;
+        try
+        {
+            await JS.InvokeVoidAsync("removeItem", WorkspaceStorageKeys.Draft(AgentId));
+        }
+        catch
+        {
+            // best-effort
+        }
+    }
+
+    /// <summary>Paste (Ctrl+V): байты уже сохранены сервером, сюда приходят
+    /// метаданные. Вызывается хостом из его JSInvokable-колбэка.</summary>
+    public void AddUploadedFile(string path, string mime, long size, string fileName)
+    {
+        try
+        {
+            _pending.Add(ChatAttachments.NewAttachmentFromSaved(fileName, mime, path, size));
+            _ = OnStatusText.InvokeAsync("");
+        }
+        catch (Exception ex)
+        {
+            _ = OnStatusText.InvokeAsync($"Не удалось прикрепить: {ex.Message}");
+        }
+
+        StateHasChanged();
+    }
+
+    /// <summary>Состояние загрузки вложений (#101): JS сигналит о старте/финише
+    /// пакета paste/drag&amp;drop. Счётчик &gt;0 блокирует отправку.</summary>
+    public void NotifyUploadState(bool started, string? error)
+    {
+        _uploads = Math.Max(0, _uploads + (started ? 1 : -1));
+        _ = OnUploadsChanged.InvokeAsync(_uploads);
+        if (error is not null)
+        {
+            _ = OnStatusText.InvokeAsync(error);
+        }
+
+        StateHasChanged();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            // Хост регистрирует экземпляр для page-level JSInvokable-колбэков
+            // (paste / upload-state) по agentId.
+            _ = OnReady.InvokeAsync(this);
+        }
+
+        if (firstRender && !_draftLoaded)
+        {
+            _draftLoaded = true;
+            try
+            {
+                var saved = await JS.InvokeAsync<string?>("getItem", WorkspaceStorageKeys.Draft(AgentId));
+                if (!string.IsNullOrEmpty(saved))
+                {
+                    _draft = saved;
+                    _autoGrowPending = true;
+                    StateHasChanged();
+                }
+            }
+            catch
+            {
+                // localStorage недоступен — драфт не критичен.
+            }
+        }
+
+        if (!firstRender && _autoGrowPending)
+        {
+            _autoGrowPending = false;
+            try
+            {
+                await JS.InvokeVoidAsync("autoGrowAll", "[data-autogrow]");
+            }
+            catch
+            {
+                // автовысота — best-effort
+            }
+        }
+    }
+
+    // ── Драфт ──────────────────────────────────────────────────────────────
+
+    private static readonly TimeSpan DraftSaveInterval = TimeSpan.FromSeconds(2);
+
+    private void OnDraftInput(ChangeEventArgs e)
+    {
+        _draft = e.Value?.ToString() ?? "";
+        var now = DateTime.UtcNow;
+        if (now - _lastDraftSave < DraftSaveInterval)
+        {
+            return;
+        }
+
+        _lastDraftSave = now;
+        _ = SaveDraftAsync(_draft);
+    }
+
+    private async Task SaveDraftAsync(string value)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("setItem", WorkspaceStorageKeys.Draft(AgentId), value);
+        }
+        catch
+        {
+            // сейв драфта — best-effort
+        }
+    }
+
+    // ── Вложения ───────────────────────────────────────────────────────────
+
+    private string AttachLimitHint => Multimodal.MaxFilesPerPick < 0
+        ? "мультивыбор без лимита"
+        : $"мультивыбор до {Multimodal.MaxFilesPerPick} файлов";
+
+    // Подсказка «png/jpeg/gif/webp» в title — из whitelist конфига
+    // (Multimodal.AllowedMimeTypes), чтобы UI не расходился с серверным
+    // разделением при отправке: whitelist-MIME → image-часть запроса,
+    // прочее → <attachment> в тексте (ChatAttachments.PrepareSend).
+    private string AllowedMimeHint => string.Join(
+        '/', Multimodal.AllowedMimeTypes.Select(m => m.Contains('/') ? m[(m.IndexOf('/') + 1)..] : m));
+
+    private async Task OnFileSelected(InputFileChangeEventArgs e)
+    {
+        var limit = Multimodal.MaxFilesPerPick;
+        IReadOnlyList<IBrowserFile> files;
+        if (limit < 0)
+        {
+            // -1 = без лимита: int.MaxValue никогда не сработает как «слишком много».
+            files = e.GetMultipleFiles(int.MaxValue);
+        }
+        else
+        {
+            try
+            {
+                files = e.GetMultipleFiles(limit);
+            }
+            catch (InvalidOperationException)
+            {
+                await OnStatusText.InvokeAsync($"Слишком много файлов за раз (лимит {limit})");
+                return;
+            }
+        }
+
+        // #101: блокируем отправку на время обработки пакета.
+        // try/finally — разряд счётчика гарантирован, даже если
+        // AddBrowserFileAsync выбросит наружу.
+        NotifyUploadState(true, null);
+        try
+        {
+            foreach (var file in files)
+            {
+                await AddBrowserFileAsync(file);
+            }
+        }
+        finally
+        {
+            NotifyUploadState(false, null);
+        }
+    }
+
+    /// <summary>Прочитать выбранный файл и положить в вложения (общий путь
+    /// 📎/Ctrl+V). Ошибки — через OnStatusText, ход не роняем.</summary>
+    private async Task AddBrowserFileAsync(IBrowserFile file)
+    {
+        if (file.Size > Multimodal.MaxUploadBytes)
+        {
+            await OnStatusText.InvokeAsync(
+                $"Файл крупнее лимита ({Multimodal.MaxUploadBytes / 1024 / 1024} МБ): {file.Name}");
+            return;
+        }
+
+        try
+        {
+            await using var ms = new MemoryStream();
+            await file.OpenReadStream(Multimodal.MaxUploadBytes).CopyToAsync(ms);
+            _pending.Add(ChatAttachments.NewAttachment(Store, AgentId, file.Name, file.ContentType, ms.ToArray()));
+            await OnStatusText.InvokeAsync("");
+        }
+        catch (Exception ex)
+        {
+            await OnStatusText.InvokeAsync($"Не удалось прикрепить {file.Name}: {ex.Message}");
+        }
+
+        StateHasChanged();
+    }
+
+    private void RemoveAttachment(ChatAttachment att)
+    {
+        _pending.Remove(att);
+        StateHasChanged();
+    }
+
+    // ── Отправка по Enter ──────────────────────────────────────────────────
+
+    /// <summary>Отправка по кнопке хоста — тот же гард, что у Enter.</summary>
+    public async Task SendNow()
+    {
+        if (_sendInFlight || _uploads > 0)
+        {
+            return;
+        }
+
+        _sendInFlight = true;
+        try
+        {
+            await OnSend.InvokeAsync((_draft, _pending.ToList()));
+        }
+        finally
+        {
+            _sendInFlight = false;
+        }
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        // Enter — отправить; Shift+Enter — перенос строки (textarea многострочный).
+        // #101: !e.Repeat — автоповтор зажатой Enter не дублирует отправку;
+        // _sendInFlight — двойной Enter до ре-рендера не продублирует
+        // отправку (OnSend асинхронен, очистка — только после его возврата).
+        if (e.Key == "Enter" && !e.ShiftKey && !e.Repeat && !_sendInFlight && _uploads == 0)
+        {
+            _sendInFlight = true;
+            try
+            {
+                await OnSend.InvokeAsync((_draft, _pending.ToList()));
+            }
+            finally
+            {
+                _sendInFlight = false;
+            }
+        }
+    }
+}

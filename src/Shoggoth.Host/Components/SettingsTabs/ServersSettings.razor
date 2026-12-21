@@ -5,6 +5,7 @@
 @inject ServerReferenceService ServerRefs
 @inject ServerPreferenceOptions ServerPref
 @inject HostRuntimeOptions HostOptions
+@inject ServerStateService States
     <div class="toolbar route-bar">
         <span class="route-group">
             <button type="button" class="btn route-pick @(ServerSub == 0 ? "btn-primary" : "")"
@@ -46,11 +47,12 @@
         <table class="data-table">
             <thead>
             <tr>
+                <th title="Включён ли сервер в маршрутизацию (SERVER_TOGGLE). Выключенный не выбирается ни в авто-режиме, ни для пиннинга — пины на него мягко фолбэкаются.">Вкл</th>
                 <th>Id</th><th>Base URL</th><th>Модель</th>
                 <th title="Позиция в глобальном списке серверов (Настройки → Серверы → Прочее). Вне списка — только в мягком режиме, после перечисленных, по свободным слотам; в жёстком списке не выбираются.">В списке ▾</th>
                 <th>Слотов</th>
                 <th title="Занятые слоты / ёмкость и очередь ожидания — живой снимок маршрутизации.">Занято</th>
-                <th>Лимиты (ctx/out)</th><th>Зрение</th><th>Статус</th><th></th>
+                <th>Лимиты (ctx/out)</th><th>Зрение</th><th>Статус</th>
             </tr>
             </thead>
             <tbody>
@@ -59,7 +61,18 @@
                          .ThenBy(e => e.Id, StringComparer.Ordinal))
             {
                 var enabled = endpoint.Enabled;
-                <tr>
+                <tr class="@(enabled ? null : "server-row-off")" tabindex="0" role="button"
+                    title="Нажмите, чтобы открыть настройки сервера"
+                    @onclick="() => StartEditServer(endpoint)"
+                    @onkeydown="e => OnDirectRowKey(e, endpoint)">
+                    <td>
+                        <button class="server-power @(enabled ? "on" : null)"
+                                title="@(enabled ? "Выключить сервер: маршрутизация его не выберет, пины мягко фолбэкаются" : "Включить сервер: вернётся в маршрутизацию")"
+                                @onclick:stopPropagation="true"
+                                @onclick="() => ToggleServerEnabled(endpoint.Id, !enabled)">
+                            <svg class="power-icon" aria-hidden="true"><use href="#i-power" /></svg>
+                        </button>
+                    </td>
                     <td><code title="@endpoint.Id">@ServerDisplay.Name(endpoint, Slots.ModelProfiles.Find(endpoint))</code></td>
                     <td>@endpoint.BaseUrl</td>
                     <td>@(string.IsNullOrEmpty(endpoint.Model) ? "—" : endpoint.Model)</td>
@@ -106,30 +119,6 @@
                         <span class="badge @(Slots.GetState(endpoint.Id) == EndpointState.Up ? "badge-ok" : "badge-down")">
                             @(Slots.GetState(endpoint.Id) == EndpointState.Up ? "Up" : "Down")
                         </span>
-                        @if (pingResults.TryGetValue(endpoint.Id, out var ping))
-                        {
-                            <span class="muted" title="@(ping.Error ?? ping.Model)">
-                                @(ping.Success ? $"{ping.LatencyMs} ms" : "ping ✗")
-                            </span>
-                        }
-                    </td>
-                    <td>
-                        @* UI-ревью 2026-12-16 → 2026-12-17: меню «⋮» убрано — субменю
-                           усложняют навигацию (и кнопка не кликалась); операции над
-                           сервером вынесены прямо в строку. *@
-                        <div class="server-row-actions">
-                            <button class="btn btn-icon" title="Ping: проверить доступность сервера"
-                                    @onclick="() => PingAsync(endpoint)">ping</button>
-                            <button class="btn btn-icon"
-                                    title="@(enabled ? "Выключить сервер: маршрутизация его не выберет" : "Включить сервер")"
-                                    @onclick="() => ToggleServerEnabled(endpoint.Id, !enabled)">
-                                @(enabled ? "выкл" : "вкл")
-                            </button>
-                            <button class="btn btn-icon" title="Правка: URL, модель, слоты, зрение, лимиты, семплер"
-                                    @onclick="() => StartEditServer(endpoint)">править</button>
-                            <button class="btn btn-icon danger" title="Удалить сервер и забыть его из всех списков"
-                                    @onclick="() => DeleteServer(endpoint.Id)">🗑</button>
-                        </div>
                     </td>
                 </tr>
             }
@@ -142,7 +131,7 @@
         @if (EditorOpen && EditorEndpoint is not { GatewayManaged: true })
         {
             <EndpointEditor @key="@(EditorEndpoint?.Id ?? "new")" Endpoint="EditorEndpoint"
-                            OnClosed="CloseEditor" OnRenamed="OnEndpointRenamed" />
+                            OnClosed="CloseEditor" OnRenamed="OnEndpointRenamed" OnDeleted="DeleteServer" />
         }
 
         <details class="import-details">
@@ -230,12 +219,13 @@
                 </label>
                 <label title="От отправки запроса до HTTP-заголовков. Включает очередь на шлюзе и холодную загрузку модели. Отмена хода прерывает ожидание раньше.">
                     Ожидание ответа шлюза, с (1–86400)
-                    <input type="number" min="1" max="86400" class="@SettingsFormHelpers.InvalidClass(GatewayHeadersTimeout is >= 1 and <= 86400)"
+                    <input type="number" aria-describedby="request-timeout-help" min="1" max="86400" class="@SettingsFormHelpers.InvalidClass(GatewayHeadersTimeout is >= 1 and <= 86400)"
                            @bind="GatewayHeadersTimeout" @bind:after="PersistGatewayHeadersTimeout" />
                 </label>
                 <label title="После получения HTTP-заголовков ограничивает ожидание очередной строки SSE, включая первую. Значение -1 отключает только этот таймер.">
                     Пауза в потоке, с (−1 без лимита)
-                    <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(LlmIdleTimeout))"
+                    <input type="number" aria-describedby="request-timeout-help" min="-1" max="@HostRuntimeOptions.MaxStreamIdleSeconds"
+                           class="@SettingsFormHelpers.InvalidClass(HostRuntimeOptions.IsValidStreamIdleTimeout(LlmIdleTimeout))"
                            @bind="LlmIdleTimeout" @bind:after="PersistLlmIdleTimeout" />
                 </label>
                 <label title="Что делать при ошибке сервера или нехватке слотов.">
@@ -285,6 +275,11 @@
                     </select>
                 </label>
             </div>
+            <p class="muted" id="request-timeout-help">
+                <strong>Ожидание ответа шлюза</strong> включает очередь и запуск модели до получения заголовков.
+                <strong>Пауза в потоке</strong> ограничивает ожидание первой и каждой следующей строки ответа.
+                Значение −1 отключает только второй таймер.
+            </p>
             <label class="checkbox-row" title="Пропускать совместимый, но занятый сервер (нет свободного устройства) и переходить к следующему в списке приоритетов, вместо ожидания на нём. Выкл — ждём на первом (порядок свят).">
                 <input type="checkbox" @bind="SkipBusyServers" @bind:after="PersistServerSelection" />
                 Пропускать занятые серверы
@@ -359,7 +354,6 @@
         }
     }
 
-    private readonly Dictionary<string, PingResult> pingResults = new();
     private bool EditorOpen;
     private ServerEndpoint? EditorEndpoint;
 
@@ -421,23 +415,17 @@
         }
     }
 
-    private async Task PingAsync(ServerEndpoint endpoint)
-    {
-        pingResults[endpoint.Id] = await LlmPing.PingAsync(
-            endpoint.BaseUrl, endpoint.Model, endpoint.ApiKey);
-    }
-
     private async Task DeleteServer(string id)
     {
         Slots.RemoveEndpoint(id);
         ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
-        pingResults.Remove(id);
         // Ручной сервер удалён юзером — вычищаем его из всех списков и пинов
         // (белые списки джоб, пины агентов/профилей/воркфлоу), чтобы не оставлять
         // висячих ссылок. Гейтвеевые серверы так не чистятся: они живут снимком
         // шлюза и могут исчезать/появляться сами — там список «живёт своей жизнью».
         ServerRefs.Forget(id);
         await OnBackgroundForget.InvokeAsync(id);
+        CloseEditor();
         await OnStatus.InvokeAsync($"Сервер '{id}' удалён и забыт из всех списков.");
     }
 
@@ -449,13 +437,6 @@
     /// </summary>
     private async Task OnEndpointRenamed((string OldId, string NewId) rename)
     {
-        // Кэш ping-результатов таблицы — под новым Id.
-        if (pingResults.TryGetValue(rename.OldId, out var ping))
-        {
-            pingResults.Remove(rename.OldId);
-            pingResults[rename.NewId] = ping;
-        }
-
         // Буфер вкладки «Фоновые задачи» — под новым Id (иначе SaveBackground
         // вернул бы старый Id обратно в background.json).
         await OnBackgroundRename.InvokeAsync((rename.OldId, rename.NewId));
@@ -464,7 +445,8 @@
     /// <summary>
     /// Вкл/выкл маршрутизации endpoint'а (SERVER_TOGGLE): выключенный сервер
     /// не выбирается ни в авто-режиме, ни для пиннинга; пины на него мягко
-    /// фолбэкаются. Конфиг сохраняется — «быстро выключить» вместо удаления.
+    /// фолбэкаются. Через <see cref="ServerStateService"/> — единая точка toggle'а
+    /// с виджетом «Система» (server-states.json), состояние не разъезжается.
     /// </summary>
     private async Task ToggleServerEnabled(string id, bool turningOn)
     {
@@ -474,9 +456,18 @@
             return;
         }
 
-        Slots.SetEnabled(id, turningOn);
-        ServerConfigStore.Save(Paths.ServersFile, Slots.Endpoints.ToList());
+        States.SetEnabled(id, turningOn);
         await OnStatus.InvokeAsync($"Настройка маршрутизации для сервера '{id}' сохранена.");
+    }
+
+    /// <summary>Строка прямого сервера как кнопка: Enter открывает настройки
+    /// (паритет с гейтвеевыми строками в GatewayPanel).</summary>
+    private void OnDirectRowKey(KeyboardEventArgs e, ServerEndpoint endpoint)
+    {
+        if (e.Key == "Enter")
+        {
+            StartEditServer(endpoint);
+        }
     }
 
     // ── Импорт конфигов (экспорт бота /provider shoggoth_config) ───────────
@@ -594,9 +585,9 @@
 
     private async Task PersistLlmIdleTimeout()
     {
-        if (LlmIdleTimeout is 0 or < -1)
+        if (!HostRuntimeOptions.IsValidStreamIdleTimeout(LlmIdleTimeout))
         {
-            await OnStatus.InvokeAsync("Ошибка: idle-таймаут LLM-стрима — положительное значение (секунды) или -1 (без таймаута).");
+            await OnStatus.InvokeAsync($"Укажите паузу от 1 до {HostRuntimeOptions.MaxStreamIdleSeconds} секунд или −1 для отключения лимита.");
             LlmIdleTimeout = HostOptions.LlmStreamIdleTimeoutSeconds; // откат поля
             return;
         }
@@ -607,8 +598,8 @@
         HostOptions.LlmStreamIdleTimeoutSeconds = LlmIdleTimeout;
         HostSettingsStore.Save(Paths.SettingsFile, HostOptions);
         await OnStatus.InvokeAsync(LlmIdleTimeout < 0
-            ? "Idle-таймаут LLM-стрима выключен (действует на новые генерации)."
-            : $"Idle-таймаут LLM-стрима: {LlmIdleTimeout}с (действует на новые генерации).");
+            ? "Для новых запросов ограничение паузы в потоке отключено."
+            : $"Для новых запросов пауза в потоке ограничена {LlmIdleTimeout} с.");
     }
 
     private async Task PersistMaxTurns()

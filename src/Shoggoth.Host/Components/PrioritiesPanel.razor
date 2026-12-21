@@ -1,0 +1,138 @@
+@* Панель «приоритеты» ноды (Фаза 3 WORKSPACE_DECOMPOSE): sibling нод внутри
+   .ws-world, позицию (мировые координаты) держит
+   workspace.js:syncPrioritiesPanels; здесь — только начальный left/top из
+   AutoX/AutoY. Открывается/закрывается виджетом в шапке ноды (крестика
+   нет). ServerPicker тот же, что в «Серверы → Прочее» (Ordered, все три
+   состояния: авто / мягкий порядок / жёсткий белый список). Пояснение
+   механики — опционально: [?] переключает блок «Сейчас: …» + цепочка. *@
+@inject SlotManager Slots
+@inject ServerReferenceService ServerRefs
+
+<div class="ws-priorities-panel" data-priorities-for="@Node.Id"
+     style="left:@FmtCoord(Node.AutoX)px; top:@FmtCoord(Node.AutoY)px;">
+    <div class="ws-priorities-head">
+        <span>Приоритеты — @Node.Name</span>
+        <button type="button" class="btn btn-icon ws-priorities-help @(UiState.PrioritiesExtraOpen ? "on" : "")"
+                aria-label="Показать пояснение механики"
+                title="@(UiState.PrioritiesExtraOpen ? "Скрыть пояснение" : "Показать пояснение: какое состояние сейчас действует")"
+                @onclick="() => UiState.PrioritiesExtraOpen = !UiState.PrioritiesExtraOpen">[?]</button>
+    </div>
+    <label class="field">Приоритет в очереди на слот сервера (больше = раньше)
+        <input type="number" value="@Session.Agent.SlotPriority"
+               title="При нехватке слотов агенты с большим приоритетом обслуживаются раньше — порядок внутри очереди на слот, а не выбор сервера"
+               @onchange="OnSlotPriorityChanged" />
+    </label>
+    @* Чекбокса «оверрайдить» нет: список ноды сам решает —
+       непустой побеждает, пустой («авто» на уровне ноды)
+       наследует профиль, затем глобал. *@
+    <ServerPicker Mode="ServerPickerMode.Ordered"
+                  Endpoints="Slots.RoutedEndpoints"
+                  Selected="Session.Agent.ServerPreference ?? []"
+                  OnSelectionChanged="OnServerPreferenceChanged"
+                  AllowSoft="true"
+                  SoftMode="Session.Agent.SoftServerPreference"
+                  OnSoftModeChanged="OnSoftModeChanged"
+                  AllowDisabled="false"
+                  OnForget="ForgetServer" />
+    @if (UiState.PrioritiesExtraOpen)
+    {
+        @if (Session.Agent.ServerPreference is not { Count: > 0 }
+             && Session.Profile.ServerPreference is { Count: > 0 })
+        {
+            <small class="muted">
+                Сейчас: «авто» на уровне ноды — наследует приоритеты профиля «@Session.Profile.Name».
+            </small>
+        }
+        else if (Session.Agent.ServerPreference is not { Count: > 0 })
+        {
+            <small class="muted">
+                Сейчас: «авто» — действуют глобальные приоритеты.
+            </small>
+        }
+        else if (Session.Agent.SoftServerPreference)
+        {
+            <small class="muted">
+                Сейчас: мягкий список ноды (@Session.Agent.ServerPreference.Count) —
+                перечисленные первыми, остальные после, по свободным слотам.
+            </small>
+        }
+        else
+        {
+            <small class="muted">
+                Сейчас: жёсткий список ноды (@Session.Agent.ServerPreference.Count) —
+                если ни один сервер списка не доступен, нода ждёт, на авто не падает.
+            </small>
+        }
+        <small class="muted ws-priorities-chain">
+            Цепочка: нода → профиль → глобал → авто.
+            Профиль: @(Session.Profile.ServerPreference is { Count: > 0 } pp
+                ? string.Join(" → ", pp) + (Session.Profile.SoftServerPreference ? " (мягкий)" : "")
+                : "авто") ·
+            Глобал: @(Supervisor.ServerPreference.AllowedEndpoints is { Count: > 0 } gg
+                ? string.Join(" → ", gg) + (Supervisor.ServerPreference.SoftGlobal ? " (мягкий)" : "")
+                : "авто")
+        </small>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public WorkspaceNodeModel Node { get; set; } = default!;
+    [Parameter, EditorRequired] public WorkspaceNodeUi UiState { get; set; } = default!;
+
+    [CascadingParameter] private ProjectContainer Proj { get; set; } = default!;
+    private AgentSupervisor Supervisor => Proj.Supervisor;
+    private AgentSession Session => Node.Session!;
+
+    private static string FmtCoord(double v) => v.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    // Каждое изменение применяется сразу через AgentSupervisor (персист +
+    // SessionsChanged), панель остаётся открытой. Непустой список ноды
+    // побеждает, пустой («авто» на уровне ноды) наследует профиль, затем глобал.
+
+    /// <summary>Число приоритета — только @onchange (Enter/blur), не на каждую цифру.</summary>
+    private void OnSlotPriorityChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var priority))
+        {
+            Supervisor.SetSlotPriority(new AgentId(Node.Id), priority);
+        }
+    }
+
+    private void OnServerPreferenceChanged(IReadOnlyList<string> ids)
+    {
+        try
+        {
+            // Мягкость сохраняем: правка списка не сбрасывает состояние.
+            // Пустой список = нет оверрайда (null, как в быстрых пикерах).
+            var soft = Supervisor.FindSession(new AgentId(Node.Id))?.Agent.SoftServerPreference ?? false;
+            Supervisor.SetServerPreference(new AgentId(Node.Id), ids.Count == 0 ? null : ids, soft);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // Endpoint удалён/выключен между рендером и выбором — перерисовка
+            // покажет актуальный список; попап не роняем.
+            UiState.StatusText = ex.Message;
+        }
+    }
+
+    /// <summary>Переключение «авто, порядок из списка» (мягкий список ноды).</summary>
+    private void OnSoftModeChanged(bool soft)
+    {
+        var session = Supervisor.FindSession(new AgentId(Node.Id));
+        if (session?.Agent.ServerPreference is not { Count: > 0 })
+        {
+            return;
+        }
+
+        try
+        {
+            Supervisor.SetServerPreference(new AgentId(Node.Id), session.Agent.ServerPreference, soft);
+        }
+        catch (InvalidOperationException ex)
+        {
+            UiState.StatusText = ex.Message;
+        }
+    }
+
+    private void ForgetServer(string serverId) => ServerRefs.Forget(serverId);
+}
