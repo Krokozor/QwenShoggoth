@@ -105,6 +105,14 @@ public sealed class KanbanBeautifyJobType : IBackgroundJobType
         return Task.CompletedTask;
     }
 
+    /// <summary>Идентификатор карточки для канбана и списка фоновых задач, если он известен.</summary>
+    public static string? TaskIdFor(BackgroundJob job)
+    {
+        if (job.Type != TypeId || string.IsNullOrWhiteSpace(job.PayloadJson)) return null;
+        var id = Parse(job.PayloadJson).TaskId;
+        return string.IsNullOrWhiteSpace(id) ? null : id;
+    }
+
     private static BeautifyPayload Parse(string payloadJson)
     {
         try

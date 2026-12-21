@@ -260,14 +260,23 @@ else
     /// Редактируемое сообщение не скрываем: иначе правка «залипает» открытой
     /// без кнопок сохранить/отмена, пока режим не выключат обратно.
     /// </summary>
-    private bool HiddenInToolMode => !Editing && HideToolMessages
-        && (Message.Role == ChatRole.Tool
-            || (Message.Role == ChatRole.Assistant
-                && string.IsNullOrWhiteSpace(Message.Content)
-                && string.IsNullOrWhiteSpace(Message.Reasoning)
-                && Message.PromptSnapshot is null
-                && Message.Attachments is not { Count: > 0 }
-                && Message.ToolCalls.Count > 0));
+    private bool HiddenInToolMode => IsHiddenInToolMode(Message, HideToolMessages, Editing);
+
+    /// <summary>
+    /// Статический предикат скрытия (вызывающие проверяют ДО рендера:
+    /// пустая обёртка MessageView в flex-контейнере лога оставляла бы
+    /// gap между соседними сообщениями). Тот же предикат, что и
+    /// <see cref="HiddenInToolMode"/>.
+    /// </summary>
+    public static bool IsHiddenInToolMode(ChatMessage message, bool hideToolMessages, bool editing) =>
+        !editing && hideToolMessages
+            && (message.Role == ChatRole.Tool
+                || (message.Role == ChatRole.Assistant
+                    && string.IsNullOrWhiteSpace(message.Content)
+                    && string.IsNullOrWhiteSpace(message.Reasoning)
+                    && message.PromptSnapshot is null
+                    && message.Attachments is not { Count: > 0 }
+                    && message.ToolCalls.Count > 0));
 
     /// <summary>
     /// Цвет рамки assistant-сообщения = цвет профиля. Null — атрибут style не

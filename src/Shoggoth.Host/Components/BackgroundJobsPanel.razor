@@ -23,7 +23,7 @@ else
         </label>
         <p class="muted">Автоматического повтора не будет. Перед новым запуском проверьте версии описания карточки или имя проекта.</p>
     }
-    else if (jobs.Count > 20)
+    @if (!filtered && jobs.Count > 20)
     {
         <p class="muted">Показаны 20 последних задач.</p>
     }
@@ -44,7 +44,12 @@ else
                     <tr @key="job.Id">
                         <td>
                             @(Project.BackgroundTypes.Find(job.Type)?.DisplayName ?? job.Type)
-                            <br /><code class="muted">@job.Id</code>
+                            <br />
+                            @if (KanbanBeautifyJobType.TaskIdFor(job) is { } taskId)
+                            {
+                                <strong title="Карточка канбана">@taskId</strong><span> · </span>
+                            }
+                            <code class="muted">@job.Id</code>
                         </td>
                         <td><BackgroundJobBadge Job="job" /></td>
                         <td>

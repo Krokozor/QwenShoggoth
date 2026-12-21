@@ -703,8 +703,7 @@ else
         BackgroundJob? found = null;
         foreach (var job in Proj.Background.List())
         {
-            if (job.Type != KanbanBeautifyJobType.TypeId
-                || !PayloadMatchesTask(job.PayloadJson, taskId))
+            if (KanbanBeautifyJobType.TaskIdFor(job) != taskId)
             {
                 continue;
             }
@@ -716,25 +715,6 @@ else
         }
 
         return found;
-    }
-
-    private static bool PayloadMatchesTask(string payloadJson, string taskId)
-    {
-        try
-        {
-            return JsonSerializer
-                .Deserialize<BeautifyPayloadRef>(payloadJson, DomainJson.Options)?
-                .TaskId == taskId;
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
-    }
-
-    private sealed class BeautifyPayloadRef
-    {
-        public string TaskId { get; set; } = "";
     }
 
     private static string SourceLabel(DescriptionVersionSource? source) => source switch

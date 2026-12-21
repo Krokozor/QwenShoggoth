@@ -16,6 +16,18 @@ namespace Shoggoth.Core.Tests;
 /// </summary>
 public class BackgroundJobTests : IDisposable
 {
+    [Theory]
+    [InlineData("kanban-beautify", """{"taskId":"T-001","instruction":"example"}""", "T-001")]
+    [InlineData("kanban-beautify", """{"TaskId":"T-002"}""", "T-002")]
+    [InlineData("project-name", """{"taskId":"T-001"}""", null)]
+    [InlineData("kanban-beautify", "{}", null)]
+    [InlineData("kanban-beautify", "{", null)]
+    public void TaskIdForDashboardAndKanban(string type, string payload, string? expected)
+    {
+        var job = new BackgroundJob { Id = "bg-0001", Type = type, PayloadJson = payload };
+        Assert.Equal(expected, KanbanBeautifyJobType.TaskIdFor(job));
+    }
+
     private readonly string _root =
         Path.Combine(Path.GetTempPath(), "shoggoth_bg_" + Guid.NewGuid().ToString("N")[..8]);
 

@@ -367,8 +367,11 @@ public sealed class AgentSupervisor
     // Коллабораторы (аудит: разрез бог-класса). Каждая область вынесена в
     // связный класс; супервайзер оркестрирует и делегирует публичный API.
     private readonly AgentHistorySurgery _history;
+    private readonly ShelfManager _shelves;
+    private readonly TurnLeaseAcquirer _leases;
     private readonly AgentCompactionCoordinator _compactionCoordinator;
     private readonly AgentInbox _inbox;
+    private readonly FinalTextRouter _finalTextRouter;
     private readonly TerminalRouter _router;
     private readonly Channel<AgentId> _wakeQueue = Channel.CreateUnbounded<AgentId>();
     private readonly RefCountedGates _turnGates = new();
@@ -434,13 +437,25 @@ public sealed class AgentSupervisor
         _history = new AgentHistorySurgery(
             FindSession, store, id => ContinueTurnAsync(id), RaiseHistoryChanged);
 
+        // Полки тулзов: сессию ищет через FindSession, персистит в store,
+        // об изменении оповещает безопасным raise'ом SessionsChanged.
+        _shelves = new ShelfManager(
+            FindSession, store, tools, () => SafeEvents.Invoke(SessionsChanged, OnEventError));
+
+        // Аренда слота хода: предпочтения резолвит супервайзер (резолвер),
+        // SessionsChanged — безопасным raise'ом (D-8).
+        _leases = new TurnLeaseAcquirer(
+            slots, EffectiveServerPreference, IsSoftPreference, store, events, _shelves,
+            () => SafeEvents.Invoke(SessionsChanged, OnEventError));
+
         // Компакция: тот же резолв LLM, что и у хода (слот/фолбэк/подпись),
         // оповещение UI — безопасным raise'ом события CompactionChanged.
         // onCompacted — TOOL_SHELVES: компакция есть естественная смена промпта,
         // батчим с ней staged-деактивации полок и снимаем неиспользуемые.
         _compactionCoordinator = new AgentCompactionCoordinator(
             store, compactionOptions, multimodal, events,
-            FindSession, ResolveLlm, RaiseCompactionChanged, OnCompacted, slots.ModelProfiles);
+            FindSession, ResolveLlm, RaiseCompactionChanged, _shelves.OnCompacted, slots.ModelProfiles,
+            AssembleSystemPrompt);
 
         // Inbox: общая коллекция сессий (FindAgent/Enqueue перебирают её),
         // wake-канал и raise SessionsChanged — собственность супервайзера.
@@ -450,6 +465,11 @@ public sealed class AgentSupervisor
             _sessions, store, events, Links, Wake,
             () => SafeEvents.Invoke(SessionsChanged, OnEventError),
             pinnedFiles);
+
+        // Финальный текст хода: сессии и пробуждение — через делегаты,
+        // Attention читается через провайдер (хост ставит его позже).
+        _finalTextRouter = new FinalTextRouter(
+            FindSession, () => Sessions, events, _inbox, Wake, Links, kanban, () => Attention);
 
         _router = new TerminalRouter(_inbox, events, kanban);
     }
@@ -606,28 +626,8 @@ public sealed class AgentSupervisor
         _profiles[profile.Id] = profile;
     }
 
-    /// <summary>
-    /// Нормализация + миграция легаси-пина (SERVER_PREFERENCE): список null
-    /// («serverPreference»: null в ручном JSON / шаблоне воркфлоу) — это
-    /// «авто»; одиночный serverId старого профиля/шаблона становится списком
-    /// из одного элемента, иначе пин молча игнорировался бы (резолв читает
-    /// только ServerPreference). Единая точка для ProfileLoader,
-    /// WorkflowService.ApplyAsync и SyncProfiles (иначе профиль с null-списком
-    /// пережил бы «перезагрузить с диска» и уронил Forget/переименование).
-    /// </summary>
     private static void NormalizeServerPreference(AgentProfile profile)
-    {
-        if (profile.ServerPreference is null)
-        {
-            profile.ServerPreference = [];
-        }
-
-        if (profile.ServerId is { } legacy && profile.ServerPreference.Count == 0)
-        {
-            profile.ServerPreference = [legacy];
-            profile.ServerId = null;
-        }
-    }
+        => ServerPreferenceResolver.NormalizeProfile(profile);
 
     /// <summary>Все зарегистрированные профили (UI: каталог тулз, форма спавна).</summary>
     public IReadOnlyDictionary<string, AgentProfile> Profiles => _profiles;
@@ -662,34 +662,8 @@ public sealed class AgentSupervisor
         _ => false,
     };
 
-    /// <summary>
-    /// Валидация списка приоритетов серверов (SERVER_PREFERENCE): каждый Id
-    /// должен существовать в конфигурации и быть включён (выключенный сервер
-    /// в списке — тихий пропуск на каждом ходе). Пустой/null — ок (авто).
-    /// </summary>
     internal void ValidateServerPreference(IReadOnlyList<string>? preference)
-    {
-        if (preference is null)
-        {
-            return;
-        }
-
-        foreach (var serverId in preference)
-        {
-            var endpoint = _slots.Endpoints.FirstOrDefault(e => e.Id == serverId);
-            if (endpoint is null)
-            {
-                throw new InvalidOperationException(
-                    $"Endpoint '{serverId}' не найден в конфигурации серверов");
-            }
-
-            if (!endpoint.Enabled)
-            {
-                throw new InvalidOperationException(
-                    $"Endpoint '{serverId}' выключен — включите его в настройках серверов");
-            }
-        }
-    }
+        => ServerPreferenceResolver.Validate(_slots.Endpoints, preference);
 
     /// <summary>Создаёт агента и назначает задачу только после подготовки каталога.</summary>
     /// <param name="notify">По умолчанию (API) отправляем карточку только при наличии
@@ -1670,11 +1644,16 @@ public sealed class AgentSupervisor
             var advertised = McpToolSearch.ForTurn(session.Profile, _tools, tools)?.Tools ?? tools;
             var imageEstimate = _multimodal?.ImageTokenEstimate ?? MultimodalOptions.DefaultImageTokenEstimate;
             var conversation = session.ConversationSnapshot();
+            // Промпт на ход (SHELF_PROMPT) собирается ДО расчёта бюджета: оценка
+            // влезет ли ход, должна учитывать собранный промпт (индекс полок),
+            // а не запечённое system-сообщение истории.
+            var systemPrompt = AssembleSystemPrompt(session);
+            var promptConversation = WithAssembledSystemPrompt(conversation, systemPrompt);
             // Предрасчёт компакции (шаг 3): влезет ли после сжатия? 0 — сжимать нечего.
             var compactedPrompt = _compaction is null
                 ? 0
                 : ContextCompactor.EstimateCompactedPrompt(conversation, _compaction, imageEstimate);
-            var requirements = TurnRequirements.From(conversation, advertised, limits.MaxTokens,
+            var requirements = TurnRequirements.From(promptConversation, advertised, limits.MaxTokens,
                 // preserve_thinking НЕ учитывается в capability-чек: preserve —
                 // про историю, а не про то, будет ли ход размышлять (иначе
                 // дефолт true отсекать бы серверы без объявления Reasoning).
@@ -1684,7 +1663,7 @@ public sealed class AgentSupervisor
             // «Список исчерпан» (SERVER_PREFERENCE) — ретраится политикой: агент ЖДЁТ
             // восстановления сервера, а не падает на авто-выбор. requirements уходят
             // в аренду — без них device-routing (#73) для хода мёртв.
-            turnLease = await AcquireTurnLeaseWithRetryAsync(
+            turnLease = await _leases.AcquireWithRetryAsync(
                 session, requirements, strategy, skipBusy, retryPolicy, linkedCts.Token);
 
             // Горячая смена сервера (CHAT_SLOTS волна 4): перед каждым шагом
@@ -1708,7 +1687,7 @@ public sealed class AgentSupervisor
                 migrator,
                 string.IsNullOrWhiteSpace(turnLease.Endpoint.Model) ? null : turnLease.Endpoint.Model,
                 turnLease.ServerId,
-                turnLease.Endpoint.Vision, tools, gatewayCatalog);
+                turnLease.Endpoint.Vision, tools, gatewayCatalog, systemPrompt);
 
             // После миграции — обновить атрибуцию хода (модель/слот подписей
             // сообщений) и записать фолбэк/LastServerId (та же анти-спам-логика,
@@ -1716,6 +1695,21 @@ public sealed class AgentSupervisor
             migrator.OnMigrated = endpoint => OnTurnMigrated(session, request, endpoint);
             request.OnEmptyRetry = trace.EmptyRetried;
             request.OnToolMeasured = trace.ToolFinished;
+
+            // После принудительной компакции разговор и слои памяти меняются —
+            // запрос пересобираем: собранный промпт производный (SHELF_PROMPT),
+            // старый request нес бы до-компакционный промпт без слоёв.
+            void RebuildRequestAfterCompaction()
+            {
+                request = BuildLoopRequest(
+                    session,
+                    migrator,
+                    string.IsNullOrWhiteSpace(turnLease.Endpoint.Model) ? null : turnLease.Endpoint.Model,
+                    turnLease.ServerId,
+                    turnLease.Endpoint.Vision, tools, gatewayCatalog, AssembleSystemPrompt(session));
+                request.OnEmptyRetry = trace.EmptyRetried;
+                request.OnToolMeasured = trace.ToolFinished;
+            }
 
             // Overflow-retry строго один (DESIGN §16.1, волна 2, P2-5): 400 с
             // сигнатурой переполнения контекста → принудительная компакция →
@@ -1792,6 +1786,7 @@ public sealed class AgentSupervisor
                     if (compacted == CompactionOutcome.Unknown)
                         throw new InvalidOperationException(AgentCompactionCoordinator.UnknownSummary);
                     if (compacted != CompactionOutcome.Compacted) throw;
+                    RebuildRequestAfterCompaction();
                 }
                 catch (LlmHttpStatusException ex) when (!migrator.CurrentLease.Endpoint.ExactRouting
                     && ex.IsContextOverflow && !overflowRetried)
@@ -1801,6 +1796,7 @@ public sealed class AgentSupervisor
                     // отдельный клиент встал бы в очередь за ним до таймаута).
                     await _compactionCoordinator.ForceCompactAsync(
                         session, linkedCts.Token, migrator);
+                    RebuildRequestAfterCompaction();
                     trace.OverflowRetried();
                 }
                 catch (Exception ex) when (!migrator.CurrentLease.Endpoint.ExactRouting && IsRetryableTurnError(ex)
@@ -1860,7 +1856,7 @@ public sealed class AgentSupervisor
                 && !outcome.Canceled
                 && !string.IsNullOrWhiteSpace(outcome.FinalText))
             {
-                var route = RouteFinalText(
+                var route = _finalTextRouter.Route(
                     session,
                     outcome.FinalText!,
                     isUserTurn: !hasNonHumanSource);
@@ -2037,179 +2033,7 @@ public sealed class AgentSupervisor
         session.HistoryPersistedCount = snapshot.Count;
     }
 
-    /// <summary>
-    /// Куда ушёл финальный текст хода (SLOT_LIFETIME): от этого зависит, освобождать
-    /// ли серверный слот или держать его за сессией до следующего хода.
-    /// </summary>
-    private enum FinalTextRoute
-    {
-        /// <summary>Отчёт ушёл спавнеру в inbox (автономный ход / тогл выкл) → слот свободен.</summary>
-        ToSpawner,
 
-        /// <summary>
-        /// Текст остался в чате как ответ ЧЕЛОВЕКУ, у агента есть живой спавнер
-        /// (воркер/менеджер) → слот ДЕРЖИМ: человек может продолжить, следующий ход
-        /// переиспользует тёплый слот (иначе — пересчёт KV с нуля).
-        /// </summary>
-        AnsweredHuman,
-
-        /// <summary>
-        /// Текст остался в чате, но отчитываться некому (директор без спавнера /
-        /// сирота / сам себе спавнер) → слот свободен: вышестоящего нет, держать нечего.
-        /// </summary>
-        DirectorChat,
-    }
-
-    /// <summary>
-    /// Есть ли у агента АКТИВНЫЙ потомок — тот, кто сейчас в ходу
-    /// (<see cref="AgentSession.Running"/>). Ход держит серверный слот на всё
-    /// своё время (SLOT_LIFETIME) и ждёт слот в очереди внутри хода — так что
-    /// Running == «занят слот или стоит в очереди на него». Убитые удалены из
-    /// <c>_sessions</c>; простоящий потомок (Idle, слот не держит) активным не
-    /// считается — он сам по себе никому не напишет.
-    ///
-    /// Обход: у каждой сессии поднимаемся вверх по цепочке <c>SpawnedBy</c>, пока
-    /// не найдём <paramref name="id"/> (дерево подчинённых любой глубины); guard
-    /// — защита от циклов в данных. Нужен для USER_ATTENTION: «финальный отчёт»
-    /// пишем, только когда ни один подчинённый не сможет отчитаться позже.
-    /// </summary>
-    private bool HasActiveDescendant(AgentId id)
-    {
-        foreach (var session in _sessions.Values)
-        {
-            var cur = session.Agent.SpawnedBy;
-            for (var guard = 0; cur is not null && guard < 64; guard++)
-            {
-                if (cur.Value.Equals(id))
-                {
-                    // session — потомок id. Активен ли он (в ходу)?
-                    if (session.Running)
-                    {
-                        return true;
-                    }
-                    break; // потомок найден, но простоял — смотрим остальных
-                }
-                if (!_sessions.TryGetValue(cur.Value, out var parent))
-                {
-                    break; // родитель мёртв/неизвестен — цепочка обрывается
-                }
-                cur = parent.Agent.SpawnedBy;
-            }
-        }
-        return false;
-    }
-
-    /// <summary>
-    /// Маршрутизирует финальный текст хода начальству (DIRECTOR_PROTOCOL §2-3):
-    /// чистовой текст = отчёт спавнеру. Адресат — <c>Agent.SpawnedBy</c>; если
-    /// живой агент — EnqueueToAgent + Wake. Спавнера нет / это сам директор —
-    /// текст остаётся в чате, пуша нет. LastReport + домен-событие пишутся
-    /// всегда (list_agents/agent_status не слепнут). Реатач сироты (спавнер
-    /// мёртв) делает Kill — к моменту этого вызова SpawnedBy уже обновлён.
-    /// <paramref name="isUserTurn"/> — юзер-ход (весь батч human или пустой):
-    /// тогда тогл «Юзер» оставляет текст в чате; автономный ход — всегда
-    /// спавнеру (тогл игнорируется, DIRECTOR_PROTOCOL волна 2).
-    /// <returns>Куда ушёл текст — для решения об удержании/освобождении слота
-    /// (SLOT_LIFETIME): только <see cref="FinalTextRoute.AnsweredHuman"/> держит слот.</returns>
-    /// </summary>
-    private FinalTextRoute RouteFinalText(
-        AgentSession session,
-        string text,
-        bool isUserTurn)
-    {
-        session.LastReport = text;
-        var actor = Actors.Agent(session.Agent.Id.Value);
-        // USER_ATTENTION: сигнал «посмотри на меня» — только когда отчёт truly
-        // финальный: ни один потомок не в ходу (не держит слот и не ждёт его в
-        // очереди), т.е. больше никто не сможет отчитаться. Пока хоть один
-        // подчинённый активен, «финал» ложен (решение владельца 2026-12-13).
-        // Решение сохраняется в самом событии (issue #51): restore из журнала не
-        // может вычислить его заново — состояние потомков к тому моменту другое.
-        // Пишем до маршрутных веток: нужно и для suppressed (отчёт ушёл в
-        // результат тула).
-        var showSignal = !HasActiveDescendant(session.Agent.Id);
-        var finalReport = new DomainEvent
-        {
-            Type = DomainEventTypes.AgentFinalReport,
-            PayloadJson = JsonSerializer.Serialize(
-                new { agent = session.Agent.Id.Value, report = text, signal = showSignal }, DomainJson.Options),
-            Actor = actor,
-        };
-        _events.Append(finalReport);
-        if (showSignal)
-        {
-            Attention?.Record(session.Agent.Id.Value, AttentionSignalKind.FinalReport, text, finalReport.Timestamp);
-        }
-
-        // Тогл «кому уходит ответ» (DIRECTOR_PROTOCOL, волна 2): на юзер-ходе
-        // (весь батч human или пустой) с включённым «Юзер» финальный текст
-        // остаётся в чате — юзер принял роль принимающего на свой риск.
-        // Автономный ход (isUserTurn=false, есть не-human источник) тогл
-        // игнорирует: отчёт обязан дойти до начальства.
-        if (isUserTurn && session.FinalAnswerToUser)
-        {
-            // Ответ ушёл человеку. Держим слот, только если есть живому кому
-            // докладывать (воркер/менеджер); директору (спавнера нет) — нечем
-            // отчитаться, слот освобождаем.
-            return HasLiveSpawner(session)
-                ? FinalTextRoute.AnsweredHuman
-                : FinalTextRoute.DirectorChat;
-        }
-
-        var spawnerId = session.Agent.SpawnedBy;
-        if (spawnerId is null)
-        {
-            return FinalTextRoute.DirectorChat; // Спавнера нет (директор на бутстрапе).
-        }
-
-        var spawner = spawnerId.Value;
-        if (spawner == session.Agent.Id)
-        {
-            return FinalTextRoute.DirectorChat; // Это сам директор.
-        }
-
-        if (FindSession(spawner) is null)
-        {
-            return FinalTextRoute.DirectorChat; // Спавнер мёртв (сирота), реатач делает Kill.
-        }
-
-        // Статус подчинённых — в конец отчёта (DIRECTOR_PROTOCOL): получатель
-        // (директор/менеджер) видит состояние всей команды и может переиспользовать
-        // или убить лишнего, не вызывая list_agents на каждый отчёт.
-        var statusBlock = BuildSubordinateStatus(spawner);
-        var reportText = statusBlock.Length == 0 ? text : text + "\n\n" + statusBlock;
-        if (session.Agent.CurrentTaskId is { } taskId)
-        {
-            reportText += "\n" + FormatReportedTask(taskId, session.Agent.Id);
-        }
-
-        // CHAT_STYLE_EDGES: отчёт наверх — связь «подчиненный → директор» для
-        // восходящего импульса щупальца в /workspace. Нисходящие (сообщение
-        // директору) уже пишутся в AgentInbox.Send.
-        Links.Record(session.Agent.Id.Value, spawner.Value, DateTimeOffset.UtcNow);
-
-        _inbox.EnqueueToAgent(
-            spawner,
-            new InboxMessage(reportText, actor, DateTimeOffset.UtcNow));
-        Wake(spawner);
-        return FinalTextRoute.ToSpawner; // Отчёт ушёл наверх — слот свободен.
-    }
-
-    // Возврат с ревью меняет колонку без смены задачи у агента. Снимаем статус
-    // и версию одной карточки при отправке, сохраняя LastReport без дополнений.
-    private string FormatReportedTask(string taskId, AgentId reporter)
-    {
-        var card = _kanban.Find(taskId);
-        if (card is null)
-            return $"[Канбан] {taskId} · карточка не найдена, статус неизвестен.";
-
-        var summary = $"[Канбан] {taskId} · {card.Status} · версия {card.Revision}";
-        if (card.Assignee is not { } assignee)
-            return $"{summary} · исполнитель не назначен.";
-        if (assignee != reporter)
-            return $"{summary} · исполнитель {assignee.Value}.";
-        return summary + ".";
-    }
 
     /// <summary>
     /// Уведомление спавнера об отказе хода (FAILURE_NOTIFICATION): детерминированная
@@ -2253,7 +2077,7 @@ public sealed class AgentSupervisor
         lines.Add($"Прогресс: {outcome.Iterations} итераций, {outcome.ToolCalls} тулзов");
         if (session.LastReport is { } report)
         {
-            lines.Add($"Последний отчёт: {TruncateText(report, 200)}");
+            lines.Add($"Последний отчёт: {FinalTextRouter.TruncateText(report, 200)}");
         }
 
         lines.Add("Агент в idle: разбуди send_to_agent или убей и спавни нового.");
@@ -2283,100 +2107,6 @@ public sealed class AgentSupervisor
             new InboxMessage(string.Join("\n", lines), Actors.Runtime, DateTimeOffset.UtcNow));
     }
 
-    /// <summary>
-    /// Статус подчинённых получателя отчёта: все живые агенты в его поддереве
-    /// (цепочка <see cref="Agent.SpawnedBy"/>). Прилипает к концу отчёта, уходящего
-    /// начальству (<see cref="RouteFinalText"/>): директор/менеджер видит, кого
-    /// нанял, кто чем занят, последний отчёт и ошибки — и может переиспользовать
-    /// или убить лишнего. Пустая строка — подчинённых нет.
-    /// </summary>
-    private string BuildSubordinateStatus(AgentId recipient)
-    {
-        // BFS по поддереву SpawnedBy (иерархия вкладывается: директор →
-        // менеджер → воркеры). _sessions — конкурентный словарь: перечисление
-        // безопасно (spawn/kill не роняют чтение). visited страхует от цикла.
-        var queue = new Queue<AgentId>();
-        queue.Enqueue(recipient);
-        var visited = new HashSet<AgentId> { recipient };
-        var lines = new List<string>();
-
-        while (queue.Count > 0)
-        {
-            var current = queue.Dequeue();
-            foreach (var session in _sessions.Values)
-            {
-                if (session.Agent.SpawnedBy == current && visited.Add(session.Agent.Id))
-                {
-                    lines.Add(FormatSubordinateLine(session));
-                    queue.Enqueue(session.Agent.Id);
-                }
-            }
-        }
-
-        if (lines.Count == 0)
-        {
-            return string.Empty;
-        }
-
-        return $"[Статус подчинённых — {lines.Count} {AgentCountNoun(lines.Count)}:]\n"
-            + string.Join("\n", lines);
-    }
-
-    /// <summary>Строка статуса одного подчинённого: имя, id, состояние, задача, отчёт, ошибка.</summary>
-    private static string FormatSubordinateLine(AgentSession session)
-    {
-        var agent = session.Agent;
-        var line = $"- {agent.Name} ({agent.Id.Value}): {agent.State}, задача: {agent.CurrentTaskId ?? "—"}";
-        if (session.LastReport is { } report)
-        {
-            line += $", отчёт: {TruncateText(report, 80)}";
-        }
-
-        if (session.LastError is { } error)
-        {
-            line += $", ОШИБКА: {TruncateText(error, 80)}";
-        }
-
-        return line;
-    }
-
-    /// <summary>Склонение существительного «агент» по числу (1 агент / 2 агента / 5 агентов).</summary>
-    private static string AgentCountNoun(int count)
-    {
-        var mod100 = count % 100;
-        if (mod100 is >= 11 and <= 14)
-        {
-            return "агентов";
-        }
-
-        return (count % 10) switch
-        {
-            1 => "агент",
-            2 or 3 or 4 => "агента",
-            _ => "агентов",
-        };
-    }
-
-    private static string TruncateText(string text, int max) =>
-        text.Length <= max ? text : text[..max] + "…";
-
-    /// <summary>
-    /// Есть ли у агента живой вышестоящий (спавнер ≠ сам агент, найден в сессиях)?
-    /// От этого зависит, держим ли слот после ответа человеку (SLOT_LIFETIME):
-    /// воркеру/менеджеру есть кому докладывать позже — слот тёплый; директору
-    /// некому — слот свободен.
-    /// </summary>
-    private bool HasLiveSpawner(AgentSession session)
-    {
-        var spawnerId = session.Agent.SpawnedBy;
-        if (spawnerId is null)
-        {
-            return false;
-        }
-
-        var spawner = spawnerId.Value;
-        return spawner != session.Agent.Id && FindSession(spawner) is not null;
-    }
 
     /// <summary>
     /// «Продолжить» (▶, паттерн QP MessageCommandsViewModel.ContinueAsync):
@@ -2845,7 +2575,7 @@ public sealed class AgentSupervisor
             // кеш холодный — снятие бесплатно. _store не ?. — он под guard'ом
             // начала метода и readonly; ?. внутри цикла вернул бы «maybe null»
             // в состояние итерации (CS8602 на LoadHistory ниже).
-            if (FlushPendingShelves(session))
+            if (_shelves.FlushPending(session))
             {
                 _store.SaveState(ToRecord(session));
             }
@@ -2894,16 +2624,7 @@ public sealed class AgentSupervisor
     /// «collection was modified».
     /// </summary>
     public IReadOnlyList<string>? EffectiveServerPreference(AgentSession session)
-    {
-        // Цепочка нода → профиль → глобал → авто: первый НЕПУСТОЙ список
-        // побеждает. Пустой список (или null) на уровне — «авто на этом
-        // уровне»: идём дальше по цепочке, а не пропускаем уровни.
-        if (session.Agent.ServerPreference is { Count: > 0 }) return [.. session.Agent.ServerPreference];
-        if (session.Profile.ServerPreference is { Count: > 0 }) return [.. session.Profile.ServerPreference];
-        // { Count: > 0 } — null-безопасно: AllowedEndpoints может быть null
-        // («allowedEndpoints»: null в ручном JSON) — тогда авто, без NRE.
-        return ServerPreference.AllowedEndpoints is { Count: > 0 } ? [.. ServerPreference.AllowedEndpoints] : null;
-    }
+        => ServerPreferenceResolver.Effective(session.Agent, session.Profile, ServerPreference);
 
     /// <summary>
     /// Мягкий ли эффективный список: мягкость берётся у того же уровня,
@@ -2912,13 +2633,7 @@ public sealed class AgentSupervisor
     /// мягкость) и идёт дальше.
     /// </summary>
     public bool IsSoftPreference(AgentSession session)
-    {
-        if (session.Agent.ServerPreference is { Count: > 0 })
-            return session.Agent.SoftServerPreference;
-        if (session.Profile.ServerPreference is { Count: > 0 })
-            return session.Profile.SoftServerPreference;
-        return ServerPreference.SoftGlobal && ServerPreference.AllowedEndpoints is { Count: > 0 };
-    }
+        => ServerPreferenceResolver.IsSoft(session.Agent, session.Profile, ServerPreference);
 
     private (ServerEndpoint Endpoint, ILlmClient Client) ResolveLlm(AgentSession session)
     {
@@ -2927,7 +2642,7 @@ public sealed class AgentSupervisor
             _slots.ResolveWithEndpointFromPreference(preference, session.Agent.SlotPriority, session.Agent.Id.Value,
                 soft: IsSoftPreference(session));
 
-        RecordServerFallback(session, preference, endpoint.Id);
+        _leases.RecordServerFallback(session, preference, endpoint.Id);
 
         // D-10 (волна 4): пустая модель (одномодельный сервер) — не отправляем.
         // CHAT_STYLE_EDGES (волна 2): endpoint.Id — цепляется к assistant-
@@ -2937,114 +2652,6 @@ public sealed class AgentSupervisor
         return (endpoint, client);
     }
 
-    /// <summary>
-    /// Аренда хода с ретраем на «список исчерпан» (SERVER_PREFERENCE): если в
-    /// явном списке приоритетов нет доступных серверов, агент ЖДЁТ с бэкоффом
-    /// (политика ретраев, issue #48), а не падает на авто-выбор — юзер знает,
-    /// какая модель нужна задаче.
-    /// </summary>
-    private async Task<SlotManager.TurnSlotLease> AcquireTurnLeaseWithRetryAsync(
-        AgentSession session, TurnRequirements requirements, SlotManager.CompactionStrategy strategy,
-        bool skipBusy, RetryPolicySnapshot retryPolicy, CancellationToken cancellationToken)
-    {
-        var budget = new TurnRetryBudget { Policy = retryPolicy };
-        while (true)
-        {
-            try
-            {
-                return AcquireOrReuseTurnLease(session, requirements, strategy, skipBusy);
-            }
-            catch (ServerListUnavailableException) when (
-                budget.CanRetry && !cancellationToken.IsCancellationRequested)
-            {
-                session.SetWaitingForSlot(true);
-                SafeEvents.Invoke(SessionsChanged, OnEventError);
-                try
-                {
-                    await Task.Delay(budget.NextDelay(), cancellationToken);
-                }
-                finally
-                {
-                    session.SetWaitingForSlot(false);
-                    SafeEvents.Invoke(SessionsChanged, OnEventError);
-                }
-            }
-        }
-    }
-
-    /// <summary>
-    /// Аренда слота на ВЕСЬ ход (SLOT_LIFETIME) + честный фолбэк (CHAT_SLOTS волна 1):
-    /// пиннутый endpoint упал — ход уходит на доступный, событие slot.fallback только
-    /// при смене цели. В отличие от <see cref="ResolveLlm"/> (per-stream, для компакции
-    /// и сервисных вызовов) возвращает <see cref="SlotManager.TurnSlotLease"/>: слот
-    /// держится между итерациями хода и освобождается явно по интенту финального ответа.
-    /// </summary>
-    private SlotManager.TurnSlotLease AcquireOrReuseTurnLease(
-        AgentSession session, TurnRequirements requirements, SlotManager.CompactionStrategy strategy, bool skipBusy)
-    {
-        var preference = EffectiveServerPreference(session);
-        var soft = IsSoftPreference(session);
-        // Тёплую аренду проверяем по тем же условиям нового хода, что и свежую.
-        var held = session.TakeHeldSlot();
-        if (held is { IsHeld: true })
-        {
-            if (held.CanReuseForTurn(preference, requirements, strategy, skipBusy, soft)) return held;
-            held.Release();
-        }
-
-        var lease = _slots.AcquireTurnLeaseFromPreference(
-            preference, session.Agent.SlotPriority, session.Agent.Id.Value, requirements, strategy, skipBusy, soft);
-        try
-        {
-            RecordServerFallback(session, preference, lease.ServerId);
-            return lease;
-        }
-        catch
-        {
-            lease.Release();
-            throw;
-        }
-    }
-
-    /// <summary>
-    /// Фиксирует endpoint хода в <see cref="AgentSession.LastServerId"/> и пишет событие
-    /// slot.fallback, только если список приоритетов задан, фактический endpoint !=
-    /// головы списка и цель сменилась с прошлого хода (анти-спам при лежащей голове).
-    /// </summary>
-    private void RecordServerFallback(
-        AgentSession session, IReadOnlyList<string>? preference, string actualServerId)
-    {
-        var pinned = preference is { Count: > 0 } ? preference[0] : null;
-        var previous = session.LastServerId;
-        session.LastServerId = actualServerId;
-
-        // TOOL_SHELVES: смена сервера = естественная смена промпта (на новом
-        // сервере нет KV-кеша разговора — префилл в любом случае полный).
-        // Батчим с ней staged-деактивации полок бесплатно.
-        if (previous is not null
-            && !string.Equals(previous, actualServerId, StringComparison.Ordinal)
-            && FlushPendingShelves(session))
-        {
-            _store?.SaveState(ToRecord(session));
-        }
-
-        if (pinned is not null && actualServerId != pinned && previous != actualServerId)
-        {
-            _events.Append(new DomainEvent
-            {
-                Type = DomainEventTypes.SlotFallback,
-                PayloadJson = JsonSerializer.Serialize(
-                    new
-                    {
-                        agent = session.Agent.Id.Value,
-                        pinned,
-                        actual = actualServerId,
-                    },
-                    DomainJson.Options),
-                Actor = Actors.System,
-            });
-        }
-    }
 
     /// <summary>
     /// Горячая смена сервера посредине хода (CHAT_SLOTS волна 4): обновить
@@ -3059,7 +2666,7 @@ public sealed class AgentSupervisor
         request.ServerId = endpoint.Id;
         request.AllowImages = endpoint.Vision;
 
-        RecordServerFallback(
+        _leases.RecordServerFallback(
             session,
             EffectiveServerPreference(session),
             endpoint.Id);
@@ -3346,6 +2953,61 @@ public sealed class AgentSupervisor
         hostOptions?.MaxTurns ?? new HostRuntimeOptions().MaxTurns;
 
     /// <summary>
+    /// Системный промпт на ход (SHELF_PROMPT, порт SystemPromptAssembler из
+    /// QwenPlayground): редактируемая база (оверрайд ноды ?? профиль) +
+    /// процедурный индекс полок (<see cref="ShelfIndex"/> — статичный контент,
+    /// меняется только при смене активных полок). Собирается заново на каждый
+    /// ход, поэтому активация полки анонсируется на следующем ходе без
+    /// переписывания истории; цикл заменяет ведущие system-сообщения копии
+    /// запроса. Пусто — null (старое поведение цикла).
+    /// </summary>
+    private string? AssembleSystemPrompt(AgentSession session)
+    {
+        var basePrompt = session.Agent.SystemPromptOverride ?? session.Profile.SystemPrompt;
+        var index = ShelfIndex.Render(session.ActiveShelves, _tools.Definitions);
+        // Слои памяти L1–L3 (DESIGN §16.5): компакция складывает их в layers.json,
+        // а не в промпт (QP-семантика: промпт производный). Раньше блок жил в
+        // запечённом system-сообщении — замена ведущих system-сообщений циклом
+        // теряла бы его, поэтому слои — отдельный слой сборки.
+        var layersBlock = _store?.LoadLayers(session.Agent.Id.Value) is { IsEmpty: false } layers
+            ? layers.ToPromptBlock()
+            : string.Empty;
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(basePrompt))
+        {
+            parts.Add(basePrompt);
+        }
+        if (index.Length > 0)
+        {
+            parts.Add(index);
+        }
+        if (layersBlock.Length > 0)
+        {
+            parts.Add(layersBlock);
+        }
+        return parts.Count > 0 ? string.Join("\n\n", parts) : null;
+    }
+
+    /// <summary>
+    /// Копия разговора с собранным промптом вместо запечённых system-сообщений
+    /// (только для оценки бюджета хода — сам цикл делает то же на своей копии).
+    /// </summary>
+    private static List<ChatMessage> WithAssembledSystemPrompt(
+        IReadOnlyList<ChatMessage> conversation, string? systemPrompt)
+    {
+        if (string.IsNullOrWhiteSpace(systemPrompt))
+        {
+            return conversation.ToList();
+        }
+
+        var result = conversation.ToList();
+        var leading = result.TakeWhile(m => m.Role == ChatRole.System).Count();
+        result.RemoveRange(0, leading);
+        result.Insert(0, new ChatMessage { Role = ChatRole.System, Content = systemPrompt });
+        return result;
+    }
+
+    /// <summary>
     /// Собирает запрос агентного цикла для хода: сессия → разговор, профиль →
     /// лимиты, зарезолвленный LLM → слот/подпись. Вынесено из RunTurnAsync
     /// (аудит): тело хода не тонет в 60-строчном инициализаторе, а маппинг
@@ -3365,12 +3027,14 @@ public sealed class AgentSupervisor
         string llmServerId,
         bool llmVision,
         IReadOnlyList<ToolDefinition> tools,
-        string? gatewayCatalog)
+        string? gatewayCatalog,
+        string? systemPrompt)
     {
         var agentId = session.Agent.Id;
         return new AgentLoopRequest
         {
             Conversation = session.Conversation,
+            SystemPrompt = systemPrompt,
             TurnContext = gatewayCatalog,
             ConversationGate = session.ConversationGate,
             MessageIds = session.MessageIds,
@@ -3631,32 +3295,7 @@ public sealed class AgentSupervisor
     /// Идемпотентно: активная без pending — AlreadyActive. Null — сессия не найдена.
     /// </summary>
     public ShelfResult? ActivateShelf(AgentId agentId, ToolGroup group)
-    {
-        if (!_sessions.TryGetValue(agentId, out var session))
-        {
-            return null;
-        }
-
-        var name = group.ToString();
-        var wasPending = session.PendingShelves.Contains(name, StringComparer.OrdinalIgnoreCase);
-        if (session.ActiveShelves.Contains(name, StringComparer.OrdinalIgnoreCase) && !wasPending)
-        {
-            return ShelfResult.AlreadyActive;
-        }
-
-        // Пере-активация откатывает решение на выключение: группа понадобилась
-        // снова → pending снимается, active не меняется (реbuild не нужен).
-        session.PendingShelves.RemoveAll(
-            existing => string.Equals(existing, name, StringComparison.OrdinalIgnoreCase));
-        if (!session.ActiveShelves.Contains(name, StringComparer.OrdinalIgnoreCase))
-        {
-            session.ActiveShelves.Add(name);
-        }
-
-        _store?.SaveState(ToRecord(session));
-        SafeEvents.Invoke(SessionsChanged, OnEventError);
-        return wasPending ? ShelfResult.Reactivated : ShelfResult.Activated;
-    }
+        => _shelves.Activate(agentId, group);
 
     /// <summary>
     /// Деактивировать полку (staged): пометить к снятию при ближайшей естественной
@@ -3664,115 +3303,7 @@ public sealed class AgentSupervisor
     /// доступны. Идемпотентно. Null — сессия не найдена.
     /// </summary>
     public ShelfResult? DeactivateShelf(AgentId agentId, ToolGroup group)
-    {
-        if (!_sessions.TryGetValue(agentId, out var session))
-        {
-            return null;
-        }
-
-        var name = group.ToString();
-        if (!session.ActiveShelves.Contains(name, StringComparer.OrdinalIgnoreCase))
-        {
-            return ShelfResult.NotActive;
-        }
-
-        if (!session.PendingShelves.Contains(name, StringComparer.OrdinalIgnoreCase))
-        {
-            session.PendingShelves.Add(name);
-            _store?.SaveState(ToRecord(session));
-            SafeEvents.Invoke(SessionsChanged, OnEventError);
-        }
-
-        return ShelfResult.Deactivated;
-    }
-
-    /// <summary>
-    /// Применить отложенные деактивации: снять помеченные полки из активных.
-    /// Вызывается ТОЛЬКО при естественной смене промпта (компакция/смена сервера/
-    /// реставр) — деактивация не создаёт собственного rebuild, а батчится с
-    /// неизбежным. Возвращает true, если были изменения (вызывающий персистит).
-    /// </summary>
-    internal bool FlushPendingShelves(AgentSession session)
-    {
-        if (session.PendingShelves.Count == 0)
-        {
-            return false;
-        }
-
-        foreach (var pending in session.PendingShelves)
-        {
-            session.ActiveShelves.RemoveAll(
-                name => string.Equals(name, pending, StringComparison.OrdinalIgnoreCase));
-        }
-
-        session.PendingShelves.Clear();
-        return true;
-    }
-
-    /// <summary>
-    /// QP-паттерн (FindUnused): снять полки, тулзы которых не вызывались ни разу в
-    /// оставшемся разговоре. Вызывается после компакции — сжатый сегмент (с его
-    /// tool_call'ами) уже не в контексте; снятие бесплатно (компакция и так
-    /// пересобирает промпт). Возвращает true, если были изменения.
-    /// </summary>
-    internal bool FindUnusedShelves(AgentSession session)
-    {
-        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var message in session.ConversationSnapshot())
-        {
-            if (message.Role == ChatRole.Assistant && message.ToolCalls.Count > 0)
-            {
-                foreach (var call in message.ToolCalls)
-                {
-                    used.Add(call.Name);
-                }
-            }
-        }
-
-        var definitions = _tools.Definitions;
-        var removed = false;
-        foreach (var name in session.ActiveShelves.ToList())
-        {
-            if (!ShelfCatalog.TryParse(name, out var group))
-            {
-                continue; // не должно случаться (нормализация) — не трогаем
-            }
-
-            var inUse = false;
-            foreach (var definition in definitions)
-            {
-                if (definition.Group == group && used.Contains(definition.Name))
-                {
-                    inUse = true;
-                    break;
-                }
-            }
-
-            if (!inUse)
-            {
-                session.ActiveShelves.Remove(name);
-                removed = true;
-            }
-        }
-
-        return removed;
-    }
-
-    /// <summary>
-    /// Компакция — естественная смена промпта (TOOL_SHELVES §3.6): батчим с ней
-    /// staged-деактивации и снимаем неиспользуемые полки (бесплатно — rebuild
-    /// и так неизбежен). Вызывается координатором компакции после успешного
-    /// сжатия.
-    /// </summary>
-    private void OnCompacted(AgentSession session)
-    {
-        var changed = FlushPendingShelves(session);
-        changed |= FindUnusedShelves(session);
-        if (changed)
-        {
-            _store?.SaveState(ToRecord(session));
-        }
-    }
+        => _shelves.Deactivate(agentId, group);
 
     /// <summary>Правка сообщения (QP EditMessageWindow) — см. <see cref="AgentHistorySurgery"/>.</summary>
     public bool EditMessage(AgentId agentId, int messageId, string content, string? reasoning) =>
