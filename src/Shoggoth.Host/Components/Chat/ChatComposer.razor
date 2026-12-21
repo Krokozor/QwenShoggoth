@@ -66,7 +66,7 @@
     private int _uploads;
     private bool _sendInFlight;
     private bool _autoGrowPending;
-    private bool _draftLoaded;
+    private bool _draftTouched;
     private DateTime _lastDraftSave;
 
     public IReadOnlyList<ChatAttachment> Pending => _pending;
@@ -96,6 +96,8 @@
         __builder.AddAttribute(3, "data-paste-agent", AgentId);
         __builder.AddAttribute(4, "value", _draft);
         __builder.AddAttribute(5, "oninput", EventCallback.Factory.Create<ChangeEventArgs>(this, OnDraftInput));
+        // Как @bind:event="oninput": Blazor не должен возвращать в DOM устаревшее значение.
+        __builder.SetUpdatesAttributeName("value");
         __builder.AddAttribute(6, "onkeydown", EventCallback.Factory.Create<KeyboardEventArgs>(this, OnKeyDown));
         __builder.AddAttribute(7, "rows", "1");
         __builder.AddAttribute(8, "placeholder", "Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)");
@@ -108,6 +110,7 @@
     /// ключ localStorage снимается, высота поля пересчитывается.</summary>
     public async Task ClearAfterSend()
     {
+        _draftTouched = true;
         _draft = "";
         _pending.Clear();
         _autoGrowPending = true;
@@ -159,15 +162,11 @@
             // Хост регистрирует экземпляр для page-level JSInvokable-колбэков
             // (paste / upload-state) по agentId.
             _ = OnReady.InvokeAsync(this);
-        }
 
-        if (firstRender && !_draftLoaded)
-        {
-            _draftLoaded = true;
             try
             {
                 var saved = await JS.InvokeAsync<string?>("getItem", WorkspaceStorageKeys.Draft(AgentId));
-                if (!string.IsNullOrEmpty(saved))
+                if (!_draftTouched && !string.IsNullOrEmpty(saved))
                 {
                     _draft = saved;
                     _autoGrowPending = true;
@@ -200,6 +199,7 @@
 
     private void OnDraftInput(ChangeEventArgs e)
     {
+        _draftTouched = true;
         _draft = e.Value?.ToString() ?? "";
         var now = DateTime.UtcNow;
         if (now - _lastDraftSave < DraftSaveInterval)
