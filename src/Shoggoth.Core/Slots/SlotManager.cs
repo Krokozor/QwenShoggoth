@@ -1167,24 +1167,18 @@ public sealed partial class SlotManager
             IAsyncEnumerator<LlmChunk>? enumerator = null;
             try
             {
+                // В прямом режиме и режиме совместимости нет ExactSlot.Begin.
+                // Запись маркера может отменить ход или изменить доступность сервера.
+                if (request.KeepDispatchUntilStepSaved)
+                {
+                    request.MarkDispatch?.Invoke(true);
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
                 // Между выбором сервера и получением слота пользователь мог
                 // переключить маршрут. Уже начатый поток не прерываем.
                 if (!_manager.RouteAllows(_serverId) || _gateway && !_manager.IsCurrentGateway(Endpoint))
                     throw new InvalidOperationException("Маршрут изменён. Выберите сервер заново.");
-                // В прямом режиме и режиме совместимости нет ExactSlot.Begin.
-                if (request.KeepDispatchUntilStepSaved)
-                {
-                    request.MarkDispatch?.Invoke(true);
-                    try
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                    }
-                    catch
-                    {
-                        request.MarkDispatch?.Invoke(false);
-                        throw;
-                    }
-                }
                 request.Observation?.Dispatch(_serverId, request.Model, _gateway);
                 try
                 {
@@ -1261,6 +1255,11 @@ public sealed partial class SlotManager
 
                         _gate.Release();
                     }
+
+                    // До обращения к клиенту отмена или отказ маршрута однозначны.
+                    // При синхронном исключении самого клиента исход уже неизвестен.
+                    if (request.KeepDispatchUntilStepSaved && enumerator is null && streamError is null)
+                        request.MarkDispatch?.Invoke(false);
 
                     // Health репортим в обоих режимах — на каждый стрим (успех/отказ
                     // endpoint'а независимы от того, держим ли слот между стримами).

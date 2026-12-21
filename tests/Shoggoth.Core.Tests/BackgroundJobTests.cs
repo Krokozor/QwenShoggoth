@@ -308,6 +308,27 @@ public class BackgroundJobTests : IDisposable
     }
 
     [Fact]
+    public async Task CancelDuringDispatchMarker_BeforeClientCallReturnsJobToQueue()
+    {
+        var llm = new ScriptedLlmClient().EnqueueText("unexpected");
+        var (runner, cts) = CreateRunner(llm, new RecordingJobType(), _ => { });
+        var job = runner.Enqueue("test", "{}", [new()]);
+        using var stop = cts;
+        runner.Queue.Changed += () =>
+        {
+            if (job.DispatchingStep == 0) stop.Cancel();
+        };
+
+        await runner.RunAsync(stop.Token).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Empty(llm.Requests);
+        Assert.Equal(BackgroundJobStatus.Queued, job.Status);
+        Assert.Null(job.DispatchingStep);
+        Assert.Equal(0, job.Attempts);
+        Assert.Equal(job.Id, new BackgroundJobQueue(new JsonBackgroundJobStore(Store())).TryDequeue()?.Id);
+    }
+
+    [Fact]
     public async Task StopAfterFirstStep_RestartRequiresReviewWithoutPersistingAnswer()
     {
         const string answer = "MODEL_OUTPUT_19a0";
