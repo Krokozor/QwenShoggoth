@@ -6,6 +6,7 @@ using System.Text.Json;
 using Shoggoth.Core.IO;
 using Shoggoth.Core.Security;
 using Shoggoth.Core.Slots;
+using Shoggoth.Infrastructure.Config;
 
 namespace Shoggoth.Host;
 
@@ -35,6 +36,13 @@ public sealed class GatewayDiscovery : BackgroundService
     private readonly SlotManager _slots;
     private readonly RoutingConfig _routing;
     private readonly string _file;
+    /// <summary>
+    /// Источник правды toggle'а «включён» (server-states.json). Навешивает сохранённый
+    /// Enabled на гейтвеевые эндпоинты при создании — иначе выключенность терялась на
+    /// рестарте (гейтвеевые эндпоинты динамические, в servers.json не лежат). Null —
+    /// в тестах/минимальной сборке: тогда Enabled по умолчанию true (как раньше).
+    /// </summary>
+    private readonly ServerStateService? _stateService;
     private readonly HttpClient _http;
     private readonly SemaphoreSlim _sync = new(1, 1);
     private Source? _source;
@@ -71,12 +79,13 @@ public sealed class GatewayDiscovery : BackgroundService
     public GatewayStatus Status { get; private set; } = new("", "Не подключён", []);
     public event Action? Changed;
 
-    public GatewayDiscovery(SlotManager slots, RoutingConfig routing, string file, HttpMessageHandler? handler = null)
+    public GatewayDiscovery(SlotManager slots, RoutingConfig routing, string file, HttpMessageHandler? handler = null, ServerStateService? stateService = null)
     {
         _slots = slots;
         _routing = routing;
         _state = routing.SyncRoot;
         _file = file;
+        _stateService = stateService;
         _http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         {
             Timeout = HttpRequestTimeout,
@@ -451,8 +460,14 @@ public sealed class GatewayDiscovery : BackgroundService
                 Vision = devices?.Any(d => d.ImageTransport && d.Models[m.Model].Vision == true) == true,
                 // Для общей очереди n_ctx — минимум. При адресной отправке Fits проверит окно конкретного устройства.
                 ContextLimit = devices?.Max(d => d.Models[m.Model].Context) ?? m.Context,
-                ApiKey = source.ApiKey
+                ApiKey = source.ApiKey,
+                // Сохранённый toggle «включён» (server-states.json). Для УЖЕ существующего
+                // эндпоинта TrySyncGateway сохранит его текущий Enabled — это значение
+                // сработает только для нового (ранее не виденного) эндпоинта.
+                Enabled = _stateService?.IsEnabled(m.Id) ?? true
             }, devices?.Count(d => d.Available) ?? m.Free + m.QueueFree));
+            // Замечены в этом снимке — обновляем lastSeen для отсчёта TTL вычистки.
+            _stateService?.MarkSeen(m.Id, ServerKind.Gateway);
         }
         if (!_slots.TrySyncGateway(routes, capacity, poll.Started)) return false;
         _failures = 0;

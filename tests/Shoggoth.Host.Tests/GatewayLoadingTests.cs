@@ -13,6 +13,7 @@ public sealed class GatewayLoadingTests : IDisposable
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("shoggoth-load-");
     private readonly Gateway _gateway = new();
     private readonly GatewayDiscovery _discovery;
+    private readonly ServerStateService _states;
     private readonly SlotManager _slots;
     private readonly CancellationTokenSource _turn = new(TimeSpan.FromSeconds(8));
 
@@ -25,7 +26,8 @@ public sealed class GatewayLoadingTests : IDisposable
         File.WriteAllText(config, """{"Url":"https://gateway.invalid/v1","ApiKey":"test-key"}""");
         var routes = Path.Combine(_root.FullName, "routing.json");
         File.WriteAllText(routes, """{"Direct":false,"Gateway":true,"Compatibility":false}""");
-        _discovery = new GatewayDiscovery(_slots, new RoutingConfig(_slots, routes), config, _gateway);
+        _states = new ServerStateService(_slots, Path.Combine(_root.FullName, "server-states.json"));
+        _discovery = new GatewayDiscovery(_slots, new RoutingConfig(_slots, routes), config, _gateway, _states);
     }
 
     private async Task Refresh(string state)
@@ -193,6 +195,29 @@ public sealed class GatewayLoadingTests : IDisposable
         Assert.Empty(_gateway.Posts);
         Assert.Null(_slots.QueueFor("first"));
         Assert.Equal(0, _slots.GetGate(Selected.Id)!.Active);
+    }
+
+    [Fact]
+    public async Task DisablingServerDuringLoadStopsWaitersAndSurvivesRefresh()
+    {
+        await Refresh("loadable");
+        var id = Selected.Id;
+        var first = Run("first", _turn.Token);
+        await _gateway.Started.Task.WaitAsync(_turn.Token);
+        var second = Run("second", _turn.Token);
+        await Refresh("loading");
+
+        _states.SetEnabled(id, false);
+
+        await Assert.ThrowsAsync<UnknownGenerationException>(() => first);
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => second);
+        await Refresh("loadable");
+        Assert.False(_slots.Endpoints.Single(e => e.Id == id).Enabled);
+        var restored = new ServerStateService(_slots, Path.Combine(_root.FullName, "server-states.json"));
+        Assert.False(restored.IsEnabled(id));
+        Assert.Null(_slots.TryResolveFromPreference([id], skipBusy: true));
+        Assert.Single(_gateway.Posts);
+        Assert.Equal(0, _slots.GetGate(id)!.Active);
     }
 
     [Fact]

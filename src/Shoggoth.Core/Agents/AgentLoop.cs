@@ -47,22 +47,39 @@ public sealed class AgentLoop
         for (var iteration = 0; request.MaxIterations < 0 || iteration < request.MaxIterations; iteration++)
         {
             IReadOnlyList<ChatMessage> messages = conversation;
-            if (request.TurnContext is { Length: > 0 } note)
+            if (request.SystemPrompt is { Length: > 0 } || request.TurnContext is { Length: > 0 })
             {
-                // Сохраняем задание последним и не разделяем assistant/tool при продолжении хода.
                 List<ChatMessage> copy;
                 lock (request.ConversationGate ?? conversation)
                     copy = new List<ChatMessage>(conversation);
-                var index = copy.FindLastIndex(m => m.Role == ChatRole.User);
-                if (index < 0) index = copy.TakeWhile(m => m.Role == ChatRole.System).Count();
-                copy.Insert(index, new ChatMessage
+                if (request.SystemPrompt is { Length: > 0 } prompt)
                 {
-                    Id = request.MessageIds.Next++,
-                    Role = ChatRole.User,
-                    Content = note,
-                    From = Actors.Runtime,
-                    Timestamp = DateTimeOffset.UtcNow,
-                });
+                    // Собранный на ход промпт (SHELF_PROMPT): производный, историю
+                    // не мутируем — заменяем только ведущие system-сообщения копии.
+                    var leadingSystems = copy.TakeWhile(m => m.Role == ChatRole.System).Count();
+                    copy.RemoveRange(0, leadingSystems);
+                    copy.Insert(0, new ChatMessage
+                    {
+                        Id = request.MessageIds.Next++,
+                        Role = ChatRole.System,
+                        Content = prompt,
+                        Timestamp = DateTimeOffset.UtcNow,
+                    });
+                }
+                if (request.TurnContext is { Length: > 0 } note)
+                {
+                    // Сохраняем задание последним и не разделяем assistant/tool при продолжении хода.
+                    var index = copy.FindLastIndex(m => m.Role == ChatRole.User);
+                    if (index < 0) index = copy.TakeWhile(m => m.Role == ChatRole.System).Count();
+                    copy.Insert(index, new ChatMessage
+                    {
+                        Id = request.MessageIds.Next++,
+                        Role = ChatRole.User,
+                        Content = note,
+                        From = Actors.Runtime,
+                        Timestamp = DateTimeOffset.UtcNow,
+                    });
+                }
                 messages = copy;
             }
             // Снапшот промпта этой итерации (настройка SavePrompts, дефолт выкл —

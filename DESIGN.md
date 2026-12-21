@@ -681,6 +681,11 @@ realtime: `LiveHub` агрегирует события канбана/супе�
   SpawnedBy, пины, фокус, просмотр файлов workdir), git-интеграция (ahead/behind
   веток, fetch, коммиты задачи, пробный мердж без side-эффектов), дизайн-система
   (шкала отступов, иконки, группировка навигации, empty-states, адаптив).
+   Декомпозиция «Пространства» (docs/internal/plans/WORKSPACE_DECOMPOSE.md,
+   2026-12-20): фазы 0–3 + панели нод, чекпойнт выполнен — реестр ключей
+   localStorage, чистые `WorkspaceLayout`/`WorkspaceFlow`, `AgentNode`,
+   общий `ChatComposer`, страница-скелет; JS/CSS и `AgentSupervisor` —
+   отдельными фронтами.
   Осталось: трейсы, авто-откат по health-check, доки.
 - **Phase 5 — v2**: комнаты, multi-director, контейнеры, распределение,
   авто-откат самосборки + watchdog (§17).

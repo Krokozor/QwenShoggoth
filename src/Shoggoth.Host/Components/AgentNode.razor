@@ -1,0 +1,1062 @@
+@* Агентская нода канвы «Пространство» (Фаза 1 WORKSPACE_DECOMPOSE):
+   вынесена из Workspace.razor. Состояние — UiState (WorkspaceNodeUi,
+   владелец — страница) + NodeStore (драфты/вложения/замки). *@
+@using Shoggoth.Core.Todo
+
+                @{
+                    var wait = Node.Session is { } queued ? AgentEfficiencyReport.QueueFor(Projects, Slots, queued) : null;
+                    // Канбан-чип: карточка текущей задачи один раз на рендер ноды —
+                    // и для чипа, и для решения, нужен ли фолбэк-бейдж (задача
+                    // удалена / чип выключен → бейдж возвращается, задача не теряется).
+                    var chipTask = Node.Session?.Agent.CurrentTaskId;
+                    var chipCard = chipTask is not null && ShowTaskChip ? Board.Find(chipTask) : null;
+                }
+                @* CHAT_STYLE_EDGES: цвет рамки ноды = цвет профиля (волна 3);
+                   data-flow-in — рёбра-потоки «кто писал в эту ноду» (волна 4,
+                   формат "fromId:epochMs,...", свежесть считает workspace.js). *@
+                <WorkspaceNode @key="@Node.Id" NodeId="@Node.Id"
+                               ParentId="@Node.ParentId"
+                               FlowIn="@Node.FlowIn"
+                               State="@Node.State"
+                               AutoX="@Node.AutoX"
+                               AutoY="@Node.AutoY"
+                               CssClass="@(UiState.Collapsed ? "ws-node collapsed" : "ws-node")"
+                               ExtraStyle="@NodeAccentStyle()"
+                               StopHeaderClicks="true">
+                    <Header>
+                        <span class="ws-node-title">
+                            @if (Node.IsHumanCreated)
+                            {
+                                <span class="ws-human-marker"
+                                      title="Создан вручную (не директором) — «важная» нода. Директор её не убьёт, если залочить (⋮ → Настройки ноды).">👤</span>
+                            }
+                            @if (Node.Locked)
+                            {
+                                <span class="ws-lock-marker"
+                                      title="Нода залочена: kill_agent её не тронет. Снять лок — ⋮ → Настройки ноды.">🔒</span>
+                            }
+                            @Node.Name
+                            <small class="muted">@Node.Id</small>
+                        </span>
+                        @{
+                            RenderFragment Widgets(ToolbarSide side) => @<text>
+                            @foreach (var widget in HeaderWidgets(side))
+                            {
+                                switch (widget.Descriptor.Id)
+                                {
+                                    @* USER_ATTENTION: колокольчик выбора пресета
+                                       оповещений этого агента (🔕 = выключено,
+                                       🔔 = пресет назначен). Меню и состояние
+                                       ведёт attention.js (пресеты живут в
+                                       localStorage браузера); кнопка отрисована
+                                       Razor-ом — Blazor не сотрёт её при
+                                       ре-рендере хедера. *@
+                                    case "attention":
+                                        <button class="ws-attention-pick"
+                                                title="Оповещения этого агента: выбрать пресет">🔕</button>
+                                        break;
+                                    case "state":
+                                        <span class="badge state-@Node.State">@Node.State</span>
+                                        break;
+                                    case "slot":
+                                        @if (wait is null && SlotChip() is { } chip)
+                                        {
+                                            <span class="badge ws-slot-chip" title="@chip.Title">
+                                                <span class="ws-slot-dot @chip.DotClass"></span>🖥 @ServerDisplay.ById(Slots, chip.ServerId) @chip.Slot
+                                            </span>
+                                        }
+                                        break;
+                                    case "browser":
+                                        @if (BrowserHub is not null)
+                                        {
+                                            @* BROWSER.md §7.2: открыть браузер агента без его
+                                               участия — вкладка создастся лениво (EnsurePage),
+                                               юзер сам зайдёт на нужный сайт/пройдёт логин,
+                                               агент подхватит уже открытую вкладку. *@
+                                            <button class="btn btn-icon" aria-label="Открыть браузер агента" title="Открыть браузер агента: вкладка создастся при открытии — можно сразу зайти на нужный сайт или пройти логин/капчу руками; агент подхватит уже открытую вкладку"
+                                                    @onclick="() => OnOpenBrowser.InvokeAsync(Node.Id)">🌐</button>
+                                        }
+                                        break;
+                                    case "menu":
+                                        <div class="popup-group">
+                                            <button class="btn btn-icon" aria-label="Операции над нодой" title="Операции над чатом: копирование, сохранение, панели, полки инструментов, компакция, убить агента"
+                                                    @onclick="ToggleMenu">⋮</button>
+                                            @if (UiState.MenuOpen)
+                                            {
+                                                <div class="popup-menu" style="@(side == ToolbarSide.Left ? "left:0;right:auto" : null)">
+                                                    <button @onclick="() => OnOpenNodeSettings.InvokeAsync(Node)"
+                                                            title="Переименовать, системный промпт, лок, родитель, приоритет слотов">
+                                                        ⚙ Настройки ноды
+                                                    </button>
+                                                    <hr />
+                                                    <button @onclick="() => CopyChatAsync()"
+                                                            title="Скопировать весь разговор в буфер обмена">Скопировать чат</button>
+                                                    <button @onclick="() => SaveChatAsync()"
+                                                            title="Скачать весь разговор в .md (обход ограничений буфера обмена)">Сохранить в файл…</button>
+                                                    <hr />
+                                                    <button @onclick="() => ToggleMemory()"
+                                                            title="Показать/скрыть слои памяти агента (L1/L2/L3) — сводки сжатых сегментов разговора">
+                                                        Память агента
+                                                    </button>
+                                                    <button @onclick="() => ToggleTodo()"
+                                                            title="Показать/скрыть TODO-план агента (todo.json): рабочие цели, которые агент ведёт тулзой todo_write. Правки видит агент на ближайшем ходе.">
+                                                        TODO-план агента@(TodoBadge())
+                                                    </button>
+                                                    <button @onclick="() => CompactNowAsync()" disabled="@(!CanCompact())"
+                                                            title="@CompactTitle()">Сжать контекст</button>
+                                                    <button @onclick="() => CompactAllNowAsync()" disabled="@(!CanCompact())"
+                                                            title="@CompactAllTitle()">Сжать весь контекст</button>
+                                                    @if (Node.Session is { } shelfSession)
+                                                    {
+                                                        <hr />
+                                                        <div class="muted" style="padding: 2px 10px; font-size: 0.85em;">Полки инструментов</div>
+                                                        @foreach (var (group, description) in ShelfCatalog.Descriptions.OrderBy(pair => pair.Key))
+                                                        {
+                                                            var name = group.ToString();
+                                                            var isActive = shelfSession.ActiveShelves.Contains(name, StringComparer.OrdinalIgnoreCase);
+                                                            var isPending = shelfSession.PendingShelves.Contains(name, StringComparer.OrdinalIgnoreCase);
+                                                            <button @onclick="() => ToggleShelf(shelfSession, group)"
+                                                                    title="@(description + (isActive
+                                                                        ? (isPending
+                                                                            ? " — помечена на деактивацию (тулзы выйдут при ближайшей естественной смене промпта); клик вернёт"
+                                                                            : " — активна; клик активирует (тулзы войдут в промпт со следующего хода)")
+                                                                        : " — неактивна; клик активирует (тулзы войдут в промпт со следующего хода)"))">
+                                                                @(isActive ? "✓" : "✗") @name.ToLowerInvariant()@(isPending ? " (→off)" : "")
+                                                            </button>
+                                                        }
+                                                    }
+                                                    <hr />
+                                                    <button @onclick="() => ToggleFiles()"
+                                                            title="Показать/скрыть файлы рабочего каталога агента">Файлы агента</button>
+                                                    <button @onclick="() => ToggleProcesses()"
+                                                            title="Показать/скрыть фоновые процессы агента (shell detach, PTY): статус, аптайм, лог">Процессы</button>
+                                                    <button @onclick="() => ToggleEvents()"
+                                                            title="Показать/скрыть ленту последних событий агента">Последние события</button>
+                                                    <hr />
+                                                    <button class="danger" @onclick="() => KillRequest()"
+                                                            title="Убить агента: остановить ход, убрать ноду с канвы. Worktree удаляется, ветки и работа в git сохраняются.">Убить агента</button>
+                                                </div>
+                                            }
+                                        </div>
+                                        break;
+                                    case "collapse":
+                                        <button class="btn btn-icon" title="свернуть/развернуть"
+                                                @onclick="() => ToggleCollapse()">
+                                            @(UiState.Collapsed ? "▸" : "▾")
+                                        </button>
+                                        break;
+                                    case "openchat":
+                                        <a class="btn btn-icon" title="полный чат"
+                                           href="@($"/agents/{Node.Id}/chat")">⤢</a>
+                                        break;
+                                    @* Быстрые приоритеты (виджет, выключен по дефолту):
+                                       только кнопка в шапке — панель живёт вне ноды
+                                       (sibling в .ws-world, над шапкой; см. ниже
+                                       после цикла по нодам), иначе драг
+                                       ServerPicker перехватывает перетаскивание
+                                       ноды, а панель перекрывает чат. *@
+                                    case "priorities":
+                                        @if (Node.Session is { } prioSession)
+                                        {
+                                            <button class="btn btn-icon" aria-label="Приоритеты агента"
+                                                    title="Быстрые приоритеты: приоритет на серверные слоты и порядок серверов — применяется сразу"
+                                                    @onclick="() => OnTogglePriorities.InvokeAsync()">
+                                                🎚 @prioSession.Agent.SlotPriority@(prioSession.Agent.ServerPreference is { Count: > 0 } headPref ? $" · {ServerDisplay.ById(Slots, headPref[0])}" : "")
+                                            </button>
+                                        }
+                                        break;
+                                }
+                            }
+                            </text>;
+                        }
+                        <div class="toolbar" style="margin-bottom:0">@Widgets(ToolbarSide.Left)</div>
+                        <div class="ws-header-actions">
+                            @Widgets(ToolbarSide.Right)
+                        </div>
+                    </Header>
+                    <Body>
+                        @* USER_ATTENTION: стикер «агент закончил и дал финальный
+                           ответ» — над нодой (за пределами чата), крупный и
+                           удобный. Видимость/содержимое/размер — attention.js
+                           (seen-состояние, пресет и --ws-attn-size в localStorage
+                           браузера); клик — открыть чат на последнем сообщении.
+                           workspace.js игнорирует button в pointerdown — drag
+                           ноды не конфликтует. *@
+                        <button class="ws-attention-marker" hidden
+                                title="Агент закончил и дал финальный ответ — открыть чат"></button>
+                        @* KANBAN_VISIBILITY волна 1: канбан-чип над нодой — id
+                           задачи + статус, цвет по статусу (палитра колонок
+                           канбана), клик → /tasks/{id}. Заменяет бейдж «задача
+                           T-XX» в meta-ряду: при ShowTaskChip бейдж скрыт, при
+                           выключенном чипе — возвращается (задача не теряется).
+                           Левый угол над нодой; стикер внимания центрирован —
+                           не конфликтуют. Чистый Razor+CSS, JS не нужен. *@
+                        @if (chipCard is { } shownChip && chipTask is { } shownTask)
+                        {
+                            <a class="ws-task-chip chip-@shownChip.Status"
+                               href="@($"/tasks/{Uri.EscapeDataString(shownTask)}")"
+                               title="@($"Задача {shownTask}: {shownChip.Title} — статус: {StatusLabel(shownChip.Status)}. Нажмите, чтобы открыть задачу.")">
+                                @* Пульсирующая точка — только для статусов, ждущих
+                                   человека (Ревью/Заблокировано): цвет перестаёт
+                                   быть единственным сигналом внимания. *@
+                                @if (shownChip.Status is TaskStatus.Review or TaskStatus.Blocked)
+                                {
+                                    <span class="ws-task-chip-dot" aria-hidden="true"></span>
+                                }
+                                @* Текст — в своём span: text-overflow на flex-
+                                   контейнере не работает, многоточие было бы
+                                   потеряно при переполнении. *@
+                                <span class="ws-task-chip-text">@shownTask · @StatusLabel(shownChip.Status)</span>
+                            </a>
+                        }
+                        @if (wait is not null)
+                        {
+                            <div class="ws-node-meta">
+                                <SlotWaitBadge Wait="wait" />
+                            </div>
+                        }
+                        @if (Node.Session is { } session)
+                        {
+                            // План TODO читаем один раз на рендер ноды (файл
+                            // todo.json): и для решения «показывать ли ряд
+                            // бейджей», и для самого бейджа.
+                            var agentTodo = Todos.Get(session.Agent.Id);
+                            var serverChoice = ChatStyle.ServerChoice(Supervisor.EffectiveServerPreference(session), session.LastServerId);
+                            // Meta-ряд (токены, TODO) — всегда виден (владелец,
+                            // 2026-12-18): раньше он «мигал» — появлялся только
+                            // при наличии условных бейджей (inbox/полки/процессы).
+                            {
+                                <div class="ws-node-meta" @onclick:stopPropagation="true">
+                                    @if (serverChoice is { } choice)
+                                    {
+                                        <span class="badge" title="@choice.Title">@choice.Text</span>
+                                    }
+                                    @if (session.Inbox.Count > 0)
+                                    {
+                                        <span class="badge badge-agent"
+                                              title="Сообщения в inbox — вольются в разговор при ближайшей возможности: во время хода — после инструментов, до следующего вызова модели; в простое — на ближайшем ходе агента">
+                                            inbox: @session.Inbox.Count
+                                        </span>
+                                    }
+                                    @* KANBAN_VISIBILITY волна 1: бейдж — фолбэк
+                                       для выключенного чипа и для задачи, не
+                                       найденной на доске (удалена). Чип виден
+                                       (chipCard != null) — здесь не дублируем. *@
+                                    @if (chipCard is null && session.Agent.CurrentTaskId is { } task)
+                                    {
+                                        <span class="badge" title="Текущая задача агента на канбане">задача @task</span>
+                                    }
+                                    @* TOOL_SHELVES: активные полки инструментов —
+                                       бейдж (паритет со страницей «Агенты»;
+                                       переключение — меню «⋮» → Полки). *@
+                                    @if (session.ActiveShelves.Count > 0)
+                                    {
+                                        <span class="badge badge-agent"
+                                              title="Активные полки инструментов: их тулзы рекламируются агенту. Переключение — меню «⋮» → Полки.">
+                                            📚 @ShelfBadge(session)
+                                        </span>
+                                    }
+                                    @if (session.Compacting)
+                                    {
+                                        <span class="badge badge-agent"
+                                              title="Идёт компакция контекста: сводка разговора сжимается в слои памяти (L1/L2/L3)">
+                                            сжатие…
+                                        </span>
+                                    }
+                                    @{
+                                        var detachedCount = Detached.List(session.Agent.Id).Count;
+                                    }
+                                    @if (detachedCount > 0)
+                                    {
+                                        <a class="badge badge-agent" href="/processes"
+                                           title="У агента есть фоновые процессы (shell detach / PTY) — открыть страницу «Процессы»">
+                                            процессы: @detachedCount
+                                        </a>
+                                    }
+                                    @if (agentTodo is { Items.Count: > 0 })
+                                    {
+                                        <button class="badge badge-agent"
+                                                title="TODO-план агента (todo.json): выполнено/всего. Нажмите — открыть/закрыть панель."
+                                                @onclick="() => ToggleTodo()">
+                                            ☑ TODO @agentTodo.DoneCount/@agentTodo.Items.Count
+                                        </button>
+                                    }
+                                </div>
+                            }
+                        }
+
+                        @if (!UiState.Collapsed)
+                        {
+                            @* Обёртка лога: контейнер позиционирования для замка
+                               скролла (🔒/🔓) — паритет с .chat-log-wrap на
+                               странице чата агента. *@
+                            <div class="ws-node-log">
+                            <div class="ws-node-body" @onclick:stopPropagation="true">
+                                @if (Node.Session is { LastCompactedAt: { } compactedAt })
+                                {
+                                    <div class="compaction-banner"
+                                         title="Разговор сжат в слои памяти: сводка старых сегментов — в «Памяти агента», хвост сохранён дословно. До сжатия история была забэкапена.">
+                                        ⧖ История сжата: @compactedAt.LocalDateTime.ToString("HH:mm:ss")
+                                        (компакций: @Node.Session.CompactionCount)
+                                    </div>
+                                }
+                                @if (Node.Truncated)
+                                {
+                                    <p class="muted ws-empty">
+                                        …показаны последние @Node.Messages.Count сообщений
+                                    </p>
+                                }
+                                @* CHAT_STYLE_EDGES (волна 1): рендер сообщений —
+                                   общий компонент MessageView (подписи, цвет
+                                   профиля, хирургия истории — в одном месте). *@
+                                @foreach (var msg in Node.Messages)
+                                {
+                                    @* Скрытые в режиме «без инструментов» — не рендерим
+                                       вовсе: пустой MessageView в flex-контейнере
+                                       .ws-node-body оставлял бы gap между соседними. *@
+                                    @if (!MessageView.IsHiddenInToolMode(msg, HideWorkspaceTools, UiState.EditMessageId == msg.Id))
+                                    {
+                                    <MessageView Message="msg"
+                                                 Conversation="Node.Messages"
+                                                 Session="Node.Session"
+                                                 Editing="@(UiState.EditMessageId == msg.Id)"
+                                                 EditContent="@UiState.EditContent"
+                                                 EditReasoning="@UiState.EditReasoning"
+                                                 CanEditHistory="CanEditHistory()"
+                                                 ShowSignatures="ShowSignatures"
+                                                 HideToolMessages="HideWorkspaceTools"
+                                                 OnEditReasoningInput="e => OnEditReasoningInput(e)"
+                                                 OnEditContentInput="e => OnEditContentInput(e)"
+                                                 OnSaveEdit="() => SaveEdit()"
+                                                 OnCancelEdit="() => CancelEdit()"
+                                                 OnStartEdit="m => StartEdit(m)"
+                                                 OnRollback="m => Rollback(m)"
+                                                 OnReroll="() => RerollAsync()" />
+                                    }
+                                }
+                                @if (Node.LiveTail is { } live && (live.Content.Length > 0 || live.Reasoning.Length > 0))
+                                {
+                                    <div class="chat-message role-assistant streaming" style="@NodeAccentStyle()">
+                                        @if (ShowSignatures && LiveSignature() is { } liveSig)
+                                        {
+                                            <div class="chat-signature role-assistant"
+                                                 title="Профиль, модель и слот, которые генерируют ответ прямо сейчас">
+                                                @liveSig
+                                            </div>
+                                        }
+                                        @if (live.Reasoning.Length > 0)
+                                        {
+                                            <details class="reasoning" open="@(live.Content.Length == 0)">
+                                                <summary>Думает…</summary>
+                                                <pre>@live.Reasoning</pre>
+                                            </details>
+                                        }
+                                        <div class="chat-content markdown">
+                                            @((MarkupString)AgentMarkdown.Render(live.Content))
+                                            @* Курсор — только пока текст реально печатается: если
+                                               исполняется тулз, модель уже не генерирует. *@
+                                            @if (Node.CurrentTool is null)
+                                            {
+                                                <span class="cursor">▍</span>
+                                            }
+                                        </div>
+                                    </div>
+                                }
+                                @* Живой статус тулза (TOOL_VISIBILITY волна 3):
+                                   терминальный пузырёк — команда, живой вывод,
+                                   таймер. Тот же вид, что в чате агента.
+                                   HIDE_TOOLS здесь НЕ применяется: режим «скрыть
+                                   инструменты» — только для чата агента, в
+                                   /workspace тулзы — часть истории ноды. *@
+                                @if (Node.CurrentTool is { } tool)
+                                {
+                                    <div class="chat-message role-tool streaming-tool"
+                                         title="Тулз исполняется прямо сейчас — по завершении результат появится в разговоре">
+                                        <div class="tool-live-head">
+                                            <span class="tool-running">→ @tool.Name</span>
+                                            <span class="muted tool-live-timer">@FormatElapsed(tool.StartedAt)</span>
+                                            <span class="muted">выполняется…</span>
+                                        </div>
+                                        @if (!string.IsNullOrWhiteSpace(tool.ArgumentsJson))
+                                        {
+                                            <pre class="tool-live-args">@ToolCallText.UnescapeForDisplay(tool.ArgumentsJson)</pre>
+                                        }
+                                        @if (tool.Output.Length > 0)
+                                        {
+                                            <pre class="tool-live-output">@tool.Output</pre>
+                                        }
+                                    </div>
+                                }
+                                @if (Node.Session is { Compacting: true } compacting)
+                                {
+                                    <div class="compaction-preview">
+                                        <div class="compaction-preview-head">
+                                            <strong>Сжатие контекста…</strong>
+                                            <span class="muted">@compacting.CompactionStage</span>
+                                        </div>
+                                        @if (!string.IsNullOrEmpty(compacting.CompactionPreview))
+                                        {
+                                            <pre>@compacting.CompactionPreview</pre>
+                                        }
+                                    </div>
+                                }
+                                @if (Node.Messages.Count == 0 && Node.LiveTail is null && Node.CurrentTool is null)
+                                {
+                                    <p class="muted ws-empty">Пусто.</p>
+                                }
+                            </div>
+
+                            @* Замок скролла (🔒/🔓): паритет со страницей чата
+                               агента — тот же ключ (shoggoth.chat.lock.<agentId>),
+                               та же семантика. Закрыт — нода тянется к концу на
+                               новые сообщения; открыт — свободный скролл.
+                               Состояние per-agent, живёт в localStorage. *@
+                            <button type="button" class="chat-lock @(IsChatLocked() ? "locked" : "")"
+                                    title="@ChatLockTitle()"
+                                    aria-pressed="@IsChatLocked()"
+                                    @onclick="() => ToggleChatLock()">
+                                @(IsChatLocked() ? "🔒" : "🔓")
+                            </button>
+                            </div>
+
+                            @if (UiState.TodoOpen || UiState.MemoryOpen || UiState.FilesOpen || UiState.ProcessesOpen || UiState.EventsOpen)
+                            {
+                                <div class="ws-node-panels" @onclick:stopPropagation="true">
+                                    @if (UiState.TodoOpen)
+                                    {
+                                        @* TODO-план ноды (AGENT_TODO.md; паритет с чатом
+                                           агента): общий компонент AgentTodoPanel. *@
+                                        <AgentTodoPanel AgentId="@Node.Id" OnClose="() => ToggleTodo()" />
+                                    }
+                                    @if (UiState.MemoryOpen)
+                                    {
+                                        <AgentMemoryPanel Layers="UiState.Layers" Compact="true" />
+                                    }
+                                    @if (UiState.FilesOpen)
+                                    {
+                                        <AgentFilesPanel Root="UiState.FilesRoot" Files="UiState.FileList"
+                                                         Content="UiState.OpenFileContent" Compact="true"
+                                                         OnOpenFile="path => OpenAgentFile(path)" />
+                                    }
+                                    @if (UiState.ProcessesOpen)
+                                    {
+                                        @* Фоновые процессы ноды (TOOL_VISIBILITY волна 4):
+                                           shell detach и PTY трекруются одинаково
+                                           (DetachedProcessManager), поэтому один список.
+                                           Обновление — на каждом Hub.Changed (выходы
+                                           процессов приходят через wake-события). *@
+                                        <AgentProcessesPanel Records="@Detached.ListRecords(new AgentId(Node.Id))"
+                                                             OnOpenLog="record => OnOpenProcessLog.InvokeAsync((Node, record))" />
+                                    }
+                                    @if (UiState.EventsOpen)
+                                    {
+                                        <AgentEventsPanel Events="@Hub.RecentEvents(new AgentId(Node.Id))" Compact="true" />
+                                    }
+                                </div>
+                            }
+
+                            @* Композер (Фаза 2 WORKSPACE_DECOMPOSE): чипы, textarea
+                               и 📎 — ChatComposer; селекты усилия/адресата и
+                               кнопки хода — слот AfterTextarea. *@
+                            <ChatComposer @ref="Composer"
+                                          AgentId="@Node.Id"
+                                          Store="Store"
+                                          RowClass="ws-node-footer"
+                                          OnSend="OnComposerSend"
+                                          OnUploadsChanged="n => UiState.Uploads = n"
+                                          OnStatusText="OnComposerStatusText">
+                                <AfterTextarea>
+                                    @if (Node.Session is { } nodeSession)
+                                    {
+                                        <select class="effort-select" value="@(nodeSession.ReasoningEffortOverride ?? "")"
+                                                @onchange="e => OnEffortChanged(e)"
+                                                title="Усилие размышления для ходов этого агента: оверрайд значения профиля, действует со следующего хода. «профиль» — без оверрайда.">
+                                            <option value="">профиль@(nodeSession.Profile.Limits.ReasoningEffort is { } profileEffort ? $" ({profileEffort})" : "")</option>
+                                            <option value="low">low</option>
+                                            <option value="medium">medium</option>
+                                            <option value="high">high</option>
+                                        </select>
+                                        <select class="effort-select" value="@(nodeSession.FinalAnswerToUser ? "user" : "spawner")"
+                                                @onchange="e => OnFinalAnswerToUserChanged(e)"
+                                                title="Куда уходит конечный ответ агента на юзер-ходы (когда вы пишете агенту). «Юзер» — остаётся в чате (вы принимаете роль принимающего на свой риск); «Спавнер» — уходит директору/спавнеру. Автономные ходы (триггер — задача/директор) всегда уходят спавнеру — тогл на них не влияет.">
+                                            <option value="spawner">Спавнер</option>
+                                            <option value="user">Юзер</option>
+                                        </select>
+                                    }
+                                    @* Управление активностью чата — в одном месте
+                                       (паттерн чата агента: [Отправить][▶][⏹]). *@
+                                    <button class="btn btn-primary" title="@(UiState.Uploads > 0 ? "Загружаются вложения… — дождитесь окончания загрузки." : "Отправить сообщение агенту (Enter). Сообщение попадёт в inbox и разбудит агента — будет обработано на ближайшем ходе.")"
+                                            disabled="@(UiState.Uploads > 0)"
+                                            @onclick="SendButton">@(UiState.Uploads > 0 ? "…" : "➤")</button>
+                                    <button class="btn btn-continue" title="Продолжить: после сообщения ассистента — модель продолжит текст с места остановки; после вашего сообщения или результата тулза — обычный ход."
+                                            disabled="@(!CanContinue())"
+                                            @onclick="() => ContinueAsync()">▶</button>
+                                    <button class="btn btn-danger" title="Остановить текущий ход агента. Частичный вывод будет сохранён в историю разговора."
+                                            disabled="@(Node.Session is not { Running: true })"
+                                            @onclick="() => CancelTurn()">⏹</button>
+                                </AfterTextarea>
+                            </ChatComposer>
+
+                            @if (Node.Session is { } statusSession
+                                  && (statusSession.LastError is not null || !string.IsNullOrEmpty(UiState.StatusText)))
+                            {
+                                <div class="ws-node-status" @onclick:stopPropagation="true">
+                                    @if (statusSession.LastError is { } lastError)
+                                    {
+                                        <span class="chat-status-error"
+                                              title="Ошибка последнего хода агента; сотрётся после успешного хода">
+                                            ⚠ ошибка хода@(statusSession.LastErrorAt is { } at ? $" ({at:HH:mm})" : ""): @lastError
+                                        </span>
+                                    }
+                                    @if (!string.IsNullOrEmpty(UiState.StatusText))
+                                    {
+                                        <span class="muted">@UiState.StatusText</span>
+                                    }
+                                </div>
+                            }
+                        }
+                    </Body>
+                </WorkspaceNode>
+
+@code {
+    [CascadingParameter] private ProjectContainer Proj { get; set; } = default!;
+    [Inject] private ProjectRegistry Projects { get; set; } = default!;
+    [Inject] private LiveHub Hub { get; set; } = default!;
+    [Inject] private DetachedProcessManager Detached { get; set; } = default!;
+    [Inject] private SlotManager Slots { get; set; } = default!;
+    [Inject] private ToolbarConfig ToolbarConfig { get; set; } = default!;
+    [Inject] private MultimodalOptions Multimodal { get; set; } = default!;
+    [Inject] private IJSRuntime JS { get; set; } = default!;
+    [Inject] private IServiceProvider Services { get; set; } = default!;
+
+    private AgentSupervisor Supervisor => Proj.Supervisor;
+    private AgentFileService Files => Proj.Files;
+    private IAgentStore Store => Proj.Agents;
+    private TodoService Todos => Proj.Todos;
+    private KanbanService Board => Proj.Kanban;
+    private IBrowserHub? BrowserHub => Services.GetService<IBrowserHub>();
+
+    [Parameter, EditorRequired] public WorkspaceNodeModel Node { get; set; } = default!;
+    [Parameter, EditorRequired] public WorkspaceNodeUi UiState { get; set; } = default!;
+    [Parameter, EditorRequired] public AgentNodeStore NodeStore { get; set; } = default!;
+    [Parameter] public bool ShowSignatures { get; set; } = true;
+    [Parameter] public bool HideWorkspaceTools { get; set; }
+    [Parameter] public bool ShowTaskChip { get; set; } = true;
+    [Parameter] public string TodoStyle { get; set; } = "canvas";
+    [Parameter] public EventCallback<WorkspaceNodeModel> OnKillRequest { get; set; }
+    [Parameter] public EventCallback<string> OnOpenBrowser { get; set; }
+    [Parameter] public EventCallback<WorkspaceNodeModel> OnOpenNodeSettings { get; set; }
+    [Parameter] public EventCallback<(WorkspaceNodeModel Node, DetachedProcessRecord Record)> OnOpenProcessLog { get; set; }
+    [Parameter] public EventCallback<string> OnToggleTodoNode { get; set; }
+    [Parameter] public EventCallback OnTogglePriorities { get; set; }
+    [Parameter] public EventCallback<AgentNode> OnAgentNodeReady { get; set; }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender)
+        {
+            // Композер уже получил свой @ref — страница регистрирует его
+            // для page-level JSInvokable-колбэков (paste / upload-state).
+            _ = OnAgentNodeReady.InvokeAsync(this);
+        }
+    }
+
+    private void ToggleCollapse() => UiState.Collapsed = !UiState.Collapsed;
+
+    private Task KillRequest() { UiState.MenuOpen = false; return OnKillRequest.InvokeAsync(Node); }
+
+    private Task Copy(string text) => JS.InvokeVoidAsync("copyToClipboard", text).AsTask();
+
+    /// <summary>Композер ноды — страница регистрирует его для JSInvokable-колбэков.</summary>
+    public ChatComposer? Composer { get; private set; }
+
+    private void OnComposerStatusText(string? text) => UiState.StatusText = text ?? "";
+
+    private Task SendButton() => Composer?.SendNow() ?? Task.CompletedTask;
+
+    /// <summary>Отправка из ChatComposer: гард по живому сессионному состоянию,
+    /// PrepareSend + Supervisor.Send; очистку драфта/вложений делает композер.</summary>
+    private async Task OnComposerSend((string Text, IReadOnlyList<ChatAttachment> Attachments) payload)
+    {
+        if (UiState.Uploads > 0)
+        {
+            return;
+        }
+
+        // Пустой Enter (без текста и вложений) — не отправляем: иначе пустое
+        // human-сообщение разбудило бы агента (паритет с Agents.Composer).
+        if (string.IsNullOrWhiteSpace(payload.Text) && payload.Attachments.Count == 0)
+        {
+            return;
+        }
+
+        var id = new AgentId(Node.Id);
+        if (Supervisor.FindSession(id) is null)
+        {
+            return;
+        }
+
+        var (message, images) = ChatAttachments.PrepareSend(
+            payload.Text, payload.Attachments, Store, Node.Id, Multimodal);
+        Supervisor.Send(id, message, "human",
+            attachments: images.Count > 0 ? images : null);
+        if (Composer is not null)
+        {
+            await Composer.ClearAfterSend();
+        }
+
+        try
+        {
+            await JS.InvokeVoidAsync("workspace.pinBodies", true);
+        }
+        catch
+        {
+            // best-effort
+        }
+    }
+
+    private void ToggleMenu()
+    {
+        var ui = UiState;
+        ui.MenuOpen = !ui.MenuOpen;
+        if (ui.MenuOpen)
+        {
+            ui.PrioritiesOpen = false;
+        }
+    }
+
+    private void ToggleMemory()
+    {
+        var ui = UiState;
+        ui.MemoryOpen = !ui.MemoryOpen;
+        ui.MenuOpen = false;
+        if (ui.MemoryOpen)
+        {
+            ui.Layers = Store.LoadLayers(Node.Id);
+        }
+    }
+
+    private void ToggleTodo()
+    {
+        // T-5: если TODO показывается нодой на канвасе (настройка «окно») —
+        // кнопка переключает ноду, а не панель. Панель осталась для режима
+        // «панель» и для страниц, где ноды нет (Agents.razor, чат).
+        if (TodoStyle == "canvas")
+        {
+            OnToggleTodoNode.InvokeAsync(Node.Id);
+            return;
+        }
+
+        var ui = UiState;
+        ui.TodoOpen = !ui.TodoOpen;
+        ui.MenuOpen = false;
+    }
+
+    /// <summary>Бейдж пункта меню «TODO-план»: « 2/5» (пусто — плана нет).</summary>
+    private string TodoBadge()
+    {
+        if (Node.Session is null)
+        {
+            return "";
+        }
+
+        var todo = Todos.Get(Node.Session.Agent.Id);
+        return todo is { Items.Count: > 0 } ? $" {todo.DoneCount}/{todo.Items.Count}" : "";
+    }
+
+    // — Полки инструментов (TOOL_SHELVES): паритет со страницей «Агенты» —
+
+    /// <summary>Имена активных полок для бейджа; помеченные на staged-деактивацию — «→off».</summary>
+    private static string ShelfBadge(AgentSession session) => string.Join(", ",
+        session.ActiveShelves.Select(name =>
+            session.PendingShelves.Contains(name, StringComparer.OrdinalIgnoreCase)
+                ? $"{name.ToLowerInvariant()}→off"
+                : name.ToLowerInvariant()));
+
+    /// <summary>
+    /// Статус канбана по-русски (KANBAN_VISIBILITY волна 1): паритет с
+    /// Kanban.Header и журналом карточек — чип и тултип показывают одно и то же.
+    /// </summary>
+    private static string StatusLabel(TaskStatus status) => status switch
+    {
+        TaskStatus.Backlog => "Бэклог",
+        TaskStatus.InProgress => "В работе",
+        TaskStatus.Review => "Ревью",
+        TaskStatus.Done => "Готово",
+        TaskStatus.Blocked => "Заблокировано",
+        _ => status.ToString(),
+    };
+
+    /// <summary>
+    /// Тумблер полки: активна и не помечена — деактивировать (staged); помечена
+    /// (пере-активация отменяет отложенную деактивацию) или неактивна — активировать.
+    /// </summary>
+    private void ToggleShelf(AgentSession session, ToolGroup group)
+    {
+        var name = group.ToString();
+        var isPending = session.PendingShelves.Contains(name, StringComparer.OrdinalIgnoreCase);
+        var isActive = session.ActiveShelves.Contains(name, StringComparer.OrdinalIgnoreCase);
+        if (isActive && !isPending)
+        {
+            Supervisor.DeactivateShelf(session.Agent.Id, group);
+        }
+        else
+        {
+            Supervisor.ActivateShelf(session.Agent.Id, group);
+        }
+
+        StateHasChanged();
+    }
+
+    private void ToggleFiles()
+    {
+        var ui = UiState;
+        ui.FilesOpen = !ui.FilesOpen;
+        ui.MenuOpen = false;
+        if (ui.FilesOpen)
+        {
+            var id = new AgentId(Node.Id);
+            ui.FilesRoot = Files.ResolveRoot(id);
+            ui.FileList = Files.List(id);
+            ui.OpenFileContent = null;
+        }
+    }
+
+    private void ToggleProcesses()
+    {
+        var ui = UiState;
+        ui.ProcessesOpen = !ui.ProcessesOpen;
+        ui.MenuOpen = false;
+    }
+
+    private void ToggleEvents()
+    {
+        var ui = UiState;
+        ui.EventsOpen = !ui.EventsOpen;
+        ui.MenuOpen = false;
+    }
+
+    // — Компакция контекста —
+
+    private bool CanCompact() => Node.Session is { } s
+        && Supervisor.CompactionEnabled
+        && !s.Running
+        && !s.Compacting;
+
+    private string CompactTitle() => !Supervisor.CompactionEnabled
+        ? "Компакция не настроена (нет хранилища/опций)"
+        : Node.Session is { Running: true }
+            ? "Агент занят: компакция возможна в простое (иначе — автоматически после хода)"
+            : "Сжать историю разговора в слои памяти: сводка старых сегментов + ротация L1/L2/L3. Перед компакцией делается бэкап истории.";
+
+    private async Task CompactNowAsync()
+    {
+        var ui = UiState;
+        ui.MenuOpen = false;
+        var (_, message) = await Supervisor.CompactNowAsync(new AgentId(Node.Id));
+        ui.StatusText = message;
+        if (ui.MemoryOpen)
+        {
+            ui.Layers = Store.LoadLayers(Node.Id);
+        }
+
+        StateHasChanged();
+    }
+
+    /// <summary>
+    /// «Сжать весь контекст» (QP-паттерн): вся история после system уходит
+    /// в слои памяти, в чате остаётся только system-промпт.
+    /// </summary>
+    private string CompactAllTitle() => !Supervisor.CompactionEnabled
+        ? "Компакция не настроена (нет хранилища/опций)"
+        : Node.Session is { Running: true }
+            ? "Агент занят: компакция возможна в простое (иначе — автоматически после хода)"
+            : "Суммаризовать ВЕСЬ контекст: вся история после system уходит в слои памяти (L1/L2/L3), в чате остаётся только system-промпт. Перед компакцией делается бэкап истории.";
+
+    private async Task CompactAllNowAsync()
+    {
+        var ui = UiState;
+        ui.MenuOpen = false;
+        var (_, message) = await Supervisor.CompactAllNowAsync(new AgentId(Node.Id));
+        ui.StatusText = message;
+        if (ui.MemoryOpen)
+        {
+            ui.Layers = Store.LoadLayers(Node.Id);
+        }
+
+        StateHasChanged();
+    }
+
+    // — Копирование / сохранение чата —
+
+    private async Task CopyChatAsync()
+    {
+        UiState.MenuOpen = false;
+        await Copy(ChatExport.BuildChatText(ConversationOf()));
+        UiState.StatusText = "Чат скопирован в буфер обмена";
+    }
+
+    private async Task SaveChatAsync()
+    {
+        var ui = UiState;
+        ui.MenuOpen = false;
+        var agentName = Node.Session?.Agent.Name ?? Node.Name;
+        var rawName = $"chat_{agentName}_{DateTime.Now:yyyy-MM-dd_HH-mm}.md";
+        var name = string.Join("_", rawName.Split(Path.GetInvalidFileNameChars(), StringSplitOptions.RemoveEmptyEntries));
+        try
+        {
+            await JS.InvokeVoidAsync("downloadFile", name,
+                ChatExport.BuildChatText(ConversationOf()));
+            ui.StatusText = $"Чат сохранён: {name}";
+        }
+        catch (Exception ex)
+        {
+            ui.StatusText = $"Не удалось сохранить чат: {ex.Message}";
+        }
+    }
+
+    /// <summary>Полный разговор сессии (не усечённый снимок ноды) для экспорта.</summary>
+    private IReadOnlyList<ChatMessage> ConversationOf() =>
+        Node.Session?.ConversationSnapshot() ?? Node.Messages;
+
+    private bool CanEditHistory() => Node.Session is { } s
+        && !s.Running
+        && !s.Compacting;
+
+    private void StartEdit(ChatMessage message)
+    {
+        var ui = UiState;
+        ui.EditMessageId = message.Id;
+        ui.EditContent = message.Content;
+        ui.EditReasoning = message.Reasoning ?? "";
+    }
+
+    private void CancelEdit() => UiState.EditMessageId = null;
+
+    private void OnEditReasoningInput(ChangeEventArgs e) =>
+        UiState.EditReasoning = e.Value?.ToString() ?? "";
+
+    private void OnEditContentInput(ChangeEventArgs e) =>
+        UiState.EditContent = e.Value?.ToString() ?? "";
+
+    private void SaveEdit()
+    {
+        var ui = UiState;
+        if (ui.EditMessageId is not { } id)
+        {
+            return;
+        }
+
+        var ok = Supervisor.EditMessage(new AgentId(Node.Id), id, ui.EditContent, ui.EditReasoning);
+        ui.StatusText = ok
+            ? "Сообщение обновлено"
+            : "Не удалось обновить: агент занят или сообщение не найдено";
+        ui.EditMessageId = null;
+    }
+
+    private void Rollback(ChatMessage message)
+    {
+        var ui = UiState;
+        var failure = Supervisor.TruncateAfter(new AgentId(Node.Id), message.Id);
+        ui.StatusText = failure switch
+        {
+            TruncateFailure.None => $"Откат выполнен: всё после сообщения #{message.Id} удалено",
+            TruncateFailure.AgentBusy => "Откат не выполнен: агент занят (идёт ход)",
+            TruncateFailure.AgentNotFound => "Откат не выполнен: агент не найден",
+            TruncateFailure.MessageNotFound =>
+                "Откат не выполнен: сообщение не найдено (возможно, уже удалено)",
+            TruncateFailure.SystemMessage => "Откат не выполнен: system-сообщение",
+            _ => "Откат не выполнен",
+        };
+        ui.EditMessageId = null;
+    }
+
+    private async Task RerollAsync()
+    {
+        var ui = UiState;
+        var (_, message) = await Supervisor.RerollLastAsync(new AgentId(Node.Id));
+        ui.StatusText = message;
+    }
+
+    // — Ход агента: отмена, продолжение, усилие размышления —
+
+    private void CancelTurn() =>
+        Supervisor.CancelTurn(new AgentId(Node.Id));
+
+    private bool CanContinue() => Node.Session is { } s
+        && s.Agent.State != AgentState.Running
+        && s.ConversationSnapshot() is { Count: > 0 } conv
+        && conv[^1].Role != ChatRole.System;
+
+    private async Task ContinueAsync()
+    {
+        var id = new AgentId(Node.Id);
+
+        // Агент мог быть убит между рендером и кликом.
+        if (Supervisor.FindSession(id) is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await Supervisor.ContinueTurnAsync(id);
+        }
+        catch (InvalidOperationException)
+        {
+            // Убит между проверкой и вызовом — тихо (состояние покажет бейдж).
+        }
+    }
+
+    private void OnEffortChanged(ChangeEventArgs e)
+    {
+        var value = e.Value?.ToString();
+        Supervisor.SetReasoningEffort(
+            new AgentId(Node.Id), string.IsNullOrEmpty(value) ? null : value);
+    }
+
+    /// <summary>
+    /// Тогл «кому уходит конечный ответ» (DIRECTOR_PROTOCOL волна 2; паритет
+    /// с чатом агента): «Юзер» — на юзер-ходах финальный текст остаётся в
+    /// чате, иначе — спавнеру. SetFinalAnswerToUser поднимает SessionsChanged
+    /// → перерисовка.
+    /// </summary>
+    private void OnFinalAnswerToUserChanged(ChangeEventArgs e)
+    {
+        if (Node.Session is not { } session)
+        {
+            return;
+        }
+
+        Supervisor.SetFinalAnswerToUser(session.Agent.Id, e.Value?.ToString() == "user");
+    }
+
+    // — CHAT_STYLE_EDGES: цвет ноды, подпись живого стрима, стиль рёбер —
+
+    /// <summary>
+    /// Цвет рамки ноды = цвет профиля (волна 3). Санитизация через ChatStyle
+    /// (профиль — пользовательский JSON). Нет цвета — пустая строка
+    /// (фолбэк: CSS var(--border)).
+    /// </summary>
+    private string NodeAccentStyle()
+    {
+        var color = ChatStyle.SanitizeColor(Node.Session?.Profile.Color);
+        return color is null ? "" : $"border-color:{color};";
+    }
+
+    /// <summary>
+    /// Подпись пузыря живого стрима (волна 3): профиль + слот/модель текущего
+    /// хода. LastServerId — реально использованный endpoint; модель — из
+    /// конфигурации серверов (в самом сообщении их ещё нет — оно генерируется).
+    /// </summary>
+    private string? LiveSignature()
+    {
+        if (Node.Session?.LastServerId is not { } serverId)
+        {
+            return null;
+        }
+
+        var model = Slots.Endpoints.FirstOrDefault(e => e.Id == serverId)?.Model;
+        return ChatStyle.AssistantSignature(Node.Session.Agent.ProfileId, model, serverId);
+    }
+
+    /// <summary>
+    /// Таймер живого тулза (TOOL_VISIBILITY волна 3): секунды от старта.
+    /// Тот же вид, что в чате агента.
+    /// </summary>
+    private static string FormatElapsed(DateTimeOffset startedAt)
+    {
+        var seconds = (DateTimeOffset.UtcNow - startedAt).TotalSeconds;
+        return $"{Math.Max(0, seconds):0.0}s";
+    }
+
+    // — Пиннинг сервера на чат (CHAT_SLOTS, волна 2) —
+
+    /// <summary>Чип серверного слота ноды: id сервера, индекс слота, класс точки, тултип.</summary>
+    private sealed record SlotChipView(string ServerId, string Slot, string DotClass, string Title);
+
+    /// <summary>
+    /// Аренда во время хода или между ходами, иначе первый сервер в списке.
+    /// Индекс слота ([0]/[1] — какой кеш-слот ушёл агенту) показывается только
+    /// у много слотовых серверов: у одно слотового он всегда [0] и только шумит.
+    /// </summary>
+    private SlotChipView? SlotChip()
+    {
+        if (Node.Session is not { } session)
+        {
+            return null;
+        }
+
+        var usage = Slots.Usage.List();
+        if (AgentEfficiencyReport.WarmSlot(Supervisor, session, usage) is { } warm)
+            return new(warm.ServerId, warm.Slot, warm.DotClass, warm.Title);
+        var lease = usage.FirstOrDefault(l => l.AgentId == Node.Id);
+        if (lease is not null && AgentEfficiencyReport.OwnsSlot(Projects, session))
+        {
+            var slot = lease.Capacity >= 2 && lease.SlotIndex >= 0
+                ? $"[{lease.SlotIndex}]"
+                : "";
+            var slotPhrase = slot.Length > 0 ? $" слот {slot} сервера" : " слот сервера";
+            return new SlotChipView(
+                lease.ServerId,
+                slot,
+                "run",
+                $"Трудится сейчас: держит{slotPhrase} {lease.ServerId} " +
+                $"(аренда с {lease.AcquiredAt.LocalDateTime:HH:mm:ss}).");
+        }
+
+        // Голова эффективного списка приоритетов (нода → профиль → глобал).
+        if (Supervisor.EffectiveServerPreference(session) is { Count: > 0 } preference)
+        {
+            var head = preference[0];
+            var hint = AgentEfficiencyReport.ServerPriority(Slots, head);
+            return new SlotChipView(head, "", hint.DotClass, hint.Title);
+        }
+
+        return null;
+    }
+
+    /// <summary>Состояние замка: нет записи — закрыт (дефолт, паритет с чатом).
+    /// Ключ — WorkspaceStorageKeys.ChatLock (общий с AgentChat).</summary>
+    private bool IsChatLocked() =>
+        !NodeStore.ChatLocks.TryGetValue(Node.Id, out var locked) || locked;
+
+    /// <summary>
+    /// Замок скролла ноды: 🔒 — нода тянется к концу на новые сообщения;
+    /// 🔓 — свободный скролл. Состояние персистится per-agent (localStorage).
+    /// </summary>
+    private async Task ToggleChatLock()
+    {
+        var next = !IsChatLocked();
+        NodeStore.ChatLocks[Node.Id] = next;
+        try
+        {
+            await JS.InvokeVoidAsync("setItem", WorkspaceStorageKeys.ChatLock(Node.Id), next ? "1" : "0");
+        }
+        catch
+        {
+            // localStorage недоступен — состояние живёт до перезагрузки
+        }
+    }
+
+    private string ChatLockTitle() => IsChatLocked()
+        ? "Замок закрыт: нода тянется к концу на новые сообщения. Кликни, чтобы открыть (свободный скролл)."
+        : "Замок открыт: свободный скролл, новые сообщения ноду вниз не тянут. Кликни, чтобы закрыть (перемещение на новое сообщение).";
+
+    private void OpenAgentFile(string path)
+    {
+        var (ok, content, error) = Files.Read(new AgentId(Node.Id), path);
+        UiState.OpenFileContent = ok ? content : $"Ошибка: {error}";
+    }
+
+    /// <summary>
+    /// TOOLBAR_WIDGETS «оживление»: видимые виджеты стороны хедера ноды в
+    /// сконфигурированном порядке (config/toolbar.json). Нет записи — дефолт
+    /// реестра (прежнее поведение).
+    /// </summary>
+    private IReadOnlyList<ResolvedWidget> HeaderWidgets(ToolbarSide side) =>
+        ToolbarWidgetRegistry.Resolve(ToolbarWidgetRegistry.WorkspaceNode, ToolbarConfig)
+            .Where(w => w.Visible && w.Side == side)
+            .ToList();
+
+}

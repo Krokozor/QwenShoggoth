@@ -115,6 +115,31 @@
                   Server="draft"
                   OnServerChanged="m => draft = m" />
 
+    @if (Endpoint is { GatewayManaged: false })
+    {
+        <h3>Операции с сервером</h3>
+        <div class="toolbar">
+            <button class="btn" @onclick="PingAsync" disabled="@pinging"
+                    title="Проверить доступность сервера (ping /v1/models)">
+                @(pinging ? "ping…" : "ping")
+            </button>
+            @if (pingResult is not null)
+            {
+                <span class="muted" title="@(pingResult.Error ?? pingResult.Model)">
+                    @(pingResult.Success ? $"{pingResult.LatencyMs} ms" : "ping ✗")
+                    @if (!string.IsNullOrEmpty(pingResult.Model))
+                    {
+                        <text> · @pingResult.Model</text>
+                    }
+                </span>
+            }
+            <button class="btn btn-danger" @onclick="DeleteAsync"
+                    title="Удалить сервер и забыть его из всех списков (пины агентов/профилей, белые списки джоб)">
+                удалить сервер
+            </button>
+        </div>
+    }
+
     <div class="toolbar">
         <button class="btn btn-primary" @onclick="Save">
             @(Endpoint is null ? "Добавить" : "Сохранить")
@@ -146,6 +171,12 @@
     /// </summary>
     [Parameter] public EventCallback<(string OldId, string NewId)> OnRenamed { get; set; }
 
+    /// <summary>
+    /// Удалить сервер. Обработчик — на странице настроек (там ServerReferenceService
+    /// + сброс буфера вкладки «Фоновые задачи»): редактор только зовёт колбэк.
+    /// </summary>
+    [Parameter] public EventCallback<string> OnDeleted { get; set; }
+
     private string FormId = "";
     private string FormUrl = "";
     private string FormModel = "";
@@ -159,6 +190,8 @@
     private string feedback = "";
     private bool failed;
     private bool Detecting;
+    private bool pinging;
+    private PingResult? pingResult;
     private bool initialized;
 
     private static string Limit(int value) => value > 0 ? value.ToString("N0") : "не указан";
@@ -266,6 +299,30 @@
     }
 
     private void Cancel() => _ = OnClosed.InvokeAsync();
+
+    /// <summary>Ping сервера (результат — в строку под кнопкой).</summary>
+    private async Task PingAsync()
+    {
+        if (Endpoint is null || pinging) return;
+        pinging = true;
+        try
+        {
+            pingResult = await LlmPing.PingAsync(Endpoint.BaseUrl, Endpoint.Model, Endpoint.ApiKey);
+        }
+        finally
+        {
+            pinging = false;
+        }
+    }
+
+    /// <summary>Удаление — через колбэк на страницу настроек (там ServerRefs + фон).</summary>
+    private async Task DeleteAsync()
+    {
+        if (Endpoint is not null)
+        {
+            await OnDeleted.InvokeAsync(Endpoint.Id);
+        }
+    }
 
     // ── Авто-определение лимитов (LlmProbe) ────────────────────────────────
 
