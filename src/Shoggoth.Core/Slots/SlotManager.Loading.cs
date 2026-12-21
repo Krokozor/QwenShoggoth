@@ -3,6 +3,8 @@ using Shoggoth.Core.Llm;
 
 namespace Shoggoth.Core.Slots;
 
+internal sealed class ModelLoadException(string message) : InvalidOperationException(message);
+
 public sealed partial class SlotManager
 {
     // Один адресный POST на загрузку в пределах модели и владельца. Как и _running,

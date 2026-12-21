@@ -298,10 +298,10 @@ public sealed partial class SlotManager
                         var assignment = new ExactSlot(grant.Device.Id, grant.Device.Generation,
                             () => _manager.ValidateGrant(wait, grant), request.MarkDispatch,
                             request.ReportDispatch is { } report
-                                ? () => report(_serverId, Endpoint.Model, waited, retryDelay) : null)
-                        { LoadModel = grant.Cold };
+                                ? () => report(_serverId, Endpoint.Model, waited, retryDelay) : null);
                         var addressed = request with { Assignment = assignment, Model = Endpoint.Model,
                             AllowImages = wait.Needs.Images, ReportGatewayPosition = null };
+                        assignment.LoadModel = grant.Cold;
                         using var loading = grant.Load is { } load
                             ? CancellationTokenSource.CreateLinkedTokenSource(token, load.Stop.Token) : null;
                         var streamToken = loading?.Token ?? token;
@@ -334,13 +334,14 @@ public sealed partial class SlotManager
                             }
                             catch (Exception ex) when (assignment.Started)
                             {
-                                if (grant.Load?.Failure is { } failure && !token.IsCancellationRequested)
-                                    throw new UnknownGenerationException(failure);
+                                var failure = grant.Load?.Failure ?? ex as ModelLoadException;
+                                if (failure is not null && !token.IsCancellationRequested)
+                                    throw new UnknownGenerationException(failure, failure.Message + " ");
                                 if (!token.IsCancellationRequested && ex is HttpRequestException or IOException
                                     or LlmStreamTimeoutException or LlmStreamTruncatedException
                                     or OperationCanceledException or LlmHttpStatusException { StatusCode: >= 500 or 408 })
                                     _manager.ReportFailure(_serverId);
-                                throw new UnknownGenerationException(ex);
+                                throw new UnknownGenerationException(ex, token);
                             }
                             if (!moved)
                             {
