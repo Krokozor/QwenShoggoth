@@ -460,6 +460,11 @@
                             @* Композер (Фаза 2 WORKSPACE_DECOMPOSE): чипы, textarea
                                и 📎 — ChatComposer; селекты усилия/адресата и
                                кнопки хода — слот AfterTextarea. *@
+                        }
+
+                        @* Сворачивание не должно уничтожать получателя метаданных
+                           загружаемого файла и сбрасывать список вложений. *@
+                        <div style="display: @(UiState.Collapsed ? "none" : "contents")">
                             <ChatComposer @ref="Composer"
                                           AgentId="@Node.Id"
                                           Store="Store"
@@ -498,7 +503,10 @@
                                             @onclick="() => CancelTurn()">⏹</button>
                                 </AfterTextarea>
                             </ChatComposer>
+                        </div>
 
+                        @if (!UiState.Collapsed)
+                        {
                             @if (Node.Session is { } statusSession
                                   && (statusSession.LastError is not null || !string.IsNullOrEmpty(UiState.StatusText)))
                             {

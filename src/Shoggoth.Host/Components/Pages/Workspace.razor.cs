@@ -311,6 +311,7 @@ public partial class Workspace
         });
     }
 
+    [JSInvokable]
     public void OnUploadedFileForAgent(
         string agentId,
         string path,

@@ -32,6 +32,8 @@ const dataDir = path.join(root, 'data')
 const configDir = path.join(root, 'config')
 fs.mkdirSync(dataDir, {recursive: true})
 fs.mkdirSync(configDir, {recursive: true})
+// В стенде только локальный адрес-заглушка. Разрешаем отправку без ручного выбора.
+fs.writeFileSync(path.join(configDir, 'server-preference.json'), JSON.stringify({allowAutoSelection: true}))
 // Виджет приоритетов выключен по дефолту — включаем для smoke.
 fs.writeFileSync(path.join(configDir, 'toolbar.json'), JSON.stringify({widgets: [
   {surface: 'workspace-node', id: 'priorities', side: 'right', visible: true, order: 1},
@@ -133,6 +135,35 @@ async function check() {
   await send('Input.insertText', {text: 'привет'})
   await delay(2600) // троттл драфта ChatComposer — 2 с
   assert.equal(await run(`localStorage.getItem('shoggoth.chat.draft.${nodeId}')`), 'привет')
+
+  // Пока HTTP-ответ задержан, Enter не должен отправить текст отдельно.
+  // После сворачивания и раскрытия ноды файл остаётся у того же агента.
+  const node = `document.querySelector('.ws-node[data-agent-id="${nodeId}"]')`
+  const sendButton = `${node}.querySelector('.ws-node-footer .btn-primary')`
+  const chip = `${node}.querySelector('.attach-chip')`
+  const collapse = `${node}.querySelector('[title="свернуть/развернуть"]')`
+  await run(`{
+    const original = window.fetch
+    window.fetch = async (...args) => {
+      const response = await original(...args)
+      if (!response.url.endsWith('/attachments')) return response
+      window.fetch = original
+      return new Promise(resolve => window.finishUpload = () => resolve(response))
+    }
+    const clipboardData = new DataTransfer()
+    clipboardData.items.add(new File(['test'], 'sample.txt', {type:'text/plain'}))
+    ${composer}.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true}))
+  }`)
+  await until(() => run(`!!window.finishUpload && ${sendButton}.disabled`), 'upload started')
+  await run(`${composer}.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}))`)
+  await run(`${collapse}.click()`)
+  await until(() => run(`${node}.classList.contains('collapsed')`), 'collapse during upload')
+  await run('window.finishUpload()')
+  await until(() => run(`${chip}?.textContent.includes('sample.txt') && !${sendButton}.disabled`), 'paste completed')
+  assert.equal(await run(`${chip}.getClientRects().length`), 0)
+  await run(`${collapse}.click()`)
+  await until(() => run(`${chip}?.getClientRects().length > 0`), 'attached file after expand')
+  assert.equal(await run(`${composer}.value`), 'привет')
 
   // Панель приоритетов: кнопка в шапке ноды → панель с data-priorities-for.
   await run(`document.querySelector('.ws-node[data-agent-id="${nodeId}"] [aria-label="Приоритеты агента"]').click()`)
