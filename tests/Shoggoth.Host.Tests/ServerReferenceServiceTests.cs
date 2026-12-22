@@ -20,6 +20,7 @@ public class ServerReferenceServiceTests : IDisposable
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "qs-srs-" + Guid.NewGuid().ToString("N"));
 
     private ConfigPaths Paths() => new(
+        RepoRoot: _dir,
         ConfigDirectory: _dir,
         ProfilesDirectory: Path.Combine(_dir, "profiles"),
         ServersFile: Path.Combine(_dir, "servers.json"),

@@ -336,6 +336,81 @@ public class ProjectRegistryTests : IDisposable
     }
 
     [Fact]
+    public void SetWorkDir_SetsAndPersists()
+    {
+        var created = _registry.Create("");
+        var dir = Path.Combine(_root, "project-folder");
+        Directory.CreateDirectory(dir);
+
+        Assert.True(_registry.SetWorkDir(created.Project.Id, dir));
+        Assert.Equal(Path.GetFullPath(dir), created.Project.WorkDir);
+
+        // Персист: перечитывание из стора даёт ту же папку (проект — источник
+        // истины для промпта и WorkDir агентов по умолчанию).
+        var reloaded = _projectStore.Find(created.Project.Id);
+        Assert.Equal(Path.GetFullPath(dir), reloaded?.WorkDir);
+    }
+
+    [Fact]
+    public void SetWorkDir_ThrowsOnNonExistentFolder()
+    {
+        var created = _registry.Create("");
+        var missing = Path.Combine(_root, "no-such-folder");
+
+        // Битый путь — честная ошибка, проект не мутируется (тулза/UI не создают
+        // папки: осознанный выбор владельца/директора).
+        Assert.Throws<InvalidOperationException>(
+            () => _registry.SetWorkDir(created.Project.Id, missing));
+        Assert.Null(created.Project.WorkDir);
+    }
+
+    [Fact]
+    public void SetWorkDir_EmptyClears()
+    {
+        var created = _registry.Create("");
+        var dir = Path.Combine(_root, "project-folder");
+        Directory.CreateDirectory(dir);
+        _registry.SetWorkDir(created.Project.Id, dir);
+
+        // Пустая строка снимает папку (агент без явного set_workdir вернётся к
+        // «нет рабочей директории»).
+        _registry.SetWorkDir(created.Project.Id, "");
+        Assert.Null(created.Project.WorkDir);
+    }
+
+    [Fact]
+    public void SetWorkDir_UnknownProject_ReturnsFalse()
+    {
+        Assert.False(_registry.SetWorkDir("нет-такого", _root));
+    }
+
+    [Fact]
+    public void Create_WithWorkDir_SetsFolder()
+    {
+        // Папка при создании проекта (диалог «Новый проект»): корень задаётся
+        // сразу, персистится в project.json.
+        var dir = Path.Combine(_root, "create-folder");
+        Directory.CreateDirectory(dir);
+
+        var created = _registry.Create("Мой проект", dir);
+
+        Assert.Equal(Path.GetFullPath(dir), created.Project.WorkDir);
+        var reloaded = _projectStore.Find(created.Project.Id);
+        Assert.Equal(Path.GetFullPath(dir), reloaded?.WorkDir);
+    }
+
+    [Fact]
+    public void Create_WithBadWorkDir_Throws_NoProjectCreated()
+    {
+        // Битый путь — проект НЕ создаётся (валидация до фабрики/индекса).
+        var missing = Path.Combine(_root, "no-such");
+        var countBefore = _registry.Containers.Count;
+
+        Assert.Throws<InvalidOperationException>(() => _registry.Create("x", missing));
+        Assert.Equal(countBefore, _registry.Containers.Count);
+    }
+
+    [Fact]
     public void EnsureDirectors_SpawnsMissing()
     {
         Seed("aaaa1111", "А", DateTimeOffset.UtcNow);

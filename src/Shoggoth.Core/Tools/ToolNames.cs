@@ -29,6 +29,7 @@ public static class ToolNames
     public const string SetSlotPriority = "set_slot_priority";
     public const string SetAgentSampling = "set_agent_sampling";
     public const string SetWorkDir = "set_workdir";
+    public const string SetProjectWorkDir = "set_project_workdir";
     public const string AgentStatus = "agent_status";
     public const string ReadAgent = "read_agent";
     public const string PinFile = "pin_file";

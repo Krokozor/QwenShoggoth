@@ -114,10 +114,28 @@ public sealed class ProjectRegistry
     /// тронет); пустое → временное «Проект N» (nameSource: pending — переименует
     /// авто-именование, PROJECTS.md «Именование», волна 4).
     /// </summary>
-    public ProjectContainer Create(string? name = null)
+    /// <param name="name">Имя проекта (пустое — временное «Проект N»).</param>
+    /// <param name="workDir">
+    /// Папка проекта (PROJECTS.md «Рабочая папка»): корень, где команда херачит.
+    /// Валидируется ДО создания (битый путь → InvalidOperationException, проект не
+    /// создаётся); пустая — папка не задаётся (директор/владелец укажет позже).
+    /// </param>
+    public ProjectContainer Create(string? name = null, string? workDir = null)
     {
         lock (_gate)
         {
+            // Папка валидируется до создания: не плодим проект с битым путём.
+            string? fullWorkDir = null;
+            if (!string.IsNullOrWhiteSpace(workDir))
+            {
+                fullWorkDir = Path.GetFullPath(workDir.Trim());
+                if (!Directory.Exists(fullWorkDir))
+                {
+                    throw new InvalidOperationException(
+                        $"Папка проекта не существует: {fullWorkDir}");
+                }
+            }
+
             var hasName = !string.IsNullOrWhiteSpace(name);
             var project = new Project
             {
@@ -125,6 +143,7 @@ public sealed class ProjectRegistry
                 Name = hasName ? name!.Trim() : NextProvisionalName(),
                 NameSource = hasName ? ProjectNameSource.User : ProjectNameSource.Pending,
                 Status = ProjectStatus.Paused,
+                WorkDir = fullWorkDir,
             };
 
             var container = _factory(project);
@@ -177,6 +196,39 @@ public sealed class ProjectRegistry
 
             container.Project.Name = name;
             container.Project.NameSource = ProjectNameSource.User;
+            _store.Save(container.Project);
+            ContainersChanged?.Invoke();
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Задать папку проекта (PROJECTS.md «Рабочая папка»): где проект «херачит».
+    /// Путь должен существовать (тулза/UI не создают папки — осознанный выбор).
+    /// Пустая строка снимает папку (null). Папка — контекст всех агентов проекта
+    /// (блок в промпте) и их WorkDir по умолчанию (явный set_workdir важнее).
+    /// </summary>
+    public bool SetWorkDir(string projectId, string? workDir)
+    {
+        lock (_gate)
+        {
+            if (!_containers.TryGetValue(projectId, out var container))
+            {
+                return false;
+            }
+
+            string? full = null;
+            if (!string.IsNullOrWhiteSpace(workDir))
+            {
+                full = Path.GetFullPath(workDir.Trim());
+                if (!Directory.Exists(full))
+                {
+                    throw new InvalidOperationException(
+                        $"Папка проекта не существует: {full}");
+                }
+            }
+
+            container.Project.WorkDir = full;
             _store.Save(container.Project);
             ContainersChanged?.Invoke();
             return true;

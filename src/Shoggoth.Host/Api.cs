@@ -239,7 +239,7 @@ public static partial class Api
 
 // ── DTO ──────────────────────────────────────────────────────────────────
 
-public sealed record CreateProjectRequest(string? Name);
+public sealed record CreateProjectRequest(string? Name, string? WorkDir = null);
 
 public sealed record RenameProjectRequest(string Name);
 
@@ -251,7 +251,8 @@ public sealed record ProjectView(
     string Status,
     bool Active,
     DateTimeOffset CreatedAt,
-    DateTimeOffset? LastActiveAt)
+    DateTimeOffset? LastActiveAt,
+    string? WorkDir)
 {
     public static ProjectView From(ProjectRegistry registry, ProjectContainer container) => new(
         container.Project.Id,
@@ -260,8 +261,12 @@ public sealed record ProjectView(
         container.Project.Status.ToString(),
         ReferenceEquals(registry.Active, container),
         container.Project.CreatedAt,
-        container.Project.LastActiveAt);
+        container.Project.LastActiveAt,
+        container.Project.WorkDir);
 }
+
+/// <summary>Задать папку проекта (PROJECTS.md «Рабочая папка»). Пустая/null — снять.</summary>
+public sealed record SetWorkDirRequest(string? Path);
 
 public sealed record SpawnAgentRequest(string ProfileId, string? Name, bool Persistent);
 

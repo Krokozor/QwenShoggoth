@@ -114,6 +114,16 @@ public sealed class AgentLoopRequest
     public RoslynService? RoslynHome { get; init; }
 
     /// <summary>
+    /// Цель Roslyn-диагностики (ROSLYN.md волна 4): per-agent трек C#-проекта
+    /// (csharp.json в папке данных агента) либо домашний солюшен. AgentLoop
+    /// резолвит её на батч .cs-правок через <c>Resolve(context)</c>: есть трек —
+    /// диагностика по трекаемому проекту, нет трека + home — домашний солюшен,
+    /// нет трека + внешний WorkDir — честная ошибка (диагностика пропускается).
+    /// Null — прежнее поведение (только домашний солюшен).
+    /// </summary>
+    public Shoggoth.Core.Tools.Roslyn.RoslynToolTarget? RoslynTarget { get; init; }
+
+    /// <summary>
     /// Лимит итераций цикла за ход. Единственный источник — глобальная настройка
     /// (HostRuntimeOptions.MaxTurns, config/settings.json). -1 — без лимита
     /// (глобальная настройка отвечает за то, чем зацикливание ловят вместо

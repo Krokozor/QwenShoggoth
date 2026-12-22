@@ -41,6 +41,16 @@ public sealed class Project
 
     public ProjectStatus Status { get; set; } = ProjectStatus.Paused;
 
+    /// <summary>
+    /// Папка проекта (PROJECTS.md «Рабочая папка»): где проект «херачит». Задаёт
+    /// директор (тулза set_project_workdir) или владелец (UI/API); известна всем
+    /// агентам проекта (блок в системном промпте) и служит рабочей директорией
+    /// агента по умолчанию (явный set_workdir агента важнее). Null — не задана:
+    /// агент без явного set_workdir получает «нет рабочей директории» (молчаливого
+    /// фолбэка в корень харнесса нет — урок KANBAN_V2 §471).
+    /// </summary>
+    public string? WorkDir { get; set; }
+
     /// <summary>Версия формата project.json (миграции при эволюции схемы).</summary>
     public int Version { get; set; } = 1;
 

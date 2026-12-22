@@ -1,0 +1,250 @@
+@* Универсальный пикер папки (обзор диска). Переиспользуемый компонент:
+   Title/Subtitle настраиваются через параметры. Потребители — диалоги
+   создания/редактирования проекта (MainLayout, PROJECTS.md «Рабочая папка»)
+   и любой другой UI, где нужно выбрать каталог.
+
+   Отличия от PinFileModal (там пикер ФАЙЛОВ с превью текста): здесь только
+   каталоги и список полноширинный (превью-колонки нет — не пустеет половина
+   модалки). Навигация: хлебные крошки (клик по сегменту), поле пути, «вверх»,
+   диски; фильтр по имени срезает длинный листинг; клик по папке входит в неё,
+   «Выбрать» берёт текущий каталог. *@
+
+@inject DiskFileBrowser Browser
+
+@if (Visible)
+{
+    <div class="reader-overlay" @onclick="Close">
+        <div class="pin-modal folder-picker" @onclick:stopPropagation="true">
+            <div class="reader-head">
+                <strong>📁 @Title</strong>
+                @if (!string.IsNullOrWhiteSpace(Subtitle))
+                {
+                    <span class="muted">@Subtitle</span>
+                }
+                <button class="btn" title="Закрыть" @onclick="Close">✕</button>
+            </div>
+
+            @* Хлебные крошки: клик по сегменту входит в него. *@
+            <div class="fp-crumbs">
+                @foreach (var crumb in Breadcrumbs())
+                {
+                    <button class="fp-crumb" title="@crumb.Path"
+                            @onclick="() => Navigate(crumb.Path)">@crumb.Label</button>
+                    <span class="fp-crumb-sep">›</span>
+                }
+            </div>
+
+            <div class="pin-modal-nav">
+                <input class="pin-modal-path" value="@_pathInput"
+                       @onchange="OnPathInputChange"
+                       @onkeydown="OnPathKeyDown"
+                       placeholder="Путь к каталогу…"
+                       title="Путь к каталогу (войти)" />
+                <button class="btn btn-xs" @onclick="GoToPathInput">Перейти</button>
+                <button class="btn btn-xs" title="Наверх" disabled="@(!CanGoUp)"
+                        @onclick="GoUp">⬆</button>
+                @foreach (var drive in _drives)
+                {
+                    <button class="btn btn-xs" title="@drive"
+                            @onclick="() => Navigate(drive)">🖥 @drive</button>
+                }
+                <input class="fp-filter" @bind="_filter" @bind:event="oninput"
+                       placeholder="Фильтр по имени…" title="Срезает листинг по подстроке имени" />
+            </div>
+
+            <div class="pin-modal-body">
+                <div class="pin-modal-list">
+                    @if (_error is not null)
+                    {
+                        <p class="muted ws-empty">@_error</p>
+                    }
+                    @foreach (var entry in VisibleEntries)
+                    {
+                        <button class="pin-modal-entry" title="@entry.FullPath"
+                                @onclick="() => Navigate(entry.FullPath)">
+                            📁 @entry.Name
+                        </button>
+                    }
+                    @if (_error is null && VisibleEntries.Count == 0)
+                    {
+                        <p class="muted ws-empty">
+                            @(string.IsNullOrWhiteSpace(_filter)
+                                ? "Каталог пуст (или в нём нет видимых папок)."
+                                : "Ничего не найдено по фильтру «" + _filter + "\".")
+                        </p>
+                    }
+                </div>
+            </div>
+
+            <div class="pin-modal-footer">
+                <code class="pin-modal-selected">@(_currentDir.Length > 0 ? _currentDir : "папка не выбрана")</code>
+                <span class="toolbar-spacer"></span>
+                <button class="btn" @onclick="Close">Отмена</button>
+                <button class="btn btn-primary" disabled="@(!Directory.Exists(_currentDir))"
+                        title="Выбрать эту папку"
+                        @onclick="Select">
+                    📁 Выбрать
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>Модальное окно открыто (владелец вызывает).</summary>
+    [Parameter] public bool Visible { get; set; }
+
+    /// <summary>
+    /// Стартовый каталог. Нет/не существует — первый готовый диск. Сбрасывается
+    /// при каждом открытии.
+    /// </summary>
+    [Parameter] public string? StartDirectory { get; set; }
+
+    /// <summary>Заголовок модалки (по умолчанию — «Папка проекта»).</summary>
+    [Parameter] public string Title { get; set; } = "Папка проекта";
+
+    /// <summary>Подзаголовок рядом с заголовком (пояснение, зачем выбор).</summary>
+    [Parameter] public string? Subtitle { get; set; }
+
+    /// <summary>Пользователь выбрал папку (абсолютный путь) — окно закрывается.</summary>
+    [Parameter] public EventCallback<string> OnSelect { get; set; }
+
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private IReadOnlyList<string> _drives = [];
+    private string _currentDir = "";
+    private string _pathInput = "";
+    private IReadOnlyList<DiskFileBrowser.DiskEntry> _entries = [];
+    private string _filter = "";
+    private string? _error;
+    private bool _initialized;
+
+    /// <summary>Листинг с учётом фильтра (подстрока имени, регистронезависимо).</summary>
+    private List<DiskFileBrowser.DiskEntry> VisibleEntries =>
+        string.IsNullOrWhiteSpace(_filter)
+            ? _entries.ToList()
+            : _entries.Where(e => e.Name.Contains(_filter.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Visible)
+        {
+            // Закрытие — сброс: следующее открытие стартует заново.
+            _initialized = false;
+            return;
+        }
+
+        if (_initialized)
+        {
+            return;
+        }
+
+        _initialized = true;
+        _drives = Browser.GetDrives();
+
+        var start = StartDirectory is { } dir && Directory.Exists(dir)
+            ? dir
+            : _drives.FirstOrDefault();
+        if (start is not null)
+        {
+            await Navigate(start);
+        }
+        else
+        {
+            _error = "Нет доступных дисков";
+        }
+    }
+
+    private async Task Navigate(string path)
+    {
+        _error = null;
+        var (ok, entries, error) = Browser.ListDirectory(path);
+        if (!ok)
+        {
+            _error = error;
+            return;
+        }
+
+        _currentDir = path;
+        _pathInput = path;
+        _filter = "";
+        // Пикер папок: только каталоги (DiskFileBrowser отдаёт и файлы — отбрасываем;
+        // скрытые/мусорные каталоги он уже пропускает).
+        _entries = entries.Where(e => e.IsDirectory).ToList();
+    }
+
+    /// <summary>
+    /// Хлебные крошки текущего пути: от корня диска до текущей папки. Корень
+    /// (V:\) — без имени каталога; вложенные — по имени. Клик входит в сегмент.
+    /// </summary>
+    private List<(string Label, string Path)> Breadcrumbs()
+    {
+        var result = new List<(string, string)>();
+        if (string.IsNullOrWhiteSpace(_currentDir))
+        {
+            return result;
+        }
+
+        var chain = new List<string>();
+        var dir = new DirectoryInfo(_currentDir);
+        while (dir is not null)
+        {
+            chain.Add(dir.FullName);
+            dir = dir.Parent;
+        }
+
+        chain.Reverse();
+        foreach (var path in chain)
+        {
+            // Корень диска (родителя нет) — показываем его целиком (V:\),
+            // вложенные — именем каталога.
+            var label = Directory.GetParent(path) is null ? path : Path.GetFileName(path);
+            result.Add((label, path));
+        }
+
+        return result;
+    }
+
+    private bool CanGoUp =>
+        _currentDir.Length > 0 && Directory.GetParent(_currentDir) is not null;
+
+    private async Task GoUp()
+    {
+        var parent = Directory.GetParent(_currentDir);
+        if (parent is not null)
+        {
+            await Navigate(parent.FullName);
+        }
+    }
+
+    private void OnPathInputChange(ChangeEventArgs e) =>
+        _pathInput = e.Value?.ToString() ?? "";
+
+    private async Task OnPathKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            await GoToPathInput();
+        }
+    }
+
+    private async Task GoToPathInput()
+    {
+        var path = _pathInput?.Trim();
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            await Navigate(path);
+        }
+    }
+
+    private async Task Select()
+    {
+        if (Directory.Exists(_currentDir))
+        {
+            await OnSelect.InvokeAsync(_currentDir);
+            await OnClose.InvokeAsync();
+        }
+    }
+
+    private async Task Close() => await OnClose.InvokeAsync();
+}

@@ -50,6 +50,8 @@
                     <button @onclick="OpenCreate" title="Создать новый проект (предыдущий встанет на паузу)">＋ Новый проект</button>
                     <button @onclick="OpenRename" disabled="@(Projects.Active is null)"
                             title="Переименовать активный проект">✎ Переименовать</button>
+                    <button @onclick="OpenSetWorkDir" disabled="@(Projects.Active is null)"
+                            title="Папка проекта: корень, где команда херачит (виден всем агентам)">📁 Папка проекта</button>
                     <button class="danger" @onclick="OpenDelete" disabled="@(Projects.Active is null)"
                             title="Удалить активный проект вместе со всеми чатами">🗑 Удалить</button>
                     <hr />
@@ -109,10 +111,6 @@
 
             <div class="nav-group">
                 <div class="nav-group-title">Система</div>
-                <NavLink href="/repos">
-                    <svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3h14v18H6a3 3 0 0 1 0-6h14M3 18V6a3 3 0 0 1 3-3m3 4h7"/></svg>
-                    Репозитории
-                </NavLink>
                 <NavLink href="/builds">
                     <svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10"/></svg>
                     Сборка
@@ -183,9 +181,22 @@
             <h3>Новый проект</h3>
             <input class="field" @bind="newName" @bind:event="oninput"
                    @onkeydown="OnCreateKeydown" placeholder="Название (опционально)" autofocus />
+            <div style="display: flex; gap: 8px; margin-top: 8px; align-items: center;">
+                <input class="field" @bind="newWorkDir" @bind:event="oninput"
+                       @onkeydown="OnCreateKeydown" placeholder="Папка проекта (опционально)"
+                       style="flex: 1; width: auto; min-width: 0;" />
+                <button class="btn" style="flex-shrink: 0;" title="Обзор диска — выбрать папку"
+                        @onclick="OpenFolderPickerCreate">📁</button>
+            </div>
+            @if (createError is not null)
+            {
+                <p style="color: var(--err); margin: 6px 0 0;">@createError</p>
+            }
             <p class="muted">
-                Пустое имя — временное «Проект N». Предыдущий проект встанет на паузу
-                (агенты не потребляют слоты, история цела — вернуться можно в любой момент).
+                Пустое имя — временное «Проект N». Папка проекта — корень, где команда
+                херачит: виден всем агентам и служит их рабочей директорией по умолчанию
+                (путь должен существовать). Предыдущий проект встанет на паузу (агенты не
+                потребляют слоты, история цела — вернуться можно в любой момент).
             </p>
             <div class="modal-actions">
                 <button class="btn" @onclick="CloseDialogs">Отмена</button>
@@ -210,6 +221,48 @@
         </div>
     </div>
 }
+
+@if (settingWorkDir)
+{
+    <div class="modal-overlay" @onclick="CloseDialogs">
+        <div class="modal" @onclick:stopPropagation>
+            <h3>Папка проекта</h3>
+            <div style="display: flex; gap: 8px; align-items: center;">
+                <input class="field" @bind="workDirValue" @bind:event="oninput"
+                       @onkeydown="OnWorkDirKeydown" placeholder="Абсолютный путь к папке проекта"
+                       style="flex: 1; width: auto; min-width: 0;" autofocus />
+                <button class="btn" style="flex-shrink: 0;" title="Обзор диска — выбрать папку"
+                        @onclick="OpenFolderPickerEdit">📁</button>
+            </div>
+            @if (workDirError is not null)
+            {
+                <p style="color: var(--err); margin: 6px 0 0;">@workDirError</p>
+            }
+            <p class="muted">
+                Корень проекта — вот тут команда херачит. Все агенты проекта видят эту
+                папку в системном промпте и работают вокруг неё по умолчанию (явный
+                set_workdir агента важнее). Путь должен существовать; пустое значение
+                снимает папку.
+            </p>
+            <div class="modal-actions">
+                <button class="btn" @onclick="CloseDialogs">Отмена</button>
+                <button class="btn btn-primary" @onclick="SetWorkDir">Сохранить</button>
+            </div>
+        </div>
+    </div>
+}
+
+@* Пикер папки (обзор диска): открывается кнопкой 📁 у поля папки в диалогах
+   создания/редактирования проекта. Рендерится после диалогов — при равном
+   z-index ложится поверх них.
+   StartDirectory — СО @: string-параметр без @ Blazor берёт как ЛИТЕРАЛ
+   («_folderPickerStart»), а не как ссылку на поле → Directory.Exists(literal)=false
+   и пикер стартовал бы с первого диска. bool-параметры (Visible) без @
+   резолвятся как выражения, поэтому там @ не нужен (конвенция кодовой базы). *@
+<FolderPickerModal Visible="_folderPickerOpen"
+                   StartDirectory="@_folderPickerStart"
+                   OnSelect="OnFolderPickerSelected"
+                   OnClose="CloseFolderPicker" />
 
 @if (deleting)
 {
@@ -325,8 +378,19 @@
     private bool creating;
     private bool renaming;
     private bool deleting;
+    private bool settingWorkDir;
     private string newName = "";
+    private string newWorkDir = "";
+    private string? createError;
     private string renameValue = "";
+    private string workDirValue = "";
+    private string? workDirError;
+
+    // Пикер папки (FolderPickerModal): какое поле питает — «create» (диалог
+    // создания) или «edit» (диалог «Папка проекта»).
+    private bool _folderPickerOpen;
+    private string? _folderPickerStart;
+    private string _folderPickerTarget = "create";
 
     private IReadOnlyList<string> visibleNotices =>
         Notices.Notices.Where(n => !_dismissedNotices.Contains(n)).ToList();
@@ -385,6 +449,11 @@
         menuOpen = false;
         creating = true;
         newName = "";
+        // Явное указание дефолта: поле папки НЕ пустое — сразу прописан корень
+        // харнесса («папка проекта вот тут, это папка с харнессом»). Пользователь
+        // видит путь и принимает его или меняет (в т.ч. через пикер 📁).
+        newWorkDir = Paths.RepoRoot;
+        createError = null;
     }
 
     private void OpenRename()
@@ -392,6 +461,16 @@
         menuOpen = false;
         renaming = true;
         renameValue = Projects.Active?.Project.Name ?? "";
+    }
+
+    private void OpenSetWorkDir()
+    {
+        menuOpen = false;
+        settingWorkDir = true;
+        // Текущее значение подставляем, а не держим поле пустым: видно, что уже
+        // задано (PROJECTS.md «Рабочая папка»).
+        workDirValue = Projects.Active?.Project.WorkDir ?? "";
+        workDirError = null;
     }
 
     private void OpenDelete()
@@ -405,8 +484,13 @@
         creating = false;
         renaming = false;
         deleting = false;
+        settingWorkDir = false;
         newName = "";
+        newWorkDir = "";
+        createError = null;
         renameValue = "";
+        workDirValue = "";
+        workDirError = null;
     }
 
     private void OnCreateKeydown(KeyboardEventArgs e)
@@ -425,12 +509,29 @@
         }
     }
 
+    private void OnWorkDirKeydown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            SetWorkDir();
+        }
+    }
+
     private void CreateProject()
     {
-        Projects.Create(newName);
-
-        CloseDialogs();
-        Nav.Refresh(forceReload: true);
+        try
+        {
+            // Папка валидируется в реестре до создания: битый путь → ошибка в
+            // диалоге, проект не создаётся (поле остаётся заполненным).
+            Projects.Create(newName, newWorkDir);
+            CloseDialogs();
+            Nav.Refresh(forceReload: true);
+        }
+        catch (InvalidOperationException ex)
+        {
+            createError = ex.Message;
+            StateHasChanged();
+        }
     }
 
     private void RenameProject()
@@ -441,6 +542,69 @@
         }
 
         CloseDialogs();
+        StateHasChanged();
+    }
+
+    private void SetWorkDir()
+    {
+        if (Projects.Active is not { } active)
+        {
+            return;
+        }
+
+        try
+        {
+            // Пустая строка снимает папку; битый путь — InvalidOperationException
+            // (реестр валидирует существование), диалог остаётся открытым с текстом.
+            Projects.SetWorkDir(active.Project.Id, workDirValue);
+            CloseDialogs();
+            StateHasChanged();
+        }
+        catch (InvalidOperationException ex)
+        {
+            workDirError = ex.Message;
+            StateHasChanged();
+        }
+    }
+
+    // ── Пикер папки (FolderPickerModal) ──────────────────────────────────────
+
+    private void OpenFolderPickerCreate()
+    {
+        _folderPickerTarget = "create";
+        // Пустое поле → старт с корня харнесса (осознанный дефолт, а не
+        // первый диск): пользователь сразу видит «папку харнесса» и может
+        // войти в нужную. Поле заполнено → старт с него.
+        _folderPickerStart = !string.IsNullOrWhiteSpace(newWorkDir) ? newWorkDir : Paths.RepoRoot;
+        _folderPickerOpen = true;
+    }
+
+    private void OpenFolderPickerEdit()
+    {
+        _folderPickerTarget = "edit";
+        _folderPickerStart = !string.IsNullOrWhiteSpace(workDirValue) ? workDirValue : Paths.RepoRoot;
+        _folderPickerOpen = true;
+    }
+
+    private void OnFolderPickerSelected(string path)
+    {
+        if (_folderPickerTarget == "create")
+        {
+            newWorkDir = path;
+            createError = null;
+        }
+        else
+        {
+            workDirValue = path;
+            workDirError = null;
+        }
+
+        StateHasChanged();
+    }
+
+    private void CloseFolderPicker()
+    {
+        _folderPickerOpen = false;
         StateHasChanged();
     }
 

@@ -360,6 +360,20 @@ public sealed class AgentSupervisor
     /// </summary>
     private readonly IBrowserHub? _browserHub;
 
+    /// <summary>
+    /// Живой провайдер папки проекта (PROJECTS.md «Рабочая папка»): контекст
+    /// «работаем тут» в промпте + WorkDir агента по умолчанию. Null — папка не
+    /// задана (тесты/прямой запуск/проект без папки).
+    /// </summary>
+    private readonly Func<string?>? _projectWorkDir;
+
+    /// <summary>
+    /// Цель Roslyn-диагностики (ROSLYN.md волна 4): per-agent трек C#-проекта
+    /// либо домашний солюшен. AgentLoop резолвит её на батч .cs-правок. Null —
+    /// диагностика только по домашнему солюшену (прежнее поведение).
+    /// </summary>
+    private readonly Shoggoth.Core.Tools.Roslyn.RoslynToolTarget? _roslynTarget;
+
     private readonly AgentLoop _loop = new();
 
     // Коллабораторы (аудит: разрез бог-класса). Каждая область вынесена в
@@ -410,7 +424,9 @@ public sealed class AgentSupervisor
         RoslynOptions? roslynOptions = null,
         MultimodalOptions? multimodal = null,
         PinnedFilesService? pinnedFiles = null,
-        IBrowserHub? browserHub = null)
+        IBrowserHub? browserHub = null,
+        Func<string?>? projectWorkDir = null,
+        Shoggoth.Core.Tools.Roslyn.RoslynToolTarget? roslynTarget = null)
     {
         _tools = tools;
         _events = events;
@@ -422,6 +438,12 @@ public sealed class AgentSupervisor
         _roslynOptions = roslynOptions;
         _multimodal = multimodal;
         _browserHub = browserHub;
+        // Папка проекта (PROJECTS.md «Рабочая папка»): живой провайдер — читает
+        // Project.WorkDir в момент вызова (директор мог сменить её между ходами).
+        _projectWorkDir = projectWorkDir;
+        // Цель Roslyn-диагностики (per-agent трек либо домашний солюшен):
+        // AgentLoop резолвит её на батч правок (ROSLYN.md волна 4).
+        _roslynTarget = roslynTarget;
 
         // Хирургия истории: сессию ищет через FindSession, ход проводит
         // колбэком супервайзера (ContinueTurnAsync → RunTurnAsync); об изменении
@@ -2640,10 +2662,25 @@ public sealed class AgentSupervisor
         var layersBlock = _store?.LoadLayers(session.Agent.Id.Value) is { IsEmpty: false } layers
             ? layers.ToPromptBlock()
             : string.Empty;
+        // Папка проекта (PROJECTS.md «Рабочая папка»): контекст «работаем тут».
+        // Живой провайдер — директор мог сменить папку между ходами. Явно
+        // говорим, что это КОРЕНЬ проекта (не абстрактная «рабочая папка»).
+        // Блок идёт сразу за базовым промптом: «кто я / где хачу» — важное.
+        var projectWorkDir = _projectWorkDir?.Invoke();
+        var projectBlock = !string.IsNullOrWhiteSpace(projectWorkDir)
+            ? $"## Корень проекта\n{projectWorkDir}\n\n" +
+              "Папка проекта вот тут — это корень проекта, здесь мы херачим. " +
+              "Относительные пути файловых тулз резолвятся от этого корня, shell " +
+              "работает из него. Своя директория на этот ход — set_workdir."
+            : string.Empty;
         var parts = new List<string>();
         if (!string.IsNullOrWhiteSpace(basePrompt))
         {
             parts.Add(basePrompt);
+        }
+        if (projectBlock.Length > 0)
+        {
+            parts.Add(projectBlock);
         }
         if (index.Length > 0)
         {
@@ -2730,6 +2767,9 @@ public sealed class AgentSupervisor
             // ROSLYN.md волна 1: снапшот настроек Roslyn-диагностики (действует
             // со следующего хода — как ToolOutputCaps/Profile).
             Roslyn = _roslynOptions,
+            // ROSLYN.md волна 4: цель диагностики (per-agent трек либо дом) —
+            // AgentLoop резолвит её на батч .cs-правок.
+            RoslynTarget = _roslynTarget,
             // Потолок итераций — глобальный (config/settings.json), не профильный
             // (решение владельца 2026-12-14): читается при сборке запроса хода.
             MaxIterations = ResolveMaxTurns(_hostOptions),
@@ -2768,18 +2808,21 @@ public sealed class AgentSupervisor
 
     /// <summary>
     /// Контекст тулз хода (per-turn): агент, WorkDir, артефакты, стейджинг
-    /// картинок («глаза модели», TOOL_EXPANSION волна E).
+    /// картинок («глаза модели», TOOL_EXPANSION волна E). internal — шов для
+    /// тестов дефолтного WorkDir (папка проекта как WorkDir агента по умолчанию).
     /// </summary>
-    private ToolContext CreateToolContext(AgentSession session)
+    internal ToolContext CreateToolContext(AgentSession session)
     {
         var agentId = session.Agent.Id;
         var context = new ToolContext
         {
             AgentId = agentId,
-            // WorkDir сессии (worktree задачи либо пин директора). Нет WorkDir —
-            // null: тулзы сами отвечают «нет рабочей директории». Фолбэка в
-            // корень харнесса нет: молчаливая подстановка чужой папки запрещена.
-            WorkDir = session.WorkDir,
+            // WorkDir агента: явный set_workdir (worktree задачи либо пин
+            // директора) важнее; иначе — папка проекта по умолчанию (PROJECTS.md
+            // «Рабочая папка»: «работаем тут»). Ни того, ни другого нет → null:
+            // тулзы отвечают «нет рабочей директории». Фолбэка в корень харнесса
+            // нет: молчаливая подстановка чужой папки запрещена (урок KANBAN_V2 §471).
+            WorkDir = session.WorkDir ?? _projectWorkDir?.Invoke(),
             // Артефакты и пути данных агента (автокаппинг вывода, detach-логи).
             // Null без стора — тесты/прямой запуск цикла.
             SaveAttachment = _store is null

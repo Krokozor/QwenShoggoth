@@ -64,6 +64,69 @@ public class AgentSupervisorTests : IDisposable
         Assert.Equal(id, _supervisor.DirectorId);
     }
 
+    // ── Папка проекта как WorkDir агента по умолчанию (PROJECTS.md «Рабочая папка») ──
+
+    [Fact]
+    public void CreateToolContext_ProjectWorkDir_IsAgentDefault()
+    {
+        // Папка проекта — WorkDir агента по умолчанию: «работаем тут». Явного
+        // set_workdir нет → тулзы работают вокруг папки проекта.
+        var projectDir = Path.Combine(_root, "project");
+        Directory.CreateDirectory(projectDir);
+        var slots = new SlotManager(
+            [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
+            _ => _llm);
+        var supervisor = new AgentSupervisor(_tools, _events, slots,
+            projectWorkDir: () => projectDir);
+        supervisor.RegisterProfile(new AgentProfile { Id = "worker", Name = "Worker" });
+
+        var session = supervisor.GetSession(supervisor.Spawn("worker", "W"));
+        var context = supervisor.CreateToolContext(session);
+
+        Assert.Equal(projectDir, context.WorkDir);
+    }
+
+    [Fact]
+    public void CreateToolContext_ExplicitWorkDir_BeatsProjectDefault()
+    {
+        // Явный set_workdir важнее папки проекта (своя директория на ход).
+        var projectDir = Path.Combine(_root, "project");
+        Directory.CreateDirectory(projectDir);
+        var explicitDir = Path.Combine(_root, "explicit");
+        Directory.CreateDirectory(explicitDir);
+        var slots = new SlotManager(
+            [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
+            _ => _llm);
+        var supervisor = new AgentSupervisor(_tools, _events, slots,
+            projectWorkDir: () => projectDir);
+        supervisor.RegisterProfile(new AgentProfile { Id = "worker", Name = "Worker" });
+
+        var agentId = supervisor.Spawn("worker", "W");
+        Assert.True(supervisor.SetWorkDir(agentId, explicitDir));
+        var session = supervisor.GetSession(agentId);
+        var context = supervisor.CreateToolContext(session);
+
+        Assert.Equal(Path.GetFullPath(explicitDir), context.WorkDir);
+    }
+
+    [Fact]
+    public void CreateToolContext_NoProjectWorkDir_NoExplicitWorkDir_Null()
+    {
+        // Ни папки проекта, ни явного set_workdir → null: тулзы отвечают «нет
+        // рабочей директории» (молчаливого фолбэка в корень харнесса нет).
+        var slots = new SlotManager(
+            [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
+            _ => _llm);
+        var supervisor = new AgentSupervisor(_tools, _events, slots,
+            projectWorkDir: () => null);
+        supervisor.RegisterProfile(new AgentProfile { Id = "worker", Name = "Worker" });
+
+        var session = supervisor.GetSession(supervisor.Spawn("worker", "W"));
+        var context = supervisor.CreateToolContext(session);
+
+        Assert.Null(context.WorkDir);
+    }
+
     [Fact]
     public async Task Kill_RemovesSession()
     {

@@ -7,6 +7,7 @@ using Shoggoth.Core.Roslyn;
 using Shoggoth.Core.Testing;
 using Shoggoth.Core.Tools;
 using Shoggoth.Core.Tools.Files;
+using Shoggoth.Core.Tools.Roslyn;
 using Xunit;
 
 namespace Shoggoth.Core.Tests;
@@ -234,6 +235,123 @@ public sealed class AgentLoopRoslynDiagnosticsTests : IDisposable
         Assert.DoesNotContain("[roslyn errors]", toolMsgs[0].Content);
         Assert.Contains("[roslyn errors]", toolMsgs[1].Content);
         Assert.Contains("CS0103", toolMsgs[1].Content);
+    }
+
+    // ── ROSLYN.md волна 4: диагностика по per-agent треку (RoslynToolTarget) ──
+
+    /// <summary>
+    /// Трекаемый внешний проект: агент трекают csharp.json на сторонний солюшен,
+    /// правят его .cs — диагностика приходит ИЗ ТРЕКАЕМОГО проекта (ошибки его
+    /// солюшена), а не из домашнего. Дом валиден, поэтому CS0103 в результате
+    /// может быть только из трека. Если бы трек игнорировался (использовался дом),
+    /// правленый файл вне дома → диагностики вообще не было бы → тест упал бы.
+    /// </summary>
+    [Fact]
+    public async Task TrackedProject_DiagnosticsFromTrackedSolution()
+    {
+        var (_, _, homeService) = CreateSolution(); // дом валиден (Class1.cs чист)
+
+        // Трекаемый солюшен — в ОТДЕЛЬНОМ каталоге (иначе SDK-glob домашнего
+        // Mini.csproj подсунул бы его .cs в домашний проект).
+        var trackedRoot = Path.Combine(
+            Path.GetTempPath(), "shoggoth_tracked_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(trackedRoot);
+        try
+        {
+            var trackedCsproj = Path.Combine(trackedRoot, "Tracked.csproj");
+            File.WriteAllText(trackedCsproj, """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+              </PropertyGroup>
+            </Project>
+            """);
+            var trackedClass = Path.Combine(trackedRoot, "TrackedClass.cs");
+            File.WriteAllText(trackedClass, "public class TrackedClass { }");
+
+            // Трек агента: csharp.json (в папке данных) → трекаемый csproj.
+            var agentDataDir = Path.Combine(_root, "agent-data");
+            Directory.CreateDirectory(agentDataDir);
+            CSharpTrack.Save(Path.Combine(agentDataDir, CSharpTrack.FileName),
+                trackedCsproj, ["Tracked"]);
+
+            var client = new ScriptedLlmClient();
+            client.EnqueueToolCall("write_file", JsonSerializer.Serialize(new
+            {
+                path = trackedClass,
+                content = "public class TrackedClass { void M() { Undefined.Method(); } }",
+            }));
+            client.EnqueueText("готово");
+
+            var registry = BuildRegistry();
+            var request = new AgentLoopRequest
+            {
+                Conversation = [],
+                Llm = client,
+                ToolRegistry = registry,
+                Tools = registry.Definitions,
+                Context = new ToolContext
+                {
+                    AgentId = AgentId.New(),
+                    WorkDir = _root,
+                    ResolveAgentPath = rel => Path.Combine(agentDataDir, rel),
+                },
+                Roslyn = new RoslynOptions { Enabled = true },
+                RoslynTarget = new RoslynToolTarget(homeService),
+            };
+            await CollectAsync(request);
+
+            var toolMsg = Assert.Single(request.Conversation.Where(m => m.Role == ChatRole.Tool).ToList());
+            Assert.Contains("[roslyn errors]", toolMsg.Content);
+            Assert.Contains("CS0103", toolMsg.Content); // Undefined.Method() в трекаемом проекте
+        }
+        finally
+        {
+            try { Directory.Delete(trackedRoot, true); }
+            catch { /* best effort */ }
+        }
+    }
+
+    /// <summary>
+    /// RoslynTarget прокинут, но трека нет, WorkDir = дом → Resolve отдаёт дом,
+    /// диагностика по домашнему солюшену (fallback через трек-резолв, а не только
+    /// через RoslynHome). Проверяет, что волна 4 не сломала домашний путь.
+    /// </summary>
+    [Fact]
+    public async Task RoslynTarget_NoTrack_HomeWorkDir_DiagnosticsFromHome()
+    {
+        var (_, class1, homeService) = CreateSolution();
+
+        var client = new ScriptedLlmClient();
+        client.EnqueueToolCall("write_file", JsonSerializer.Serialize(new
+        {
+            path = class1,
+            content = "public class Class1 { void M() { Undefined.Method(); } }",
+        }));
+        client.EnqueueText("готово");
+
+        var registry = BuildRegistry();
+        var request = new AgentLoopRequest
+        {
+            Conversation = [],
+            Llm = client,
+            ToolRegistry = registry,
+            Tools = registry.Definitions,
+            // ResolveAgentPath → пустая папка данных (трека нет) → fallback на дом.
+            Context = new ToolContext
+            {
+                AgentId = AgentId.New(),
+                WorkDir = _root,
+                ResolveAgentPath = rel => Path.Combine(_root, "no-such-data", rel),
+            },
+            Roslyn = new RoslynOptions { Enabled = true },
+            RoslynTarget = new RoslynToolTarget(homeService),
+        };
+        await CollectAsync(request);
+
+        var toolMsg = Assert.Single(request.Conversation.Where(m => m.Role == ChatRole.Tool).ToList());
+        Assert.Contains("[roslyn errors]", toolMsg.Content);
+        Assert.Contains("CS0103", toolMsg.Content);
     }
 
     private static async Task<List<AgentEvent>> CollectAsync(AgentLoopRequest request)

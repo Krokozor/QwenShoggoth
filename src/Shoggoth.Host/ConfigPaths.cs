@@ -1,10 +1,13 @@
 namespace Shoggoth.Host;
 
 /// <summary>
-/// Пути конфиг-файлов (инъекция в страницы UI: настройки, диагностика).
-/// Конфиги — источник истины; UI читает/пишет их и горячо применяет.
+/// Пути конфиг-файлов и host-каталогов (инъекция в страницы UI: настройки,
+/// диагностика). Конфиги — источник истины; UI читает/пишет их и горячо
+/// применяет. <see cref="RepoRoot"/> — корень репозитория харнесса (дефолтный
+/// старт пикера папки проекта, PROJECTS.md «Рабочая папка»).
 /// </summary>
 public sealed record ConfigPaths(
+    string RepoRoot,
     string ConfigDirectory,
     string ProfilesDirectory,
     string ServersFile,

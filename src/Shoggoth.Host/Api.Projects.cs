@@ -29,10 +29,18 @@ public static partial class Api
 
         app.MapPost("/api/projects", (CreateProjectRequest request) =>
         {
-            var container = projects.Create(request.Name);
-            return Results.Created(
-                $"/api/projects/{container.Project.Id}",
-                ProjectView.From(projects, container));
+            try
+            {
+                var container = projects.Create(request.Name, request.WorkDir);
+                return Results.Created(
+                    $"/api/projects/{container.Project.Id}",
+                    ProjectView.From(projects, container));
+            }
+            catch (InvalidOperationException ex)
+            {
+                // Битый путь папки — 400, проект не создан.
+                return Results.BadRequest(ex.Message);
+            }
         });
 
         app.MapPost("/api/projects/{id}/switch", (string id) =>
@@ -50,6 +58,23 @@ public static partial class Api
             return projects.Rename(id, request.Name.Trim())
                 ? Results.Ok(new { ok = true })
                 : Results.NotFound();
+        });
+
+        // Папка проекта (PROJECTS.md «Рабочая папка»): где проект «херачит».
+        // Путь должен существовать (битый путь — 400, не 500). Пустая строка
+        // снимает папку.
+        app.MapPut("/api/projects/{id}/workdir", (string id, SetWorkDirRequest request) =>
+        {
+            try
+            {
+                return projects.SetWorkDir(id, request.Path)
+                    ? Results.Ok(new { ok = true })
+                    : Results.NotFound();
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.BadRequest(ex.Message);
+            }
         });
 
         app.MapDelete("/api/projects/{id}", async (string id) =>

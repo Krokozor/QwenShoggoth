@@ -251,15 +251,23 @@ public sealed class AgentLoop
             var batch = new List<BatchResult>();
             var lastCsEditorIndex = -1;
 
-            // Сервис диагностики — один раз на батч. Дом не инициализирован
-            // (прямой запуск цикла без InitializeHome) — диагностика недоступна,
-            // ход не роняем (best-effort, ROSLYN.md «Отказоустойчивость»).
+            // Сервис диагностики — один раз на батч. ROSLYN.md волна 4: цель
+            // резолвится через per-agent трек (csharp.json в папке данных
+            // агента): есть трек — диагностируем трекаемый проект (ошибки по
+            // всему его солюшену, как QP EditDiagnostics); нет трека + home —
+            // домашний солюшен; нет трека + внешний WorkDir — честная ошибка
+            // (Service=null, диагностика пропускается, без fallback на дом).
+            // RoslynTarget не прокинут — домашний солюшен (прежнее поведение).
+            // Дом не инициализирован (прямой запуск без InitializeHome) —
+            // диагностика недоступна, ход не роняем (best-effort, ROSLYN.md).
             RoslynService? roslyn = null;
             if (request.Roslyn is { Enabled: true })
             {
                 try
                 {
-                    roslyn = request.RoslynHome ?? RoslynService.Shared;
+                    roslyn = request.RoslynTarget is { } roslynTarget
+                        ? roslynTarget.Resolve(request.Context).Service
+                        : request.RoslynHome ?? RoslynService.Shared;
                 }
                 catch (InvalidOperationException)
                 {
@@ -437,10 +445,10 @@ public sealed class AgentLoop
 
                 // ROSLYN.md: результат буферизуется — диагностика приклеится к
                 // последнему .cs-эдитору до flush (AutoCap применяется к объединению
-                // на flush'е). Кандидат — только правка ВНУТРИ домашнего солюшена
-                // («Скоуп: только домашний солюшен»): .cs во worktree внешнего
-                // проекта домашний солюшен не трогает — чужие ошибки солюшена к
-                // такой правке прилипать не должны, и workspace зря не грузится.
+                // на flush'е). Кандидат — правка ВНУТРИ цели диагностики (волна 4:
+                // трекаемый проект либо домашний солюшен, см. Resolve выше): .cs
+                // вне цели чужих ошибок не даёт — к такой правке диагностика не
+                // прилипает, и workspace зря не грузится.
                 if (roslyn is not null
                     && request.Context.CsEditsInBatch.Count > editsBefore
                     && roslyn.ContainsSourceFile(request.Context.CsEditsInBatch[^1]))

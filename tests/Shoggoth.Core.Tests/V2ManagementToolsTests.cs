@@ -318,4 +318,70 @@ public class V2ManagementToolsTests : IDisposable
         Assert.Contains("Fix login 401", message.Text);
         Assert.Contains("Card folder:", message.Text);
     }
+
+    // ── set_project_workdir (PROJECTS.md «Рабочая папка») ────────────────────
+
+    [Fact]
+    public async Task SetProjectWorkDir_SetsFolder()
+    {
+        string? capturedPath = null;
+        var tool = new SetProjectWorkDirTool((id, path) =>
+        {
+            capturedPath = path;
+            return true;
+        });
+
+        var result = await tool.ExecuteAsync("{\"path\":\"V:/Projects/Game\"}", Ctx());
+
+        Assert.Contains("Project root folder set to", result);
+        Assert.Equal("V:/Projects/Game", capturedPath);
+    }
+
+    [Fact]
+    public async Task SetProjectWorkDir_EmptyClears()
+    {
+        string? capturedPath = "not-set";
+        var tool = new SetProjectWorkDirTool((id, path) =>
+        {
+            capturedPath = path;
+            return true;
+        });
+
+        var result = await tool.ExecuteAsync("{\"path\":\"\"}", Ctx());
+
+        Assert.Contains("cleared", result);
+        Assert.Equal("", capturedPath);
+    }
+
+    [Fact]
+    public async Task SetProjectWorkDir_ProjectNotFound_Error()
+    {
+        var tool = new SetProjectWorkDirTool((id, path) => false);
+
+        var result = await tool.ExecuteAsync("{\"path\":\"V:/x\"}", Ctx());
+
+        Assert.StartsWith("Error", result);
+    }
+
+    [Fact]
+    public async Task SetProjectWorkDir_BadPath_Error()
+    {
+        var tool = new SetProjectWorkDirTool((id, path) =>
+            throw new InvalidOperationException("Папка проекта не существует: " + path));
+
+        var result = await tool.ExecuteAsync("{\"path\":\"V:/nope\"}", Ctx());
+
+        Assert.StartsWith("Error", result);
+        Assert.Contains("не существует", result);
+    }
+
+    [Fact]
+    public async Task SetProjectWorkDir_NoDelegate_Error()
+    {
+        var tool = new SetProjectWorkDirTool(null);
+
+        var result = await tool.ExecuteAsync("{\"path\":\"V:/x\"}", Ctx());
+
+        Assert.StartsWith("Error", result);
+    }
 }

@@ -340,7 +340,7 @@ builder.Services.AddSingleton<SlotManager>(services => new SlotManager(
         }
     }, modelProfiles: modelProfiles));
 builder.Services.AddSingleton(new ConfigPaths(
-    configDirectory, profilesDir, serversFile, reposFile, toolsFile, dataDirectory, backgroundFile,
+    repoRoot, configDirectory, profilesDir, serversFile, reposFile, toolsFile, dataDirectory, backgroundFile,
     settingsFile, mcpFile, browserFile, roslynFile, serverPreferenceFile, serverStatesFile, toolbarFile));
 // Единая точка toggle'а «включён в маршрутизацию» (виджет + настройки зовут только
 // его) + навешивание сохранённого Enabled на гейтвеевые эндпоинты при создании.
@@ -500,6 +500,11 @@ ProjectContainer Factory(
         // D-15 (волна 4): сбой чтения — предупреждение, а не падение старта хоста.
         message => Console.Error.WriteLine($"[pinned] {message}"));
 
+    // Цель Roslyn-диагностики (ROSLYN.md волна 4): per-agent трек C#-проекта
+    // либо домашний солюшен. Один экземпляр на проект — тулзы и батч-диагностика
+    // AgentLoop резолвят цель на каждый вызов/батч (состояние не копится).
+    var roslynTarget = new Shoggoth.Core.Tools.Roslyn.RoslynToolTarget(RoslynService.Shared);
+
     var supervisor = new AgentSupervisor(
         toolRegistry,
         events,
@@ -511,7 +516,12 @@ ProjectContainer Factory(
         roslynOptions: roslynOptions,
         multimodal: multimodal,
         pinnedFiles: pinned,
-        browserHub: browserHub);
+        browserHub: browserHub,
+        // Папка проекта (PROJECTS.md «Рабочая папка»): живой провайдер читает
+        // Project.WorkDir (тот же объект, что в контейнере) — контекст «работаем
+        // тут» + WorkDir агента по умолчанию.
+        projectWorkDir: () => project.WorkDir,
+        roslynTarget: roslynTarget);
     supervisor.ServerPreference = serverPreferenceOptions;
     supervisor.Attention = attention;
     // NOTIFICATIONS: ошибка закрытия browser-вкладки — в глобальную панель.
@@ -593,7 +603,23 @@ ProjectContainer Factory(
 
     ProjectContainer? owner = null;
     ManagementTools.RegisterAll(toolRegistry, v2Kanban, supervisor, pinned);
-    Shoggoth.Core.Tools.Management.V2ManagementTools.RegisterAll(toolRegistry, v2Kanban, supervisor);
+    // set_project_workdir (PROJECTS.md «Рабочая папка»): директор задаёт корень
+    // проекта. Резолвит проект агента через late-bound реестр (projectsHolder
+    // присваивается на бутстрапе; к моменту вызова тулзы он уже жив).
+    // Единственный писатель — ProjectRegistry.SetWorkDir (валидация + персист +
+    // событие в UI).
+    Func<AgentId, string, bool> setProjectWorkDir = (agentId, path) =>
+    {
+        var registry = projectsHolder;
+        if (registry is null)
+        {
+            return false;
+        }
+
+        var container = registry.FindByAgent(agentId);
+        return container is not null && registry.SetWorkDir(container.Project.Id, path);
+    };
+    Shoggoth.Core.Tools.Management.V2ManagementTools.RegisterAll(toolRegistry, v2Kanban, supervisor, setProjectWorkDir);
     ShelfTools.RegisterAll(toolRegistry, supervisor);
     FileTools.RegisterAll(toolRegistry, toolLimits);
     toolRegistry.Register(new OutputSearch(agents));
@@ -623,7 +649,7 @@ ProjectContainer Factory(
     // ROSLYN.md волны 2-3: тулзы анализа/рефакторинга C#-кода (полка
     // ToolGroup.Roslyn). Цель — per-agent трек (внешние проекты/worktrees)
     // либо домашний солюшен (InitializeHome выше, пиннутый инстанс).
-    RoslynTools.RegisterAll(toolRegistry, new RoslynToolTarget(RoslynService.Shared), toolLimits);
+    RoslynTools.RegisterAll(toolRegistry, roslynTarget, toolLimits);
 
     ShellTools.RegisterAll(toolRegistry, toolLimits, shellService, detachedManager);
     if (OperatingSystem.IsWindows())

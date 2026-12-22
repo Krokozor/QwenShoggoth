@@ -1,4 +1,5 @@
 using System.Text;
+using Shoggoth.Core.Agents;
 using Shoggoth.Core.BoardV2;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
@@ -18,7 +19,8 @@ public static class V2ManagementTools
     public static void RegisterAll(
         InMemoryToolRegistry registry,
         V2KanbanService kanban,
-        AgentSupervisor? supervisor = null)
+        AgentSupervisor? supervisor = null,
+        Func<AgentId, string, bool>? setProjectWorkDir = null)
     {
         registry.Register(new CreateTaskV2Tool(kanban));
         registry.Register(new ListTasksV2Tool(kanban));
@@ -27,6 +29,7 @@ public static class V2ManagementTools
         registry.Register(new TaskHistoryV2Tool(kanban));
         registry.Register(new MyTaskV2Tool(kanban));
         registry.Register(new TaskTodoV2Tool(kanban));
+        registry.Register(new SetProjectWorkDirTool(setProjectWorkDir));
     }
 
     internal static string DisplayId(int id) => $"T-{id}";
@@ -644,6 +647,60 @@ public sealed class TaskTodoV2Tool(V2KanbanService kanban) : ITool
                 default:
                     return Task.FromResult($"Error: unknown action '{args.Action}' (valid: add, close)");
             }
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Task.FromResult($"Error: {ex.Message}");
+        }
+    }
+}
+
+/// <summary>
+/// Задать корень проекта (PROJECTS.md «Рабочая папка»): папка, где команда
+/// «херачит». Директор указывает её один раз — все агенты проекта видят её в
+/// системном промпте и работают вокруг неё по умолчанию (явный set_workdir
+/// агента важнее). Путь должен существовать (тулза папки не создаёт). Пустая
+/// строка снимает папку. Резолвит проект агента через late-bound реестр,
+/// единственный писатель — ProjectRegistry.SetWorkDir.
+/// </summary>
+[Tool(ToolNames.SetProjectWorkDir,
+    "Set the project's root folder — where the team works. The folder must already " +
+    "exist (this tool does not create it). Every agent of the project sees it in its " +
+    "system prompt and uses it as its working directory by default (an agent's own " +
+    "set_workdir takes precedence). Pass an empty string to clear the project folder. " +
+    "Use when the project's code lives in a specific folder and the team should work there.")]
+public sealed class SetProjectWorkDirTool(Func<AgentId, string, bool>? setProjectWorkDir) : ITool
+{
+    public sealed class Args
+    {
+        [ToolParameter("Absolute path of the project folder (must exist). Empty string clears it.", Required = true)]
+        public string Path { get; set; } = string.Empty;
+    }
+
+    public ToolDefinition Definition { get; } = ToolSchema.From<SetProjectWorkDirTool>();
+
+    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    {
+        if (setProjectWorkDir is null)
+        {
+            return Task.FromResult("Error: project folder is not available in this context.");
+        }
+
+        try
+        {
+            using var document = ToolArguments.Parse(argumentsJson);
+            var args = ToolBinding.Bind<Args>(document);
+            var path = args.Path ?? string.Empty;
+
+            if (!setProjectWorkDir(context.AgentId, path))
+            {
+                return Task.FromResult("Error: project not found for this agent.");
+            }
+
+            return Task.FromResult(string.IsNullOrWhiteSpace(path)
+                ? "Project folder cleared — agents no longer have a default working directory."
+                : $"Project root folder set to: {path}. All project agents see it in their " +
+                  "prompt and work around it by default (relative paths and shell resolve from it).");
         }
         catch (InvalidOperationException ex)
         {

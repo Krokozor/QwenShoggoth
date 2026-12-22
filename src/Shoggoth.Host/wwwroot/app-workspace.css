@@ -1254,6 +1254,10 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    /* Флекс-колонка списка НЕ сжимает записи при переполнении (иначе при
+       десятках папок/файлов они липнут в полоски по ~8px вместо скролла):
+       держим естественную высоту, прокрутку даёт overflow-y списка. */
+    flex-shrink: 0;
 }
 
 .pin-modal-entry:hover { background: var(--panel-2); }
@@ -1287,6 +1291,62 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     white-space: nowrap;
     color: var(--muted);
 }
+
+/* --- Пикер папки (FolderPickerModal): полноширинный список + крошки + фильтр --- */
+
+/* Список на всю ширину: в отличие от PinFileModal здесь нет колонки превью —
+   иначе правая половина модалки пуста (ужаление 320px от файла-пикера). */
+.folder-picker .pin-modal-list {
+    width: auto;
+    flex: 1;
+    border-right: none;
+}
+
+/* Хлебные крошки пути: клик по сегменту входит в него. */
+.fp-crumbs {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-wrap: wrap;
+    padding: 8px 14px 0;
+}
+
+.fp-crumb {
+    background: none;
+    border: none;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
+    padding: 2px 5px;
+    border-radius: 4px;
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.fp-crumb:hover { background: var(--panel-2); text-decoration: underline; }
+
+.fp-crumb-sep {
+    color: var(--muted);
+    padding: 0 1px;
+    user-select: none;
+}
+
+/* Фильтр по имени — срезает длинный листинг (V:\ с десятками папок). */
+.fp-filter {
+    width: 190px;
+    flex-shrink: 0;
+    margin-left: auto;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 8px;
+    font: inherit;
+}
+
+.fp-filter:focus { outline: none; border-color: var(--accent); }
 
 /* --- Видимость компакции (слои L1/L2/L3): баннер, live-превью, панель памяти --- */
 
