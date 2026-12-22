@@ -4,7 +4,6 @@ using System.Net.WebSockets;
 using System.Text;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Background;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Browser;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
@@ -18,7 +17,6 @@ using Shoggoth.Core.Todo;
 using Shoggoth.Core.Tools;
 using Shoggoth.Core.Tools.Images;
 using Shoggoth.Core.Security;
-using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
 namespace Shoggoth.Host;
 
