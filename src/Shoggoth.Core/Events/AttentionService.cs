@@ -98,18 +98,6 @@ public sealed class AttentionService
 
                         break;
                     }
-                    case DomainEventTypes.DecisionAsked:
-                    {
-                        var d = JsonSerializer.Deserialize<HumanDecision>(
-                            ev.PayloadJson, DomainJson.Options);
-                        if (d is not null)
-                        {
-                            var snippet = d.Request?.Questions is { Length: > 0 } qs ? qs[0].Question : "";
-                            Add(d.Agent, AttentionSignalKind.Question, ev.Timestamp, snippet, notify: false);
-                        }
-
-                        break;
-                    }
                     case DomainEventTypes.AgentTurnFailed:
                     {
                         var p = JsonSerializer.Deserialize<TurnFailedPayload>(

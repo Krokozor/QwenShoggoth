@@ -1,4 +1,3 @@
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Tools;
 
@@ -16,7 +15,7 @@ public static class TerminalTools
     public const string SendMessage = ToolNames.SendMessage;
 
     public static bool IsTerminal(string name) =>
-        name is SendMessage or ToolNames.AskHuman;
+        name == SendMessage;
 
     /// <summary>Определения, рекламируемые модели помимо реестра тулз.</summary>
     public static IReadOnlyList<ToolDefinition> Definitions { get; } =
@@ -32,50 +31,6 @@ public static class TerminalTools
                           "text of the turn is routed to them automatically.",
             ParametersJsonSchema =
                 """{"type":"object","properties":{"to":{"type":"string","description":"Recipient: agent id, name, or «agent:{id}»"},"text":{"type":"string","description":"Message text"}},"required":["to","text"]}""",
-        },
-        new()
-        {
-            Name = ToolNames.AskHuman,
-            Description = "Director only. Ask the human one or more questions (a survey). " +
-                $"Each question has a short header, the question text, and {AskHumanPayload.MinOptions}-{AskHumanPayload.MaxOptions} options with a label " +
-                "and an optional description; set multiple=true to allow picking several options. " +
-                "Put your recommendation and the consequences into the question text or option " +
-                "descriptions. The turn ends. The answers - or an explicit refusal - arrive in your " +
-                "inbox; use them to plan (create/update cards as needed). Do not treat the decision " +
-                "as made until the answer arrives.",
-            // Лимиты — из AskHumanPayload (единый источник со валидатором),
-            // иначе схема и валидатор разъедутся.
-            ParametersJsonSchema = $$"""
-                {
-                  "type":"object",
-                  "properties":{
-                    "questions":{
-                      "type":"array","minItems":{{AskHumanPayload.MinQuestions}},"maxItems":{{AskHumanPayload.MaxQuestions}},
-                      "items":{
-                        "type":"object",
-                        "properties":{
-                          "header":{"type":"string","maxLength":{{AskHumanPayload.HeaderMaxChars}}},
-                          "question":{"type":"string","maxLength":{{AskHumanPayload.QuestionMaxChars}}},
-                          "options":{
-                            "type":"array","minItems":{{AskHumanPayload.MinOptions}},"maxItems":{{AskHumanPayload.MaxOptions}},
-                            "items":{
-                              "type":"object",
-                              "properties":{
-                                "label":{"type":"string","maxLength":{{AskHumanPayload.LabelMaxChars}}},
-                                "description":{"type":"string","maxLength":{{AskHumanPayload.OptionDescriptionMaxChars}}}
-                              },
-                              "required":["label"]
-                            }
-                          },
-                          "multiple":{"type":"boolean"}
-                        },
-                        "required":["header","question","options"]
-                      }
-                    }
-                  },
-                  "required":["questions"]
-                }
-                """,
         },
     ];
 }

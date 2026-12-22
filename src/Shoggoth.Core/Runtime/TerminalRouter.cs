@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Tools;
 using Shoggoth.Core.Events;
@@ -30,11 +29,8 @@ public sealed class TerminalRouter
     private readonly AgentInbox _inbox;
     private readonly IEventLog _events;
 
-    private readonly KanbanService _kanban;
-
-    public TerminalRouter(AgentInbox inbox, IEventLog events, KanbanService kanban)
+    public TerminalRouter(AgentInbox inbox, IEventLog events)
     {
-        _kanban = kanban;
         _inbox = inbox;
         _events = events;
     }
@@ -42,14 +38,6 @@ public sealed class TerminalRouter
     /// <summary>Маршрутизация терминальных тулз (DESIGN.md §4.3, §7).</summary>
     public void RouteTerminal(AgentSession session, TerminalToolCalledEvent called)
     {
-        if (called.Name == ToolNames.AskHuman)
-        {
-            if (!ToolPolicy.IsTerminalAllowed(session.Profile, called.Name))
-                throw new InvalidOperationException("Запрос решения доступен только директору.");
-            _kanban.AskHuman(session.Agent.Id, called.ArgumentsJson);
-            return;
-        }
-
         if (called.Name != TerminalTools.SendMessage)
         {
             return;

@@ -289,22 +289,6 @@ public sealed class AgentLoop
                         continue;
                     }
 
-                    // Кривые аргументы ask_human — ошибка как результат тулзы (модель
-                    // увидит её и исправится), а не смерть хода: терминал маршрутизируется
-                    // только с валидным опросником. Тот же паттерн, что и denial выше.
-                    if (call.Name == ToolNames.AskHuman
-                        && AskHumanPayload.Validate(call.ArgumentsJson) is { } invalid)
-                    {
-                        batch.Add(new BatchResult
-                        {
-                            CallId = call.Id,
-                            CallName = call.Name,
-                            Result = $"Error: {invalid}",
-                            Outcome = CallOutcome.InvalidArguments,
-                        });
-                        continue;
-                    }
-
                     // Плейсхолдер-ответ, чтобы разговор оставался well-formed
                     // (модель видит, что вызов маршрутизирован, а не повис).
                     // Добиваем ВСЕ оставшиеся вызовы батча (волна 2, P1-1):

@@ -7,8 +7,7 @@ namespace Shoggoth.Core.Events;
 /// </summary>
 public static class DomainEventTypes
 {
-    public const string DecisionAsked = "decision.asked";
-    public const string DecisionAnswered = "decision.answered";
+
 
     // ── task.* (канбан, DESIGN.md §6.1) ──────────────────────────────────────
     public const string TaskCreated = "task.created";

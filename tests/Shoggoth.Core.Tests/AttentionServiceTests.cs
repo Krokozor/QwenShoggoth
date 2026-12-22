@@ -47,7 +47,7 @@ public class AttentionServiceTests
     }
 
     [Fact]
-    public void Restore_ReadsFinalReportAndQuestion_FromLog()
+    public void Restore_ReadsFinalReport_FromLog()
     {
         var log = new FakeEventLog();
         log.Append(new DomainEvent
@@ -56,18 +56,6 @@ public class AttentionServiceTests
             Timestamp = DateTimeOffset.UtcNow.AddMinutes(-5),
             PayloadJson = JsonSerializer.Serialize(
                 new { agent = "a1", report = "финальный ответ" }, DomainJson.Options),
-        });
-        log.Append(new DomainEvent
-        {
-            Type = DomainEventTypes.DecisionAsked,
-            Timestamp = DateTimeOffset.UtcNow.AddMinutes(-1),
-            PayloadJson = JsonSerializer.Serialize(
-                new HumanDecision(
-                    Guid.NewGuid(), "a2",
-                    new DecisionRequest([new SurveyQuestion(
-                        "заголовок", "вопрос?",
-                        [new SurveyOption("да", null), new SurveyOption("нет", null)], false)])),
-                DomainJson.Options),
         });
         // Мусор в журнале не должен ронять восстановление.
         log.Append(new DomainEvent
@@ -82,12 +70,9 @@ public class AttentionServiceTests
         service.Restore(log);
 
         Assert.Equal(0, raised); // восстановление молчит — подписчиков ещё нет
-        Assert.Equal(2, service.Items.Count);
+        Assert.Single(service.Items);
         Assert.Equal(AttentionSignalKind.FinalReport, service.Items[0].Kind);
         Assert.Equal("a1", service.Items[0].AgentId);
-        Assert.Equal(AttentionSignalKind.Question, service.Items[1].Kind);
-        Assert.Equal("a2", service.Items[1].AgentId);
-        Assert.Equal("вопрос?", service.Items[1].Snippet);
     }
 
     [Fact]

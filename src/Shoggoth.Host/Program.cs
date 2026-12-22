@@ -477,8 +477,8 @@ ProjectContainer Factory(
 
     var store = new JsonFileStore(projectDir);
     var events = new FileEventLog(store);
-    // USER_ATTENTION (волна 1): буфер сигналов «агент закончил/спрашивает».
-    // Хуки — супервайзер (финальный ответ) и канбан (ask_human); восстановление
+    // USER_ATTENTION (волна 1): буфер сигналов «агент закончил/упал».
+    // Хук — супервайзер (финальный ответ и отказ хода); восстановление
     // из журнала — переживает рестарт хоста.
     var attention = new AttentionService();
     attention.Restore(events);
@@ -487,7 +487,6 @@ ProjectContainer Factory(
     attention.Notifications = notifications;
     var board = new JsonTaskBoard(store);
     var kanban = new KanbanService(board, events);
-    kanban.Attention = attention;
     // KANBAN_V2: параллельная система (KANBAN_V2.md §7) — свои данные в
     // board-v2/, свои тулзы; V1 не трогается.
     var v2Kanban = new Shoggoth.Core.BoardV2.V2KanbanService(

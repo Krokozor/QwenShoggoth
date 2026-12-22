@@ -37,8 +37,7 @@ public static class ToolPolicy
     /// тулзы — примитивы коммуникации, доступны по умолчанию (только DeniedTools).
     /// </summary>
     public static bool IsTerminalAllowed(AgentProfile profile, string toolName) =>
-        (toolName != ToolNames.AskHuman || profile.EffectiveRole == AgentRole.Director)
-        && !profile.DeniedTools.Contains(toolName, StringComparer.OrdinalIgnoreCase);
+        !profile.DeniedTools.Contains(toolName, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Переключение эффективного доступа тулзы (ROLE_TOOL_ACCESS §1): сетка — «умный

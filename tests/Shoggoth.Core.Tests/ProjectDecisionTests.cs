@@ -350,15 +350,11 @@ public sealed class ProjectDecisionTests : IDisposable
     }
 
     [Fact]
-    public async Task SurveyAndMessagesCannotCreateDecisions()
+    public async Task MessagesCannotCreateDecisions()
     {
         var (board, supervisor, events) = Open();
         var task = board.Create("Задача");
         var director = supervisor.Spawn("director", "Директор");
-        board.AskHuman(director,
-            """{"questions":[{"header":"Часовой пояс","question":"Какой?","options":[{"label":"UTC"},{"label":"Местный"}]}]}""");
-        var request = Assert.Single(HumanDecision.Pending(events.Read()));
-        Assert.True(supervisor.AnswerDecision(request.Id, Rule));
         supervisor.Send(director, Rule, "agent:coder");
         var tools = new InMemoryToolRegistry();
         ManagementTools.RegisterAll(tools, board, supervisor, new PinnedFilesService(), new TaskHistoryService(events));
