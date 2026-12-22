@@ -27,9 +27,9 @@ namespace Shoggoth.Host.Components.Pages;
 
 public partial class AgentChat
 {
-    private void OnDraftInput(ChangeEventArgs e)
+    private void OnDraftInput(string? value)
     {
-        draft = e.Value?.ToString() ?? "";
+        draft = value ?? "";
 
         var now = DateTime.UtcNow;
         if (now - _lastDraftSave < DraftSaveInterval)

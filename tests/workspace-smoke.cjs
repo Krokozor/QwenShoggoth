@@ -178,6 +178,39 @@ async function check() {
   // Спавн через API → нода появляется на канве.
   const worker = await api('/api/agents', {name: 'Smoke worker', profileId: 'worker', persistent: true})
   await until(() => run(`!!document.querySelector('.ws-node[data-agent-id="${worker.id}"]')`), 'spawned node')
+
+  // Серия input до первого ответа Blazor не должна сдвигать курсор.
+  // В карточках дополнительно задерживаем восстановление из localStorage.
+  await send('Page.enable')
+  await send('Page.addScriptToEvaluateOnNewDocument', {source:`addEventListener('DOMContentLoaded', () => {
+    const read = window.getItem
+    window.getItem = key => key === 'shoggoth.chat.draft.${worker.id}'
+      ? new Promise(resolve => window.finishDraft = resolve) : read(key)
+  })`})
+  for (const route of ['/agents', '/agents/' + worker.id + '/chat', '/workspace']) {
+    await send('Page.navigate', {url: origin + route})
+    const fullChat = route.endsWith('/chat')
+    const field = `document.querySelector('textarea[data-paste-agent="${worker.id}"]')`
+    await until(() => run(fullChat ? `!!${field}?.__chatPasteRef` : '!!window.finishDraft'), 'composer ' + route)
+    await run(`{
+      const el = ${field}
+      el.focus()
+      for (el.value of ['dt', 'drt', 'drat', 'draft']) el.dispatchEvent(new Event('input', {bubbles:true}))
+      el.setSelectionRange(4, 4)
+      document.querySelector('.project-switcher > button').click()
+    }`)
+    await until(() => run("!!document.querySelector('.project-menu')"), 'project menu')
+    assert.equal(await run(`${field}.selectionStart`), 4, 'Caret moved ' + route)
+    if (fullChat) continue
+    if (route === '/workspace') {
+      await run(`${field}.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}))`)
+      await until(() => run(`${field}.value === ''`), 'sent draft')
+    }
+    await run("window.finishDraft('old draft')")
+    await run("document.querySelector('.project-switcher > button').click()")
+    await until(() => run("!document.querySelector('.project-menu')"), 'menu closed')
+    assert.equal(await run(`${field}.value`), route === '/workspace' ? '' : 'draft', 'Late restore ' + route)
+  }
 }
 
 check().catch(error => {

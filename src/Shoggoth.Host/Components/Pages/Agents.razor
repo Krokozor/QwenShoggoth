@@ -53,7 +53,7 @@ else
             var isCollapsed = collapsed.Contains(id);
             var isFocused = focused == id;
             var ui = Ui(id);
-            <div class="agent-card @(isPinned ? "pinned" : "") @(isFocused ? "focused" : "")"
+            <div @key="id" class="agent-card @(isPinned ? "pinned" : "") @(isFocused ? "focused" : "")"
                  style="margin-left: @(depth * 28)px">
                 <div class="agent-head">
                     <span class="agent-name">
