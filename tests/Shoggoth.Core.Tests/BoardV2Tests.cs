@@ -55,6 +55,51 @@ public class BoardV2Tests : IDisposable
     }
 
     [Fact]
+    public void CardIdForAgent_Projection_TracksAssignUnassign()
+    {
+        var card = _service.Create("Задача", Actors.Human);
+        Assert.Null(_service.CardIdForAgent("agent-7"));
+
+        _service.Assign(card.Id, "agent-7", Actors.Human);
+        Assert.Equal(card.Id, _service.CardIdForAgent("agent-7"));
+
+        _service.Assign(card.Id, null, Actors.Human); // снять назначение
+        Assert.Null(_service.CardIdForAgent("agent-7"));
+    }
+
+    [Fact]
+    public void CardIdForAgent_Projection_ClearedOnUnassignAgent()
+    {
+        var card = _service.Create("Задача", Actors.Human);
+        _service.Assign(card.Id, "agent-7", Actors.Human);
+        Assert.Equal(card.Id, _service.CardIdForAgent("agent-7"));
+
+        _service.UnassignAgent("agent-7"); // kill агента
+        Assert.Null(_service.CardIdForAgent("agent-7"));
+    }
+
+    [Fact]
+    public void CardIdForAgent_Projection_ClearedOnDelete()
+    {
+        var card = _service.Create("Задача", Actors.Human);
+        _service.Assign(card.Id, "agent-7", Actors.Human);
+
+        _service.Delete(card.Id, Actors.Human);
+        Assert.Null(_service.CardIdForAgent("agent-7"));
+    }
+
+    [Fact]
+    public void CardIdForAgent_Projection_RestoredFromStore()
+    {
+        var card = _service.Create("Задача", Actors.Human);
+        _service.Assign(card.Id, "agent-7", Actors.Human);
+
+        // Новый сервис на том же сторе — проекция поднимается из assignments.json.
+        var revived = new V2KanbanService(new JsonV2CardStore(Path.Combine(_root, "board-v2")));
+        Assert.Equal(card.Id, revived.CardIdForAgent("agent-7"));
+    }
+
+    [Fact]
     public void List_ExcludesDeleted_ByDefault()
     {
         var card = _service.Create("Задача", Actors.Human);

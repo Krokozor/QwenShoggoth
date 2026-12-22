@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Shoggoth.Core.Events;
 
 namespace Shoggoth.Core.BoardV2;
@@ -27,6 +28,13 @@ public sealed class V2KanbanService
     private readonly IV2CardStore _store;
     private readonly object _gate = new();
 
+    /// <summary>
+    /// Lock-free проекция «агент → карточка» — read-only зеркало assignments.json.
+    /// Обновляется под <see cref="_gate"/> при каждой смене назначения; чтение
+    /// (<see cref="CardIdForAgent"/>) лока не берёт. Источник правды — assignments.json.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, int> _agentTask = new();
+
     /// <summary>Доска изменилась (создание/перемещение/назначение/удаление/описание/
     /// todo/вложения) — для live-UI (LiveHub подписывается и перерисовывает страницы).
     /// Событие поднимается ВНЕ лока мутации (паттерн D-8, как у V1-канбана).</summary>
@@ -40,7 +48,11 @@ public sealed class V2KanbanService
     /// </summary>
     public Action<string, string>? NotifyAssigneeOfDeletion { get; set; }
 
-    public V2KanbanService(IV2CardStore store) => _store = store;
+    public V2KanbanService(IV2CardStore store)
+    {
+        _store = store;
+        RebuildAgentTaskLocked(_store.LoadAssignments());
+    }
 
     /// <summary>Создать карточку. Description обязательна; Title опциональна.</summary>
     public V2Card Create(string description, string actor, string? title = null)
@@ -396,18 +408,14 @@ public sealed class V2KanbanService
     }
 
     /// <summary>
-    /// Карточка, назначенная агенту, или `null`. Для `my_task_v2`: агент по
-    /// своему id спрашивает у канбана «что у меня» — единственный источник
-    /// правды «кому какая карточка» (KANBAN_V2.md §3). Считаем, что у агента
-    /// одна карточка; если вдруг несколько — возвращается первая.
+    /// Карточка, назначенная агенту, или `null`. Для `my_task_v2` и всех, кто
+    /// спрашивает «какая задача у агента»: единственный источник правды «кому
+    /// какая карточка» (KANBAN_V2.md §3). Читает lock-free проекцию — лока не
+    /// берёт. Считаем, что у агента одна карточка; если вдруг несколько —
+    /// возвращается первая.
     /// </summary>
-    public int? CardIdForAgent(string agentId)
-    {
-        lock (_gate)
-        {
-            return _store.LoadAssignments().FirstOrDefault(a => a.AgentId == agentId)?.CardId;
-        }
-    }
+    public int? CardIdForAgent(string agentId) =>
+        _agentTask.TryGetValue(agentId, out var cardId) ? cardId : null;
 
     /// <summary>Абсолютный путь к папке карточки — агенту нужна ссылка на вложения.</summary>
     public string CardFolderPath(int id) => _store.GetCardDir(id);
@@ -489,6 +497,7 @@ public sealed class V2KanbanService
             }
 
             _store.SaveAssignments(assignments);
+            RebuildAgentTaskLocked(assignments);
             TouchLocked(card);
             _store.Save(card);
             AppendJournalLocked(id, string.IsNullOrWhiteSpace(agentId) ? "unassigned" : "assigned",
@@ -548,6 +557,7 @@ public sealed class V2KanbanService
 
             assignments.RemoveAll(a => a.AgentId == agentId);
             _store.SaveAssignments(assignments);
+            RebuildAgentTaskLocked(assignments);
 
             foreach (var cardId in affected)
             {
@@ -587,6 +597,7 @@ public sealed class V2KanbanService
             assignee = assignments.FirstOrDefault(a => a.CardId == id)?.AgentId;
             assignments.RemoveAll(a => a.CardId == id);
             _store.SaveAssignments(assignments);
+            RebuildAgentTaskLocked(assignments);
             card.DeletedAt = DateTimeOffset.UtcNow;
             card.DeletedBy = actor;
             TouchLocked(card);
@@ -605,6 +616,15 @@ public sealed class V2KanbanService
         }
 
         return card.Snapshot();
+    }
+
+    private void RebuildAgentTaskLocked(IEnumerable<CardAssignment> assignments)
+    {
+        _agentTask.Clear();
+        foreach (var a in assignments)
+        {
+            _agentTask.TryAdd(a.AgentId, a.CardId); // первый выигрывает — семантика CardIdForAgent
+        }
     }
 
     private V2Card RequireAliveLocked(int id)
