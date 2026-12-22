@@ -1,6 +1,5 @@
 @page "/tasks/{TaskId}"
 @inject ProjectRegistry Projects
-@inject IGitService Git
 @inject LiveHub Hub
 @inject NavigationManager Nav
 @implements IDisposable
@@ -12,10 +11,6 @@
     private KanbanService Board => Proj.Kanban;
 
     private AgentSupervisor Supervisor => Proj.Supervisor;
-
-    private ReviewService Review => Proj.Review;
-
-    private GitWorkspace Workspace => Proj.Git;
 
     private TaskDescriptionService Descriptions => Proj.Descriptions;
 
@@ -37,29 +32,7 @@ else
         {
             <span class="badge badge-agent">исполнитель: @assignee.Value</span>
         }
-        <span class="badge">policy: @card.MergePolicy</span>
-        @if (card.Repo is not null)
-        {
-            <span class="badge">repo: @card.Repo</span>
-        }
     </div>
-
-    @if (Proj.Specifications?.Snapshot is { } spec && spec.Linked(card))
-    {
-        <section class="panel">
-            <h2>Спецификации</h2>
-            @foreach (var node in spec.Document.Nodes.Where(n => n.TaskIds.Contains(card.Id)))
-            {
-                <p><a href="@($"/specifications?id={Uri.EscapeDataString(node.Id)}")">@node.Id · @node.Title</a>
-                    · редакция @spec.Versions[node.Id].Revision
-                    @foreach (var test in node.Tests.Where(t => t.TaskId == card.Id))
-                    {
-                        <br /><span><code>@test.Test</code> · для сравнения выбран @test.File</span>
-                    }
-                </p>
-            }
-        </section>
-    }
 
     <h2>Описание</h2>
     <div class="panel">
@@ -138,35 +111,7 @@ else
             }
         </select>
         <button class="btn" @onclick="Assign">Назначить</button>
-
-        @if (card.Status == TaskStatus.Review)
-        {
-            <button class="btn btn-primary" @onclick="Approve">Approve</button>
-            <input @bind="reviewComments" placeholder="Комментарии (для reject)" />
-            <button class="btn btn-danger" disabled="@returning" @onclick="Reject">Вернуть на доработку (@notes.Count)</button>
-            <button class="btn" @onclick="Merge">Смерджить (ручной мердж)</button>
-        }
-
-        @if (Workspace.ResolveRepo(card.Repo) is { } repo)
-        {
-            @if (ReviewDiff.ForAgent(card, Workspace.ProjectId) is { } agentDiff)
-            {
-                <button class="btn" @onclick="() => ShowDiff(repo, agentDiff)">Diff исполнителя → задача</button>
-            }
-            <button class="btn" @onclick="() => ShowDiff(repo, ReviewDiff.ForTask(card, repo.BaseBranch, Workspace.ProjectId))">
-                Diff задачи → @repo.BaseBranch
-            </button>
-        }
-        else
-        {
-            <span class="muted">Diff недоступен: репозиторий не настроен (config/repos.json)</span>
-        }
     </div>
-
-    @if (card.Status == TaskStatus.Review && Workspace.ResolveRepo(card.Repo) is { } checkRepo)
-    {
-        <MergeCheckPanel @key="(Proj, card.Id, checkRepo)" Project="Proj" TaskId="@card.Id" Repo="checkRepo" />
-    }
 
     <h2>Правка</h2>
     <div class="panel">
@@ -204,83 +149,6 @@ else
         <div class="message">@actionMessage</div>
     }
 
-    @if (notes.Count > 0)
-    {
-        <section class="panel">
-            <h3>Замечания для исполнителя · @notes.Count</h3>
-            @foreach (var note in notes)
-            {
-                <pre class="diff">@note.Describe()</pre>
-                <button class="btn" disabled="@returning" @onclick="() => notes.Remove(note)">Удалить замечание</button>
-            }
-            <button class="btn" disabled="@returning" @onclick="Reject">Вернуть все замечания одной порцией</button>
-        </section>
-    }
-    @if (snapshot is not null)
-    {
-        <DiffPanel @key="snapshot" Snapshot="snapshot" CanComment="@(card.Status == TaskStatus.Review && card.Assignee is not null && !returning && notes.Count < 20)"
-                   Added="note => notes.Add(note)" />
-    }
-
-    <h2>Git задачи</h2>
-    <div class="toolbar">
-        <button class="btn" @onclick="LoadGitInfo">Обновить git</button>
-        <button class="btn" disabled="@trialMerging" @onclick="TrialMerge">
-            @(trialMerging ? "Пробный мердж…" : "Пробный мердж")
-        </button>
-    </div>
-
-    @if (gitInfo is not null)
-    {
-        <h3 class="muted">Коммиты ветки задачи (@gitInfo.Commits.Count)</h3>
-        @if (gitInfo.Commits.Count == 0)
-        {
-            <p class="muted">Ветки задачи нет или в ней нет коммитов сверх base.</p>
-        }
-        else
-        {
-            <ul class="commit-list">
-                @foreach (var commit in gitInfo.Commits)
-                {
-                    <li><code>@commit</code></li>
-                }
-            </ul>
-        }
-
-        <h3 class="muted">Незакоммиченные изменения (@gitInfo.Uncommitted.Count)</h3>
-        @if (gitInfo.Uncommitted.Count == 0)
-        {
-            <p class="muted">Чисто (или worktree задачи не создан).</p>
-        }
-        else
-        {
-            <ul class="commit-list">
-                @foreach (var change in gitInfo.Uncommitted)
-                {
-                    <li><code>@change</code></li>
-                }
-            </ul>
-        }
-    }
-
-    @if (trialResult is not null)
-    {
-        <div class="message">
-            <strong>@(trialResult.Clean ? "✓ Мердж чистый"
-                : trialResult.Conflicts.Count > 0 ? "✗ Конфликты" : "Проверка не выполнена")</strong>
-            — @trialResult.Message
-            @if (trialResult.Conflicts.Count > 0)
-            {
-                <ul class="commit-list">
-                    @foreach (var conflict in trialResult.Conflicts)
-                    {
-                        <li><code>@conflict</code></li>
-                    }
-                </ul>
-            }
-        </div>
-    }
-
     <AttentionReplay @key="(Proj, card.Id)" Project="Proj" Card="card" />
 
     <h2>Журнал карточки</h2>
@@ -298,74 +166,13 @@ else
     private TaskCard? card;
     private string statusChoice = "";
     private string assigneeChoice = "";
-    private string reviewComments = "";
     private string moveReason = "";
     private string? actionMessage;
-    private readonly List<DiffNote> notes = [];
-    private DiffSnapshot? snapshot;
-    private int diffRequest;
-    private bool returning;
-
-    private sealed record GitInfo(IReadOnlyList<string> Commits, IReadOnlyList<string> Uncommitted);
-
-    private GitInfo? gitInfo;
-    private ReviewService.TrialMergeResult? trialResult;
-    private bool trialMerging;
 
     // Кэш журнала карточки: полный перебор events.jsonl на каждый рендер —
     // дорого; инвалицируем по Hub.Changed + throttle как страховка.
     private List<TaskHistoryEntry>? historyCache;
     private DateTime historyCachedAt = DateTime.MinValue;
-
-    private async Task LoadGitInfo()
-    {
-        if (card is null) return;
-        var repo = Workspace.ResolveRepo(card.Repo);
-        if (repo is null)
-        {
-            actionMessage = "Репозиторий не настроен (config/repos.json)";
-            return;
-        }
-
-        var branch = GitWorkspace.GetTaskBranch(card.Id, Workspace.ProjectId);
-        var log = await Git.RunAsync(
-            repo.Path, ["log", $"{repo.BaseBranch}..{branch}", "--oneline", "-20"]);
-        var commits = log.Success
-            ? log.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                .Select(line => line.Trim())
-                .ToList()
-            : [];
-
-        var uncommitted = new List<string>();
-        var taskWorktree = Workspace.GetTaskWorktreePath(card.Id);
-        if (Directory.Exists(taskWorktree))
-        {
-            var status = await Git.RunAsync(taskWorktree, ["status", "--porcelain"]);
-            if (status.Success)
-            {
-                uncommitted = status.Output
-                    .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                    .Select(line => line.Trim())
-                    .ToList();
-            }
-        }
-
-        gitInfo = new GitInfo(commits, uncommitted);
-    }
-
-    private async Task TrialMerge()
-    {
-        if (card is null) return;
-        trialMerging = true;
-        try
-        {
-            trialResult = await Review.TrialMergeAsync(card.Id);
-        }
-        finally
-        {
-            trialMerging = false;
-        }
-    }
 
     // Поля формы правки (заполняются один раз при инициализации,
     // чтобы live-обновления карточки не затирали ввод человека).
@@ -378,7 +185,6 @@ else
     protected override void OnInitialized()
     {
         Hub.Changed += OnChanged;
-        if (Proj.Specifications != null) Proj.Specifications.Changed += OnChanged;
     }
 
     private string? loadedTaskId;
@@ -396,12 +202,8 @@ else
     {
         if (loadedTaskId == TaskId) return;
         loadedTaskId = TaskId;
-        notes.Clear();
-        assigneeChoice = reviewComments = moveReason = beautifyInstruction = "";
+        assigneeChoice = moveReason = beautifyInstruction = "";
         beautifyMessage = null;
-        ClearDiff();
-        gitInfo = null;
-        trialResult = null;
         historyCache = null;
         actionMessage = null;
         card = Board.Find(TaskId);
@@ -587,12 +389,6 @@ else
             && previous.AcceptanceCriteria == editAcceptance;
         card = Board.Find(TaskId);
         if (unchanged) LoadEditFields();
-        if (previous?.Assignee != card?.Assignee || previous?.Status != card?.Status || previous?.Repo != card?.Repo)
-        {
-            notes.Clear();
-            reviewComments = "";
-            ClearDiff();
-        }
         historyCache = null; // событие канбана/агента — скорее всего, есть новое
         RefreshVersions();
         StateHasChanged();
@@ -601,7 +397,6 @@ else
     public void Dispose()
     {
         Hub.Changed -= OnChanged;
-        if (Proj.Specifications != null) Proj.Specifications.Changed -= OnChanged;
     }
 
     private void MoveStatus()
@@ -649,72 +444,6 @@ else
         catch (InvalidOperationException ex)
         {
             actionMessage = $"Не удалось назначить: {ex.Message}";
-        }
-    }
-
-    private async Task Approve()
-    {
-        if (!IsCurrent || card is null) return;
-        ClearDiff();
-        var result = await Review.ReviewAsync(card.Id, ReviewVerdict.Approve, null, "human");
-        actionMessage = result.Message;
-    }
-
-    private async Task Reject()
-    {
-        if (!IsCurrent || card is null || returning) return;
-        var target = card;
-        var drafts = notes.ToArray();
-        returning = true;
-        try
-        {
-            if (drafts.Length > 0)
-            {
-                var repo = Workspace.ResolveRepo(target.Repo)
-                    ?? throw new InvalidOperationException("Репозиторий недоступен.");
-                foreach (var note in drafts) await note.RefreshAsync(Git, repo);
-            }
-            if (!IsCurrent || card?.Id != target.Id) return;
-            var text = string.Join("\n\n", drafts.Select(n => n.Describe()).Prepend(reviewComments)
-                .Where(s => !string.IsNullOrWhiteSpace(s)));
-            var result = await Review.ReviewAsync(target.Id, ReviewVerdict.Reject, text, "human",
-                expectedRevision: target.Revision);
-            actionMessage = result.Message;
-            if (result.Success) { notes.Clear(); reviewComments = ""; ClearDiff(); }
-        }
-        catch (InvalidOperationException ex) { actionMessage = ex.Message; }
-        finally { returning = false; }
-    }
-
-    private async Task Merge()
-    {
-        if (!IsCurrent || card is null) return;
-        ClearDiff();
-        var result = await Review.MergeManuallyAsync(card.Id, "human");
-        actionMessage = result.Message;
-    }
-
-    private void ClearDiff()
-    {
-        diffRequest++;
-        snapshot = null;
-    }
-
-    private async Task ShowDiff(RepoConfig repo, ReviewDiff comparison)
-    {
-        ClearDiff();
-        var request = diffRequest;
-        actionMessage = null;
-        try
-        {
-            var next = await DiffSnapshot.LoadAsync(Git, repo, comparison);
-            if (request != diffRequest || !IsCurrent) return;
-            foreach (var note in notes.ToArray()) await note.RefreshAsync(Git, repo);
-            if (request == diffRequest && IsCurrent) snapshot = next;
-        }
-        catch (InvalidOperationException ex)
-        {
-            if (request == diffRequest) actionMessage = ex.Message;
         }
     }
 

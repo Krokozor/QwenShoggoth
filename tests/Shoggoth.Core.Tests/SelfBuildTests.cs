@@ -387,7 +387,7 @@ public class RebuildGateTests : IDisposable
     {
         _supervisor.Spawn("worker", "Worker-1");
 
-        var result = RebuildGate.Check(_supervisor, _kanban);
+        var result = RebuildGate.Check(_supervisor);
 
         Assert.True(result.Ok);
     }
@@ -398,7 +398,7 @@ public class RebuildGateTests : IDisposable
         var id = _supervisor.Spawn("worker", "Worker-1");
         _supervisor.GetSession(id).Agent.State = AgentState.Running;
 
-        var result = RebuildGate.Check(_supervisor, _kanban);
+        var result = RebuildGate.Check(_supervisor);
 
         Assert.False(result.Ok);
         Assert.Contains("Worker-1", result.Reason);
@@ -413,7 +413,7 @@ public class RebuildGateTests : IDisposable
         var id = _supervisor.Spawn("worker", "Worker-1");
         _supervisor.GetSession(id).Agent.State = AgentState.Running;
 
-        var result = RebuildGate.Check(_supervisor, _kanban, id);
+        var result = RebuildGate.Check(_supervisor, id);
 
         Assert.True(result.Ok);
     }
@@ -426,7 +426,7 @@ public class RebuildGateTests : IDisposable
         var id = _supervisor.Spawn("worker", "Worker-1");
         _supervisor.Send(id, "Срочно!");
 
-        var result = RebuildGate.Check(_supervisor, _kanban, id);
+        var result = RebuildGate.Check(_supervisor, id);
 
         Assert.True(result.Ok);
     }
@@ -441,23 +441,11 @@ public class RebuildGateTests : IDisposable
         _supervisor.GetSession(caller).Agent.State = AgentState.Running;
         _supervisor.GetSession(other).Agent.State = AgentState.Running;
 
-        var result = RebuildGate.Check(_supervisor, _kanban, caller);
+        var result = RebuildGate.Check(_supervisor, caller);
 
         Assert.False(result.Ok);
         Assert.Contains("Other", result.Reason);
         Assert.DoesNotContain("Caller", result.Reason);
-    }
-
-    [Fact]
-    public void InProgressTask_Rejected()
-    {
-        var card = _kanban.Create("Задача");
-        _kanban.Move(card.Id, TaskStatus.InProgress, "director");
-
-        var result = RebuildGate.Check(_supervisor, _kanban);
-
-        Assert.False(result.Ok);
-        Assert.Contains(card.Id, result.Reason);
     }
 
     [Fact]
@@ -466,7 +454,7 @@ public class RebuildGateTests : IDisposable
         var id = _supervisor.Spawn("worker", "Worker-1");
         _supervisor.Send(id, "Срочно!");
 
-        var result = RebuildGate.Check(_supervisor, _kanban);
+        var result = RebuildGate.Check(_supervisor);
 
         Assert.False(result.Ok);
         Assert.Contains("Worker-1", result.Reason);
@@ -513,7 +501,7 @@ public class RebuildServiceTests : IDisposable
             SystemPrompt = "Ты — исполнитель.",
         });
 
-        _service = new RebuildService(_repo, _runDir, _runner, _supervisor, _kanban);
+        _service = new RebuildService(_repo, _runDir, _runner, _supervisor);
         _service.TestRetryDelay = TimeSpan.Zero; // пауза ретрая — только в проде
     }
 
@@ -894,7 +882,7 @@ public class RebuildServiceTests : IDisposable
         // keepVersions=1: после ребилда остаётся только свежая версия (old2);
         // pointer указывает на newId (каталога у неё нет — runner фейковый).
         var service = new RebuildService(
-            _repo, _runDir, _runner, _supervisor, _kanban, keepVersions: 1);
+            _repo, _runDir, _runner, _supervisor, keepVersions: 1);
 
         var result = await service.RebuildAsync();
 
@@ -922,7 +910,7 @@ public class RebuildServiceTests : IDisposable
                 : new ProcessResult(true, 0, "", "");
 
         var service = new RebuildService(
-            _repo, _runDir, _runner, _supervisor, _kanban, keepVersions: 1);
+            _repo, _runDir, _runner, _supervisor, keepVersions: 1);
 
         var result = await service.RebuildAsync();
 
@@ -941,7 +929,7 @@ public class RebuildServiceTests : IDisposable
         Directory.CreateDirectory(Path.Combine(snapshotsDir, "20260102-000000-bbbbbbbb"));
 
         var service = new RebuildService(
-            _repo, _runDir, _runner, _supervisor, _kanban, keepVersions: 2);
+            _repo, _runDir, _runner, _supervisor, keepVersions: 2);
 
         var result = await service.RebuildAsync();
 

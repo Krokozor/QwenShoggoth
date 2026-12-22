@@ -8,13 +8,11 @@ using Shoggoth.Core.Browser;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Compaction;
 using Shoggoth.Core.Events;
-using Shoggoth.Core.Git;
 using Shoggoth.Core.IO;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Mcp;
 using Shoggoth.Core.Notifications;
 using Shoggoth.Core.Projects;
-using Shoggoth.Core.Review;
 using Shoggoth.Core.Roslyn;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Scripts;
@@ -22,13 +20,11 @@ using Shoggoth.Core.Security;
 using Shoggoth.Core.SelfBuild;
 using Shoggoth.Core.Serialization;
 using Shoggoth.Core.Slots;
-using Shoggoth.Core.Specifications;
 using Shoggoth.Core.Storage;
 using Shoggoth.Core.Todo;
 using Shoggoth.Core.Tools;
 using Shoggoth.Core.Tools.Browser;
 using Shoggoth.Core.Tools.Files;
-using Shoggoth.Core.Tools.Git;
 using Shoggoth.Core.Tools.Images;
 using Shoggoth.Core.Tools.Roslyn;
 using Shoggoth.Core.Tools.Management;
@@ -42,7 +38,6 @@ using Shoggoth.Host;
 using Shoggoth.Host.Components;
 using Shoggoth.Infrastructure.Config;
 using Shoggoth.Infrastructure.Browser;
-using Shoggoth.Infrastructure.Git;
 using Shoggoth.Infrastructure.Llm;
 using Shoggoth.Infrastructure.Migration;
 using Shoggoth.Infrastructure.Profiles;
@@ -168,8 +163,6 @@ else
 ServerStateStore.Prune(serverStates, serverStatesNow);
 ServerStateStore.Save(serverStatesFile, serverStates);
 
-// Git-воркспейсы (DESIGN.md §9.1): repos.json настраиваем, worktree'ы — в data/workspaces.
-var repos = RepoConfigLoader.Load(reposFile, message => Notice("repos", message));
 var workspaceRoot = builder.Configuration["Shoggoth:WorkspaceDirectory"]
     ?? Path.Combine(dataDirectory, "workspaces");
 
@@ -354,7 +347,6 @@ builder.Services.AddSingleton(new ConfigPaths(
 // его) + навешивание сохранённого Enabled на гейтвеевые эндпоинты при создании.
 builder.Services.AddSingleton(sp => new ServerStateService(
     sp.GetRequiredService<SlotManager>(), serverStatesFile, serverStates));
-builder.Services.AddSingleton<IGitService>(_ => new GitService());
 builder.Services.AddSingleton<IProcessRunner>(sp =>
 {
     var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("process");
@@ -464,7 +456,6 @@ ProjectRegistry? projectsHolder = null;
 
 ProjectContainer Factory(
     Project project,
-    IGitService gitService,
     SlotManager slots,
     IShellService shellService,
     IPtyService ptyService,
@@ -495,9 +486,8 @@ ProjectContainer Factory(
     // D-2 культура: битые строки history/inbox видны в логе и UI, а не
     // исчезают молча (тихий пропуск = тихая потеря сообщений).
     agents.CorruptLine = message => Notice("agents", message);
-    var gitWorkspace = new GitWorkspace(gitService, repos, workspaceDir, project.Id);
 
-    // Реестр тулз проекта: менеджмент/git/ревью/todo-тулзы захватывают сервисы
+    // Реестр тулз проекта: менеджмент/todo-тулзы захватывают сервисы
     // контейнера; глобальные тулзы (файлы/shell/PTY/ребилд) делят экземпляры —
     // они от проекта не зависят (WorkDir приходит из ToolContext).
     var toolRegistry = new InMemoryToolRegistry
@@ -521,7 +511,6 @@ ProjectContainer Factory(
         slots,
         agents,
         compactionOptions: new CompactionOptions(),
-        gitWorkspace: gitWorkspace,
         toolLimits: toolLimits,
         hostOptions: hostOptions,
         roslynOptions: roslynOptions,
@@ -581,7 +570,23 @@ ProjectContainer Factory(
         }
     };
 
-    var review = new ReviewService(kanban, gitWorkspace, gitService, supervisor, events);
+    // KANBAN_V2 (§5): при удалении карточки уведомить исполнителя в inbox —
+    // «задача отменена удалением, прекращай работу». Сервис не знает про inbox,
+    // проводка здесь (после создания супервайзера). Без пробуждения: агент сам
+    // дочитает ход и увидит сообщение в следующем.
+    v2Kanban.NotifyAssigneeOfDeletion = (agentId, message) =>
+    {
+        try
+        {
+            supervisor.Send(new AgentId(agentId), message, Actors.Human, wake: false);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(
+                $"[kanban-v2] не удалось уведомить исполнителя {agentId}: {ex.Message}");
+        }
+    };
+
     var todos = new TodoService(agents, events);
     var descriptions = new TaskDescriptionService(new JsonTaskDescriptionStore(store), kanban, events);
     var history = new TaskHistoryService(events);
@@ -594,14 +599,9 @@ ProjectContainer Factory(
     var bundleLoader = new BundleLoader(bundlesDir, supervisor, todos, toolRegistry);
 
     ProjectContainer? owner = null;
-    var specifications = Environment.GetEnvironmentVariable("SHOGGOTH_SPECIFICATIONS") == "0" ? null
-        : new SpecificationService(project.Id, kanban, new JsonSpecificationStore(projectDir),
-            action => projectsHolder!.WithActiveProject(owner!, action));
-    ManagementTools.RegisterAll(toolRegistry, kanban, supervisor, pinned, history, specifications);
+    ManagementTools.RegisterAll(toolRegistry, kanban, supervisor, pinned, history);
     Shoggoth.Core.Tools.Management.V2ManagementTools.RegisterAll(toolRegistry, v2Kanban, supervisor);
     ShelfTools.RegisterAll(toolRegistry, supervisor);
-    GitTools.RegisterAll(toolRegistry, gitService, gitWorkspace, kanban, supervisor);
-    ReviewTools.RegisterAll(toolRegistry, review);
     FileTools.RegisterAll(toolRegistry, toolLimits);
     toolRegistry.Register(new OutputSearch(agents));
     LoadImageTools.RegisterAll(toolRegistry, multimodal, toolLimits);
@@ -687,9 +687,6 @@ ProjectContainer Factory(
         KanbanV2 = v2Kanban,
         Supervisor = supervisor,
         Attention = attention,
-        Git = gitWorkspace,
-        Review = review,
-        Specifications = specifications,
         Pinned = pinned,
         Todos = todos,
         Descriptions = descriptions,
@@ -748,7 +745,6 @@ ProjectContainer Factory(
 
 builder.Services.AddSingleton<ProjectRegistry>(sp =>
 {
-    var gitService = sp.GetRequiredService<IGitService>();
     var slots = sp.GetRequiredService<SlotManager>();
     var shellService = sp.GetRequiredService<IShellService>();
     var ptyService = sp.GetRequiredService<IPtyService>();
@@ -759,7 +755,7 @@ builder.Services.AddSingleton<ProjectRegistry>(sp =>
     return new ProjectRegistry(
         projectStore,
         project => Factory(
-            project, gitService, slots, shellService, ptyService, detachedManager, rebuildService,
+            project, slots, shellService, ptyService, detachedManager, rebuildService,
             mcpManager));
 });
 
@@ -1091,12 +1087,12 @@ _ = Task.Run(async () =>
 // 2026-12-17, «цифровой коммунизм»): одна задача параллелится через
 // Шоггота, а не несколько работ сразу; что происходит в других
 // воркспейсах — нас не интересует (у каждого свой директор). Раньше
-// квота проверялась по ВСЕМ проектам, и брошенные in_progress-карточки
-// в чужом проекте вечно блокировали ребилд активного.
+// квота проверялась по ВСЕМ проектам, и чужие активные агенты
+// вечно блокировали ребилд активного.
 app.Services.GetRequiredService<RebuildService>().QuotaSource = () =>
 {
     var active = projects.Active;
-    return active is null ? [] : [(active.Supervisor, active.Kanban)];
+    return active is null ? [] : [active.Supervisor];
 };
 
 // Выход detach/PTY-процесса → уведомление агенту (inbox + wake). Батч: все

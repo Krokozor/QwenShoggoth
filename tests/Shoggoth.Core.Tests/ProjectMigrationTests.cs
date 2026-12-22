@@ -1,6 +1,4 @@
-using Shoggoth.Core.Git;
 using Shoggoth.Core.Projects;
-using Shoggoth.Infrastructure.Git;
 using Shoggoth.Infrastructure.Migration;
 using Shoggoth.Infrastructure.Storage;
 using Xunit;
@@ -45,9 +43,6 @@ public class ProjectMigrationTests : IDisposable
     }
 
     private JsonProjectStore Store() => new(new JsonFileStore(_dataDir));
-
-    private static GitResult Run(GitService git, string workDir, string[] args) =>
-        git.RunAsync(workDir, args).GetAwaiter().GetResult();
 
     [Fact]
     public void Migrate_LegacyLayout_MovesToDefaultProject()
@@ -155,51 +150,6 @@ public class ProjectMigrationTests : IDisposable
     }
 
     [Fact]
-    public void Migrate_Workspaces_MovedAndRepaired()
-    {
-        // Настоящий репозиторий + worktree на legacy-пути.
-        var repo = Path.Combine(_root, "repo");
-        Directory.CreateDirectory(repo);
-        var git = new GitService();
-        Run(git, repo, ["init", "-b", "main"]);
-        Run(git, repo, ["config", "user.email", "test@shoggoth"]);
-        Run(git, repo, ["config", "user.name", "Shoggoth Test"]);
-        File.WriteAllText(Path.Combine(repo, "README.md"), "# test");
-        Run(git, repo, ["add", "."]);
-        Run(git, repo, ["commit", "-m", "init"]);
-        Run(git, repo, ["branch", "task/T-1"]);
-
-        var oldWorktree = Path.Combine(_dataDir, "workspaces", "T-1", "agent11111");
-        Directory.CreateDirectory(Path.GetDirectoryName(oldWorktree)!);
-        var added = Run(git, repo, ["worktree", "add", oldWorktree, "task/T-1"]);
-        Assert.True(added.Success, added.Combined);
-
-        Directory.CreateDirectory(Path.Combine(_dataDir, "board"));
-        File.WriteAllText(Path.Combine(_dataDir, "board", "events.jsonl"), "{}\n");
-
-        var reposFile = Path.Combine(_root, "repos.json");
-        File.WriteAllText(
-            reposFile,
-            $$"""[{"name": "main", "path": "{{repo.Replace("\\", "/")}}", "baseBranch": "main"}]""");
-
-        ProjectStateMigration.Migrate(_dataDir, reposFile);
-
-        var newWorktree = Path.Combine(_dataDir, "workspaces", "default", "T-1", "agent11111");
-        Assert.True(Directory.Exists(newWorktree));
-        Assert.False(Directory.Exists(Path.Combine(_dataDir, "workspaces", "T-1")));
-
-        // Git-метаданные починены: worktree живёт на новом пути.
-        var status = Run(git, newWorktree, ["status", "--porcelain"]);
-        Assert.True(status.Success, status.Combined);
-
-        var list = Run(git, repo, ["worktree", "list", "--porcelain"]);
-        Assert.True(list.Success, list.Combined);
-        Assert.Contains(
-            newWorktree.Replace("\\", "/"),
-            list.Output.Replace("\\", "/"));
-    }
-
-    [Fact]
     public void Migrate_HealthyMultiProjectLayout_WorkspacesNotSwallowed()
     {
         // Аудит: здоровый layout после миграции + второй проект с worktree'ами:
@@ -236,32 +186,6 @@ public class ProjectMigrationTests : IDisposable
         Assert.True(Directory.Exists(Path.Combine(_dataDir, "workspaces", "p1", "T-1", "agent11111")));
         Assert.True(Directory.Exists(Path.Combine(_dataDir, "workspaces", "p2", "T-2", "agent22222")));
         Assert.True(File.Exists(Path.Combine(_dataDir, "projects.json"))); // кэш перестроен
-    }
-
-    [Fact]
-    public void Migrate_WorkspacesWithoutRepos_MovedButNoRepair()
-    {
-        var repo = Path.Combine(_root, "repo");
-        Directory.CreateDirectory(repo);
-        var git = new GitService();
-        Run(git, repo, ["init", "-b", "main"]);
-        Run(git, repo, ["config", "user.email", "test@shoggoth"]);
-        Run(git, repo, ["config", "user.name", "Shoggoth Test"]);
-        File.WriteAllText(Path.Combine(repo, "README.md"), "# test");
-        Run(git, repo, ["add", "."]);
-        Run(git, repo, ["commit", "-m", "init"]);
-        Run(git, repo, ["branch", "task/T-1"]);
-
-        var oldWorktree = Path.Combine(_dataDir, "workspaces", "T-1", "agent11111");
-        Directory.CreateDirectory(Path.GetDirectoryName(oldWorktree)!);
-        Run(git, repo, ["worktree", "add", oldWorktree, "task/T-1"]);
-
-        var warnings = new List<string>();
-        ProjectStateMigration.Migrate(_dataDir, null, warnings.Add);
-
-        // Каталоги переехали, repair пропущен (repos.json не задан) — предупреждение.
-        Assert.True(Directory.Exists(Path.Combine(_dataDir, "workspaces", "default", "T-1", "agent11111")));
-        Assert.Contains(warnings, w => w.Contains("repair"));
     }
 
     // ---- R01 (внешнее ревью 2026-12-12): миграция не уничтожает данные ----

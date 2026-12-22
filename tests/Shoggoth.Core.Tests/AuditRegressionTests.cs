@@ -8,7 +8,6 @@ using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Testing;
 using Shoggoth.Core.Tools;
-using Shoggoth.Infrastructure.Git;
 using Shoggoth.Infrastructure.Llm;
 using Shoggoth.Infrastructure.Storage;
 using Xunit;
@@ -258,17 +257,6 @@ public class AuditRegressionTests
             c.Kind == LlmChunkKind.ToolCallStart && c.ToolCallName == "alpha");
         Assert.Contains(chunks, c =>
             c.Kind == LlmChunkKind.ToolCallStart && c.ToolCallName == "beta");
-    }
-
-    // ── P2-14: git-аргументы с '-' отклоняются ────────────────────────────
-
-    [Fact]
-    public async Task GitService_DashPrefixedTarget_Rejected()
-    {
-        var git = new GitService();
-        var result = await git.DiffAsync(Path.GetTempPath(), "-foo");
-        Assert.False(result.Success);
-        Assert.Contains("начинаться с '-'", result.Error);
     }
 
     // ── Фикстуры и стабы ──────────────────────────────────────────────────

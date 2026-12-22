@@ -27,6 +27,19 @@ public sealed class V2KanbanService
     private readonly IV2CardStore _store;
     private readonly object _gate = new();
 
+    /// <summary>Доска изменилась (создание/перемещение/назначение/удаление/описание/
+    /// todo/вложения) — для live-UI (LiveHub подписывается и перерисовывает страницы).
+    /// Событие поднимается ВНЕ лока мутации (паттерн D-8, как у V1-канбана).</summary>
+    public event Action? Changed;
+
+    /// <summary>
+    /// Хук уведомления исполнителя об удалении карточки (KANBAN_V2.md §5). Проводится
+    /// в Program.cs после создания супервайзера: сервис не знает про inbox — только
+    /// вызывает. Вызывается ВНЕ лока (AgentInbox.Send делает файловый IO). Аргументы:
+    /// agentId и текст сообщения.
+    /// </summary>
+    public Action<string, string>? NotifyAssigneeOfDeletion { get; set; }
+
     public V2KanbanService(IV2CardStore store) => _store = store;
 
     /// <summary>Создать карточку. Description обязательна; Title опциональна.</summary>
@@ -37,6 +50,7 @@ public sealed class V2KanbanService
             throw new InvalidOperationException("Description обязательна: это контракт с исполнителем.");
         }
 
+        V2Card card;
         lock (_gate)
         {
             var id = _store.AllocateId();
@@ -44,7 +58,7 @@ public sealed class V2KanbanService
             _store.WriteVersion(id, versionFile, description);
             _store.SaveVersionIndex(id, [new DescriptionVersion(
                 versionFile, actor, "original", DateTimeOffset.UtcNow)]);
-            var card = new V2Card
+            card = new V2Card
             {
                 Id = id,
                 Status = CardStatus.Backlog,
@@ -55,8 +69,10 @@ public sealed class V2KanbanService
             };
             _store.Save(card);
             AppendJournalLocked(id, "card.created", actor, version: versionFile);
-            return card.Snapshot();
         }
+
+        SafeEvents.Invoke(Changed); // D-8: вне лока
+        return card.Snapshot();
     }
 
     public IReadOnlyList<V2Card> List(bool includeDeleted = false)
@@ -177,6 +193,7 @@ public sealed class V2KanbanService
             throw new InvalidOperationException("Текст версии описания не может быть пустым.");
         }
 
+        DescriptionVersion version;
         lock (_gate)
         {
             var card = RequireAliveLocked(id);
@@ -184,7 +201,7 @@ public sealed class V2KanbanService
             var next = index.Select(v => int.TryParse(v.File[1..^3], out var n) ? n : 0).DefaultIfEmpty(0).Max() + 1;
             var file = $"v{next}.md";
             _store.WriteVersion(id, file, text);
-            var version = new DescriptionVersion(file, author ?? actor, source, DateTimeOffset.UtcNow);
+            version = new DescriptionVersion(file, author ?? actor, source, DateTimeOffset.UtcNow);
             index.Add(version);
             _store.SaveVersionIndex(id, index);
             AppendJournalLocked(id, "description_version_created", actor, version: file);
@@ -195,9 +212,10 @@ public sealed class V2KanbanService
                 _store.Save(card);
                 AppendJournalLocked(id, "description_version_selected", actor, version: file);
             }
-
-            return version;
         }
+
+        SafeEvents.Invoke(Changed); // D-8: вне лока
+        return version;
     }
 
     /// <summary>Сделать существующую версию активной (переключить указатель, файл не создаётся).</summary>
@@ -215,7 +233,7 @@ public sealed class V2KanbanService
 
             if (card.ActiveDescription == file)
             {
-                return;
+                return; // уже активна — ничего не изменилось, события нет
             }
 
             card.ActiveDescription = file;
@@ -223,6 +241,8 @@ public sealed class V2KanbanService
             _store.Save(card);
             AppendJournalLocked(id, "description_version_selected", actor, version: file);
         }
+
+        SafeEvents.Invoke(Changed); // D-8: вне лока
     }
 
     /// <summary>Изменить заголовок (пусто — сбросить в null, UI возьмёт первую строку описания).</summary>
@@ -234,7 +254,7 @@ public sealed class V2KanbanService
             var newTitle = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
             if (card.Title == newTitle)
             {
-                return;
+                return; // без изменений — события нет
             }
 
             var oldTitle = card.Title;
@@ -243,6 +263,8 @@ public sealed class V2KanbanService
             _store.Save(card);
             AppendJournalLocked(id, "title_changed", actor, from: oldTitle, to: newTitle);
         }
+
+        SafeEvents.Invoke(Changed); // D-8: вне лока
     }
 
     /// <summary>
@@ -289,6 +311,8 @@ public sealed class V2KanbanService
             _store.WriteAttachment(id, safeName, bytes);
             AppendJournalLocked(id, "attachment_added", actor, file: safeName);
         }
+
+        SafeEvents.Invoke(Changed); // D-8: вне лока
     }
 
     /// <summary>Убрать вложение (файл удаляется из папки).</summary>
@@ -306,6 +330,8 @@ public sealed class V2KanbanService
             _store.DeleteAttachment(id, safeName);
             AppendJournalLocked(id, "attachment_removed", actor, file: safeName);
         }
+
+        SafeEvents.Invoke(Changed); // D-8: вне лока
     }
 
     /// <summary>Список todo карточки. Пустой, если `todo.json` нет.</summary>
@@ -330,21 +356,25 @@ public sealed class V2KanbanService
             throw new InvalidOperationException("Текст пункта todo пустой.");
         }
 
+        TodoItem item;
         lock (_gate)
         {
             RequireAliveLocked(id);
             var items = _store.ReadTodo(id)?.Items.ToList() ?? [];
-            var item = new TodoItem(NextTodoId(items), text.Trim());
+            item = new TodoItem(NextTodoId(items), text.Trim());
             items.Add(item);
             _store.WriteTodo(id, new TodoList(items));
             AppendJournalLocked(id, "todo_item_added", actor, reason: item.Text);
-            return item;
         }
+
+        SafeEvents.Invoke(Changed); // D-8: вне лока
+        return item;
     }
 
     /// <summary>Закрыть пункт todo (`Done`/`DoneBy`/`DoneAt`). Пункт не удаляется.</summary>
     public TodoItem CloseTodoItem(int id, string itemId, string actor)
     {
+        TodoItem closed;
         lock (_gate)
         {
             RequireAliveLocked(id);
@@ -355,12 +385,14 @@ public sealed class V2KanbanService
                 throw new InvalidOperationException($"Пункт todo {itemId} у карточки {id} не найден.");
             }
 
-            var closed = items[index] with { Done = true, DoneBy = actor, DoneAt = DateTimeOffset.UtcNow };
+            closed = items[index] with { Done = true, DoneBy = actor, DoneAt = DateTimeOffset.UtcNow };
             items[index] = closed;
             _store.WriteTodo(id, new TodoList(items));
             AppendJournalLocked(id, "todo_item_closed", actor, reason: closed.Text);
-            return closed;
         }
+
+        SafeEvents.Invoke(Changed); // D-8: вне лока
+        return closed;
     }
 
     /// <summary>
@@ -404,6 +436,8 @@ public sealed class V2KanbanService
             index[position] = index[position] with { Hidden = hidden };
             _store.SaveVersionIndex(id, index);
         }
+
+        SafeEvents.Invoke(Changed); // D-8: вне лока
     }
 
     /// <summary>
@@ -412,6 +446,7 @@ public sealed class V2KanbanService
     /// </summary>
     public MoveResult Move(int id, CardStatus status, string actor, string? reason = null, long? expectedRevision = null)
     {
+        MoveResult result;
         lock (_gate)
         {
             var card = RequireAliveLocked(id);
@@ -429,8 +464,11 @@ public sealed class V2KanbanService
             _store.Save(card);
             AppendJournalLocked(id, "status_changed", actor,
                 from: from.ToString(), to: status.ToString(), reason: NormalizeReason(reason));
-            return new MoveResult(card.Snapshot(), warning);
+            result = new MoveResult(card.Snapshot(), warning);
         }
+
+        SafeEvents.Invoke(Changed); // D-8: вне лока
+        return result;
     }
 
     /// <summary>
@@ -439,9 +477,10 @@ public sealed class V2KanbanService
     /// </summary>
     public V2Card Assign(int id, string? agentId, string actor)
     {
+        V2Card card;
         lock (_gate)
         {
-            var card = RequireAliveLocked(id);
+            card = RequireAliveLocked(id);
             var assignments = _store.LoadAssignments().ToList();
             assignments.RemoveAll(a => a.CardId == id);
             if (!string.IsNullOrWhiteSpace(agentId))
@@ -454,8 +493,10 @@ public sealed class V2KanbanService
             _store.Save(card);
             AppendJournalLocked(id, string.IsNullOrWhiteSpace(agentId) ? "unassigned" : "assigned",
                 actor, agent: string.IsNullOrWhiteSpace(agentId) ? null : agentId.Trim());
-            return card.Snapshot();
         }
+
+        SafeEvents.Invoke(Changed); // D-8: вне лока
+        return card.Snapshot();
     }
 
     /// <summary>Агент, которому назначена карточка, или `null`.</summary>
@@ -495,13 +536,14 @@ public sealed class V2KanbanService
     /// </summary>
     public IReadOnlyList<int> UnassignAgent(string agentId)
     {
+        IReadOnlyList<int> affected;
         lock (_gate)
         {
             var assignments = _store.LoadAssignments().ToList();
-            var affected = assignments.Where(a => a.AgentId == agentId).Select(a => a.CardId).ToList();
+            affected = assignments.Where(a => a.AgentId == agentId).Select(a => a.CardId).ToList();
             if (affected.Count == 0)
             {
-                return affected;
+                return affected; // нечего снимать — события нет
             }
 
             assignments.RemoveAll(a => a.AgentId == agentId);
@@ -518,9 +560,10 @@ public sealed class V2KanbanService
 
                 AppendJournalLocked(cardId, "unassigned", Actors.Runtime, agent: agentId);
             }
-
-            return affected;
         }
+
+        SafeEvents.Invoke(Changed); // D-8: вне лока
+        return affected;
     }
 
     /// <summary>
@@ -535,17 +578,33 @@ public sealed class V2KanbanService
             throw new InvalidOperationException("Удаление карточки — только человеком (UI), не агенту и не директору.");
         }
 
+        string? assignee;
+        V2Card card;
         lock (_gate)
         {
-            var card = RequireAliveLocked(id);
-            _store.SaveAssignments(_store.LoadAssignments().Where(a => a.CardId != id).ToList());
+            card = RequireAliveLocked(id);
+            var assignments = _store.LoadAssignments().ToList();
+            assignee = assignments.FirstOrDefault(a => a.CardId == id)?.AgentId;
+            assignments.RemoveAll(a => a.CardId == id);
+            _store.SaveAssignments(assignments);
             card.DeletedAt = DateTimeOffset.UtcNow;
             card.DeletedBy = actor;
             TouchLocked(card);
             _store.Save(card);
             AppendJournalLocked(id, "card.deleted", actor, reason: NormalizeReason(reason));
-            return card.Snapshot();
         }
+
+        SafeEvents.Invoke(Changed); // D-8: вне лока
+
+        // KANBAN_V2.md §5: исполнителю в inbox — задача отменена удалением.
+        // Вне лока: AgentInbox.Send делает файловый IO.
+        if (assignee is not null)
+        {
+            NotifyAssigneeOfDeletion?.Invoke(assignee,
+                $"Задача T-{id} удалена человеком. Работа по ней отменена — прекрати и доложи, что успел.");
+        }
+
+        return card.Snapshot();
     }
 
     private V2Card RequireAliveLocked(int id)

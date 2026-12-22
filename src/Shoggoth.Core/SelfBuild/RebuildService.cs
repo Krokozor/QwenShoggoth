@@ -16,7 +16,6 @@ public sealed class RebuildService
     private readonly string _repoRoot;
     private readonly IProcessRunner _runner;
     private readonly AgentSupervisor? _supervisor;
-    private readonly KanbanService? _kanban;
     private readonly RoslynOptions? _roslynOptions;
     private readonly RoslynService? _roslyn;
     private readonly SnapshotCopier _snapshots = new();
@@ -72,7 +71,6 @@ public sealed class RebuildService
         string runDir,
         IProcessRunner runner,
         AgentSupervisor? supervisor = null,
-        KanbanService? kanban = null,
         int keepVersions = 5,
         RoslynOptions? roslynOptions = null,
         RoslynService? roslyn = null)
@@ -81,7 +79,6 @@ public sealed class RebuildService
         RunDir = Path.GetFullPath(runDir);
         _runner = runner;
         _supervisor = supervisor;
-        _kanban = kanban;
         _roslynOptions = roslynOptions;
         _roslyn = roslyn;
         KeepVersions = Math.Max(1, keepVersions);
@@ -115,12 +112,12 @@ public sealed class RebuildService
 
     /// <summary>
     /// Источник проверки квоты тишины (PROJECTS.md, мультипроектность): если
-    /// задан — квота проверяется по возвращённым проектам (обычно один —
+    /// задан — квота проверяется по возвращённым супервайзерам (обычно один —
     /// АКТИВНЫЙ: «цифровой коммунизм», чужие воркспейсы не блокируют ребилд);
-    /// иначе откат на supervisor/kanban (один проект); оба пусты — ручной
-    /// ребилд (квота не применяется).
+    /// иначе откат на supervisor (один проект); он пуст — ручной ребилд
+    /// (квота не применяется).
     /// </summary>
-    public Func<IReadOnlyList<(AgentSupervisor Supervisor, KanbanService Kanban)>>? QuotaSource { get; set; }
+    public Func<IReadOnlyList<AgentSupervisor>>? QuotaSource { get; set; }
 
     /// <summary>
     /// Перепроверка квоты тишины перед рестартом (волна 2, P2-7): квота
@@ -134,9 +131,9 @@ public sealed class RebuildService
     {
         if (QuotaSource is { } source)
         {
-            foreach (var (supervisor, kanban) in source())
+            foreach (var supervisor in source())
             {
-                var gate = RebuildGate.Check(supervisor, kanban, callerAgentId);
+                var gate = RebuildGate.Check(supervisor, callerAgentId);
                 if (!gate.Ok)
                 {
                     return gate;
@@ -146,8 +143,8 @@ public sealed class RebuildService
             return new GateResult(true, "все проекты тихие");
         }
 
-        return _supervisor is not null && _kanban is not null
-            ? RebuildGate.Check(_supervisor, _kanban, callerAgentId)
+        return _supervisor is not null
+            ? RebuildGate.Check(_supervisor, callerAgentId)
             : new GateResult(true, "ручной ребилд — квота не применяется");
     }
 
@@ -157,7 +154,7 @@ public sealed class RebuildService
     {
         // 1. Квота тишины (§17.1) — только для агентского ребилда
         // (QuotaSource задан — по всем проектам; иначе supervisor/kanban).
-        if (QuotaSource is not null || (_supervisor is not null && _kanban is not null))
+        if (QuotaSource is not null || _supervisor is not null)
         {
             var gate = CheckQuota(callerAgentId);
             if (!gate.Ok)

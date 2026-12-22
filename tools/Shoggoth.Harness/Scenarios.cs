@@ -2,16 +2,12 @@ using System.Text.Json;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Events;
-using Shoggoth.Core.Git;
 using Shoggoth.Core.Llm;
-using Shoggoth.Core.Review;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Testing;
 using Shoggoth.Core.Tools;
-using Shoggoth.Core.Tools.Git;
 using Shoggoth.Core.Tools.Management;
-using Shoggoth.Infrastructure.Git;
 using Shoggoth.Infrastructure.Llm;
 using Shoggoth.Infrastructure.Storage;
 using TaskStatus = Shoggoth.Core.Board.TaskStatus;
@@ -303,130 +299,6 @@ public static class Scenarios
         }
     }
 
-    /// <summary>
-    /// Git flow e2e: assign → worktree → агент коммитит → чистовой текст (отчёт) →
-    /// директор двигает в Review → аппрувит → мердж в base → Done.
-    /// </summary>
-    public static async Task<int> GitReviewFlow()
-    {
-        var root = Path.Combine(Path.GetTempPath(), "shoggoth_harness_" + Guid.NewGuid().ToString("N")[..8]);
-        try
-        {
-            // репозиторий
-            var repoPath = Path.Combine(root, "repo");
-            Directory.CreateDirectory(repoPath);
-            var git = new GitService();
-            await git.RunAsync(repoPath, ["init", "-b", "main"]);
-            await git.RunAsync(repoPath, ["config", "user.email", "harness@shoggoth"]);
-            await git.RunAsync(repoPath, ["config", "user.name", "Harness"]);
-            File.WriteAllText(Path.Combine(repoPath, "README.md"), "# harness repo");
-            await git.RunAsync(repoPath, ["add", "."]);
-            await git.RunAsync(repoPath, ["commit", "-m", "init"]);
-
-            var workspace = new GitWorkspace(
-                git, [new RepoConfig { Name = "main", Path = repoPath }],
-                Path.Combine(root, "workspaces"));
-
-            var store = new JsonFileStore(Path.Combine(root, "data"));
-            var events = new FileEventLog(store);
-            var kanban = new KanbanService(new JsonTaskBoard(store), events);
-            var tools = new InMemoryToolRegistry();
-            var llm = new ScriptedLlmClient();
-            var slots = new SlotManager(
-                [new ServerEndpoint { Id = "local", BaseUrl = "http://local/v1" }],
-                _ => llm);
-            var supervisor = new AgentSupervisor(
-                tools, events, kanban, slots, new FileAgentStore(store),
-                gitWorkspace: workspace);
-            var review = new ReviewService(kanban, workspace, git, supervisor, events);
-
-            supervisor.RegisterProfile(new AgentProfile
-            {
-                Id = "worker",
-                Name = "Worker",
-                SystemPrompt = "Ты — исполнитель.",
-            });
-            supervisor.RegisterProfile(new AgentProfile
-            {
-                Id = "director",
-                Name = "Director",
-                SystemPrompt = "Ты — директор.",
-            });
-
-            ManagementTools.RegisterAll(
-                tools, kanban, supervisor, new PinnedFilesService(), new TaskHistoryService(events));
-            GitTools.RegisterAll(tools, git, workspace, kanban, supervisor);
-            ReviewTools.RegisterAll(tools, review);
-
-            var failures = new List<string>();
-
-            // воркер + задача
-            var card = kanban.Create("Реализовать фичу", actor: "harness");
-            var workerId = supervisor.Spawn("worker", "Worker-1", taskId: card.Id);
-            await supervisor.AssignTask(workerId, card.Id);
-
-            var worktree = supervisor.GetSession(workerId).WorkDir;
-            if (worktree is null)
-            {
-                failures.Add("worktree не создан");
-                return Report("git-review-flow", failures);
-            }
-
-            // «работа агента»: файл в worktree
-            File.WriteAllText(Path.Combine(worktree, "feature.txt"), "feature code");
-
-            // ход воркера: git_status → git_commit → чистовой текст (отчёт)
-            llm.EnqueueToolCall("git_status", "{}");
-            llm.EnqueueToolCall("git_commit", "{\"message\":\"feature\"}");
-            llm.EnqueueText("feature закоммичен");
-            var workerOutcome = await supervisor.RunTurnAsync(workerId);
-            if (workerOutcome.Error is not null)
-            {
-                failures.Add($"ход воркера: {workerOutcome.Error}");
-            }
-
-            // Авто-перехода в Review нет (волна 1, вариант А): карточку директор
-            // двигает вручную своим ходом (move_task → review_task).
-
-            // ход директора: move_task(review) → review_task approve → текстовый финал
-            // (авто-перехода в Review нет — директор двигает карточку вручную, вариант А)
-            var directorId = supervisor.Spawn("director", "Director");
-            llm.EnqueueToolCall("move_task",
-                $"{{\"task_id\":\"{card.Id}\",\"status\":\"review\"}}");
-            llm.EnqueueToolCall("review_task",
-                $"{{\"task_id\":\"{card.Id}\",\"verdict\":\"approve\"}}");
-            llm.EnqueueText("Ревью завершено");
-            var directorOutcome = await supervisor.RunTurnAsync(directorId);
-            if (directorOutcome.Error is not null)
-            {
-                failures.Add($"ход директора: {directorOutcome.Error}");
-            }
-
-            // ассерты
-            if (kanban.Find(card.Id)!.Status != TaskStatus.Done)
-            {
-                failures.Add($"канбан: задача не дошла до Done ({kanban.Find(card.Id)!.Status})");
-            }
-
-            if (!File.Exists(Path.Combine(repoPath, "feature.txt")))
-            {
-                failures.Add("git: файл не доехал до base");
-            }
-
-            return Report("git-review-flow", failures);
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"FAIL git-review-flow: исключение {ex}");
-            return 1;
-        }
-        finally
-        {
-            try { Directory.Delete(root, true); }
-            catch { /* уборка фикстуры — не критична */ }
-        }
-    }
-
     private static AgentSupervisor CreateSupervisor(
         InMemoryToolRegistry tools,
         FileEventLog events,
@@ -449,7 +321,7 @@ public static class Scenarios
         Console.Error.WriteLine(scenario is null
             ? "Сценарий не указан."
             : $"Неизвестный сценарий: {scenario}.");
-        Console.Error.WriteLine("Доступные: storage-roundtrip, scripted-llm, agent-turn, persistence, git-review-flow");
+        Console.Error.WriteLine("Доступные: storage-roundtrip, scripted-llm, agent-turn, persistence");
         return 2;
     }
 

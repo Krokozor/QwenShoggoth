@@ -9,7 +9,6 @@ using Shoggoth.Core.Chat;
 using Shoggoth.Core.Compaction;
 using Shoggoth.Core.Concurrency;
 using Shoggoth.Core.Events;
-using Shoggoth.Core.Git;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Mcp;
 using Shoggoth.Core.Notifications;
@@ -120,10 +119,9 @@ public sealed class AgentSession
         }
     }
 
-    /// <summary>Worktree агента (git-сегрегация, §9.1); null — не настроен.</summary>
+    /// <summary>Рабочая директория агента (set_workdir или явный путь из задания);
+    /// null — не задана. харнесс не создаёт её автоматически.</summary>
     public string? WorkDir { get; set; }
-    internal bool UsesTaskWorktree { get; set; }
-    internal bool CheckRestoredWorktree { get; set; }
 
     /// <summary>
     /// Оверрайд усилия размышления для этой сессии (QP: комбо у ввода).
@@ -336,6 +334,15 @@ public enum CompactionOutcome
 /// после рестарта (§8.3). Директор — обычный агент с профилем "director"
 /// (первый заспавненный получает роль). Ходы запускаются явно
 /// (RunTurnAsync/RunUntilIdleAsync) — фоновый цикл и wake-каналы подключит Host.
+///
+/// <para>
+/// Этот код управляет <b>жизненным циклом агентов</b>: spawn/kill, сессии,
+/// messaging (inbox/wake), слоты, исполнение ходов, компакция, маршрутизация
+/// финального текста. Его функционал посвящён именно этому. Задачи, канбан и
+/// назначения — НЕ его дело: это зона V2-канбана (ProjectContainer.KanbanV2),
+/// мост — тулзы. При изменении будь внимателен к архитектуре: не тащи в
+/// супервайзер логику задач/канбана.
+/// </para>
 /// </summary>
 public sealed class AgentSupervisor
 {
@@ -345,7 +352,6 @@ public sealed class AgentSupervisor
     private readonly SlotManager _slots;
     private readonly IAgentStore? _store;
     private readonly CompactionOptions? _compaction;
-    private readonly GitWorkspace? _gitWorkspace;
     private readonly ToolLimitsOptions? _toolLimits;
     private readonly HostRuntimeOptions? _hostOptions;
     private readonly RoslynOptions? _roslynOptions;
@@ -403,7 +409,6 @@ public sealed class AgentSupervisor
         SlotManager slots,
         IAgentStore? store = null,
         CompactionOptions? compactionOptions = null,
-        GitWorkspace? gitWorkspace = null,
         ToolLimitsOptions? toolLimits = null,
         HostRuntimeOptions? hostOptions = null,
         RoslynOptions? roslynOptions = null,
@@ -417,7 +422,6 @@ public sealed class AgentSupervisor
         _slots = slots;
         _store = store;
         _compaction = compactionOptions;
-        _gitWorkspace = gitWorkspace;
         _toolLimits = toolLimits;
         _hostOptions = hostOptions;
         _roslynOptions = roslynOptions;
@@ -462,7 +466,7 @@ public sealed class AgentSupervisor
         // Финальный текст хода: сессии и пробуждение — через делегаты,
         // Attention читается через провайдер (хост ставит его позже).
         _finalTextRouter = new FinalTextRouter(
-            FindSession, () => Sessions, events, _inbox, Wake, Links, kanban, () => Attention);
+            FindSession, () => Sessions, events, _inbox, Wake, Links, () => Attention);
 
         _router = new TerminalRouter(_inbox, events);
     }
@@ -906,35 +910,6 @@ public sealed class AgentSupervisor
 
         SafeEvents.Invoke(SessionsChanged, OnEventError);
 
-        // Уборка worktree: ветки сохраняются (работа остаётся в git), каталог снимается.
-        // Аудит: если ход не остановился за таймаут WaitForTurnEndAsync — НЕ сносим
-        // worktree из-под живого хода (иначе файловые операции хода падают молча,
-        // а агент «пишет в пустоту»). Каталог остаётся, событие — в журнал; ветки и
-        // работа в git целы в любом случае.
-        if (_gitWorkspace is not null && session.WorkDir is not null)
-        {
-            if (session.Running)
-            {
-                _events.Append(new DomainEvent
-                {
-                    Type = DomainEventTypes.WorktreeCleanupSkipped,
-                    PayloadJson = JsonSerializer.Serialize(
-                        new
-                        {
-                            task = session.Agent.CurrentTaskId,
-                            agent = session.Agent.Id.Value,
-                            reason = "turn_still_running",
-                        },
-                        DomainJson.Options),
-                    Actor = Actors.System,
-                });
-            }
-            else
-            {
-                await TryRemoveWorktreeAsync(session, cancellationToken);
-            }
-        }
-
         _events.Append(new DomainEvent
         {
             Type = DomainEventTypes.AgentKilled,
@@ -1319,77 +1294,6 @@ public sealed class AgentSupervisor
         }
     }
 
-    private async Task TryRemoveWorktreeAsync(AgentSession session, CancellationToken cancellationToken)
-    {
-        if (_gitWorkspace is null)
-        {
-            return;
-        }
-
-        try
-        {
-            if (session.Agent.CurrentTaskId is not { } taskId)
-            {
-                return;
-            }
-
-            var card = _kanban.Find(taskId);
-
-            // Карточка исчезла — репозиторий задачи неизвестен: ResolveRepo(null)
-            // возвращает null (дефолта нет), уборка в чужой репозиторий невозможна.
-            // Единственный репозиторий воркспейса — однозначный случай, чистим
-            // в нём; иначе пропуск со следом в журнале.
-            RepoConfig? repo;
-            if (card is not null)
-            {
-                repo = _gitWorkspace.ResolveRepo(card.Repo);
-            }
-            else
-            {
-                repo = _gitWorkspace.Repos.Count == 1 ? _gitWorkspace.Repos.First() : null;
-                if (repo is null)
-                {
-                    _events.Append(new DomainEvent
-                    {
-                        Type = DomainEventTypes.WorktreeCleanupSkipped,
-                        PayloadJson = JsonSerializer.Serialize(
-                            new
-                            {
-                                task = taskId,
-                                agent = session.Agent.Id.Value,
-                                reason = "card_not_found_multi_repo",
-                            },
-                            DomainJson.Options),
-                        Actor = Actors.System,
-                    });
-                    return;
-                }
-            }
-
-            if (repo is null)
-            {
-                return;
-            }
-
-            var result = await _gitWorkspace.RemoveWorktreeAsync(
-                repo, taskId, session.Agent.Id.Value, cancellationToken);
-            _events.Append(new DomainEvent
-            {
-                Type = result.Success
-                    ? DomainEventTypes.WorktreeRemoved
-                    : DomainEventTypes.WorktreeRemoveFailed,
-                PayloadJson = JsonSerializer.Serialize(
-                    new { task = taskId, agent = session.Agent.Id.Value, output = result.Combined },
-                    DomainJson.Options),
-                Actor = Actors.System,
-            });
-        }
-        catch (Exception)
-        {
-            // уборка best-effort: kill не должен падать из-за неё
-        }
-    }
-
     // — Inbox: логика в AgentInbox (аудит, разрез бог-класса) —
 
     /// <summary>
@@ -1570,25 +1474,6 @@ public sealed class AgentSupervisor
                 && !ReferenceEquals(currentProfile, session.Profile))
             {
                 session.Profile = currentProfile;
-            }
-
-            if (session.Agent.CurrentTaskId is { } assigned && _gitWorkspace is not null)
-            {
-                var task = _kanban.Find(assigned);
-                var repo = _gitWorkspace.ResolveRepo(task?.Repo);
-                var needsDirectory = session.UsesTaskWorktree ||
-                    (task is not null && (repo is not null || !string.IsNullOrWhiteSpace(task.Repo)));
-                if (needsDirectory && !Directory.Exists(session.WorkDir))
-                    throw new InvalidOperationException($"Нет рабочего каталога {assigned}. Назначьте задачу повторно.");
-
-                if (session.CheckRestoredWorktree)
-                {
-                    if (task is null || repo is null)
-                        throw new InvalidOperationException($"Не найден репозиторий задачи {assigned}");
-                    var check = await _gitWorkspace.CheckAgentWorktreeAsync(repo, assigned, id.Value, linkedCts.Token);
-                    if (!check.Success) throw new InvalidOperationException(check.Combined);
-                    session.CheckRestoredWorktree = false;
-                }
             }
 
             // Inbox → conversation как user-сообщения (паттерн QP «отправить при
@@ -2285,34 +2170,6 @@ public sealed class AgentSupervisor
 
         try
         {
-            var workDir = session.WorkDir;
-            var repo = _gitWorkspace?.ResolveRepo(card.Repo);
-            if (repo is null && !string.IsNullOrWhiteSpace(card.Repo))
-                throw new InvalidOperationException($"Репозиторий '{card.Repo}' не настроен");
-
-            if (_gitWorkspace is not null && repo is not null)
-            {
-                var result = await _gitWorkspace.EnsureWorktreeAsync(
-                    repo, taskId, id.Value, cancellationToken);
-                _events.Append(new DomainEvent
-                {
-                    Type = result.Success ? DomainEventTypes.WorktreeReady : DomainEventTypes.WorktreeFailed,
-                    PayloadJson = JsonSerializer.Serialize(
-                        new { task = taskId, agent = id.Value, output = result.Combined },
-                        DomainJson.Options),
-                    Actor = actor,
-                });
-                if (!result.Success)
-                    throw new InvalidOperationException($"Worktree для {taskId} не подготовлен: {result.Combined}");
-
-                workDir = _gitWorkspace.GetWorktreePath(taskId, id.Value);
-            }
-            else if (_gitWorkspace is not null && session.Agent.CurrentTaskId is { } previous
-                && workDir == _gitWorkspace.GetWorktreePath(previous, id.Value))
-            {
-                workDir = null; // прежний worktree не является ручной привязкой
-            }
-
             cancellationToken.ThrowIfCancellationRequested();
             lock (session)
             {
@@ -2320,9 +2177,6 @@ public sealed class AgentSupervisor
                 card = _kanban.Assign(taskId, id, actor, out decisions)
                     ?? throw new InvalidOperationException($"Задача {taskId} удалена во время назначения");
                 assigned = true;
-                session.WorkDir = workDir;
-                session.UsesTaskWorktree = repo is not null;
-                session.CheckRestoredWorktree = false;
                 session.Agent.CurrentTaskId = taskId;
                 _store?.SaveState(ToRecord(session));
             }
@@ -2506,25 +2360,9 @@ public sealed class AgentSupervisor
                     _store.SaveInbox(record.Id, session.Inbox.ToList());
             }
 
-            // Старый state.json мог содержать новый taskId и каталог предыдущей
-            // задачи. Для таких записей распознаём worktree по структуре пути.
+            // Рабочая директория восстанавливается из record (set_workdir или
+            // явный путь). харнесс не создаёт её автоматически — git не автоматизируется.
             var directory = record.WorkDir;
-            if (session.Agent.CurrentTaskId is { } restoredTaskId && _gitWorkspace is not null)
-            {
-                var expected = _gitWorkspace.GetWorktreePath(restoredTaskId, session.Agent.Id.Value);
-                var legacyWorktree = string.IsNullOrWhiteSpace(directory)
-                    ? Directory.Exists(expected)
-                    : Path.GetFileName(directory) == session.Agent.Id.Value
-                        && Path.GetDirectoryName(Path.GetDirectoryName(directory)) == _gitWorkspace.WorkspaceRoot;
-
-                session.UsesTaskWorktree = record.UsesTaskWorktree ?? legacyWorktree;
-                if (session.UsesTaskWorktree)
-                {
-                    directory = expected;
-                    // Git — асинхронно перед первым ходом, не на общем пути старта хоста.
-                    session.CheckRestoredWorktree = true;
-                }
-            }
             session.WorkDir = Directory.Exists(directory) ? directory : null;
 
             // Порядок спавна восстанавливается из record (W3-5): иначе после
@@ -2849,8 +2687,6 @@ public sealed class AgentSupervisor
         lock (session)
         {
             session.WorkDir = full;
-            session.UsesTaskWorktree = false;
-            session.CheckRestoredWorktree = false;
             _store?.SaveState(ToRecord(session));
         }
         SafeEvents.Invoke(SessionsChanged, OnEventError);

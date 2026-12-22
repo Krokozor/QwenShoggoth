@@ -1,5 +1,4 @@
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Git;
 using Shoggoth.Core.Slots;
 using Shoggoth.Infrastructure.Config;
 using Shoggoth.Infrastructure.Profiles;
@@ -248,23 +247,6 @@ public class ConfigStoresTests : IDisposable
             """[{"Id":"z","BaseUrl":"http://x/v1","MaxParallel":0}]""", out _);
 
         Assert.Equal(1, Assert.Single(parsed!).MaxParallel);
-    }
-
-    [Fact]
-    public void RepoConfig_RoundTrip()
-    {
-        var path = Path.Combine(_dir, "repos.json");
-        var repos = new List<RepoConfig>
-        {
-            new() { Name = "main", Path = "V:/repo", BaseBranch = "master" },
-        };
-
-        RepoConfigLoader.Save(path, repos);
-        var loaded = RepoConfigLoader.Load(path);
-
-        Assert.Single(loaded);
-        Assert.Equal("main", loaded[0].Name);
-        Assert.Equal("master", loaded[0].BaseBranch);
     }
 
     [Fact]

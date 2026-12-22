@@ -48,15 +48,12 @@ public sealed class AgentStateRecord
         ServerPreference ?? (ServerId is { } legacy ? [legacy] : null);
 
     /// <summary>
-    /// Рабочая директория агента (cwd для shell/git-тулз). Пин директора
-    /// (set_workdir) либо worktree задачи. Null — рантайм откатывается к
-    /// дефолтной рабочей папке хоста (корень репозитория), чтобы shell не
-    /// умирал с «у агента нет рабочей директории». Write-through в state.json.
+    /// Рабочая директория агента (cwd для shell/файловых тулз). Задаётся явно
+    /// (set_workdir) или путём из задания. Null — рабочей директории нет, и
+    /// тулзы ответят «нет рабочей директории» (харнесс не создаёт её сам).
+    /// Write-through в state.json.
     /// </summary>
     public string? WorkDir { get; set; }
-
-    /// <summary>True — Git управляет каталогом. Null — старое состояние без признака.</summary>
-    public bool? UsesTaskWorktree { get; set; }
 
     /// <summary>Приоритет внутри слота (восстанавливается при рестарте, §5.2).</summary>
     public int SlotPriority { get; set; }

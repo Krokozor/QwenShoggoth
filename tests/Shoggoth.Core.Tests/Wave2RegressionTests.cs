@@ -3,15 +3,12 @@ using System.Text;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
-using Shoggoth.Core.Git;
 using Shoggoth.Core.Llm;
-using Shoggoth.Core.Review;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.SelfBuild;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Testing;
 using Shoggoth.Core.Tools;
-using Shoggoth.Infrastructure.Git;
 using Shoggoth.Infrastructure.Llm;
 using Shoggoth.Infrastructure.Storage;
 using Xunit;
@@ -248,25 +245,6 @@ public class Wave2RegressionTests
         await drain.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
-    // ── P2-8: reject ревью с мёртвым исполнителем ─────────────────────────
-
-    [Fact]
-    public async Task Reject_DeadAssignee_NoThrow_EventRecorded()
-    {
-        var (review, kanban, events) = CreateReviewFixture();
-        var card = kanban.Create("Задача");
-        var deadAgent = AgentId.New();
-        kanban.Assign(card.Id, deadAgent, "director");
-        kanban.Move(card.Id, TaskStatus.Review, "director");
-
-        // Исполнитель мёртв (не заспавнен): reject не должен бросать.
-        var result = await review.ReviewAsync(card.Id, ReviewVerdict.Reject, "переделать", "human");
-
-        Assert.True(result.Success);
-        Assert.DoesNotContain("комментарии отправлены", result.Message);
-        Assert.Contains(events.Read(), e => e.Type == "review.rejected_assignee_gone");
-    }
-
     // ── P3-12: повторный ToolCallStart не затирает аргументы ──────────────
 
     [Fact]
@@ -403,23 +381,6 @@ public class Wave2RegressionTests
         var supervisor = new AgentSupervisor(new InMemoryToolRegistry(), events, kanban, slots);
         supervisor.RegisterProfile(new AgentProfile { Id = "worker", Name = "Worker" });
         return supervisor;
-    }
-
-    private static (ReviewService Review, KanbanService Kanban, FileEventLog Events) CreateReviewFixture()
-    {
-        var root = Path.Combine(Path.GetTempPath(), "shoggoth_w2rev_" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(root);
-        var git = new GitService();
-        var workspace = new GitWorkspace(git, [], root);
-        var store = new JsonFileStore(Path.Combine(root, "data"));
-        var events = new FileEventLog(store);
-        var kanban = new KanbanService(new JsonTaskBoard(store), events);
-        var slots = new SlotManager(
-            [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
-            _ => new ScriptedLlmClient());
-        var supervisor = new AgentSupervisor(new InMemoryToolRegistry(), events, kanban, slots);
-        var review = new ReviewService(kanban, workspace, git, supervisor, events);
-        return (review, kanban, events);
     }
 
     private static (KanbanService Service, FileEventLog Events) CreateKanban()

@@ -59,27 +59,6 @@
             }
         </div>
 
-        @* REPOS: репозитории активного проекта (config/repos.json — глобальный
-           список; при создании проекта папка регистрируется как репозиторий).
-           Чёткое отображение: имя + путь, клик — страница /repos. На мобильном
-           сайдбар становится верхней панелью — секция скрыта (медиа-запрос). *@
-        @if (Projects.Active is { } activeProject && activeProject.Git.Repos.Count > 0)
-        {
-            <div class="repo-section">
-                <div class="repo-section-head">
-                    <span class="repo-section-title">Репозитории</span>
-                    <a class="repo-section-more" href="/repos" title="Страница репозиториев">›</a>
-                </div>
-                @foreach (var repo in activeProject.Git.Repos.OrderBy(r => r.Name, StringComparer.Ordinal))
-                {
-                    <a class="repo-item" href="/repos" title="@repo.Path (base: @repo.BaseBranch)">
-                        <span class="repo-name">@repo.Name</span>
-                        <span class="repo-path">@repo.Path</span>
-                    </a>
-                }
-            </div>
-        }
-
         <nav id="app-navigation" aria-label="Навигация" @onclick="() => navigationOpen = false">
             <div class="nav-group">
                 <div class="nav-group-title">Работа</div>
@@ -91,13 +70,6 @@
                     <svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM9 4v16m6-16v16M6.5 8v3M12 8v6m5.5-6v2"/></svg>
                     Канбан V2
                 </NavLink>
-                @if (Projects.Active?.Specifications != null)
-                {
-                    <NavLink href="/specifications">
-                        <svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 3h8v5H8zM3 16h7v5H3zM14 16h7v5h-7zM12 8v4m-6 4v-4h12v4"/></svg>
-                        Спецификации
-                    </NavLink>
-                }
                 <NavLink href="/agents">
                     <svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 20v-1a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v1m6-9a4 4 0 1 0 0-8 4 4 0 0 0 0 8m7-7a4 4 0 0 1 0 7m2 3a5 5 0 0 1 5 5v1"/></svg>
                     Агенты
@@ -215,29 +187,13 @@
             <h3>Новый проект</h3>
             <input class="field" @bind="newName" @bind:event="oninput"
                    @onkeydown="OnCreateKeydown" placeholder="Название (опционально)" autofocus />
-            <div class="repo-path-row">
-                <input class="field repo-path-field" @bind="newRepoPath" @bind:event="oninput"
-                       @onkeydown="OnCreateKeydown"
-                       placeholder="Папка проекта (опционально) — станет репозиторием" />
-                <button class="btn" aria-label="Выбрать папку проекта" title="Выбрать папку…"
-                        disabled="@pickingFolder" @onclick="BrowseRepoPath">📁</button>
-            </div>
-            @if (RepoPathError is { } repoError)
-            {
-                <p class="error repo-path-hint">@repoError</p>
-            }
-            else if (RepoPathWarning is { } repoWarning)
-            {
-                <p class="muted repo-path-hint">@repoWarning</p>
-            }
             <p class="muted">
                 Пустое имя — временное «Проект N». Предыдущий проект встанет на паузу
                 (агенты не потребляют слоты, история цела — вернуться можно в любой момент).
             </p>
             <div class="modal-actions">
                 <button class="btn" @onclick="CloseDialogs">Отмена</button>
-                <button class="btn btn-primary" disabled="@(RepoPathError is not null)"
-                        @onclick="CreateProject">Создать</button>
+                <button class="btn btn-primary" @onclick="CreateProject">Создать</button>
             </div>
         </div>
     </div>
@@ -373,33 +329,8 @@
     private bool creating;
     private bool renaming;
     private bool deleting;
-    private bool pickingFolder;
     private string newName = "";
-    private string newRepoPath = "";
     private string renameValue = "";
-
-    /// <summary>
-    /// Валидация папки проекта: путь обязан существовать (решение владельца:
-    /// только существующая папка). Пустое поле — валидно (проект без папки).
-    /// </summary>
-    private string? RepoPathError =>
-        string.IsNullOrWhiteSpace(newRepoPath) || Directory.Exists(newRepoPath.Trim())
-            ? null
-            : "Папка не существует — укажите путь к существующей папке.";
-
-    /// <summary>
-    /// Папка есть, но не git-репозиторий (нет .git): репозиторий зарегистрируется,
-    /// однако git-операции (ветки задач, ворктри) не сработают, пока папка не
-    /// инициализирована как репозиторий. Предупреждение, не блокирует.
-    /// </summary>
-    private string? RepoPathWarning =>
-        RepoPathError is null && !string.IsNullOrWhiteSpace(newRepoPath)
-        && !HasGitMarker(newRepoPath.Trim())
-            ? "В папке нет .git — git-операции не сработают, пока папка не является репозиторием."
-            : null;
-
-    private static bool HasGitMarker(string path) =>
-        Directory.Exists(Path.Combine(path, ".git")) || File.Exists(Path.Combine(path, ".git"));
 
     private IReadOnlyList<string> visibleNotices =>
         Notices.Notices.Where(n => !_dismissedNotices.Contains(n)).ToList();
@@ -458,7 +389,6 @@
         menuOpen = false;
         creating = true;
         newName = "";
-        newRepoPath = "";
     }
 
     private void OpenRename()
@@ -480,7 +410,6 @@
         renaming = false;
         deleting = false;
         newName = "";
-        newRepoPath = "";
         renameValue = "";
     }
 
@@ -489,42 +418,6 @@
         if (e.Key == "Enter")
         {
             CreateProject();
-        }
-    }
-
-    /// <summary>
-    /// Кнопка «📁» у поля папки: нативный диалог выбора папки на хосте
-    /// (FolderPicker — Windows). Диалог живёт на STA-потоке, цикл Blazor
-    /// не блокируется; выбор подставляется в поле и проходит ту же валидацию.
-    /// </summary>
-    private async Task BrowseRepoPath()
-    {
-        if (pickingFolder)
-        {
-            return;
-        }
-
-        pickingFolder = true;
-        try
-        {
-            var start = Directory.Exists(newRepoPath.Trim()) ? newRepoPath.Trim() : null;
-            var picked = await FolderPicker.PickAsync(start, "Выбор папки проекта");
-            if (picked is not null)
-            {
-                newRepoPath = picked;
-            }
-            else if (!OperatingSystem.IsWindows())
-            {
-                Notices.Add("Диалог выбора папки доступен только на Windows — путь можно ввести вручную.");
-            }
-        }
-        catch (Exception ex)
-        {
-            Notices.Add($"Не удалось открыть диалог выбора папки: {ex.Message}");
-        }
-        finally
-        {
-            pickingFolder = false;
         }
     }
 
@@ -538,32 +431,7 @@
 
     private void CreateProject()
     {
-        // Кнопка «Создать» disabled при ошибке валидации, но Enter в поле обходит
-        // disabled — проверяем ещё раз (защита от рассинхрона состояния).
-        if (RepoPathError is not null)
-        {
-            return;
-        }
-
         Projects.Create(newName);
-
-        // Папка проекта → репозиторий (config/repos.json): горячее применение ко
-        // всем контейнерам внутри Register; битый repos.json — предупреждение в баннер.
-        if (!string.IsNullOrWhiteSpace(newRepoPath))
-        {
-            try
-            {
-                RepoRegistration.Register(
-                    Paths.ReposFile, Projects, newRepoPath.Trim(),
-                    message => Notices.Add($"repos: {message}"));
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Проект уже создан — сбой записи repos.json не должен ронять
-                // диалог: предупреждение в баннер, регистрация повторима из настроек.
-                Notices.Add($"repos: не удалось сохранить repos.json — {ex.Message}");
-            }
-        }
 
         CloseDialogs();
         Nav.Refresh(forceReload: true);

@@ -40,6 +40,7 @@ public sealed class LiveHub : IDisposable
     public event Action<ProjectContainer>? CanvasChanged;
     private AgentSupervisor? _supervisor;
     private KanbanService? _kanban;
+    private Shoggoth.Core.BoardV2.V2KanbanService? _kanbanV2;
     private TodoService? _todos;
 
     public event Action? Changed;
@@ -113,7 +114,7 @@ public sealed class LiveHub : IDisposable
         lock (_gate)
         {
             _attachedProject = container;
-            Attach(container?.Supervisor, container?.Kanban, container?.Todos);
+            Attach(container?.Supervisor, container?.Kanban, container?.Todos, container?.KanbanV2);
 
             // Смена проекта: буферы старого проекта чистим (id агентов
             // глобально уникальны, но копить их вечно — память).
@@ -123,11 +124,13 @@ public sealed class LiveHub : IDisposable
         }
     }
 
-    private void Attach(AgentSupervisor? supervisor, KanbanService? kanban, TodoService? todos)
+    private void Attach(AgentSupervisor? supervisor, KanbanService? kanban, TodoService? todos,
+        Shoggoth.Core.BoardV2.V2KanbanService? kanbanV2 = null)
     {
         Detach();
         _supervisor = supervisor;
         _kanban = kanban;
+        _kanbanV2 = kanbanV2;
         _todos = todos;
         if (supervisor is null || kanban is null || todos is null)
         {
@@ -144,6 +147,9 @@ public sealed class LiveHub : IDisposable
         // висел бы до перезагрузки страницы.
         supervisor.HistoryChanged += OnHistoryChanged;
         kanban.Changed += RaiseChanged;
+        // Канбан V2 (KANBAN_V2.md): действия директора/агентов через тулзы должны
+        // быть видны человеку без ручного «Обновить» — подписка на Changed доски.
+        kanbanV2?.Changed += RaiseChanged;
         // TODO-план агента изменился (тулза или правка человека) — страницы
         // перерисовываются и перечитывают план (AGENT_TODO.md).
         todos.Changed += OnTodoChanged;
@@ -164,6 +170,11 @@ public sealed class LiveHub : IDisposable
         if (_kanban is not null)
         {
             _kanban.Changed -= RaiseChanged;
+        }
+
+        if (_kanbanV2 is not null)
+        {
+            _kanbanV2.Changed -= RaiseChanged;
         }
 
         if (_todos is not null)

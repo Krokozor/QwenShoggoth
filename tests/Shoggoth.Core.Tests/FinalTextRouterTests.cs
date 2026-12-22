@@ -30,7 +30,6 @@ public class FinalTextRouterTests : IDisposable
     {
         _store = new JsonFileStore(_root);
         _events = new FileEventLog(_store);
-        var kanban = new KanbanService(new JsonTaskBoard(_store), _events);
         var inbox = new AgentInbox(
             _sessions, new FileAgentStore(_store), _events, new AgentLinkTracker(),
             id => _woken.Add(id), () => { });
@@ -38,7 +37,7 @@ public class FinalTextRouterTests : IDisposable
             id => _sessions.TryGetValue(id, out var session) ? session : null,
             () => _sessions.Values.ToList(),
             _events, inbox, id => _woken.Add(id),
-            new AgentLinkTracker(), kanban, () => _attention);
+            new AgentLinkTracker(), () => _attention);
     }
 
     public void Dispose()
@@ -170,14 +169,16 @@ public class FinalTextRouterTests : IDisposable
     }
 
     [Fact]
-    public void ToSpawner_AppendsMissingTaskCardNote()
+    public void ToSpawner_AppendsTaskNote()
     {
         var director = NewSession("Dir");
         var worker = NewSession("W1", spawnedBy: director.Agent.Id, currentTaskId: "T-404");
 
         _router.Route(worker, "отчёт", isUserTurn: false);
 
-        Assert.Contains("[Канбан] T-404 · карточка не найдена", Assert.Single(director.Inbox).Text);
+        // Отметка «отчёт по задаче» — без похода в канбан (решение владельца):
+        // директору достаточно знать, кто написал и по какой задаче.
+        Assert.Contains("[Задача T-404]", Assert.Single(director.Inbox).Text);
     }
 
     [Fact]

@@ -8,9 +8,7 @@ using Shoggoth.Core.Board;
 using Shoggoth.Core.Browser;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
-using Shoggoth.Core.Git;
 using Shoggoth.Core.Projects;
-using Shoggoth.Core.Review;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Storage;
@@ -137,48 +135,6 @@ public static partial class Api
             }
 
             return Results.Ok(p.Kanban.Find(id));
-        });
-
-        app.MapPost("/api/board/{id}/review", async (string id, ReviewRequest request) =>
-        {
-            var p = projects.Active;
-            if (p is null)
-            {
-                return NoProject();
-            }
-
-            if (!ReviewService.TryParseVerdict(request.Verdict, out var verdict))
-            {
-                return Results.BadRequest($"Неизвестный verdict: {request.Verdict} (approve/reject)");
-            }
-
-            try
-            {
-                var result = await p.Review.ReviewAsync(id, verdict, request.Comments, Actors.Human);
-                return result.Success
-                    ? Results.Ok(new { message = result.Message })
-                    : Results.BadRequest(new { message = result.Message });
-            }
-            catch (InvalidOperationException ex)
-            {
-                // Задача/агент исчезли между проверкой и действием (волна 2, P2-8):
-                // раньше сюда приходил необработанный 500.
-                return Results.BadRequest(new { message = ex.Message });
-            }
-        });
-
-        app.MapPost("/api/board/{id}/merge", async (string id) =>
-        {
-            var p = projects.Active;
-            if (p is null)
-            {
-                return NoProject();
-            }
-
-            var result = await p.Review.MergeManuallyAsync(id, Actors.Human);
-            return result.Success
-                ? Results.Ok(new { message = result.Message })
-                : Results.BadRequest(new { message = result.Message });
         });
 
         // ── Версии описания + бьютифай (BACKGROUND_JOBS.md волна 2) ──────

@@ -160,6 +160,73 @@ public class BoardV2Tests : IDisposable
     }
 
     [Fact]
+    public void Delete_NotifiesAssignee_ViaHook()
+    {
+        // KANBAN_V2.md §5: уведомление исполнителя — свойство сервиса Delete,
+        // не UI. Хук вызывается с agentId и текстом «задача отменена удалением».
+        var card = _service.Create("Задача", Actors.Human);
+        _service.Assign(card.Id, "agent-7", Actors.Agent("dir1"));
+
+        string? notifiedAgent = null;
+        string? notifiedMessage = null;
+        _service.NotifyAssigneeOfDeletion = (agent, message) =>
+        {
+            notifiedAgent = agent;
+            notifiedMessage = message;
+        };
+
+        _service.Delete(card.Id, Actors.Human);
+
+        Assert.Equal("agent-7", notifiedAgent);
+        Assert.NotNull(notifiedMessage);
+        Assert.Contains("удалена", notifiedMessage);
+    }
+
+    [Fact]
+    public void Delete_NoAssignee_HookNotCalled()
+    {
+        var card = _service.Create("Задача", Actors.Human);
+        var called = false;
+        _service.NotifyAssigneeOfDeletion = (_, _) => called = true;
+
+        _service.Delete(card.Id, Actors.Human);
+
+        Assert.False(called);
+    }
+
+    [Fact]
+    public void Changed_Fires_OnMutations()
+    {
+        // Live-обновления: доска поднимает Changed для UI (LiveHub подписывается).
+        var fired = 0;
+        _service.Changed += () => fired++;
+
+        var card = _service.Create("Задача", Actors.Human);
+        Assert.Equal(1, fired);
+
+        _service.Move(card.Id, CardStatus.InProgress, Actors.Human);
+        Assert.Equal(2, fired);
+
+        _service.Assign(card.Id, "agent-7", Actors.Human);
+        Assert.Equal(3, fired);
+    }
+
+    [Fact]
+    public void Changed_NoFire_WhenNothingChanged()
+    {
+        // СетTitle тем же заголовком / выбор активной версии — без события.
+        var card = _service.Create("Задача", Actors.Human, "Title");
+        var fired = 0;
+        _service.Changed += () => fired++;
+
+        _service.SetTitle(card.Id, "Title", Actors.Human); // без изменений
+        Assert.Equal(0, fired);
+
+        _service.SelectDescriptionVersion(card.Id, "v1.md", Actors.Human); // уже активна
+        Assert.Equal(0, fired);
+    }
+
+    [Fact]
     public void AddDescriptionVersion_CreatesNewFile_MovesPointer()
     {
         var card = _service.Create("Оригинал", Actors.Human);

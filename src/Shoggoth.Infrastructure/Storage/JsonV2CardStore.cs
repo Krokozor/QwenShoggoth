@@ -101,24 +101,35 @@ public sealed class JsonV2CardStore : IV2CardStore
     public int AllocateId()
     {
         var path = Path.Combine(_root, "id-counter.json");
-        var next = 1;
+        var counterNext = 0;
+        var counterUsable = false;
         try
         {
             if (File.Exists(path))
             {
-                next = JsonSerializer.Deserialize<IdCounter>(File.ReadAllText(path), JsonOptions)?.Next ?? 1;
+                counterNext = JsonSerializer.Deserialize<IdCounter>(File.ReadAllText(path), JsonOptions)?.Next ?? 0;
+                counterUsable = counterNext >= 1;
             }
         }
         catch (JsonException)
         {
-            // Битый счётчик — самолечение по максимуму, как у MessageIdState.
+            // Битый счётчик — самолечение ниже.
         }
 
-        // Страховка от перевыдачи, если файл счётчика пропал/отставал.
-        var maxExisting = List(includeDeleted: true).Select(card => card.Id).DefaultIfEmpty(0).Max();
-        if (next <= maxExisting)
+        int next;
+        if (counterUsable)
         {
-            next = maxExisting + 1;
+            // Обычный путь — O(1): инкремент сохранённого числа. Счётчик —
+            // единственный владелец выданных ID и всегда опережает max по карточкам
+            // (пишется до создания карточки), поэтому скан доски не нужен.
+            next = counterNext;
+        }
+        else
+        {
+            // Счётчик пропал/битый: самолечение по максимуму существующих карточек
+            // (паттерн MessageIdState, KANBAN_V2.md §5). Скан — только здесь.
+            var maxExisting = List(includeDeleted: true).Select(card => card.Id).DefaultIfEmpty(0).Max();
+            next = Math.Max(maxExisting + 1, 1);
         }
 
         Directory.CreateDirectory(_root);

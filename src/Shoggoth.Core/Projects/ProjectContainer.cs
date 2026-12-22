@@ -1,10 +1,7 @@
 using Shoggoth.Core.Background;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Events;
-using Shoggoth.Core.Git;
-using Shoggoth.Core.Review;
 using Shoggoth.Core.Runtime;
-using Shoggoth.Core.Specifications;
 using Shoggoth.Core.Storage;
 using Shoggoth.Core.Todo;
 using Shoggoth.Core.Tools;
@@ -26,7 +23,7 @@ public sealed class ProjectContainer
     /// <summary>Корень данных проекта (data/projects/&lt;id&gt;/).</summary>
     public required string ProjectDir { get; init; }
 
-    /// <summary>Корень git-ворктри проекта (data/workspaces/&lt;id&gt;/).</summary>
+    /// <summary>Корень рабочей директории проекта (data/workspaces/&lt;id&gt;/).</summary>
     public required string WorkspaceDir { get; init; }
 
     public required ITaskBoard Board { get; init; }
@@ -45,12 +42,6 @@ public sealed class ProjectContainer
     /// <summary>Кольцевой буфер сигналов внимания (USER_ATTENTION): финальные
     /// ответы и вопросы агентов человеку. Хуки — супервайзер и канбан.</summary>
     public required AttentionService Attention { get; init; }
-
-    public required GitWorkspace Git { get; init; }
-
-    public required ReviewService Review { get; init; }
-
-    public SpecificationService? Specifications { get; init; }
 
     public required PinnedFilesService Pinned { get; init; }
 

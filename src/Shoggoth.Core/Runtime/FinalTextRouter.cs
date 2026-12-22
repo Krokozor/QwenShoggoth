@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Serialization;
@@ -52,7 +51,6 @@ public sealed class FinalTextRouter
     private readonly AgentInbox _inbox;
     private readonly Action<AgentId> _wake;
     private readonly AgentLinkTracker _links;
-    private readonly KanbanService _kanban;
     private readonly Func<AttentionService?> _attention;
 
     public FinalTextRouter(
@@ -62,7 +60,6 @@ public sealed class FinalTextRouter
         AgentInbox inbox,
         Action<AgentId> wake,
         AgentLinkTracker links,
-        KanbanService kanban,
         Func<AttentionService?> attention)
     {
         _findSession = findSession;
@@ -71,7 +68,6 @@ public sealed class FinalTextRouter
         _inbox = inbox;
         _wake = wake;
         _links = links;
-        _kanban = kanban;
         _attention = attention;
     }
 
@@ -148,7 +144,7 @@ public sealed class FinalTextRouter
         var reportText = statusBlock.Length == 0 ? text : text + "\n\n" + statusBlock;
         if (session.Agent.CurrentTaskId is { } taskId)
         {
-            reportText += "\n" + FormatReportedTask(taskId, session.Agent.Id);
+            reportText += "\n" + FormatReportedTask(taskId);
         }
 
         // CHAT_STYLE_EDGES: отчёт наверх — связь «подчиненный → директор» для
@@ -276,21 +272,10 @@ public sealed class FinalTextRouter
         return line;
     }
 
-    // Возврат с ревью меняет колонку без смены задачи у агента. Снимаем статус
-    // и версию одной карточки при отправке, сохраняя LastReport без дополнений.
-    private string FormatReportedTask(string taskId, AgentId reporter)
-    {
-        var card = _kanban.Find(taskId);
-        if (card is null)
-            return $"[Канбан] {taskId} · карточка не найдена, статус неизвестен.";
-
-        var summary = $"[Канбан] {taskId} · {card.Status} · версия {card.Revision}";
-        if (card.Assignee is not { } assignee)
-            return $"{summary} · исполнитель не назначен.";
-        if (assignee != reporter)
-            return $"{summary} · исполнитель {assignee.Value}.";
-        return summary + ".";
-    }
+    // Отметка «отчёт по задаче T-N» — страховка от кривой компакции: директор
+    // видит, кто написал и по какой задаче, остальное раскопает сам. Канбан не
+    // дёргаем (решение владельца): статус работы задачи нам не нужен.
+    private static string FormatReportedTask(string taskId) => $"[Задача {taskId}]";
 
     /// <summary>Склонение существительного «агент» по числу (1 агент / 2 агента / 5 агентов).</summary>
     internal static string AgentCountNoun(int count)

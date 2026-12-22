@@ -18,9 +18,6 @@
     <button class="btn @(Tab == TabProfiles ? "btn-primary" : "")" @onclick="() => Tab = TabProfiles">
         Профили агентов
     </button>
-    <button class="btn @(Tab == TabRepos ? "btn-primary" : "")" @onclick="() => Tab = TabRepos">
-        Репозитории
-    </button>
     <button class="btn @(Tab == TabTools ? "btn-primary" : "")" @onclick="() => Tab = TabTools">
         Инструменты
     </button>
@@ -49,10 +46,6 @@ else if (Tab == TabProfiles)
 {
     <ProfilesSettings @ref="_profilesSettings" OnStatus="s => status = s" OnForget="ForgetProfileOrphan" StartNew="_startNewProfilePending" OnStartNewConsumed="() => _startNewProfilePending = false" />
 }
-else if (Tab == TabRepos)
-{
-    <ReposSettings OnStatus="s => status = s" />
-}
 else if (Tab == TabTools)
 {
     <ToolsSettings Sub="ToolsSub" OnSubChanged="v => ToolsSub = v" OnStatus="s => status = s" />
@@ -76,7 +69,6 @@ else if (Tab == TabUi)
 @code {
     private const int TabServers = 0;
     private const int TabProfiles = 1;
-    private const int TabRepos = 2;
     private const int TabTools = 3;
     private const int TabBackground = 4;
     private const int TabUi = 5;

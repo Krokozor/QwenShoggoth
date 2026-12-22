@@ -15,13 +15,6 @@ public static class ToolNames
     public const string Grep = "grep";
     public const string SearchOutput = "search_output";
 
-    // ── Git ──────────────────────────────────────────────────────────────────
-    public const string GitStatus = "git_status";
-    public const string GitDiff = "git_diff";
-    public const string GitLog = "git_log";
-    public const string GitCommit = "git_commit";
-    public const string MergeBranch = "merge_branch";
-
     // ── Shell / PTY ──────────────────────────────────────────────────────────
     public const string Shell = "shell";
     public const string PtyStart = "pty_start";
@@ -31,7 +24,6 @@ public static class ToolNames
     // ── Менеджмент (директор) ────────────────────────────────────────────────
     public const string CreateTask = "create_task";
     public const string ListTasks = "list_tasks";
-    public const string ReadSpecifications = "read_specifications";
     public const string MoveTask = "move_task";
     public const string TaskHistory = "task_history";
     public const string AssignTask = "assign_task";
@@ -55,9 +47,6 @@ public static class ToolNames
     public const string TaskHistoryV2 = "task_history_v2";
     public const string MyTaskV2 = "my_task_v2";
     public const string TaskTodoV2 = "task_todo_v2";
-
-    // ── Ревью ────────────────────────────────────────────────────────────────
-    public const string ReviewTask = "review_task";
 
     // ── Самосборка ───────────────────────────────────────────────────────────
     public const string RebuildHarness = "rebuild_harness";

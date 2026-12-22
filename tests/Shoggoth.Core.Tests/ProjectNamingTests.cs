@@ -4,15 +4,12 @@ using Shoggoth.Core.Background;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Chat;
-using Shoggoth.Core.Git;
 using Shoggoth.Core.Projects;
-using Shoggoth.Core.Review;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Testing;
 using Shoggoth.Core.Todo;
 using Shoggoth.Core.Tools;
-using Shoggoth.Infrastructure.Git;
 using Shoggoth.Infrastructure.Storage;
 using Xunit;
 
@@ -74,9 +71,6 @@ public class ProjectNamingTests : IDisposable
         supervisor.RegisterProfile(new AgentProfile { Id = DefaultProfiles.Director, Name = "Директор" });
         supervisor.RegisterProfile(new AgentProfile { Id = DefaultProfiles.Worker, Name = "Работник" });
 
-        var git = new GitWorkspace(new GitService(), [], workspaceDir);
-        var review = new ReviewService(kanban, git, new GitService(), supervisor, events);
-
         var backgroundQueue = new BackgroundJobQueue(new JsonBackgroundJobStore(store));
         var backgroundTypes = new BackgroundJobTypeRegistry();
         backgroundTypes.Register(new KanbanBeautifyJobType(kanban, new TaskDescriptionService(
@@ -95,8 +89,6 @@ public class ProjectNamingTests : IDisposable
             Agents = agents,
             Kanban = kanban,
             Supervisor = supervisor,
-            Git = git,
-            Review = review,
             Pinned = new PinnedFilesService(Path.Combine(projectDir, "pinned-files.json")),
             Todos = new TodoService(agents, events),
             Descriptions = new TaskDescriptionService(new JsonTaskDescriptionStore(store), kanban, events),

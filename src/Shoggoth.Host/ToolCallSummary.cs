@@ -39,10 +39,6 @@ public static class ToolCallSummary
         [ToolNames.SetAgentSampling] = ["agent"],
         [ToolNames.PinFile] = ["path"],
         [ToolNames.UnpinFile] = ["path"],
-        [ToolNames.GitDiff] = ["target"],
-        [ToolNames.GitLog] = ["count"],
-        [ToolNames.GitCommit] = ["message"],
-        [ToolNames.MergeBranch] = ["task_id"],
         [ToolNames.WebFetch] = ["url"],
     };
 

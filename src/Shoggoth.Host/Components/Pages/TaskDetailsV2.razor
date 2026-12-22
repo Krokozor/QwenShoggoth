@@ -523,26 +523,9 @@ else
 
         try
         {
-            var assignee = Board.AssigneeOf(Id);
+            // Уведомление исполнителя шлёт сам сервис (V2KanbanService.Delete,
+            // KANBAN_V2.md §5) — UI его не дублирует.
             Board.Delete(Id, "human", string.IsNullOrWhiteSpace(deleteReason) ? null : deleteReason);
-
-            // KANBAN_V2.md §5: агенту в inbox — «задача отменена удалением,
-            // прекращай работу». Без пробуждения: агент сам дочитает ход и
-            // увидит сообщение в следующем.
-            if (assignee is { } agentId)
-            {
-                try
-                {
-                    Proj.Supervisor.Send(new AgentId(agentId),
-                        $"Задача T-{Id} удалена человеком. Работа по ней отменена — прекрати и доложи, что успел.",
-                        Actors.Human, wake: false);
-                }
-                catch (Exception ex)
-                {
-                    Console.Error.WriteLine($"[kanban-v2] не удалось уведомить исполнителя T-{Id}: {ex.Message}");
-                }
-            }
-
             Reload();
         }
         catch (InvalidOperationException ex)

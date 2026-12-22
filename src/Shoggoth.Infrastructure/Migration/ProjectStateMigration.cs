@@ -1,7 +1,5 @@
-using Shoggoth.Core.Git;
 using Shoggoth.Core.Projects;
 using Shoggoth.Infrastructure.Config;
-using Shoggoth.Infrastructure.Git;
 using Shoggoth.Infrastructure.Storage;
 
 namespace Shoggoth.Infrastructure.Migration;
@@ -191,7 +189,7 @@ public static class ProjectStateMigration
             // layout workspaces/<projectId> это каталог НОВОГО layout, а не
             // legacy-каталог задачи: повторный прогон на здоровом
             // мультипроектном layout не должен схлопывать его в default/.
-            MoveWorktreesToDefault(workspacesDir, ProjectIds(fullData), reposFile, log);
+            MoveWorktreesToDefault(workspacesDir, ProjectIds(fullData), log);
         }
 
         // Метаданные дефолтного проекта (нет при первом переносе и при возврате
@@ -206,13 +204,11 @@ public static class ProjectStateMigration
     private static void MoveWorktreesToDefault(
         string workspacesDir,
         HashSet<string> projectIds,
-        string? reposFile,
         Action<string>? log)
     {
         var defaultDir = Path.Combine(workspacesDir, DefaultProjectId);
         Directory.CreateDirectory(defaultDir);
 
-        var moved = 0;
         foreach (var child in Directory.EnumerateFileSystemEntries(workspacesDir))
         {
             var name = Path.GetFileName(child);
@@ -221,18 +217,11 @@ public static class ProjectStateMigration
             {
                 // Уже на месте (возврат после сбоя / устоявшийся layout) либо
                 // каталог проекта НОВОГО layout (workspaces/<projectId>) —
-                // не трогаем: схлопывание чужого проекта в default/ ломает
-                // его worktree'ы (git-метаданные привязаны к путям).
+                // не трогаем: схлопывание чужого проекта в default/ ломает его данные.
                 continue;
             }
 
             MoveEntry(child, Path.Combine(defaultDir, name), log);
-            moved++;
-        }
-
-        if (moved > 0)
-        {
-            RepairWorktrees(defaultDir, reposFile, log);
         }
     }
 
@@ -537,112 +526,4 @@ public static class ProjectStateMigration
         }
     }
 
-    /// <summary>
-    /// Починить git-метаданные переехавших worktree'ов: `git worktree repair`
-    /// по каждому репозиторию repos.json (свои worktree'ы определяются по
-    /// gitfile'у — «gitdir: …»). Best-effort: сбой — предупреждение.
-    /// </summary>
-    private static void RepairWorktrees(string workspacesDefaultDir, string? reposFile, Action<string>? log)
-    {
-        var leaves = EnumerateWorktreeLeaves(workspacesDefaultDir);
-        if (leaves.Count == 0)
-        {
-            return;
-        }
-
-        if (reposFile is null)
-        {
-            log?.Invoke(
-                $"worktree repair пропущен: repos.json не задан ({leaves.Count} worktree'ов на новом месте)");
-            return;
-        }
-
-        var repos = RepoConfigLoader.Load(reposFile);
-        if (repos.Count == 0)
-        {
-            return; // репозитории не настроены — чинить не по чему
-        }
-
-        var git = new GitService();
-        foreach (var repo in repos)
-        {
-            var repoGitDir = ResolveRepoGitDir(repo.Path);
-            if (repoGitDir is null)
-            {
-                continue; // не директория репозитория (bare/отсутствует) — пропускаем
-            }
-
-            var owned = leaves.Where(leaf => IsWorktreeOf(leaf, repoGitDir)).ToList();
-            if (owned.Count == 0)
-            {
-                continue;
-            }
-
-            GitResult result;
-            try
-            {
-                // Синхронно осознанно: миграция выполняется на старте хоста
-                // (до построения приложения, без sync context — дедлока
-                // нет), а Migrate — синхронный API.
-                result = git.RunAsync(repo.Path, ["worktree", "repair", .. owned]).GetAwaiter().GetResult();
-            }
-            catch (Exception ex)
-            {
-                log?.Invoke($"git worktree repair ({repo.Name}): {ex.Message}");
-                continue;
-            }
-
-            if (!result.Success)
-            {
-                log?.Invoke($"git worktree repair ({repo.Name}): {result.Combined.Trim()}");
-            }
-        }
-    }
-
-    /// <summary>Каталоги-worktree (linked worktree: .git — файл, не директория).</summary>
-    private static List<string> EnumerateWorktreeLeaves(string root)
-    {
-        List<string> result = [];
-        if (!Directory.Exists(root))
-        {
-            return result;
-        }
-
-        foreach (var dir in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories))
-        {
-            if (File.Exists(Path.Combine(dir, ".git")))
-            {
-                result.Add(dir);
-            }
-        }
-
-        return result;
-    }
-
-    private static string? ResolveRepoGitDir(string repoPath)
-    {
-        var gitDir = Path.Combine(repoPath, ".git");
-        return Directory.Exists(gitDir) ? Path.GetFullPath(gitDir) : null;
-    }
-
-    /// <summary>Принадлежит ли worktree (по gitfile'у) данному репозиторию.</summary>
-    private static bool IsWorktreeOf(string leaf, string repoGitDir)
-    {
-        var gitFile = Path.Combine(leaf, ".git");
-        if (!File.Exists(gitFile))
-        {
-            return false;
-        }
-
-        var text = File.ReadAllText(gitFile).Trim();
-        const string prefix = "gitdir:";
-        if (!text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        var adminDir = Path.GetFullPath(text[prefix.Length..].Trim());
-        var root = Path.GetFullPath(repoGitDir);
-        return adminDir.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-    }
 }

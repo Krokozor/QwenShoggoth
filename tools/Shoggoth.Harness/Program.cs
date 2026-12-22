@@ -10,7 +10,6 @@ return args.Length > 0
         "scripted-llm" => await Scenarios.ScriptedLlm(),
         "agent-turn" => await Scenarios.AgentTurn(),
         "persistence" => await Scenarios.Persistence(),
-        "git-review-flow" => await Scenarios.GitReviewFlow(),
         _ => Scenarios.Usage(args[0]),
     }
     : Scenarios.Usage(null);

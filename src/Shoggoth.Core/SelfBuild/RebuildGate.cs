@@ -1,8 +1,6 @@
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Tools;
-using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
 namespace Shoggoth.Core.SelfBuild;
 
@@ -10,8 +8,15 @@ public sealed record GateResult(bool Ok, string Reason);
 
 /// <summary>
 /// Квота тишины (DESIGN.md §17.1, решение владельца): самосборка доступна,
-/// когда все агенты отчитались — нет Running-агентов, нет задач in_progress,
-/// inbox'ы пусты. Детерминированная проверка в рантайме, не правило в промпте.
+/// когда все агенты отчитались — нет Running-агентов, inbox'ы пусты.
+/// Детерминированная проверка в рантайме, не правило в промпте.
+///
+/// Канбан здесь НЕ проверяется (решение владельца): квота — про активность
+/// рантайма, а не про состояние доски. Реальная опасность ребилда — что кто-то
+/// сейчас работает или вот-вот начнёт (снапшот поймает полу-правку, ребилд
+/// оборвёт живой ход); это видно по Running-агентам и inbox. Задача в InProgress
+/// при простом агенте — не работа, а агент без карточки — работа без канбана.
+/// Поэтому канбан-проверка и ложно срабатывала, и пропускала.
 /// </summary>
 /// <param name="CallerAgentId">
 /// Агент, инициатор ребилда (директор, вызывающий rebuild_harness). Его ход
@@ -24,7 +29,6 @@ public static class RebuildGate
 {
     public static GateResult Check(
         AgentSupervisor supervisor,
-        KanbanService kanban,
         AgentId? callerAgentId = null)
     {
         var running = supervisor.Sessions
@@ -36,14 +40,6 @@ public static class RebuildGate
             return new GateResult(false,
                 "Агенты работают: " +
                 string.Join(", ", running.Select(session => session.Agent.Name)));
-        }
-
-        var inProgress = kanban.List(TaskStatus.InProgress);
-        if (inProgress.Count > 0)
-        {
-            return new GateResult(false,
-                "Задачи в работе: " +
-                string.Join(", ", inProgress.Select(card => card.Id)));
         }
 
         var withInbox = supervisor.Sessions

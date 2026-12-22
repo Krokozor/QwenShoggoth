@@ -8,9 +8,7 @@ using Shoggoth.Core.Board;
 using Shoggoth.Core.Browser;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
-using Shoggoth.Core.Git;
 using Shoggoth.Core.Projects;
-using Shoggoth.Core.Review;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Storage;
@@ -273,8 +271,6 @@ public sealed record CreateTaskRequest(string Title, string? Description, int Pr
 public sealed record MoveTaskRequest(string Status, string? Reason = null);
 
 public sealed record AssignTaskRequest(string? Agent);
-
-public sealed record ReviewRequest(string Verdict, string? Comments);
 
 public sealed record SpawnAgentRequest(string ProfileId, string? Name, bool Persistent, string? TaskId);
 
