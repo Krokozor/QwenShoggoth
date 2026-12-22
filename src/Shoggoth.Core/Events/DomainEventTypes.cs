@@ -7,23 +7,6 @@ namespace Shoggoth.Core.Events;
 /// </summary>
 public static class DomainEventTypes
 {
-
-
-    // ── task.* (канбан, DESIGN.md §6.1) ──────────────────────────────────────
-    public const string TaskCreated = "task.created";
-    public const string TaskStatusChanged = "task.status_changed";
-    public const string TaskAssigned = "task.assigned";
-    public const string TaskUpdated = "task.updated";
-    public const string TaskDecisionLinked = "task.decision_linked";
-    public const string TaskDecisionRevoked = "task.decision_revoked";
-    public const string TaskDeleted = "task.deleted";
-    public const string TaskDescriptionVersioned = "task.description_versioned";
-    public const string TaskDescriptionVersionHidden = "task.description_version_hidden";
-    public const string TaskCleanupFailed = "task.cleanup_failed";
-
-    /// <summary>Префикс событий задачи (для фильтрации журнала при восстановлении).</summary>
-    public const string TaskPrefix = "task.";
-
     // ── agent.* (жизненный цикл агентов, DESIGN.md §4) ───────────────────────
     public const string AgentSpawned = "agent.spawned";
     public const string AgentKilled = "agent.killed";

@@ -1,5 +1,4 @@
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
@@ -22,7 +21,6 @@ public class SlotLifetimeTests : IDisposable
         Path.Combine(Path.GetTempPath(), "shoggoth_slotlife_" + Guid.NewGuid().ToString("N")[..8]);
     private readonly JsonFileStore _store;
     private readonly FileEventLog _events;
-    private readonly KanbanService _kanban;
     private readonly InMemoryToolRegistry _tools = new();
     private readonly ScriptedLlmClient _llm = new();
     private readonly SlotManager _slots;
@@ -32,11 +30,10 @@ public class SlotLifetimeTests : IDisposable
     {
         _store = new JsonFileStore(_root);
         _events = new FileEventLog(_store);
-        _kanban = new KanbanService(new JsonTaskBoard(_store), _events);
         _slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1", MaxParallel = 4 }],
             _ => _llm);
-        _supervisor = new AgentSupervisor(_tools, _events, _kanban, _slots);
+        _supervisor = new AgentSupervisor(_tools, _events, _slots);
         _supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",

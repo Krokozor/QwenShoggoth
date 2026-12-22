@@ -1,5 +1,4 @@
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Compaction;
 using Shoggoth.Core.Llm;
@@ -19,7 +18,6 @@ public class AgentSupervisorPersistenceTests : IDisposable
     private readonly JsonFileStore _fileStore;
     private readonly FileAgentStore _agentStore;
     private readonly FileEventLog _events;
-    private readonly KanbanService _kanban;
     private readonly InMemoryToolRegistry _tools = new();
     private readonly ScriptedLlmClient _llm = new();
     private readonly SlotManager _slots;
@@ -29,7 +27,6 @@ public class AgentSupervisorPersistenceTests : IDisposable
         _fileStore = new JsonFileStore(_root);
         _agentStore = new FileAgentStore(_fileStore);
         _events = new FileEventLog(_fileStore);
-        _kanban = new KanbanService(new JsonTaskBoard(_fileStore), _events);
         _slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => _llm);
@@ -45,7 +42,7 @@ public class AgentSupervisorPersistenceTests : IDisposable
     private AgentSupervisor CreateSupervisor(CompactionOptions? compaction = null)
     {
         var supervisor = new AgentSupervisor(
-            _tools, _events, _kanban, _slots, _agentStore, compaction);
+            _tools, _events, _slots, _agentStore, compaction);
         supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",
@@ -212,8 +209,7 @@ public class AgentSupervisorPersistenceTests : IDisposable
     public async Task RestoreSessions_RebuildsConversationAndState()
     {
         var supervisor = CreateSupervisor();
-        var card = _kanban.Create("Задача");
-        var id = supervisor.Spawn("worker", "Worker-1", taskId: card.Id);
+        var id = supervisor.Spawn("worker", "Worker-1");
         _llm.EnqueueText("готово");
         await supervisor.RunTurnAsync(id);
 
@@ -223,7 +219,6 @@ public class AgentSupervisorPersistenceTests : IDisposable
 
         Assert.Equal(1, restored);
         var session = restarted.GetSession(id);
-        Assert.Equal(card.Id, session.Agent.CurrentTaskId);
         Assert.Equal("готово", session.LastReport);
         Assert.True(session.Conversation.Count >= 2);
         Assert.Equal(AgentState.Idle, session.Agent.State);
@@ -271,7 +266,7 @@ public class AgentSupervisorPersistenceTests : IDisposable
         var supervisor = CreateSupervisor();
         supervisor.Spawn("worker", "Worker-1");
 
-        var restarted = new AgentSupervisor(_tools, _events, _kanban, _slots, _agentStore);
+        var restarted = new AgentSupervisor(_tools, _events, _slots, _agentStore);
         var restored = restarted.RestoreSessions();
 
         Assert.Equal(0, restored);
@@ -471,7 +466,7 @@ public class AgentSupervisorPersistenceTests : IDisposable
             _ => _llm,
             slotWaitTimeout: TimeSpan.FromSeconds(2));
         var supervisor = new AgentSupervisor(
-            _tools, _events, _kanban, slots, _agentStore,
+            _tools, _events, slots, _agentStore,
             new CompactionOptions
             {
                 MaxEstimatedTokens = 50,
@@ -570,7 +565,7 @@ public class AgentSupervisorPersistenceTests : IDisposable
             _ => _llm);
         if (profile is not null) slots.ModelProfiles.Save(slots.Endpoints.Single(), profile);
         var supervisor = new AgentSupervisor(
-            _tools, _events, _kanban, slots, _agentStore,
+            _tools, _events, slots, _agentStore,
             new CompactionOptions
             {
                 MinMessagesToCompact = 2,

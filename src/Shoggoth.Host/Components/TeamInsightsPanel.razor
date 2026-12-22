@@ -17,7 +17,7 @@
             <div style="overflow-x:auto">
                 <table class="data-table">
                     <thead><tr>
-                        <th>Агент</th><th>Состояние</th><th>Текущая задача</th><th>Локальные аренды</th><th>Очередь</th>
+                        <th>Агент</th><th>Состояние</th><th>Локальные аренды</th><th>Очередь</th>
                         <th>Токены вход / выход</th><th>Ответы с обоими замерами</th>
                         <th>Сумма работы инструментов, мс</th><th>Результаты с замером</th>
                     </tr></thead>
@@ -27,7 +27,6 @@
                             <tr>
                                 <td><a href="@($"/agents/{Uri.EscapeDataString(row.AgentId)}/chat")">@name</a></td>
                                 <td>@state</td>
-                                <td>@(row.CurrentTask ?? "—")</td>
                                 <td>@(row.Leases.Length == 0 ? "—" : string.Join(", ", row.Leases))</td>
                                 <td>@(row.Wait is null ? "—" : $"{row.Wait.ServerId} · {row.Wait.Label}")</td>
                                 <td>@Number(row.Input) / @Number(row.Output)</td>
@@ -82,7 +81,7 @@
             var leases = after.Where(l => l.AgentId == id).ToArray();
             var stable = before.Where(l => l.AgentId == id).SequenceEqual(leases);
             return (s.Agent.Name, stable ? sample.State : "Маршрут меняется",
-                TeamInsights.Measure(id, s.Agent.CurrentTaskId, s.ConversationSnapshot(),
+                TeamInsights.Measure(id, s.ConversationSnapshot(),
                     stable ? leases : [], stable ? sample.Wait : null));
         }).ToArray();
     }

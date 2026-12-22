@@ -130,7 +130,7 @@
                            ParentId="@node.ParentId"
                            AutoX="@node.AutoX"
                            AutoY="@node.AutoY"
-                           Cards="@Board.List()"
+                           Cards="@(Board?.List() ?? [])"
                            BoardStyle="@_boardStyle" />
             }
             else
@@ -262,7 +262,7 @@
         RenderFragment kanbanSummary =
             @<span class="rail-summary">@KanbanWidgetSummary()</span>;
         RenderFragment kanbanContent =
-            @<KanbanWidget Cards="@Board.List()" Mode="@_kanbanWidgetMode" />;
+            @<KanbanWidget Cards="@(Board?.List() ?? [])" Mode="@_kanbanWidgetMode" />;
         RenderFragment kanbanSettings =
             @<div class="kanban-widget-settings">
                 <label class="rail-setting-row">

@@ -1,5 +1,4 @@
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Testing;
@@ -21,7 +20,6 @@ public class ProtocolToolsTests : IDisposable
     private readonly JsonFileStore _store;
     private readonly FileAgentStore _agentStore;
     private readonly FileEventLog _events;
-    private readonly KanbanService _kanban;
     private readonly InMemoryToolRegistry _tools = new();
     private readonly ScriptedLlmClient _llm = new();
     private readonly AgentSupervisor _supervisor;
@@ -32,11 +30,10 @@ public class ProtocolToolsTests : IDisposable
         _store = new JsonFileStore(_root);
         _agentStore = new FileAgentStore(_store);
         _events = new FileEventLog(_store);
-        _kanban = new KanbanService(new JsonTaskBoard(_store), _events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => _llm);
-        _supervisor = new AgentSupervisor(_tools, _events, _kanban, slots, _agentStore);
+        _supervisor = new AgentSupervisor(_tools, _events, slots, _agentStore);
         _supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",

@@ -1,4 +1,5 @@
 @page "/search"
+@using Shoggoth.Core.BoardV2
 @inject ProjectRegistry Projects
 
 @code {
@@ -6,7 +7,7 @@
     private ProjectContainer Proj => Projects.Active
         ?? throw new InvalidOperationException("Проект не выбран");
 
-    private KanbanService Board => Proj.Kanban;
+    private V2KanbanService? Board => Proj.KanbanV2;
 
     private AgentSupervisor Supervisor => Proj.Supervisor;
 
@@ -56,9 +57,9 @@
             @foreach (var card in TaskResults)
             {
                 <div class="search-hit">
-                    <a href="@($"/tasks/{Uri.EscapeDataString(card.Id)}")">@card.Title</a>
+                    <a href="@($"/tasks/{card.Id}")">@(card.Title ?? $"T-{card.Id}")</a>
                     <span class="badge">@card.Status</span>
-                    <span class="muted">@card.Id</span>
+                    <span class="muted">T-@card.Id</span>
                 </div>
             }
         }
@@ -107,7 +108,7 @@
 @code {
     private string query = "";
     private bool searched;
-    private List<TaskCard> TaskResults = [];
+    private List<V2Card> TaskResults = [];
     private List<AgentSession> AgentResults = [];
     private List<DomainEvent> EventResults = [];
 
@@ -154,9 +155,8 @@
             return;
         }
 
-        TaskResults = !_tasks ? [] : Board.List().Where(card =>
-                Contains(card.Title, q) || Contains(card.Description, q)
-                || Contains(card.AcceptanceCriteria, q))
+        TaskResults = !_tasks ? [] : (Board?.List() ?? []).Where(card =>
+                Contains(card.Title, q) || Contains(Board?.ReadActiveDescription(card.Id), q))
             .ToList();
 
         AgentResults = !_agents ? [] : Supervisor.Sessions.Where(session =>

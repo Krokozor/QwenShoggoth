@@ -48,11 +48,10 @@ public static partial class Api
 
             try
             {
-                var id = await p.Supervisor.SpawnAndAssignAsync(
+                var id = await p.Supervisor.SpawnAsync(
                     request.ProfileId,
                     string.IsNullOrWhiteSpace(request.Name) ? request.ProfileId : request.Name,
-                    request.Persistent,
-                    request.TaskId, Actors.Human, cancellationToken: token);
+                    request.Persistent, Actors.Human);
                 return Results.Created($"/api/agents/{id.Value}", new { id = id.Value });
             }
             catch (InvalidOperationException ex)

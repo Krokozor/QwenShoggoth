@@ -1,5 +1,4 @@
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Browser;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Llm;
@@ -1221,13 +1220,12 @@ public class BrowserKillHookTests : IDisposable
     {
         var store = new JsonFileStore(_root);
         var events = new FileEventLog(store);
-        var kanban = new KanbanService(new JsonTaskBoard(store), events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => new ScriptedLlmClient());
         var hub = new FakeBrowserHub();
         var supervisor = new AgentSupervisor(
-            new InMemoryToolRegistry(), events, kanban, slots, browserHub: hub);
+            new InMemoryToolRegistry(), events, slots, browserHub: hub);
         supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",
@@ -1246,12 +1244,11 @@ public class BrowserKillHookTests : IDisposable
     {
         var store = new JsonFileStore(_root);
         var events = new FileEventLog(store);
-        var kanban = new KanbanService(new JsonTaskBoard(store), events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => new ScriptedLlmClient());
         var supervisor = new AgentSupervisor(
-            new InMemoryToolRegistry(), events, kanban, slots);
+            new InMemoryToolRegistry(), events, slots);
         supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",
@@ -1271,12 +1268,11 @@ public class BrowserKillHookTests : IDisposable
         // скачиваний, BROWSER.md §4.4 — wiring в Program.cs).
         var store = new JsonFileStore(_root);
         var events = new FileEventLog(store);
-        var kanban = new KanbanService(new JsonTaskBoard(store), events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => new ScriptedLlmClient());
         var supervisor = new AgentSupervisor(
-            new InMemoryToolRegistry(), events, kanban, slots);
+            new InMemoryToolRegistry(), events, slots);
         supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",

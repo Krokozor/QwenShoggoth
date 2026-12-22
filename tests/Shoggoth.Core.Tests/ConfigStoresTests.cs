@@ -342,7 +342,7 @@ public class ConfigStoresTests : IDisposable
         Assert.True(ProfileLoader.RestoreDefault(_dir, "worker"));
         var restored = Assert.Single(ProfileLoader.Load(_dir), p => p.Id == "worker");
         Assert.Equal("Исполнитель", restored.Name);
-        Assert.Contains("автономно", restored.SystemPrompt); // дефолтный промпт вернулся
+        Assert.Contains("You are an executor", restored.SystemPrompt); // дефолтный промпт вернулся
 
         // Остальные дефолты не тронуты.
         Assert.Equal(3, ProfileLoader.Load(_dir).Count);

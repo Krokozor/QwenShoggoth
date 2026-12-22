@@ -1,4 +1,4 @@
-@page "/kanban-v2"
+@page "/kanban"
 @inject ProjectRegistry Projects
 @implements IDisposable
 
@@ -64,7 +64,7 @@ else
                              @ondragstart="() => dragging = card"
                              @ondragend="EndDrag">
                             <div class="card-title">
-                                <a href="@($"/tasks-v2/{card.Id}")" title="Открыть карточку">@(card.Title ?? FirstLine(card))</a>
+                                <a href="@($"/tasks/{card.Id}")" title="Открыть карточку">@(card.Title ?? FirstLine(card))</a>
                                 <button class="card-toggle"
                                         aria-label="Развернуть карточку: описание, версии и журнал"
                                         title="Развернуть: описание, версии и журнал"

@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Llm;

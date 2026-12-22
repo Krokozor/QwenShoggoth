@@ -38,9 +38,9 @@ else
         {
             <span class="badge" title="@choice.Title">@choice.Text</span>
         }
-        @if (session.Agent.CurrentTaskId is { } task)
+        @if (Projects.Active?.KanbanV2?.CardIdForAgent(session.Agent.Id.Value) is { } taskId)
         {
-            <span class="badge" title="Текущая задача агента на канбане">задача @task</span>
+            <span class="badge" title="Текущая задача агента на канбане">задача T-@taskId</span>
         }
         @if (session.Inbox.Count > 0)
         {

@@ -22,13 +22,7 @@ public sealed class SpawnSpec
     /// <summary>Персистентный агент (живёт между задачами).</summary>
     public bool Persistent { get; init; }
 
-    /// <summary>Карточка канбана, под которую спавним (assign + worktree).</summary>
-    public string? TaskId { get; init; }
-
-    /// <summary>Уточнение к карточке (требует TaskId, не совмещается с FirstMessage).</summary>
-    public string? TaskNote { get; init; }
-
-    /// <summary>Полная формулировка задания вместо текста карточки.</summary>
+    /// <summary>Полная формулировка задания (когда карточки нет).</summary>
     public string? FirstMessage { get; init; }
 
     /// <summary>Приоритет слотов (0 — обычный).</summary>
@@ -53,13 +47,12 @@ public sealed class AgentHandle
     public override string ToString() => Id.Value;
 }
 
-/// <summary>Снимок агента для скриптов (id, имя, роль, состояние, задача, персистентность).</summary>
+/// <summary>Снимок агента для скриптов (id, имя, роль, состояние, персистентность).</summary>
 public sealed record AgentInfo(
     AgentId Id,
     string Name,
     string Role,
     string State,
-    string? TaskId,
     bool Persistent);
 
 /// <summary>
@@ -142,16 +135,13 @@ public sealed class AgentsFacade
             throw new InvalidOperationException("SpawnSpec.ProfileId обязателен");
         }
 
-        var id = await _supervisor.SpawnAndAssignAsync(
+        var id = await _supervisor.SpawnAsync(
             spec.ProfileId,
             string.IsNullOrWhiteSpace(spec.Name) ? spec.ProfileId : spec.Name,
             spec.Persistent,
-            spec.TaskId,
             Actor,
             spec.SlotPriority,
             spawnedBy: _caller,
-            notify: true,
-            taskNote: spec.TaskNote,
             serverPreference: spec.Servers,
             firstMessage: spec.FirstMessage);
         return new AgentHandle(id);
@@ -224,6 +214,5 @@ public sealed class AgentsFacade
         session.Agent.Name,
         session.Profile.EffectiveRole.ToString(),
         session.Agent.State.ToString(),
-        session.Agent.CurrentTaskId,
         session.Agent.Persistent);
 }

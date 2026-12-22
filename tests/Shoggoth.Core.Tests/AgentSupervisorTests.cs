@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Browser;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
@@ -11,7 +10,6 @@ using Shoggoth.Core.Testing;
 using Shoggoth.Core.Tools;
 using Shoggoth.Infrastructure.Storage;
 using Xunit;
-using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
 namespace Shoggoth.Core.Tests;
 
@@ -21,7 +19,6 @@ public class AgentSupervisorTests : IDisposable
         Path.Combine(Path.GetTempPath(), "shoggoth_sup_" + Guid.NewGuid().ToString("N")[..8]);
     private readonly JsonFileStore _store;
     private readonly FileEventLog _events;
-    private readonly KanbanService _kanban;
     private readonly InMemoryToolRegistry _tools = new();
     private readonly ScriptedLlmClient _llm = new();
     private readonly AgentSupervisor _supervisor;
@@ -30,11 +27,10 @@ public class AgentSupervisorTests : IDisposable
     {
         _store = new JsonFileStore(_root);
         _events = new FileEventLog(_store);
-        _kanban = new KanbanService(new JsonTaskBoard(_store), _events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => _llm);
-        _supervisor = new AgentSupervisor(_tools, _events, _kanban, slots);
+        _supervisor = new AgentSupervisor(_tools, _events, slots);
         _supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",
@@ -290,7 +286,7 @@ public class AgentSupervisorTests : IDisposable
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "ep", BaseUrl = "http://test/v1", Model = "qwen-35b" }],
             _ => _llm);
-        var supervisor = new AgentSupervisor(_tools, _events, _kanban, slots);
+        var supervisor = new AgentSupervisor(_tools, _events, slots);
         supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",
@@ -386,25 +382,6 @@ public class AgentSupervisorTests : IDisposable
         Assert.Contains("Worker-1", report);                   // репортёр
         Assert.Contains("Worker-2", report);                   // второй подчинённый
         Assert.DoesNotContain("[Задача", report);              // задачи нет — отметки нет
-    }
-
-    [Fact]
-    public async Task WorkerReport_DeletedTask_StillDeliversTextWithTaskNote()
-    {
-        var director = _supervisor.Spawn("director", "Dir");
-        var worker = _supervisor.Spawn("worker", "Worker", spawnedBy: director);
-        var task = _kanban.Create("Удаляемая карточка");
-        await _supervisor.AssignTask(worker, task.Id, notify: false);
-        _kanban.Delete(task.Id, "human");
-        _llm.EnqueueText("Закончил.");
-
-        await _supervisor.RunTurnAsync(worker);
-
-        var report = Assert.Single(_supervisor.GetSession(director).Inbox).Text;
-        Assert.StartsWith("Закончил.", report);
-        // Отметка о задаче остаётся (CurrentTaskId сессии не чистится удалением
-        // карточки); в канбан отчёт больше не ходит.
-        Assert.EndsWith($"[Задача {task.Id}]", report);
     }
 
     [Fact]

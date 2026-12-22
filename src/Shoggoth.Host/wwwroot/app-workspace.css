@@ -337,7 +337,6 @@
 .kanban-dot.dot-InProgress { background: var(--accent); }
 .kanban-dot.dot-Review { background: var(--warn); }
 .kanban-dot.dot-Done { background: var(--ok); }
-.kanban-dot.dot-Blocked { background: var(--err); }
 
 /* Детально: список карточек по статусам (скролл внутри — длинные списки). */
 .kanban-widget.mode-detailed {
@@ -2268,7 +2267,7 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
 .vessel-InProgress { --vessel-color: var(--accent); }
 .vessel-Review { --vessel-color: var(--warn); }
 .vessel-Done { --vessel-color: var(--ok); }
-.vessel-Blocked { --vessel-color: var(--err); }
+.vessel-Cancelled { --vessel-color: var(--muted); }
 
 .board-vessel-head {
     display: flex;
@@ -2352,7 +2351,7 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
 .board-aquarium:has(.pea-InProgress:hover) .vessel-InProgress,
 .board-aquarium:has(.pea-Review:hover) .vessel-Review,
 .board-aquarium:has(.pea-Done:hover) .vessel-Done,
-.board-aquarium:has(.pea-Blocked:hover) .vessel-Blocked {
+.board-aquarium:has(.pea-Cancelled:hover) .vessel-Cancelled {
     border-color: color-mix(in srgb, var(--vessel-color, var(--muted)) 55%, transparent);
 }
 
@@ -2366,13 +2365,12 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
 .pea-InProgress { background-color: var(--accent); --pea-glow: var(--accent); }
 .pea-Review { background-color: var(--warn); --pea-glow: var(--warn); }
 .pea-Done { background-color: var(--ok); --pea-glow: var(--ok); }
-.pea-Blocked { background-color: var(--err); --pea-glow: var(--err); }
+.pea-Cancelled { background-color: var(--muted); --pea-glow: var(--muted); }
 
-/* Пульс внимания Review/Blocked: расходящееся кольцо (::after, чтобы не
-   конфликтовать с box-shadow-свечением стилей). Фаза — --pulse-delay из
-   BoardNode (хэш id), кольцо не синхронно по доске. */
-.pea-Review::after,
-.pea-Blocked::after {
+/* Пульс внимания Review: расходящееся кольцо (::after, чтобы не конфликтовать
+   с box-shadow-свечением стилей). Фаза — --pulse-delay из BoardNode (хэш id),
+   кольцо не синхронно по доске. */
+.pea-Review::after {
     content: '';
     position: absolute;
     inset: -4px;
@@ -2611,7 +2609,6 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     html:not(.motion-override) .style-abyss .board-pea,
     html:not(.motion-override) .style-spores .board-pea,
     html:not(.motion-override) .pea-Review::after,
-    html:not(.motion-override) .pea-Blocked::after,
     html:not(.motion-override) .ws-task-chip-dot {
         animation: none;
     }

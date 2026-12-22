@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Notifications;
 using Shoggoth.Core.Serialization;
 using Shoggoth.Core.Storage;

@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Llm;
@@ -32,7 +31,6 @@ public class HotServerSwitchTests : IDisposable
     private readonly JsonFileStore _fileStore;
     private readonly FileAgentStore _agentStore;
     private readonly FileEventLog _events;
-    private readonly KanbanService _kanban;
     private readonly InMemoryToolRegistry _tools = new();
     private readonly ScriptedLlmClient _llmA = new();
     private readonly ScriptedLlmClient _llmB = new();
@@ -43,7 +41,6 @@ public class HotServerSwitchTests : IDisposable
         _fileStore = new JsonFileStore(_root);
         _agentStore = new FileAgentStore(_fileStore);
         _events = new FileEventLog(_fileStore);
-        _kanban = new KanbanService(new JsonTaskBoard(_fileStore), _events);
     }
 
     /// <summary>
@@ -67,7 +64,7 @@ public class HotServerSwitchTests : IDisposable
             }),
             slotWaitTimeout: TimeSpan.FromSeconds(2));
 
-        var supervisor = new AgentSupervisor(_tools, _events, _kanban, slots, _agentStore);
+        var supervisor = new AgentSupervisor(_tools, _events, slots, _agentStore);
         supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",
@@ -96,7 +93,7 @@ public class HotServerSwitchTests : IDisposable
             ],
             endpoint => endpoint.Id == "busy" ? llmBusy : llmFree,
             slotWaitTimeout: TimeSpan.FromSeconds(2));
-        var supervisor = new AgentSupervisor(_tools, _events, _kanban, slots, _agentStore);
+        var supervisor = new AgentSupervisor(_tools, _events, slots, _agentStore);
         supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",

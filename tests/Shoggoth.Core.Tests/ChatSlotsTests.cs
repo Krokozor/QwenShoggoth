@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
@@ -25,7 +24,6 @@ public class ChatSlotsTests : IDisposable
     private readonly JsonFileStore _fileStore;
     private readonly FileAgentStore _agentStore;
     private readonly FileEventLog _events;
-    private readonly KanbanService _kanban;
     private readonly InMemoryToolRegistry _tools = new();
     private readonly ScriptedLlmClient _llm = new();
     private readonly SlotManager _slots;
@@ -35,7 +33,6 @@ public class ChatSlotsTests : IDisposable
         _fileStore = new JsonFileStore(_root);
         _agentStore = new FileAgentStore(_fileStore);
         _events = new FileEventLog(_fileStore);
-        _kanban = new KanbanService(new JsonTaskBoard(_fileStore), _events);
 
         // Авто-порядок по Id: "bad" первый, но в тестах фолбэка принудительно Down;
         // "test" — цель фолбэка по умолчанию; "test2" — вторая цель.
@@ -50,7 +47,7 @@ public class ChatSlotsTests : IDisposable
 
     private AgentSupervisor CreateSupervisor()
     {
-        var supervisor = new AgentSupervisor(_tools, _events, _kanban, _slots, _agentStore);
+        var supervisor = new AgentSupervisor(_tools, _events, _slots, _agentStore);
         supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",

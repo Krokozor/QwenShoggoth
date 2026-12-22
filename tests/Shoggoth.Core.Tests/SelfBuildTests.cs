@@ -1,5 +1,4 @@
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Roslyn;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.SelfBuild;
@@ -9,7 +8,6 @@ using Shoggoth.Core.Tools;
 using Shoggoth.Core.Tools.SelfBuild;
 using Shoggoth.Infrastructure.Storage;
 using Xunit;
-using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
 namespace Shoggoth.Core.Tests;
 
@@ -361,19 +359,17 @@ public class WatchdogLoopTests : IDisposable
 public class RebuildGateTests : IDisposable
 {
     private readonly string _root = VersionPointerTests.NewRoot("gate");
-    private readonly KanbanService _kanban;
     private readonly AgentSupervisor _supervisor;
 
     public RebuildGateTests()
     {
         var store = new JsonFileStore(Path.Combine(_root, "data"));
         var events = new FileEventLog(store);
-        _kanban = new KanbanService(new JsonTaskBoard(store), events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => new ScriptedLlmClient());
         _supervisor = new AgentSupervisor(
-            new InMemoryToolRegistry(), events, _kanban, slots, new FileAgentStore(store));
+            new InMemoryToolRegistry(), events, slots, new FileAgentStore(store));
         _supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",
@@ -471,7 +467,6 @@ public class RebuildServiceTests : IDisposable
     private readonly string _repo;
     private readonly string _runDir;
     private readonly FakeProcessRunner _runner = new();
-    private readonly KanbanService _kanban;
     private readonly AgentSupervisor _supervisor;
     private readonly RebuildService _service;
 
@@ -488,12 +483,11 @@ public class RebuildServiceTests : IDisposable
 
         var store = new JsonFileStore(Path.Combine(_root, "data"));
         var events = new FileEventLog(store);
-        _kanban = new KanbanService(new JsonTaskBoard(store), events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => new ScriptedLlmClient());
         _supervisor = new AgentSupervisor(
-            new InMemoryToolRegistry(), events, _kanban, slots, new FileAgentStore(store));
+            new InMemoryToolRegistry(), events, slots, new FileAgentStore(store));
         _supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",

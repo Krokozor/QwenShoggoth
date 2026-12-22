@@ -9,7 +9,7 @@ public class TeamInsightsTests
     [Trait("Priority", "P1")]
     public void ComplementaryPartialAnswersDoNotCreateAFullyMeasuredAnswer()
     {
-        var row = TeamInsights.Measure("one", null, [
+        var row = TeamInsights.Measure("one", [
             new() { Role = ChatRole.Assistant, Usage = new(12, 0) { HasPrompt = true, HasCompletion = false } },
             new() { Role = ChatRole.Assistant, Usage = new(0, 0) { HasPrompt = false, HasCompletion = true } },
             new() { Role = ChatRole.Tool, Usage = new(100, 100), DurationMs = -1 },
@@ -25,7 +25,7 @@ public class TeamInsightsTests
     }
 
     [Fact]
-    public void SeparatesCurrentAssignmentFromVisibleHistory()
+    public void SummarizesHistoryWithoutLeakingPrivateContent()
     {
         ChatMessage[] history = [
             new() { Role = ChatRole.Assistant, Usage = new(0, 0) { HasPrompt = true, HasCompletion = true } },
@@ -33,22 +33,21 @@ public class TeamInsightsTests
             new() { Role = ChatRole.Assistant },
             new() { Role = ChatRole.User, Content = "private" }
         ];
-        var row = TeamInsights.Measure("one", "New", history, [], null);
-        Assert.Equal("New", row.CurrentTask);
+        var row = TeamInsights.Measure("one", history, [], null);
         Assert.Equal((3, 2), (row.Answers, row.Measured));
         Assert.Equal(10L, row.Input);
         Assert.Equal(4L, row.Output);
         Assert.DoesNotContain("private", row.ToString());
-        var compacted = TeamInsights.Measure("one", "Next", [history[2]], [], null);
+        var compacted = TeamInsights.Measure("one", [history[2]], [], null);
         Assert.Null(compacted.Input);
         Assert.Null(compacted.Output);
-        Assert.Equal(0L, TeamInsights.Measure("one", null, [history[0]], [], null).Input);
+        Assert.Equal(0L, TeamInsights.Measure("one", [history[0]], [], null).Input);
     }
 
     [Fact]
     public void PartialCountersAreSummedIndependentlyAndUnconfirmedZerosAreUnknown()
     {
-        var row = TeamInsights.Measure("one", null, [
+        var row = TeamInsights.Measure("one", [
             new() { Role = ChatRole.Assistant, Usage = new(0, 0) },
             new() { Role = ChatRole.Assistant, Usage = new(0, 7) { HasPrompt = false, HasCompletion = true } }
         ], [], null);
@@ -61,7 +60,7 @@ public class TeamInsightsTests
     [Fact]
     public void CountsWorkAndZeroButSkipsUnknownToolTime()
     {
-        var row = TeamInsights.Measure("one", null, [
+        var row = TeamInsights.Measure("one", [
             new() { Role = ChatRole.Tool, DurationMs = 22 },
             new() { Role = ChatRole.Tool, DurationMs = 22 },
             new() { Role = ChatRole.Tool, DurationMs = 0 },
@@ -69,7 +68,7 @@ public class TeamInsightsTests
         ], [], null);
         Assert.Equal((3, 4), (row.Timed, row.Tools));
         Assert.Equal(44L, row.WorkMs);
-        Assert.Null(TeamInsights.Measure("one", null, [], [], null).WorkMs);
+        Assert.Null(TeamInsights.Measure("one", [], [], null).WorkMs);
     }
 
     [Fact]
@@ -79,9 +78,9 @@ public class TeamInsightsTests
         usage.Acquire("one", "same", 2);
         usage.Acquire("two", "same", 2);
         var leases = usage.List();
-        var one = TeamInsights.Measure("one", null, [], leases, new("same", true, 3));
-        var two = TeamInsights.Measure("two", null, [], leases, null);
-        var planned = TeamInsights.Measure("three", null, [], leases, new("same", false, 1));
+        var one = TeamInsights.Measure("one", [], leases, new("same", true, 3));
+        var two = TeamInsights.Measure("two", [], leases, null);
+        var planned = TeamInsights.Measure("three", [], leases, new("same", false, 1));
         Assert.Equal("same", Assert.Single(one.Leases));
         Assert.Equal("same", Assert.Single(two.Leases));
         Assert.Equal(3, one.Wait?.Position);

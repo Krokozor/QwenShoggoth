@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text.Json;
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Compaction;
 using Shoggoth.Core.Mcp;
@@ -448,7 +447,7 @@ public sealed class AutoRoutingTests
         {
             var store = new JsonFileStore(root.FullName);
             var events = new FileEventLog(store);
-            var supervisor = new AgentSupervisor(registry, events, new KanbanService(new JsonTaskBoard(store), events), slots);
+            var supervisor = new AgentSupervisor(registry, events, slots);
             supervisor.RegisterProfile(new AgentProfile { Id = "worker", Name = "Worker", McpSearchThreshold = 2 });
             var agent = supervisor.Spawn("worker", "Worker");
             supervisor.Send(agent, "hello", wake: false);
@@ -1140,8 +1139,7 @@ public sealed class AutoRoutingTests
     {
         var store = new JsonFileStore(root);
         var events = new FileEventLog(store);
-        var agent = new AgentSupervisor(new InMemoryToolRegistry(), events, new KanbanService(
-            new JsonTaskBoard(store), events), slots, new FileAgentStore(store),
+        var agent = new AgentSupervisor(new InMemoryToolRegistry(), events, slots, new FileAgentStore(store),
             new CompactionOptions { MinMessagesToCompact = 2, ReserveTokens = 1000 }, hostOptions: options);
         agent.RegisterProfile(new AgentProfile { Id = "worker", Name = "Worker", SystemPrompt = "test" });
         return agent;

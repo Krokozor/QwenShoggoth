@@ -1,5 +1,4 @@
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Projects;
 using Shoggoth.Core.Runtime;
@@ -39,7 +38,6 @@ public sealed class LiveHub : IDisposable
     private ProjectContainer? _attachedProject;
     public event Action<ProjectContainer>? CanvasChanged;
     private AgentSupervisor? _supervisor;
-    private KanbanService? _kanban;
     private Shoggoth.Core.BoardV2.V2KanbanService? _kanbanV2;
     private TodoService? _todos;
 
@@ -81,10 +79,10 @@ public sealed class LiveHub : IDisposable
     /// <summary>
     /// Прямой конструктор (тесты): фиксированный набор сервисов без реестра.
     /// </summary>
-    public LiveHub(AgentSupervisor supervisor, KanbanService kanban, TodoService todos, TimeProvider? clock = null)
+    public LiveHub(AgentSupervisor supervisor, TodoService todos, TimeProvider? clock = null)
     {
         _clock = clock ?? TimeProvider.System;
-        Attach(supervisor, kanban, todos);
+        Attach(supervisor, todos);
     }
 
     /// <summary>
@@ -114,7 +112,7 @@ public sealed class LiveHub : IDisposable
         lock (_gate)
         {
             _attachedProject = container;
-            Attach(container?.Supervisor, container?.Kanban, container?.Todos, container?.KanbanV2);
+            Attach(container?.Supervisor, container?.Todos, container?.KanbanV2);
 
             // Смена проекта: буферы старого проекта чистим (id агентов
             // глобально уникальны, но копить их вечно — память).
@@ -124,15 +122,14 @@ public sealed class LiveHub : IDisposable
         }
     }
 
-    private void Attach(AgentSupervisor? supervisor, KanbanService? kanban, TodoService? todos,
+    private void Attach(AgentSupervisor? supervisor, TodoService? todos,
         Shoggoth.Core.BoardV2.V2KanbanService? kanbanV2 = null)
     {
         Detach();
         _supervisor = supervisor;
-        _kanban = kanban;
         _kanbanV2 = kanbanV2;
         _todos = todos;
-        if (supervisor is null || kanban is null || todos is null)
+        if (supervisor is null || todos is null)
         {
             return;
         }
@@ -146,7 +143,6 @@ public sealed class LiveHub : IDisposable
         // /workspace держит кэш списка сообщений, без события старый разговор
         // висел бы до перезагрузки страницы.
         supervisor.HistoryChanged += OnHistoryChanged;
-        kanban.Changed += RaiseChanged;
         // Канбан V2 (KANBAN_V2.md): действия директора/агентов через тулзы должны
         // быть видны человеку без ручного «Обновить» — подписка на Changed доски.
         kanbanV2?.Changed += RaiseChanged;
@@ -165,11 +161,6 @@ public sealed class LiveHub : IDisposable
             _supervisor.TurnEnded -= OnTurnEnded;
             _supervisor.CompactionChanged -= OnCompactionChanged;
             _supervisor.HistoryChanged -= OnHistoryChanged;
-        }
-
-        if (_kanban is not null)
-        {
-            _kanban.Changed -= RaiseChanged;
         }
 
         if (_kanbanV2 is not null)

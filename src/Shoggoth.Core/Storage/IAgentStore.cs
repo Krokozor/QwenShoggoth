@@ -18,8 +18,6 @@ public sealed class AgentStateRecord
 
     public bool Persistent { get; set; }
 
-    public string? CurrentTaskId { get; set; }
-
     /// <summary>
     /// Версия формата state.json (миграции при эволюции схемы).
     /// Текущий формат — 1; чтение более старой версии — default-значения.

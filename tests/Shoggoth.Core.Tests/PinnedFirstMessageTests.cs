@@ -1,5 +1,4 @@
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
@@ -23,7 +22,6 @@ public class PinnedFirstMessageTests : IDisposable
 
     private readonly JsonFileStore _store;
     private readonly FileEventLog _events;
-    private readonly KanbanService _kanban;
     private readonly PinnedFilesService _pinned;
     private readonly ScriptedLlmClient _llm = new();
     private readonly AgentSupervisor _supervisor;
@@ -32,13 +30,12 @@ public class PinnedFirstMessageTests : IDisposable
     {
         _store = new JsonFileStore(_root);
         _events = new FileEventLog(_store);
-        _kanban = new KanbanService(new JsonTaskBoard(_store), _events);
         _pinned = new PinnedFilesService();
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => _llm);
         _supervisor = new AgentSupervisor(
-            new InMemoryToolRegistry(), _events, _kanban, slots,
+            new InMemoryToolRegistry(), _events, slots,
             pinnedFiles: _pinned);
         _supervisor.RegisterProfile(new AgentProfile
         {

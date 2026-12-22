@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Components.Web;
 using Microsoft.JSInterop;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Background;
-using Shoggoth.Core.Board;
+using Shoggoth.Core.BoardV2;
 using Shoggoth.Core.Browser;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Compaction;
@@ -35,7 +35,6 @@ using Shoggoth.Host.Components.Rail;
 using Shoggoth.Infrastructure.Config;
 using Shoggoth.Infrastructure.Llm;
 using Shoggoth.Infrastructure.Profiles;
-using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
 namespace Shoggoth.Host.Components.Pages;
 
@@ -48,9 +47,8 @@ public partial class Workspace
     /// </summary>
     private string KanbanWidgetSummary()
     {
-        var cards = Board.List();
-        var attention = cards.Count(c =>
-            c.Status is TaskStatus.Review or TaskStatus.Blocked);
+        var cards = Board?.List() ?? [];
+        var attention = cards.Count(c => c.Status is CardStatus.Review);
         return attention > 0 ? $"⚠ {attention} ждут внимания" : "чисто";
     }
 

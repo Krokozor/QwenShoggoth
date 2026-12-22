@@ -24,8 +24,6 @@ public sealed class ToolContext
 
     public string? WorkDir { get; init; }
 
-    public string? TaskId { get; init; }
-
     // Как и ReportOutput, состояние относится к одному последовательному вызову.
     internal ToolFailure Failure { get; set; }
     internal bool AllowEditHint { get; set; }

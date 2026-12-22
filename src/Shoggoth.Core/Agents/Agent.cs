@@ -29,9 +29,6 @@ public sealed class Agent
     /// <summary>Persistent: живёт между задачами, получает push-сообщения.</summary>
     public bool Persistent { get; init; }
 
-    /// <summary>Текущая задача (null — свободен).</summary>
-    public string? CurrentTaskId { get; set; }
-
     /// <summary>
     /// Приоритеты серверов (SERVER_PREFERENCE): упорядоченный список Id
     /// endpoint'ов, порядок = приоритет. Пустой список (или null) — «авто»

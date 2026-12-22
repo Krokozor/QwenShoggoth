@@ -2,12 +2,11 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
+using Shoggoth.Core.BoardV2;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Tools.Images;
-using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
 namespace Shoggoth.Core.Tools.Management;
 
@@ -21,17 +20,11 @@ public static class ManagementTools
 {
     public static void RegisterAll(
         InMemoryToolRegistry registry,
-        KanbanService kanban,
+        V2KanbanService kanbanV2,
         AgentSupervisor supervisor,
-        PinnedFilesService pinnedFiles,
-        TaskHistoryService history)
+        PinnedFilesService pinnedFiles)
     {
-        registry.Register(new CreateTaskTool(kanban));
-        registry.Register(new ListTasksTool(kanban));
-        registry.Register(new MoveTaskTool(kanban));
-        registry.Register(new TaskHistoryTool(history));
-        registry.Register(new AssignTaskTool(kanban, supervisor));
-        registry.Register(new SpawnAgentTool(supervisor));
+        registry.Register(new SpawnAgentTool(supervisor, kanbanV2));
         registry.Register(new KillAgentTool(supervisor));
         registry.Register(new SendToAgentTool(supervisor));
         registry.Register(new ListAgentsTool(supervisor));
@@ -45,262 +38,27 @@ public static class ManagementTools
     }
 }
 
-public sealed class CreateTaskTool : ITool
-{
-    private readonly KanbanService _kanban;
-
-    public CreateTaskTool(KanbanService kanban) => _kanban = kanban;
-
-    public ToolDefinition Definition { get; } = new()
-    {
-        Name = ToolNames.CreateTask,
-        Description = "Create a task in the kanban backlog. Returns the task id.",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"title":{"type":"string","description":"Task title"},"description":{"type":"string","description":"What and why needs to be done"},"priority":{"type":"integer","description":"Priority: higher - goes higher"},"depends_on":{"type":"array","description":"IDs of tasks on this board that must be done for this task to be ready.","items":{"type":"string"}}},"required":["title"]}""",
-    };
-
-    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
-    {
-        using var document = ToolArguments.Parse(argumentsJson);
-        var title = ToolArguments.GetString(document, "title");
-        if (string.IsNullOrWhiteSpace(title))
-        {
-            return Task.FromResult("Error: обязателен параметр title");
-        }
-
-        var card = _kanban.Create(
-            title,
-            context.Actor,
-            description: ToolArguments.GetString(document, "description") ?? "",
-            priority: ToolArguments.GetInt(document, "priority"),
-            dependencies: ToolArguments.GetStringArray(document, "depends_on"));
-        return Task.FromResult($"Задача {card.Id} создана в бэклоге: {card.Title}");
-    }
-}
-
-public sealed class ListTasksTool : ITool
-{
-    private readonly KanbanService _kanban;
-
-    public ListTasksTool(KanbanService kanban) => _kanban = kanban;
-
-    public ToolDefinition Definition { get; } = new()
-    {
-        Name = ToolNames.ListTasks,
-        Description = "List kanban tasks by status (backlog/in_progress/review/done/blocked), or get one up-to-date card with description and acceptance criteria by task_id. Set ready_only to find unassigned backlog tasks whose dependencies are done.",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"ready_only":{"type":"boolean","description":"Only list work ready to start. Cannot be combined with task_id."},"status":{"type":"string","description":"Filter by status"},"task_id":{"type":"string","description":"Details of a single task instead of the list. Without status."}}}""",
-    };
-
-    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
-    {
-        using var document = ToolArguments.Parse(argumentsJson);
-        var statusText = ToolArguments.GetString(document, "status");
-        var taskId = ToolArguments.GetString(document, "task_id");
-        var readyOnly = ToolArguments.GetBool(document, "ready_only");
-        var all = _kanban.List();
-        var readiness = TaskDependencies.Evaluate(all);
-        if (!string.IsNullOrWhiteSpace(taskId))
-        {
-            if (readyOnly || !string.IsNullOrWhiteSpace(statusText))
-            {
-                return Task.FromResult("Error: укажите task_id отдельно от status и ready_only");
-            }
-
-            var card = all.FirstOrDefault(c => c.Id == taskId);
-            return Task.FromResult(card is null
-                ? $"Error: задача {taskId} не найдена"
-                : $"{card.Id} [{card.Status}] {card.Title}\nОписание:\n{card.Description}" +
-                  $"\nКритерии приёмки:\n{card.AcceptanceCriteria}\n{readiness[card.Id].Reason}");
-        }
-
-        TaskStatus? status = null;
-        if (!string.IsNullOrWhiteSpace(statusText))
-        {
-            if (!TaskStatusParser.TryParse(statusText, out var parsed))
-            {
-                return Task.FromResult($"Error: неизвестный статус '{statusText}'");
-            }
-
-            status = parsed;
-        }
-
-        var cards = all.Where(card => (status == null || card.Status == status) &&
-            (!readyOnly || readiness[card.Id].Ready)).OrderByDescending(card => card.Priority).ToList();
-        if (cards.Count == 0)
-        {
-            return Task.FromResult("Задач нет.");
-        }
-
-        var lines = cards.Select(card =>
-            $"{card.Id} [{card.Status}] {card.Title}" +
-            (card.Assignee is { } assignee ? $" (исполнитель: {assignee.Value})" : "") +
-            (card.DependsOn.Length > 0 ? $" · {readiness[card.Id].Reason}" : ""));
-        return Task.FromResult(string.Join("\n", lines));
-    }
-}
-
-public sealed class MoveTaskTool : ITool
-{
-    private readonly KanbanService _kanban;
-
-    public MoveTaskTool(KanbanService kanban) => _kanban = kanban;
-
-    public ToolDefinition Definition { get; } = new()
-    {
-        Name = ToolNames.MoveTask,
-        Description =
-            "Move a task between kanban columns. Always pass a short reason - it goes into the " +
-            "card journal, and the human sees why the task moved (including back and forth).",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"task_id":{"type":"string"},"status":{"type":"string","description":"New status: backlog/in_progress/review/done/blocked"},"reason":{"type":"string","description":"Short reason for the move (one sentence) - goes into the card journal"}},"required":["task_id","status"]}""",
-    };
-
-    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
-    {
-        using var document = ToolArguments.Parse(argumentsJson);
-        var taskId = ToolArguments.GetString(document, "task_id");
-        var statusText = ToolArguments.GetString(document, "status");
-        if (string.IsNullOrWhiteSpace(taskId) || string.IsNullOrWhiteSpace(statusText))
-        {
-            return Task.FromResult("Error: обязательны task_id и status");
-        }
-
-        if (!TaskStatusParser.TryParse(statusText, out TaskStatus status))
-        {
-            return Task.FromResult($"Error: неизвестный статус '{statusText}'");
-        }
-
-        var reason = ToolArguments.GetString(document, "reason");
-        var card = _kanban.Move(taskId, status, context.Actor, reason);
-        return card is null
-            ? Task.FromResult($"Error: задача {taskId} не найдена")
-            : Task.FromResult($"Задача {card.Id} → {card.Status}");
-    }
-}
-
-/// <summary>
-/// Журнал карточки (CARD_JOURNAL): создание, перемещения с причинами,
-/// назначения, ревью. Директор видит, почему задача прыгает туда-сюда,
-/// не читая глобальный журнал событий.
-/// </summary>
-public sealed class TaskHistoryTool : ITool
-{
-    private readonly TaskHistoryService _history;
-
-    public TaskHistoryTool(TaskHistoryService history) => _history = history;
-
-    public ToolDefinition Definition { get; } = new()
-    {
-        Name = ToolNames.TaskHistory,
-        Description =
-            "Kanban card journal: creation, moves (with reasons), assignments, reviews - the " +
-            "chronology of 'why the task moved'. Newest entries first.",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"task_id":{"type":"string"},"last":{"type":"integer","description":"How many recent entries (default 10)"}},"required":["task_id"]}""",
-    };
-
-    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
-    {
-        using var document = ToolArguments.Parse(argumentsJson);
-        var taskId = ToolArguments.GetString(document, "task_id");
-        if (string.IsNullOrWhiteSpace(taskId))
-        {
-            return Task.FromResult("Error: обязателен task_id");
-        }
-
-        var last = ToolArguments.GetInt(document, "last", 10);
-        if (last <= 0)
-        {
-            last = 10;
-        }
-
-        var entries = _history.ForTask(taskId, last);
-        if (entries.Count == 0)
-        {
-            return Task.FromResult($"Задача {taskId}: журнал пуст или задача не найдена.");
-        }
-
-        var lines = entries.Select(entry =>
-        {
-            var line = $"{entry.Timestamp:dd.MM HH:mm} · {entry.Summary} ({entry.Actor})";
-            return string.IsNullOrWhiteSpace(entry.Reason)
-                ? line
-                : $"{line} — «{entry.Reason}»";
-        });
-        return Task.FromResult(string.Join("\n", lines));
-    }
-}
-
-public sealed class AssignTaskTool : ITool
-{
-    private readonly KanbanService _kanban;
-    private readonly AgentSupervisor _supervisor;
-
-    public AssignTaskTool(KanbanService kanban, AgentSupervisor supervisor)
-    {
-        _kanban = kanban;
-        _supervisor = supervisor;
-    }
-
-    public ToolDefinition Definition { get; } = new()
-    {
-        Name = ToolNames.AssignTask,
-        Description = "Assign a task to an agent (by id or name). The agent gets a notification and wakes up.",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"task_id":{"type":"string"},"agent":{"type":"string","description":"Agent id or name"}},"required":["task_id","agent"]}""",
-    };
-
-    public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
-    {
-        using var document = ToolArguments.Parse(argumentsJson);
-        var taskId = ToolArguments.GetString(document, "task_id");
-        var agentRef = ToolArguments.GetString(document, "agent");
-        if (string.IsNullOrWhiteSpace(taskId) || string.IsNullOrWhiteSpace(agentRef))
-        {
-            return "Error: обязательны task_id и agent";
-        }
-
-        if (_kanban.Find(taskId) is null)
-        {
-            return $"Error: задача {taskId} не найдена";
-        }
-
-        var session = _supervisor.FindAgent(agentRef);
-        if (session is null)
-        {
-            return $"Error: агент '{agentRef}' не найден";
-        }
-
-        try
-        {
-            await _supervisor.AssignTask(session.Agent.Id, taskId, context.Actor,
-                cancellationToken: cancellationToken);
-        }
-        catch (InvalidOperationException ex)
-        {
-            return $"Error: {ex.Message}";
-        }
-        return $"Задача {taskId} назначена агенту {session.Agent.Name} ({session.Agent.Id.Value})";
-    }
-}
-
 public sealed class SpawnAgentTool : ITool
 {
     private readonly AgentSupervisor _supervisor;
+    private readonly V2KanbanService _kanban;
 
-    public SpawnAgentTool(AgentSupervisor supervisor) => _supervisor = supervisor;
+    public SpawnAgentTool(AgentSupervisor supervisor, V2KanbanService kanban)
+    {
+        _supervisor = supervisor;
+        _kanban = kanban;
+    }
 
     public ToolDefinition Definition { get; } = new()
     {
         Name = ToolNames.SpawnAgent,
         Description =
             "Spawn an agent by profile. Returns the agent id. " +
-            "Pass task_id to work on a card and, if needed, task_note with a clarification. " +
-            "The agent gets the description, criteria and clarification in one message. " +
-            "For a standalone assignment use first_message (it replaces the card text).",
+            "Pass task_id (a V2 kanban card id, a number) to assign the card: the agent receives its " +
+            "full contract (description, todo, attachments, card folder) in one message and wakes up. " +
+            "For a standalone assignment without a card use first_message (it replaces the card contract).",
         ParametersJsonSchema =
-            """{"type":"object","properties":{"profile_id":{"type":"string"},"name":{"type":"string"},"persistent":{"type":"boolean","description":"Persistent (lives between tasks)"},"task_note":{"type":"string","description":"Clarification for task_id. Incompatible with first_message."},"first_message":{"type":"string","description":"Full assignment instead of the card text. State the goal, paths, acceptance criteria and constraints."},"task_id":{"type":"string","description":"Optional: kanban card to link the agent to"},"slot_priority":{"type":"integer","description":"Server slot priority: when slots are scarce, agents with higher priority are served first (0 - normal)"},"servers":{"type":"array","items":{"type":"string"},"description":"Server priority override for this agent: ordered endpoint ids, first = preferred. Omit to inherit the profile's server preference."}},"required":["profile_id"]}""",
+            """{"type":"object","properties":{"profile_id":{"type":"string"},"name":{"type":"string"},"persistent":{"type":"boolean","description":"Persistent (lives between tasks)"},"first_message":{"type":"string","description":"Full assignment text instead of the card contract. State the goal, paths, acceptance criteria and constraints."},"task_id":{"type":"integer","description":"Optional: V2 kanban card id (a number, e.g. 42 for T-42) to assign the agent"},"slot_priority":{"type":"integer","description":"Server slot priority: when slots are scarce, agents with higher priority are served first (0 - normal)"},"servers":{"type":"array","items":{"type":"string"},"description":"Server priority override for this agent: ordered endpoint ids, first = preferred. Omit to inherit the profile's server preference."}},"required":["profile_id"]}""",
     };
 
     // У прямых подключений и исполнителей остаётся прежняя схема и тот же префикс запроса.
@@ -326,14 +84,8 @@ public sealed class SpawnAgentTool : ITool
 
         var name = ToolArguments.GetString(document, "name") ?? profileId;
         var persistent = ToolArguments.GetBool(document, "persistent");
-        var taskId = ToolArguments.GetString(document, "task_id");
         var firstMessage = ToolArguments.GetString(document, "first_message");
-        var taskNote = ToolArguments.GetString(document, "task_note");
-        if (!string.IsNullOrWhiteSpace(taskNote)
-            && (string.IsNullOrWhiteSpace(taskId) || !string.IsNullOrWhiteSpace(firstMessage)))
-        {
-            return "Error: task_note требует task_id и не совмещается с first_message";
-        }
+        var hasTask = ToolArguments.TryGetInt(document, "task_id", out var cardId);
 
         var slotPriority = ToolArguments.GetInt(document, "slot_priority");
         var gatewayModel = ToolArguments.GetString(document, "gateway_model");
@@ -344,21 +96,58 @@ public sealed class SpawnAgentTool : ITool
         if (servers is { Count: > 0 } && !string.IsNullOrWhiteSpace(gatewayModel))
             return "Error: servers и gateway_model взаимоисключающи — выберите одно";
 
+        // Карточку валидируем ДО спавна: не оставляем сира без задачи (образ D-19).
+        if (hasTask)
+        {
+            var lookup = _kanban.Lookup(cardId);
+            if (lookup != V2CardLookup.Found)
+            {
+                var why = lookup switch
+                {
+                    V2CardLookup.Deleted => $"task {V2ManagementTools.DisplayId(cardId)} was deleted",
+                    V2CardLookup.Damaged => $"task {V2ManagementTools.DisplayId(cardId)} is damaged (card.json unreadable)",
+                    _ => $"task {V2ManagementTools.DisplayId(cardId)} not found",
+                };
+                return $"Error: {why}";
+            }
+        }
+
         AgentId id;
         try
         {
-            id = await _supervisor.SpawnAndAssignAsync(
-                profileId, name, persistent, taskId, context.Actor, slotPriority, context.AgentId,
-                notify: true, taskNote: taskNote, cancellationToken: cancellationToken,
-                gatewayModel: gatewayModel, serverPreference: servers, firstMessage: firstMessage);
+            // При task_id первое сообщение не шлём через спавн — его выдаём после
+            // назначения (контракт карточки или first_message вместо него).
+            id = await _supervisor.SpawnAsync(
+                profileId, name, persistent, context.Actor, slotPriority, context.AgentId,
+                gatewayModel: gatewayModel, serverPreference: servers,
+                firstMessage: hasTask ? null : firstMessage);
         }
         catch (InvalidOperationException ex)
         {
             return $"Error: {ex.Message}";
         }
 
+        // Назначение карточки + выдача контракта (та же логика, что в assign_task_v2).
+        // Сбой назначения — убиваем агента, чтобы не оставлять сира без задачи.
+        if (hasTask)
+        {
+            try
+            {
+                _kanban.Assign(cardId, id.Value, context.Actor);
+                var message = string.IsNullOrWhiteSpace(firstMessage)
+                    ? V2ManagementTools.BuildCardContract(_kanban, cardId)
+                    : firstMessage;
+                _supervisor.Send(id, message, context.Actor, wake: true);
+            }
+            catch (Exception ex)
+            {
+                await _supervisor.Kill(id, CancellationToken.None);
+                return $"Error: не удалось назначить {V2ManagementTools.DisplayId(cardId)} агенту: {ex.Message}. Агент остановлен.";
+            }
+        }
+
         return $"Агент '{name}' заспавнен: id={id.Value}" +
-               (taskId is null ? "" : $", задача {taskId} назначена") +
+               (hasTask ? $", задача {V2ManagementTools.DisplayId(cardId)} назначена" : "") +
                (slotPriority != 0 ? $", приоритет слотов {slotPriority}" : "");
     }
 }
@@ -548,11 +337,6 @@ public sealed class ListAgentsTool : ITool
             if (session.Agent.SlotPriority != 0)
             {
                 line += $" приоритет_внутри_слота={session.Agent.SlotPriority}";
-            }
-
-            if (session.Agent.CurrentTaskId is { } task)
-            {
-                line += $" задача={task}";
             }
 
             if (session.LastReport is { } report)
@@ -855,7 +639,7 @@ public sealed class AgentStatusTool : ITool
         {
             $"Агент {agent.Name} ({agent.Id.Value})",
             $"- Состояние: {agent.State}{(session.Running ? " (ход идёт)" : "")}",
-            $"- Профиль: {agent.ProfileId}, задача: {agent.CurrentTaskId ?? "—"}",
+            $"- Профиль: {agent.ProfileId}",
             $"- Приоритет в очереди на слот сервера: {agent.SlotPriority}, серверы: {(agent.ServerPreference is { Count: > 0 } pref ? string.Join(" → ", pref) : "по профилю/авто")}",
             $"- Токены: prompt={session.PromptTokens}, completion={session.CompletionTokens}",
             $"- Сообщений в истории: {session.ConversationSnapshot().Count}",

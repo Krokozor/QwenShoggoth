@@ -90,7 +90,7 @@ public sealed class FileEventLog : IEventLog, IDisposable
         _writer?.Dispose();
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         // FileShare.ReadWrite|Delete: журнал читают другие экземпляры FileEventLog
-        // (KanbanService при старте, UI) и его могут удалить/переместить извне
+        // (потребители при старте, UI) и его могут удалить/переместить извне
         // (тесты «рестарта», миграции). ReadWrite — потому что читатели открывают
         // файл с Share.ReadWrite (File.ReadLines с Share.Read дал бы sharing
         // violation против нашего Write-хендла). Штатная ротация закрывает

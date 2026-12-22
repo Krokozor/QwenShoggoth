@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
@@ -21,7 +20,6 @@ public class TokenAndCancelTests : IDisposable
         Path.Combine(Path.GetTempPath(), $"shoggoth-tc-{Guid.NewGuid():N}");
     private readonly JsonFileStore _store;
     private readonly FileEventLog _events;
-    private readonly KanbanService _kanban;
     private readonly InMemoryToolRegistry _tools = new();
     private readonly ScriptedLlmClient _llm = new();
     private readonly AgentSupervisor _supervisor;
@@ -31,11 +29,10 @@ public class TokenAndCancelTests : IDisposable
         Directory.CreateDirectory(_root);
         _store = new JsonFileStore(_root);
         _events = new FileEventLog(_store);
-        _kanban = new KanbanService(new JsonTaskBoard(_store), _events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => _llm);
-        _supervisor = new AgentSupervisor(_tools, _events, _kanban, slots);
+        _supervisor = new AgentSupervisor(_tools, _events, slots);
         _supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",
@@ -82,7 +79,7 @@ public class TokenAndCancelTests : IDisposable
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "block", BaseUrl = "http://block/v1" }],
             _ => blocking);
-        var supervisor = new AgentSupervisor(_tools, _events, _kanban, slots);
+        var supervisor = new AgentSupervisor(_tools, _events, slots);
         supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",

@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
@@ -22,7 +21,6 @@ public class SupervisorPauseTests : IDisposable
 
     private readonly JsonFileStore _store;
     private readonly FileEventLog _events;
-    private readonly KanbanService _kanban;
     private readonly InMemoryToolRegistry _tools = new();
 
     public SupervisorPauseTests()
@@ -30,7 +28,6 @@ public class SupervisorPauseTests : IDisposable
         Directory.CreateDirectory(_root);
         _store = new JsonFileStore(_root);
         _events = new FileEventLog(_store);
-        _kanban = new KanbanService(new JsonTaskBoard(_store), _events);
     }
 
     public void Dispose()
@@ -50,7 +47,7 @@ public class SupervisorPauseTests : IDisposable
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => llm);
-        var supervisor = new AgentSupervisor(_tools, _events, _kanban, slots);
+        var supervisor = new AgentSupervisor(_tools, _events, slots);
         supervisor.RegisterProfile(new AgentProfile { Id = "worker", Name = "Worker" });
         return supervisor;
     }

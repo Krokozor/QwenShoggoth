@@ -9,8 +9,6 @@
     private ProjectContainer Proj => Projects.Active
         ?? throw new InvalidOperationException("Проект не выбран");
 
-    private KanbanService Board => Proj.Kanban;
-
     private AgentSupervisor Supervisor => Proj.Supervisor;
 
     private IEventLog Events => Proj.Events;
@@ -31,17 +29,6 @@
 <TeamInsightsPanel @key="Proj.Supervisor" Project="Proj" />
 
 <div class="stat-grid">
-    <div class="stat-card">
-        <div class="stat-value">@Board.List().Count</div>
-        <div class="stat-label">задач всего</div>
-    </div>
-    @foreach (var status in Statuses)
-    {
-        <div class="stat-card">
-            <div class="stat-value">@Board.List(status).Count</div>
-            <div class="stat-label">@Ru(status)</div>
-        </div>
-    }
     <div class="stat-card">
         <div class="stat-value">@Supervisor.Sessions.Count</div>
         <div class="stat-label">агентов</div>
@@ -82,48 +69,6 @@
 @{
     var history = Events.Read();
     var recentEvents = history.OrderByDescending(e => e.Seq).Take(15).ToList();
-    var attention = TaskAttention.Build(Board.List(), Supervisor.Sessions, history);
-}
-@if (attention.Count > 0)
-{
-    <h2>Требуют внимания (@attention.Count)</h2>
-    <table class="data-table">
-        <thead>
-            <tr><th>Действие</th><th>Задача</th><th>Основание</th><th>Исполнитель</th></tr>
-        </thead>
-        <tbody>
-            @foreach (var item in attention)
-            {
-                <tr>
-                    <td>
-                        <span class="badge">@ActionLabel(item.Kind)</span>
-                        @if (item.Failures > 1)
-                        {
-                            <span class="muted">Таких сбоев на этапе — @item.Failures</span>
-                        }
-                    </td>
-                    <td>
-                        <a href="@($"/tasks/{Uri.EscapeDataString(item.Card.Id)}")">@item.Card.Id · @item.Card.Title</a>
-                        @if (item.Card.DescriptionVersionId is { } version)
-                        {
-                            <small class="muted">Текущая версия @version</small>
-                        }
-                    </td>
-                    <td>@(item.Detail.Length > 200 ? item.Detail[..200] + "…" : item.Detail)</td>
-                    <td>
-                        @if (item.ChatId is { } chatId)
-                        {
-                            <a href="@($"/agents/{Uri.EscapeDataString(chatId)}/chat")">@AgentName(chatId) · чат</a>
-                        }
-                        else
-                        {
-                            <span class="muted">@(item.Card.Assignee?.Value ?? "—")</span>
-                        }
-                    </td>
-                </tr>
-            }
-        </tbody>
-    </table>
 }
 
 <ModelComparisonPanel @key="Proj.Project.Id" Supervisor="Supervisor" />
@@ -242,19 +187,6 @@ else
 }
 
 @code {
-    private static readonly TaskStatus[] Statuses =
-    [
-        TaskStatus.Backlog, TaskStatus.InProgress, TaskStatus.Review, TaskStatus.Done, TaskStatus.Blocked,
-    ];
-
-    private static string ActionLabel(AttentionKind kind) => kind switch
-    {
-        AttentionKind.ManualMerge => "Слить вручную",
-        AttentionKind.Blocked => "Снять блокировку",
-        AttentionKind.Failure => "Разобрать сбой",
-        _ => "Проверить работу",
-    };
-
     /// <summary>Имя агента-держателя аренды; мёртвый/неизвестный id — как есть.</summary>
     private string AgentName(string agentId) =>
         Supervisor.Sessions.FirstOrDefault(s => s.Agent.Id.Value == agentId)?.Agent.Name
@@ -269,14 +201,4 @@ else
                 ? $"{(int)span.TotalMinutes}мин"
                 : $"{(int)span.TotalHours}ч";
     }
-
-    private static string Ru(TaskStatus status) => status switch
-    {
-        TaskStatus.Backlog => "бэклог",
-        TaskStatus.InProgress => "в работе",
-        TaskStatus.Review => "ревью",
-        TaskStatus.Done => "готово",
-        TaskStatus.Blocked => "заблокировано",
-        _ => status.ToString(),
-    };
 }

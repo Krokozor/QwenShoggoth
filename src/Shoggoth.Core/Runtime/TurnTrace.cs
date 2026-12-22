@@ -1,6 +1,5 @@
 using System.Text.Json.Serialization;
 using Shoggoth.Core.Llm;
-using Shoggoth.Core.Security;
 using Shoggoth.Core.Storage;
 
 namespace Shoggoth.Core.Runtime;
@@ -8,7 +7,7 @@ namespace Shoggoth.Core.Runtime;
 public enum TurnStatus { Incomplete, Succeeded, Failed, Canceled, HistoryFailed, StateFailed }
 
 /// <summary>Только метаданные. Null у длительности означает отсутствие наблюдения.</summary>
-public sealed record TurnTrace(Guid Id, string AgentId, string? TaskId, DateTimeOffset StartedAt)
+public sealed record TurnTrace(Guid Id, string AgentId, DateTimeOffset StartedAt)
 {
     [JsonIgnore] public bool Active { get; init; }
     public TurnStatus Outcome { get; init; }
@@ -64,13 +63,12 @@ internal sealed class TurnJournal
 }
 
 /// <summary>Один экземпляр на допущенный ход, включая все повторы цикла и миграции.</summary>
-internal sealed class TurnRecorder(string agentId, string? taskId)
+internal sealed class TurnRecorder(string agentId)
 {
     // У профиля могут быть неограниченные итерации. Счётчики относятся ко всему ходу.
     private const int MaxGenerations = 128;
     private readonly Queue<GenerationTrace> _generations = new();
-    private TurnTrace _trace = new(Guid.NewGuid(), agentId,
-        taskId is null ? null : SecretRedactor.Redact(taskId), DateTimeOffset.UtcNow);
+    private TurnTrace _trace = new(Guid.NewGuid(), agentId, DateTimeOffset.UtcNow);
 
     public TurnTrace Start => _trace with { Active = true };
 

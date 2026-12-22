@@ -1,5 +1,4 @@
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Compaction;
 using Shoggoth.Core.Runtime;
@@ -30,12 +29,11 @@ public class AgentCompactionTests : IDisposable
         var store = new JsonFileStore(_root);
         _agentStore = new FileAgentStore(store);
         var events = new FileEventLog(store);
-        var kanban = new KanbanService(new JsonTaskBoard(store), events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => _llm);
         _supervisor = new AgentSupervisor(
-            new InMemoryToolRegistry(), events, kanban, slots, _agentStore,
+            new InMemoryToolRegistry(), events, slots, _agentStore,
             new CompactionOptions { MinMessagesToCompact = 4 });
         _supervisor.RegisterProfile(new AgentProfile
         {

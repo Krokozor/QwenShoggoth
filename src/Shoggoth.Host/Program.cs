@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Background;
 using Shoggoth.Core.Bundles;
 using Shoggoth.Core.Browser;
@@ -476,10 +475,7 @@ ProjectContainer Factory(
     // NOTIFICATIONS (волна 1): живые сигналы внимания зеркалятся в глобальную
     // панель уведомлений (sink — host-синглтон, захвачен замыканием фабрики).
     attention.Notifications = notifications;
-    var board = new JsonTaskBoard(store);
-    var kanban = new KanbanService(board, events);
-    // KANBAN_V2: параллельная система (KANBAN_V2.md §7) — свои данные в
-    // board-v2/, свои тулзы; V1 не трогается.
+    // Канбан V2 (KANBAN_V2.md): данные в board-v2/, свои тулзы. V1 снесён.
     var v2Kanban = new Shoggoth.Core.BoardV2.V2KanbanService(
         new Shoggoth.Infrastructure.Storage.JsonV2CardStore(Path.Combine(projectDir, "board-v2")));
     var agents = new FileAgentStore(store);
@@ -507,7 +503,6 @@ ProjectContainer Factory(
     var supervisor = new AgentSupervisor(
         toolRegistry,
         events,
-        kanban,
         slots,
         agents,
         compactionOptions: new CompactionOptions(),
@@ -588,8 +583,6 @@ ProjectContainer Factory(
     };
 
     var todos = new TodoService(agents, events);
-    var descriptions = new TaskDescriptionService(new JsonTaskDescriptionStore(store), kanban, events);
-    var history = new TaskHistoryService(events);
     var files = new AgentFileService(supervisor, agents);
 
     // SCRIPT_BUNDLES волна 3: загрузчик бандлов (манифесты config/bundles +
@@ -599,7 +592,7 @@ ProjectContainer Factory(
     var bundleLoader = new BundleLoader(bundlesDir, supervisor, todos, toolRegistry);
 
     ProjectContainer? owner = null;
-    ManagementTools.RegisterAll(toolRegistry, kanban, supervisor, pinned, history);
+    ManagementTools.RegisterAll(toolRegistry, v2Kanban, supervisor, pinned);
     Shoggoth.Core.Tools.Management.V2ManagementTools.RegisterAll(toolRegistry, v2Kanban, supervisor);
     ShelfTools.RegisterAll(toolRegistry, supervisor);
     FileTools.RegisterAll(toolRegistry, toolLimits);
@@ -667,7 +660,6 @@ ProjectContainer Factory(
     // Фоновые джобы проекта (BACKGROUND_JOBS.md): очередь + типы + раннер.
     var backgroundQueue = new BackgroundJobQueue(new JsonBackgroundJobStore(store));
     var backgroundTypes = new BackgroundJobTypeRegistry();
-    backgroundTypes.Register(new KanbanBeautifyJobType(kanban, descriptions));
     backgroundTypes.Register(new Shoggoth.Core.Background.V2KanbanBeautifyJobType(v2Kanban));
     backgroundTypes.Register(new ProjectNameJobType(() => projectsHolder, agents));
     var backgroundRunner = new BackgroundJobRunner(
@@ -680,17 +672,13 @@ ProjectContainer Factory(
         Project = project,
         ProjectDir = projectDir,
         WorkspaceDir = workspaceDir,
-        Board = board,
         Events = events,
         Agents = agents,
-        Kanban = kanban,
         KanbanV2 = v2Kanban,
         Supervisor = supervisor,
         Attention = attention,
         Pinned = pinned,
         Todos = todos,
-        Descriptions = descriptions,
-        History = history,
         Background = backgroundQueue,
         BackgroundTypes = backgroundTypes,
         BackgroundRunner = backgroundRunner,

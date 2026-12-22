@@ -137,12 +137,12 @@
                     }
                 }
 
-                foreach (var card in project.Kanban.List())
+                foreach (var card in project.KanbanV2?.List() ?? [])
                 {
-                    if (q.Length == 0 || Contains(card.Title, q) || Contains(card.Id, q))
+                    if (q.Length == 0 || Contains(card.Title, q) || Contains($"T-{card.Id}", q))
                     {
                         items.Add(new PaletteItem(
-                            "Задачи", card.Title, card.Id, $"/tasks/{Uri.EscapeDataString(card.Id)}"));
+                            "Задачи", card.Title ?? $"T-{card.Id}", $"T-{card.Id}", $"/tasks/{card.Id}"));
                     }
                 }
             }

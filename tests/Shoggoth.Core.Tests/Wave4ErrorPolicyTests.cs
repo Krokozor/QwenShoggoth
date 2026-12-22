@@ -1,5 +1,4 @@
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
@@ -83,11 +82,10 @@ public class Wave4ErrorPolicyTests : IDisposable
         var store = new JsonFileStore(root);
         var events = new FileEventLog(store);
         _disposables.Add(events);
-        var kanban = new KanbanService(new JsonTaskBoard(store), events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => llm);
-        var supervisor = new AgentSupervisor(new InMemoryToolRegistry(), events, kanban, slots);
+        var supervisor = new AgentSupervisor(new InMemoryToolRegistry(), events, slots);
         supervisor.RegisterProfile(new AgentProfile { Id = "worker", Name = "Worker" });
         return supervisor;
     }

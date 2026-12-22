@@ -1209,13 +1209,13 @@ html.motion-override .msg-enter {
     background: color-mix(in srgb, var(--ok) 16%, var(--panel-2));
 }
 
-.ws-task-chip.chip-Blocked {
+.ws-task-chip.chip-Cancelled {
     border-color: var(--err);
     color: var(--err);
     background: color-mix(in srgb, var(--err) 16%, var(--panel-2));
 }
 
-/* Точка внимания в чипе (только Review/Blocked): пульс, чтобы «ждёт человека»
+/* Точка внимания в чипе (только Review): пульс, чтобы «ждёт человека»
    читалось и без цвета. */
 .ws-task-chip-dot {
     width: 7px;
@@ -1225,8 +1225,7 @@ html.motion-override .msg-enter {
     flex-shrink: 0;
 }
 
-.ws-task-chip.chip-Review .ws-task-chip-dot,
-.ws-task-chip.chip-Blocked .ws-task-chip-dot {
+.ws-task-chip.chip-Review .ws-task-chip-dot {
     animation: chip-attention-pulse 1.8s ease-in-out infinite;
 }
 

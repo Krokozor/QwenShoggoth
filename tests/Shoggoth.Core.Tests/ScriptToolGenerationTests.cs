@@ -1,5 +1,4 @@
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
@@ -59,11 +58,10 @@ public class ScriptToolGenerationTests : IDisposable
         Directory.CreateDirectory(_root);
         var store = new JsonFileStore(_root);
         var events = new FileEventLog(store);
-        var kanban = new KanbanService(new JsonTaskBoard(store), events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => new ScriptedLlmClient());
-        _supervisor = new AgentSupervisor(_registry, events, kanban, slots);
+        _supervisor = new AgentSupervisor(_registry, events, slots);
         _supervisor.RegisterProfile(new AgentProfile
         {
             Id = "director", Name = "Director", SystemPrompt = "d", Role = AgentRole.Director,

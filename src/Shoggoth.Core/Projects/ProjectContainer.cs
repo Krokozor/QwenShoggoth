@@ -1,5 +1,4 @@
 using Shoggoth.Core.Background;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Storage;
@@ -26,15 +25,11 @@ public sealed class ProjectContainer
     /// <summary>Корень рабочей директории проекта (data/workspaces/&lt;id&gt;/).</summary>
     public required string WorkspaceDir { get; init; }
 
-    public required ITaskBoard Board { get; init; }
-
     public required IEventLog Events { get; init; }
 
     public required IAgentStore Agents { get; init; }
 
-    public required KanbanService Kanban { get; init; }
-
-    /// <summary>Канбан V2 (KANBAN_V2.md §7): параллельная система в board-v2/.</summary>
+    /// <summary>Канбан V2 (KANBAN_V2.md): данные в board-v2/. Единственный канбан проекта.</summary>
     public Shoggoth.Core.BoardV2.V2KanbanService? KanbanV2 { get; init; }
 
     public required AgentSupervisor Supervisor { get; init; }
@@ -46,11 +41,6 @@ public sealed class ProjectContainer
     public required PinnedFilesService Pinned { get; init; }
 
     public required TodoService Todos { get; init; }
-
-    public required TaskDescriptionService Descriptions { get; init; }
-
-    /// <summary>Журнал карточек (CARD_JOURNAL): виртуальное представление event-лога.</summary>
-    public required TaskHistoryService History { get; init; }
 
     public required BackgroundJobQueue Background { get; init; }
 

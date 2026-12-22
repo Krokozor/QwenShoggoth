@@ -1,6 +1,5 @@
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Bundles;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
@@ -80,11 +79,10 @@ public class BundleTests : IDisposable
         Directory.CreateDirectory(_bundlesDir);
         var store = new JsonFileStore(_root);
         var events = new FileEventLog(store);
-        var kanban = new KanbanService(new JsonTaskBoard(store), events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => new ScriptedLlmClient());
-        _supervisor = new AgentSupervisor(_registry, events, kanban, slots);
+        _supervisor = new AgentSupervisor(_registry, events, slots);
         _supervisor.RegisterProfile(new AgentProfile
         {
             Id = "director", Name = "Director", SystemPrompt = "d", Role = AgentRole.Director,
@@ -194,11 +192,10 @@ public class BundleTests : IDisposable
         var registry2 = new InMemoryToolRegistry();
         var store = new JsonFileStore(_root);
         var events = new FileEventLog(store);
-        var kanban = new KanbanService(new JsonTaskBoard(store), events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => new ScriptedLlmClient());
-        var supervisor2 = new AgentSupervisor(registry2, events, kanban, slots);
+        var supervisor2 = new AgentSupervisor(registry2, events, slots);
         var loader2 = new BundleLoader(_bundlesDir, supervisor2, _todos, registry2);
 
         var failures = loader2.LoadAllFromStore();

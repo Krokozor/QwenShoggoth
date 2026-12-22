@@ -142,10 +142,6 @@ public sealed class FinalTextRouter
         // или убить лишнего, не вызывая list_agents на каждый отчёт.
         var statusBlock = BuildSubordinateStatus(spawner);
         var reportText = statusBlock.Length == 0 ? text : text + "\n\n" + statusBlock;
-        if (session.Agent.CurrentTaskId is { } taskId)
-        {
-            reportText += "\n" + FormatReportedTask(taskId);
-        }
 
         // CHAT_STYLE_EDGES: отчёт наверх — связь «подчиненный → директор» для
         // восходящего импульса щупальца в /workspace. Нисходящие (сообщение
@@ -254,11 +250,11 @@ public sealed class FinalTextRouter
             + string.Join("\n", lines);
     }
 
-    /// <summary>Строка статуса одного подчинённого: имя, id, состояние, задача, отчёт, ошибка.</summary>
+    /// <summary>Строка статуса одного подчинённого: имя, id, состояние, отчёт, ошибка.</summary>
     private static string FormatSubordinateLine(AgentSession session)
     {
         var agent = session.Agent;
-        var line = $"- {agent.Name} ({agent.Id.Value}): {agent.State}, задача: {agent.CurrentTaskId ?? "—"}";
+        var line = $"- {agent.Name} ({agent.Id.Value}): {agent.State}";
         if (session.LastReport is { } report)
         {
             line += $", отчёт: {TruncateText(report, 80)}";
@@ -271,11 +267,6 @@ public sealed class FinalTextRouter
 
         return line;
     }
-
-    // Отметка «отчёт по задаче T-N» — страховка от кривой компакции: директор
-    // видит, кто написал и по какой задаче, остальное раскопает сам. Канбан не
-    // дёргаем (решение владельца): статус работы задачи нам не нужен.
-    private static string FormatReportedTask(string taskId) => $"[Задача {taskId}]";
 
     /// <summary>Склонение существительного «агент» по числу (1 агент / 2 агента / 5 агентов).</summary>
     internal static string AgentCountNoun(int count)

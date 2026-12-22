@@ -81,7 +81,7 @@ else
                         "error" when session.LastError is not null => @<span class="badge badge-down" title="@session.LastError">⚠ ошибка</span>,
                         "head-offline" when ChatStyle.ServerChoice(Supervisor.EffectiveServerPreference(session), session.LastServerId) is { } choice
                             => @<span class="badge" title="@choice.Title">@choice.Text</span>,
-                        "task" when session.Agent.CurrentTaskId is { } task => @<span class="badge" title="текущая задача">задача @task</span>,
+                        "task" when Projects.Active?.KanbanV2?.CardIdForAgent(session.Agent.Id.Value) is { } taskId => @<span class="badge" title="текущая задача">задача T-@taskId</span>,
                     @* TOOL_SHELVES: активные полки инструментов — бейдж в шапке
                        карточки; тумблеры — в меню «⋮» («Полки»). *@
                         "shelves" when session.ActiveShelves.Count > 0 => @<span class="badge badge-agent"

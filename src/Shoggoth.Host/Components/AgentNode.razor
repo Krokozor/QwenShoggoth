@@ -2,14 +2,16 @@
    вынесена из Workspace.razor. Состояние — UiState (WorkspaceNodeUi,
    владелец — страница) + NodeStore (драфты/вложения/замки). *@
 @using Shoggoth.Core.Todo
+@using Shoggoth.Core.BoardV2
 
                 @{
                     var wait = Node.Session is { } queued ? AgentEfficiencyReport.QueueFor(Projects, Slots, queued) : null;
                     // Канбан-чип: карточка текущей задачи один раз на рендер ноды —
                     // и для чипа, и для решения, нужен ли фолбэк-бейдж (задача
                     // удалена / чип выключен → бейдж возвращается, задача не теряется).
-                    var chipTask = Node.Session?.Agent.CurrentTaskId;
-                    var chipCard = chipTask is not null && ShowTaskChip ? Board.Find(chipTask) : null;
+                    // V2: источник правды «какая карточка у агента» — проекция канбана.
+                    var chipCardId = Node.Session is { } chipSession ? Proj.KanbanV2?.CardIdForAgent(chipSession.Agent.Id.Value) : null;
+                    var chipCard = chipCardId is not null && ShowTaskChip ? Proj.KanbanV2?.Find(chipCardId.Value) : null;
                 }
                 @* CHAT_STYLE_EDGES: цвет рамки ноды = цвет профиля (волна 3);
                    data-flow-in — рёбра-потоки «кто писал в эту ноду» (волна 4,
@@ -191,22 +193,22 @@
                            выключенном чипе — возвращается (задача не теряется).
                            Левый угол над нодой; стикер внимания центрирован —
                            не конфликтуют. Чистый Razor+CSS, JS не нужен. *@
-                        @if (chipCard is { } shownChip && chipTask is { } shownTask)
+                        @if (chipCard is { } shownChip && chipCardId is { } shownTask)
                         {
                             <a class="ws-task-chip chip-@shownChip.Status"
-                               href="@($"/tasks/{Uri.EscapeDataString(shownTask)}")"
-                               title="@($"Задача {shownTask}: {shownChip.Title} — статус: {StatusLabel(shownChip.Status)}. Нажмите, чтобы открыть задачу.")">
+                               href="@($"/tasks/{shownTask}")"
+                               title="@($"Задача T-{shownTask}: {shownChip.Title} — статус: {StatusLabel(shownChip.Status)}. Нажмите, чтобы открыть задачу.")">
                                 @* Пульсирующая точка — только для статусов, ждущих
                                    человека (Ревью/Заблокировано): цвет перестаёт
                                    быть единственным сигналом внимания. *@
-                                @if (shownChip.Status is TaskStatus.Review or TaskStatus.Blocked)
+                                @if (shownChip.Status is CardStatus.Review)
                                 {
                                     <span class="ws-task-chip-dot" aria-hidden="true"></span>
                                 }
                                 @* Текст — в своём span: text-overflow на flex-
                                    контейнере не работает, многоточие было бы
                                    потеряно при переполнении. *@
-                                <span class="ws-task-chip-text">@shownTask · @StatusLabel(shownChip.Status)</span>
+                                <span class="ws-task-chip-text">T-@shownTask · @StatusLabel(shownChip.Status)</span>
                             </a>
                         }
                         @if (wait is not null)
@@ -242,9 +244,9 @@
                                        для выключенного чипа и для задачи, не
                                        найденной на доске (удалена). Чип виден
                                        (chipCard != null) — здесь не дублируем. *@
-                                    @if (chipCard is null && session.Agent.CurrentTaskId is { } task)
+                                    @if (chipCard is null && chipCardId is { } task)
                                     {
-                                        <span class="badge" title="Текущая задача агента на канбане">задача @task</span>
+                                        <span class="badge" title="Текущая задача агента на канбане">задача T-@task</span>
                                     }
                                     @* TOOL_SHELVES: активные полки инструментов —
                                        бейдж (паритет со страницей «Агенты»;
@@ -533,7 +535,6 @@
     private AgentFileService Files => Proj.Files;
     private IAgentStore Store => Proj.Agents;
     private TodoService Todos => Proj.Todos;
-    private KanbanService Board => Proj.Kanban;
     private IBrowserHub? BrowserHub => Services.GetService<IBrowserHub>();
 
     [Parameter, EditorRequired] public WorkspaceNodeModel Node { get; set; } = default!;
@@ -677,13 +678,13 @@
     /// Статус канбана по-русски (KANBAN_VISIBILITY волна 1): паритет с
     /// Kanban.Header и журналом карточек — чип и тултип показывают одно и то же.
     /// </summary>
-    private static string StatusLabel(TaskStatus status) => status switch
+    private static string StatusLabel(CardStatus status) => status switch
     {
-        TaskStatus.Backlog => "Бэклог",
-        TaskStatus.InProgress => "В работе",
-        TaskStatus.Review => "Ревью",
-        TaskStatus.Done => "Готово",
-        TaskStatus.Blocked => "Заблокировано",
+        CardStatus.Backlog => "Бэклог",
+        CardStatus.InProgress => "В работе",
+        CardStatus.Review => "Ревью",
+        CardStatus.Done => "Готово",
+        CardStatus.Cancelled => "Отменена",
         _ => status.ToString(),
     };
 

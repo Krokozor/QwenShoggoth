@@ -1,4 +1,5 @@
 @page "/diagnostics"
+@using Shoggoth.Core.BoardV2
 @inject ConfigPaths Paths
 @inject SlotManager Slots
 @inject ProjectRegistry Projects
@@ -10,7 +11,7 @@
 
     private AgentSupervisor Supervisor => Proj.Supervisor;
 
-    private KanbanService Kanban => Proj.Kanban;
+    private V2KanbanService? Kanban => Proj.KanbanV2;
 
     private IEventLog Events => Proj.Events;
 }
@@ -155,7 +156,7 @@
     {
         try
         {
-            var cards = Kanban.List();
+            var cards = Kanban?.List() ?? [];
             return new CheckResult("Канбан (чтение)", true, $"{cards.Count} карточек");
         }
         catch (Exception ex)

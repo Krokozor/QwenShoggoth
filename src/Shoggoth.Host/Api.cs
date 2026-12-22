@@ -4,7 +4,6 @@ using System.Net.WebSockets;
 using System.Text;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Background;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Browser;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
@@ -16,7 +15,6 @@ using Shoggoth.Core.Todo;
 using Shoggoth.Core.Tools;
 using Shoggoth.Core.Tools.Images;
 using Shoggoth.Core.Security;
-using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
 namespace Shoggoth.Host;
 
@@ -36,7 +34,6 @@ public static partial class Api
         var projects = app.Services.GetRequiredService<ProjectRegistry>();
 
         MapProjectsApi(app, projects);
-        MapBoardApi(app, projects);
         MapBoardV2Api(app, projects);
         MapBackgroundApi(app, projects);
         MapBrowserApi(app, projects);
@@ -266,13 +263,7 @@ public sealed record ProjectView(
         container.Project.LastActiveAt);
 }
 
-public sealed record CreateTaskRequest(string Title, string? Description, int Priority, string? AcceptanceCriteria);
-
-public sealed record MoveTaskRequest(string Status, string? Reason = null);
-
-public sealed record AssignTaskRequest(string? Agent);
-
-public sealed record SpawnAgentRequest(string ProfileId, string? Name, bool Persistent, string? TaskId);
+public sealed record SpawnAgentRequest(string ProfileId, string? Name, bool Persistent);
 
 public sealed record SendMessageRequest(string Text, string? From, List<AttachmentRef>? Attachments);
 
@@ -287,14 +278,6 @@ public sealed record TodoWriteRequest(List<TodoItemDto>? Todos);
 
 public sealed record TodoItemDto(string Content, string? Status);
 
-public sealed record BeautifyRequest(
-    string? Instruction,
-    string? Selection,
-    bool Reroll,
-    string? BaseVersionId = null);
-
-public sealed record EditDescriptionRequest(string? Text);
-
 /// <summary>Навигация вкладки браузера агента из UI (owner-навигация, BROWSER.md §6).</summary>
 public sealed record BrowserNavigateRequest(string? Action, string? Url);
 
@@ -304,7 +287,6 @@ public sealed record AgentView(
     string Name,
     string ProfileId,
     string State,
-    string? CurrentTaskId,
     string? LastReport,
     int InboxCount,
     bool Running)
@@ -317,7 +299,6 @@ public sealed record AgentView(
         session.Agent.Name,
         session.Agent.ProfileId,
         session.Agent.State.ToString(),
-        session.Agent.CurrentTaskId,
         session.LastReport,
         session.Inbox.Count,
         session.Running);

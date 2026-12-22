@@ -1,5 +1,4 @@
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.BoardV2;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Runtime;
@@ -28,7 +27,7 @@ public class V2ManagementToolsTests : IDisposable
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => new ScriptedLlmClient());
         _supervisor = new AgentSupervisor(
-            new InMemoryToolRegistry(), events, new KanbanService(new JsonTaskBoard(store), events),
+            new InMemoryToolRegistry(), events,
             slots, new FileAgentStore(store));
         _supervisor.RegisterProfile(new AgentProfile { Id = "worker", Name = "Worker" });
     }

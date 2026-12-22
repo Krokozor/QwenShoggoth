@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Background;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Projects;
@@ -70,36 +69,28 @@ public class ProjectRegistryTests : IDisposable
 
         var store = new JsonFileStore(projectDir);
         var events = new FileEventLog(store);
-        var board = new JsonTaskBoard(store);
-        var kanban = new KanbanService(board, events);
         var agents = new FileAgentStore(store);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => _containerLlm);
-        var supervisor = new AgentSupervisor(new InMemoryToolRegistry(), events, kanban, slots, agents);
+        var supervisor = new AgentSupervisor(new InMemoryToolRegistry(), events, slots, agents);
         supervisor.RegisterProfile(new AgentProfile { Id = DefaultProfiles.Director, Name = "Директор" });
         supervisor.RegisterProfile(new AgentProfile { Id = DefaultProfiles.Worker, Name = "Работник" });
 
         var backgroundQueue = new BackgroundJobQueue(new JsonBackgroundJobStore(store));
         var backgroundTypes = new BackgroundJobTypeRegistry();
-        backgroundTypes.Register(new KanbanBeautifyJobType(kanban, new TaskDescriptionService(
-            new JsonTaskDescriptionStore(store), kanban, events)));
 
         return new ProjectContainer
         {
             Project = project,
             ProjectDir = projectDir,
             WorkspaceDir = workspaceDir,
-            Board = board,
             Events = events,
             Attention = new AttentionService(),
             Agents = agents,
-            Kanban = kanban,
             Supervisor = supervisor,
             Pinned = new PinnedFilesService(Path.Combine(projectDir, "pinned-files.json")),
             Todos = new TodoService(agents, events),
-            Descriptions = new TaskDescriptionService(new JsonTaskDescriptionStore(store), kanban, events),
-            History = new TaskHistoryService(events),
             Background = backgroundQueue,
             BackgroundTypes = backgroundTypes,
             BackgroundRunner = new BackgroundJobRunner(backgroundQueue, backgroundTypes, new BackgroundJobOptions(), slots, events),

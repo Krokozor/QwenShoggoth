@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Compaction;
 using Shoggoth.Core.Llm;
@@ -276,13 +275,12 @@ public class AuditRegressionTests
             Store = new JsonFileStore(_root);
             AgentStore = new FileAgentStore(Store);
             var events = new FileEventLog(Store);
-            var kanban = new KanbanService(new JsonTaskBoard(Store), events);
 
             var slots = new SlotManager(
                 [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
                 _ => slotLlm);
             Supervisor = new AgentSupervisor(
-                new InMemoryToolRegistry(), events, kanban, slots, AgentStore);
+                new InMemoryToolRegistry(), events, slots, AgentStore);
             Supervisor.RegisterProfile(new AgentProfile
             {
                 Id = "worker",

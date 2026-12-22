@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Infrastructure.Storage;
@@ -51,7 +50,6 @@ public class FinalTextRouterTests : IDisposable
     private AgentSession NewSession(
         string name,
         AgentId? spawnedBy = null,
-        string? currentTaskId = null,
         bool finalAnswerToUser = false)
     {
         var id = AgentId.New();
@@ -63,7 +61,6 @@ public class FinalTextRouterTests : IDisposable
                 Name = name,
                 ProfileId = "worker",
                 SpawnedBy = spawnedBy,
-                CurrentTaskId = currentTaskId,
             },
             Profile = new AgentProfile { Id = "worker", Name = "Worker", SystemPrompt = "x" },
             FinalAnswerToUser = finalAnswerToUser,
@@ -166,19 +163,6 @@ public class FinalTextRouterTests : IDisposable
         var message = Assert.Single(director.Inbox);
         Assert.Contains("[Статус подчинённых — 2 агента:", message.Text);
         Assert.Contains("- Child", message.Text);
-    }
-
-    [Fact]
-    public void ToSpawner_AppendsTaskNote()
-    {
-        var director = NewSession("Dir");
-        var worker = NewSession("W1", spawnedBy: director.Agent.Id, currentTaskId: "T-404");
-
-        _router.Route(worker, "отчёт", isUserTurn: false);
-
-        // Отметка «отчёт по задаче» — без похода в канбан (решение владельца):
-        // директору достаточно знать, кто написал и по какой задаче.
-        Assert.Contains("[Задача T-404]", Assert.Single(director.Inbox).Text);
     }
 
     [Fact]

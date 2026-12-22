@@ -15,13 +15,13 @@ public enum ToolResultStatus
 /// <summary>
 /// Классификация результата тулза по конвенциям кодовой базы: реестр и тулзы
 /// возвращают провал текстом («Error: ...», IToolRegistry.cs:46-60); отмена —
-/// «(отменено)» (AgentLoop.cs:242); shell/git репортят код выхода первой
-/// строкой («exit code: N» — ShellTool, «exit N» — GitTools). Провалы видно
+/// «(отменено)» (AgentLoop.cs:242); shell репортит код выхода первой
+/// строкой («exit code: N» — ShellTool). Провалы видно
 /// сразу, успех свёрнут («честность провалов», steal-list §4.1).
 /// </summary>
 public static class ToolResult
 {
-    /// <summary>«exit code: N» (shell) либо «exit N» (git-тулзы) — первой строкой.</summary>
+    /// <summary>«exit code: N» (shell) — первой строкой.</summary>
     private static readonly Regex ExitCodeRegex = new(
         @"^(?:exit code:|exit)\s+(-?\d+)", RegexOptions.Compiled);
 

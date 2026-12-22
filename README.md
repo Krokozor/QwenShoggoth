@@ -45,9 +45,6 @@
 - **Слоты и пул серверов** — несколько OpenAI-совместимых endpoint'ов, приоритеты
   (директор > persistent > one-shot), модель аренды слотов, `maxParallel`,
   отслеживание здоровья и fallback.
-- **Git-сегрегация** — worktree на агента, ветка на задачу; два агента физически
-  не могут перетереть файлы до слияния. Пробный мердж, merge-политики
-  (`auto` / `director` / `human`), эскалация конфликтов человеку.
 - **Живое наблюдение** — стриминг токенов и reasoning в реальном времени, чаты
   с агентами, дашборд загрузки серверов, журнал событий. Blazor Server + SignalR.
 - **Сигналы внимания** — агент закончил финальный отчёт, задал вопрос или упал:
@@ -75,7 +72,7 @@
   путей), shell с detach-режимом и PTY (ConPTY) для интерактивных процессов;
   автокаппинг крупного вывода в attachment'ы; все лимиты настраиваются
   (`config/tools.json`, UI «Настройки → Инструменты»).
-- **Глаза и сеть** — `load_image` (картинки из worktree в контекст: стейджинг
+- **Глаза и сеть** — `load_image` (картинки в контекст: стейджинг
   в uploads/ + инжект user-сообщения, «глаза модели» MULTIMODAL) и `webfetch`
   (HTTP→markdown с режимами outline/section/element, бюджетом ответа и
   trust-notice «внешний контент — данные, не инструкции»).
@@ -95,7 +92,7 @@
 | Проект | Роль |
 |---|---|
 | `src/Shoggoth.Core` | Домен: модели, интерфейсы, сервисы, самосборка. Без зависимостей на infra/UI. |
-| `src/Shoggoth.Infrastructure` | LLM-клиент (`v1/chat/completions`), JSON-хранилище, git CLI, process runner. |
+| `src/Shoggoth.Infrastructure` | LLM-клиент (`v1/chat/completions`), JSON-хранилище, process runner. |
 | `src/Shoggoth.Host` | ASP.NET Core хост: композиционный корень, Blazor UI (канбан/агенты/чаты/workspace), API. |
 | `tools/Shoggoth.Watchdog` | Надзиратель: запускает версию из pointer'а, перезапускает при краше, подхватывает самосборку. |
 | `tools/Shoggoth.Launcher` | WPF-лаунчер: запуск/остановка, ручная пересборка с прогрессом тест-гейта, журнал, статус. |
@@ -104,17 +101,17 @@
 
 ```
 ┌──────────────────────────────────────────────────────┐
-│ UI (Blazor): канбан, монитор агентов, чаты, дашборд │
+│ UI (Blazor): канбан, монитор агентов, чаты, дашборд  │
 ├──────────────────────────────────────────────────────┤
 │ Application Services:                                │
-│   AgentRuntime, KanbanService, SlotManager,         │
-│   GitService, EventLog, MessageRouter               │
+│   AgentSupervisor, V2KanbanService, SlotManager,     │
+│   EventLog, FinalTextRouter                          │
 ├──────────────────────────────────────────────────────┤
-│ Domain: Models (Task, Agent, Profile, Message,      │
-│   Event), Interfaces (ILlmClient, ITool, IStore)    │
+│ Domain: Models (Agent, Profile, Message, V2Card,     │
+│   Event), Interfaces (ILlmClient, ITool, IStore)     │
 ├──────────────────────────────────────────────────────┤
 │ Infrastructure: OpenAI-compatible client,            │
-│   JSON store, git CLI wrapper                       │
+│   JSON store, V2 card store                          │
 └──────────────────────────────────────────────────────┘
 ```
 
@@ -125,7 +122,7 @@
 
 - **.NET 10 SDK**
 - **Windows** для лаунчера (WPF); хост кроссплатформенный
-- **git** (сегрегация кода через worktree)
+- **git** (лаунчер авто-скачивает обновления из репозитория: pull + пересборка)
 - Любой OpenAI-совместимый LLM-сервер (llama.cpp, vLLM, …)
 
 ## Быстрый старт
@@ -240,7 +237,6 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Convert-ZipToGit.ps1 -
 - `config/servers.json` — LLM-эндпоинты (id, baseUrl, model, maxParallel, priority).
 - `config/model-profiles.json` — локальные профили моделей. Редактор находится в разделе «Настройки → Серверы (LLM)»: у прямых подключений и у гейтвея профиль открывается кнопкой «править»/«профиль» в строке сервера. Профиль можно открыть и по названию модели в панели слотов рабочего пространства.
 - `config/routing.json` — включённые способы подключения к моделям (прямые / гейтвей). Управляется выключателями в «Настройки → Серверы (LLM)».
-- `config/repos.json` — репозитории для git-сегрегации (worktree на задачу/агента).
 - `config/mcp.json` — MCP-серверы (stdio/http) и опции таймаутов (DESIGN.md §21).
 - `data/` — проекты: канбан, события, состояния агентов (переживают рестарт;
   структура — DESIGN.md §8.2).

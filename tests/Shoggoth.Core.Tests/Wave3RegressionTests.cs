@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
@@ -10,7 +9,6 @@ using Shoggoth.Core.Testing;
 using Shoggoth.Core.Tools;
 using Shoggoth.Infrastructure.Storage;
 using Xunit;
-using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
 namespace Shoggoth.Core.Tests;
 
@@ -98,11 +96,10 @@ public class Wave3RegressionTests
         AgentSupervisor Create()
         {
             var events = new FileEventLog(jsonStore);
-            var kanban = new KanbanService(new JsonTaskBoard(jsonStore), events);
             var slots = new SlotManager(
                 [new ServerEndpoint { Id = "t", BaseUrl = "http://t/v1" }], _ => new ScriptedLlmClient());
             var supervisor = new AgentSupervisor(
-                new InMemoryToolRegistry(), events, kanban, slots, agentStore);
+                new InMemoryToolRegistry(), events, slots, agentStore);
             supervisor.RegisterProfile(new AgentProfile { Id = "worker", Name = "Worker" });
             return supervisor;
         }
@@ -206,22 +203,6 @@ public class Wave3RegressionTests
 
     private static string TempRoot() =>
         Path.Combine(Path.GetTempPath(), "shoggoth_w3_" + Guid.NewGuid().ToString("N")[..8]);
-
-    private static (AgentSupervisor Supervisor, KanbanService Kanban, ScriptedLlmClient Llm)
-        CreateSupervisorWithBoard()
-    {
-        var root = TempRoot();
-        var jsonStore = new JsonFileStore(root);
-        var llm = new ScriptedLlmClient();
-        var events = new FileEventLog(jsonStore);
-        var kanban = new KanbanService(new JsonTaskBoard(jsonStore), events);
-        var slots = new SlotManager(
-            [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }], _ => llm);
-        var supervisor = new AgentSupervisor(
-            new InMemoryToolRegistry(), events, kanban, slots, new FileAgentStore(jsonStore));
-        supervisor.RegisterProfile(new AgentProfile { Id = "worker", Name = "Worker" });
-        return (supervisor, kanban, llm);
-    }
 
     private sealed class TrackingTool(string name, Action onExecute) : ITool
     {

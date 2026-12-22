@@ -1,4 +1,3 @@
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
@@ -26,14 +25,13 @@ public class AgentSupervisorCharacterizationTests : IDisposable
     {
         var store = new JsonFileStore(_root);
         var events = new FileEventLog(store);
-        var kanban = new KanbanService(new JsonTaskBoard(store), events);
         var slots = new SlotManager(
             [
                 new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1", Enabled = true },
                 new ServerEndpoint { Id = "disabled", BaseUrl = "http://off/v1", Enabled = false },
             ],
             _ => new ScriptedLlmClient());
-        _supervisor = new AgentSupervisor(new InMemoryToolRegistry(), events, kanban, slots);
+        _supervisor = new AgentSupervisor(new InMemoryToolRegistry(), events, slots);
     }
 
     public void Dispose()

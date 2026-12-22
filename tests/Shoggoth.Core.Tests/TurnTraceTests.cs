@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
@@ -16,7 +15,6 @@ public sealed class TurnTraceTests : IDisposable
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("shoggoth_trace_");
     private readonly FileAgentStore _store;
     private readonly FileEventLog _events;
-    private readonly KanbanService _board;
     private readonly ScriptedLlmClient _llm = new();
     private readonly InMemoryToolRegistry _tools = new();
 
@@ -57,7 +55,7 @@ public sealed class TurnTraceTests : IDisposable
     [Trait("Priority", "P1")]
     public void LongTurn_KeepsTotalsWhenOldestGenerationLeavesTheSnapshot()
     {
-        var recorder = new TurnRecorder("worker", null);
+        var recorder = new TurnRecorder("worker");
         using (var first = recorder.BeginGeneration())
         {
             first.Addressed("a", "model-a", TimeSpan.FromMilliseconds(11), TimeSpan.Zero);
@@ -88,7 +86,6 @@ public sealed class TurnTraceTests : IDisposable
         var files = new JsonFileStore(_root.FullName);
         _store = new FileAgentStore(files);
         _events = new FileEventLog(files);
-        _board = new KanbanService(new JsonTaskBoard(files), _events);
     }
 
     private static ServerEndpoint Endpoint(string id, bool gateway = false) => new()
@@ -101,7 +98,7 @@ public sealed class TurnTraceTests : IDisposable
     {
         var options = new HostRuntimeOptions { RetryBackoffBaseMs = backoff, RetryBackoffMaxMs = backoff };
         if (maxTurns.HasValue) options.MaxTurns = maxTurns.Value;
-        var supervisor = new AgentSupervisor(_tools, _events, _board,
+        var supervisor = new AgentSupervisor(_tools, _events,
             slots ?? new SlotManager([Endpoint("a")], _ => _llm), _store,
             hostOptions: options);
         supervisor.RegisterProfile(new AgentProfile { Id = "worker", SystemPrompt = "secret-system" });
@@ -144,7 +141,7 @@ public sealed class TurnTraceTests : IDisposable
     public async Task Restart_FiltersForeignAndInvalidTurnsBeforeDeduplicating()
     {
         var id = Create().Spawn("worker", "Test", persistent: true);
-        var own = new TurnTrace(Guid.NewGuid(), id.Value, null, DateTimeOffset.UtcNow)
+        var own = new TurnTrace(Guid.NewGuid(), id.Value, DateTimeOffset.UtcNow)
             { Outcome = TurnStatus.Succeeded };
         _store.SaveTurns(id.Value, [
             own with { AgentId = "other", Outcome = TurnStatus.Failed },
@@ -254,16 +251,14 @@ public sealed class TurnTraceTests : IDisposable
     }
 
     [Fact]
-    public async Task ServerRetryAndMigration_KeepOriginalTaskAndActualRoutes()
+    public async Task ServerRetryAndMigration_KeepActualRoutes()
     {
         var fail = new FailedClient(new LlmHttpStatusException(500, "secret-error"));
         var supervisor = Create(new SlotManager([Endpoint("a"), Endpoint("b")], e => e.Id == "a" ? fail : _llm));
-        var task = _board.Create("secret-task");
-        var id = supervisor.Spawn("worker", "secret-agent", taskId: task.Id, serverPreference: new[] { "a" });
+        var id = supervisor.Spawn("worker", "secret-agent", serverPreference: new[] { "a" });
         fail.OnAttempt = () =>
         {
             supervisor.SetServerPreference(id, new[] { "b" });
-            supervisor.GetSession(id).Agent.CurrentTaskId = null;
         };
         supervisor.Send(id, "secret-prompt");
         _llm.EnqueueTextWithUsage(new LlmUsage(12, 4), "secret-answer");
@@ -271,7 +266,6 @@ public sealed class TurnTraceTests : IDisposable
         var trace = Assert.Single(Read(id));
         Assert.Equal("succeeded", trace.GetProperty("Outcome").GetString());
         Assert.Equal(id.Value, trace.GetProperty("AgentId").GetString());
-        Assert.Equal(task.Id, trace.GetProperty("TaskId").GetString());
         Assert.Equal(1, trace.GetProperty("ServerRetries").GetInt32());
         Assert.Equal(2, trace.GetProperty("Attempts").GetInt32());
         var generations = trace.GetProperty("Generations");

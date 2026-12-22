@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
@@ -28,26 +27,23 @@ public class LiveHubTests : IDisposable
     private readonly AgentSupervisor _supervisor;
     private readonly TodoService _todos;
     private readonly LiveHub _hub;
-    private readonly KanbanService _kanban;
 
     public LiveHubTests()
     {
         var store = new JsonFileStore(_root);
         var events = new FileEventLog(store);
-        var kanban = new KanbanService(new JsonTaskBoard(store), events);
-        _kanban = kanban;
         _todos = new TodoService(new FileAgentStore(store), events);
         _slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => _llm);
-        _supervisor = new AgentSupervisor(_tools, events, kanban, _slots);
+        _supervisor = new AgentSupervisor(_tools, events, _slots);
         _supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",
             Name = "Worker",
             SystemPrompt = "Ты — исполнитель.",
         });
-        _hub = new LiveHub(_supervisor, kanban, _todos);
+        _hub = new LiveHub(_supervisor, _todos);
     }
 
     [Fact]
@@ -60,7 +56,7 @@ public class LiveHubTests : IDisposable
         _llm.EnqueueText("Готово");
         await _supervisor.RunTurnAsync(id);
         var lease = Assert.Single(_slots.Usage.List());
-        var other = new AgentSupervisor(_tools, new FileEventLog(new JsonFileStore(_root)), _kanban, _slots);
+        var other = new AgentSupervisor(_tools, new FileEventLog(new JsonFileStore(_root)), _slots);
         Assert.Null(AgentEfficiencyReport.WarmSlot(other, session, [lease]));
         var expected = ("test", "[0] ⏸", "off", "Ответ завершён. Между ходами хост удерживает для агента локальный слот сервера test.");
         Assert.Equal(expected, AgentEfficiencyReport.WarmSlot(_supervisor, session, [lease]));
@@ -76,7 +72,7 @@ public class LiveHubTests : IDisposable
         var b = AgentId.New();
         var clock = new CanvasRefreshTests.Clock();
         var pageClock = new CanvasRefreshTests.Clock();
-        using var hub = new LiveHub(_supervisor, _kanban, _todos, clock);
+        using var hub = new LiveHub(_supervisor, _todos, clock);
         var paints = new List<string>();
         var events = new List<AgentId>();
         using var page = new CanvasRefresh(TimeSpan.FromMilliseconds(250), () =>
@@ -284,19 +280,18 @@ public class LiveHubTests : IDisposable
         inner.EnqueueText("раз", "два", "три", "четыре", "пять", "шесть", "семь", "восемь");
         var store = new JsonFileStore(Path.Combine(_root, "rate"));
         var events = new FileEventLog(store);
-        var kanban = new KanbanService(new JsonTaskBoard(store), events);
         var todos = new TodoService(new FileAgentStore(store), events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => new DelayedLlmClient(inner, TimeSpan.FromMilliseconds(60)));
-        var supervisor = new AgentSupervisor(_tools, events, kanban, slots);
+        var supervisor = new AgentSupervisor(_tools, events, slots);
         supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",
             Name = "Worker",
             SystemPrompt = "Ты — исполнитель.",
         });
-        using var hub = new LiveHub(supervisor, kanban, todos);
+        using var hub = new LiveHub(supervisor, todos);
 
         var id = supervisor.Spawn("worker", "Worker-rate");
         LiveRate? seen = null;

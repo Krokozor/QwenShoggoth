@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
@@ -23,7 +22,6 @@ public class RunClaimedTurnCharacterizationTests : IDisposable
         Path.Combine(Path.GetTempPath(), "shoggoth_turn_" + Guid.NewGuid().ToString("N")[..8]);
     private readonly JsonFileStore _store;
     private readonly FileEventLog _events;
-    private readonly KanbanService _kanban;
     private readonly InMemoryToolRegistry _tools = new();
     private readonly ScriptedLlmClient _llm = new();
     private readonly SlotManager _slots;
@@ -33,11 +31,10 @@ public class RunClaimedTurnCharacterizationTests : IDisposable
     {
         _store = new JsonFileStore(_root);
         _events = new FileEventLog(_store);
-        _kanban = new KanbanService(new JsonTaskBoard(_store), _events);
         _slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1", MaxParallel = 4 }],
             _ => _llm);
-        _supervisor = new AgentSupervisor(_tools, _events, _kanban, _slots, new FileAgentStore(_store));
+        _supervisor = new AgentSupervisor(_tools, _events, _slots, new FileAgentStore(_store));
         _supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker", Name = "Worker", SystemPrompt = "Ты — исполнитель.",
@@ -97,7 +94,7 @@ public class RunClaimedTurnCharacterizationTests : IDisposable
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "block", BaseUrl = "http://block/v1" }],
             _ => new BlockingLlmClient());
-        var supervisor = new AgentSupervisor(_tools, _events, _kanban, slots);
+        var supervisor = new AgentSupervisor(_tools, _events, slots);
         supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker", Name = "Worker", SystemPrompt = "Ты — исполнитель.",
@@ -127,7 +124,7 @@ public class RunClaimedTurnCharacterizationTests : IDisposable
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "slow", BaseUrl = "http://slow/v1" }],
             _ => new TimeoutLlmClient());
-        var supervisor = new AgentSupervisor(_tools, _events, _kanban, slots);
+        var supervisor = new AgentSupervisor(_tools, _events, slots);
         supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker", Name = "Worker", SystemPrompt = "Ты — исполнитель.",

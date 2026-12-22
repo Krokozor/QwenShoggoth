@@ -1,5 +1,4 @@
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
@@ -24,7 +23,6 @@ public class AgentsFacadeTests : IDisposable
         Path.Combine(Path.GetTempPath(), "shoggoth_scripts_" + Guid.NewGuid().ToString("N")[..8]);
     private readonly JsonFileStore _store;
     private readonly FileEventLog _events;
-    private readonly KanbanService _kanban;
     private readonly InMemoryToolRegistry _tools = new();
     private readonly ScriptedLlmClient _llm = new();
     private readonly AgentSupervisor _supervisor;
@@ -34,11 +32,10 @@ public class AgentsFacadeTests : IDisposable
     {
         _store = new JsonFileStore(_root);
         _events = new FileEventLog(_store);
-        _kanban = new KanbanService(new JsonTaskBoard(_store), _events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => _llm);
-        _supervisor = new AgentSupervisor(_tools, _events, _kanban, slots);
+        _supervisor = new AgentSupervisor(_tools, _events, slots);
         _todos = new TodoService(new FileAgentStore(_store), _events);
         _supervisor.RegisterProfile(new AgentProfile
         {

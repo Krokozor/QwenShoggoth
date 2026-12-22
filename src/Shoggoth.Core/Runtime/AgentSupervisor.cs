@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Threading.Channels;
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Browser;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Compaction;
@@ -21,7 +20,6 @@ using Shoggoth.Core.Tools;
 using Shoggoth.Core.Tools.Images;
 using Shoggoth.Core.Tools.Management;
 using static Shoggoth.Core.Runtime.TurnRetryBudget;
-using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
 namespace Shoggoth.Core.Runtime;
 
@@ -348,7 +346,6 @@ public sealed class AgentSupervisor
 {
     private readonly IToolRegistry _tools;
     private readonly IEventLog _events;
-    private readonly KanbanService _kanban;
     private readonly SlotManager _slots;
     private readonly IAgentStore? _store;
     private readonly CompactionOptions? _compaction;
@@ -405,7 +402,6 @@ public sealed class AgentSupervisor
     public AgentSupervisor(
         IToolRegistry tools,
         IEventLog events,
-        KanbanService kanban,
         SlotManager slots,
         IAgentStore? store = null,
         CompactionOptions? compactionOptions = null,
@@ -418,7 +414,6 @@ public sealed class AgentSupervisor
     {
         _tools = tools;
         _events = events;
-        _kanban = kanban;
         _slots = slots;
         _store = store;
         _compaction = compactionOptions;
@@ -662,18 +657,17 @@ public sealed class AgentSupervisor
     internal void ValidateServerPreference(IReadOnlyList<string>? preference)
         => ServerPreferenceResolver.Validate(_slots.Endpoints, preference);
 
-    /// <summary>Создаёт агента и назначает задачу только после подготовки каталога.</summary>
-    /// <param name="notify">По умолчанию (API) отправляем карточку только при наличии
-    /// действующих решений. Явное false отключает уведомление о назначении.</param>
-    public async Task<AgentId> SpawnAndAssignAsync(
-        string profileId, string name, bool persistent, string? taskId, string actor,
-        int slotPriority = 0, AgentId? spawnedBy = null, bool? notify = null,
-        string? taskNote = null, CancellationToken cancellationToken = default, string? gatewayModel = null,
+    /// <summary>
+    /// Спавн с разрешением модели шлюза и первым сообщением. Канбан не при чём:
+    /// назначение карточки — дело вызывающего (тулза spawn_agent); супервайзер
+    /// отслеживает только жизненный цикл агентов (единый источник правды «какая
+    /// карточка у агента» — V2-канбан, см. KANBAN_V2.md §3).
+    /// </summary>
+    public Task<AgentId> SpawnAsync(
+        string profileId, string name, bool persistent, string actor,
+        int slotPriority = 0, AgentId? spawnedBy = null, string? gatewayModel = null,
         IReadOnlyList<string>? serverPreference = null, string? firstMessage = null)
     {
-        if (!string.IsNullOrWhiteSpace(taskId) && _kanban.Find(taskId) is null)
-            throw new InvalidOperationException($"Задача {taskId} не найдена на доске");
-
         if (gatewayModel is not null && serverPreference is { Count: > 0 })
             throw new InvalidOperationException("gateway_model и servers взаимоисключающи — выберите одно.");
         if (gatewayModel != null)
@@ -687,34 +681,20 @@ public sealed class AgentSupervisor
                 throw new InvalidOperationException("В профиле закреплён другой сервер (список приоритетов).");
             serverPreference = [gatewayServer];
         }
+
         var id = Spawn(profileId, name, persistent, slotPriority: slotPriority, spawnedBy: spawnedBy, serverPreference: serverPreference);
-        try
+        if (!string.IsNullOrWhiteSpace(firstMessage))
         {
-            if (!string.IsNullOrWhiteSpace(taskId))
-                await AssignTaskCore(id, taskId, actor, notify, taskNote, cancellationToken, firstMessage);
-            else if (!string.IsNullOrWhiteSpace(firstMessage))
-                Send(id, firstMessage, from: actor);
-            return id;
+            Send(id, firstMessage, from: actor);
         }
-        catch (Exception ex) when (taskId is not null && _kanban.Find(taskId)?.Assignee == id)
-        {
-            // Доска уже записана. Оставляем доступ к исполнителю даже при отказе inbox.
-            throw new InvalidOperationException(
-                $"Задача {taskId} уже назначена агенту {id.Value}. Проверьте его чат и входящие. " +
-                "Если задания нет, отправьте его этому агенту вручную.", ex);
-        }
-        catch
-        {
-            await Kill(id, CancellationToken.None);
-            throw;
-        }
+
+        return Task.FromResult(id);
     }
 
     public AgentId Spawn(
         string profileId,
         string name,
         bool persistent = false,
-        string? taskId = null,
         int slotPriority = 0,
         AgentId? spawnedBy = null,
         IReadOnlyList<string>? serverPreference = null,
@@ -755,15 +735,6 @@ public sealed class AgentSupervisor
             }
         }
 
-        // D-19 (волна 4): task_id валидируется по доске — иначе агент получает
-        // CurrentTaskId на несуществующую задачу (тулза рапортует директору
-        // «задача T-X», а карточки нет, assignee нет и worktree нет).
-        // Единая точка для всех путей: тулза, API, бутстрап.
-        if (!string.IsNullOrWhiteSpace(taskId) && _kanban.Find(taskId) is null)
-        {
-            throw new InvalidOperationException($"Задача {taskId} не найдена на доске");
-        }
-
         ValidateServerPreference(serverPreference);
 
         // AgentId — 32 бита: коллизия маловероятна, но молча перезаписать
@@ -785,7 +756,6 @@ public sealed class AgentSupervisor
                 Name = name,
                 ProfileId = profileId,
                 Persistent = persistent,
-                CurrentTaskId = taskId,
                 SlotPriority = slotPriority,
                 SpawnedBy = spawnedBy,
                 ServerPreference = serverPreference is { Count: > 0 } ? [.. serverPreference] : null,
@@ -825,7 +795,7 @@ public sealed class AgentSupervisor
         {
             Type = DomainEventTypes.AgentSpawned,
             PayloadJson = JsonSerializer.Serialize(
-                new { id = id.Value, name, profileId, persistent, taskId, slotPriority, spawnedBy = spawnedBy?.Value, serverPreference, locked },
+                new { id = id.Value, name, profileId, persistent, slotPriority, spawnedBy = spawnedBy?.Value, serverPreference, locked },
                 DomainJson.Options),
             Actor = Actors.System,
         });
@@ -1453,7 +1423,7 @@ public sealed class AgentSupervisor
             }
 
             session.Agent.State = AgentState.Running;
-            trace = new TurnRecorder(id.Value, session.Agent.CurrentTaskId);
+            trace = new TurnRecorder(id.Value);
         }
 
         // Настройки выбора и повторов действуют со следующего хода (DESIGN §16.1).
@@ -1913,11 +1883,6 @@ public sealed class AgentSupervisor
             $"[Уведомление от рантайма] Агент «{agent.Name}» ({agent.Id.Value}) завершился с ошибкой.",
         };
 
-        if (agent.CurrentTaskId is { } taskId)
-        {
-            lines.Add($"Задача: {taskId}");
-        }
-
         lines.Add($"Ошибка: {outcome.Error}");
         if (outcome.LastToolCall is { } lastTool)
         {
@@ -1939,7 +1904,6 @@ public sealed class AgentSupervisor
                 new
                 {
                     agent = agent.Id.Value,
-                    task = agent.CurrentTaskId,
                     error = outcome.Error,
                     lastTool = outcome.LastToolCall,
                 },
@@ -2134,102 +2098,6 @@ public sealed class AgentSupervisor
     }
 
     /// <summary>
-    /// Назначить задачу агенту: CurrentTaskId + канбан + worktree (если настроен
-    /// git-воркспейс) + уведомление (со wake).
-    /// </summary>
-    /// <param name="notify">
-    /// Отправлять ли уведомление «Назначена задача…».
-    /// </param>
-    /// <param name="firstMessage">Заменяет текст карточки, сохраняя блок решений человека.</param>
-    /// <param name="taskNote">Уточнение в конце уведомления о назначении.</param>
-    public Task AssignTask(
-        AgentId id,
-        string taskId,
-        string actor = Actors.Human,
-        bool notify = true,
-        string? taskNote = null,
-        CancellationToken cancellationToken = default,
-        string? firstMessage = null) =>
-        AssignTaskCore(id, taskId, actor, notify, taskNote, cancellationToken, firstMessage);
-
-    private async Task AssignTaskCore(
-        AgentId id, string taskId, string actor, bool? notify, string? taskNote,
-        CancellationToken cancellationToken, string? firstMessage)
-    {
-        var session = GetSession(id);
-        string[] decisions;
-        var assigned = false;
-        var wake = false;
-        var card = _kanban.Find(taskId)
-            ?? throw new InvalidOperationException($"Задача {taskId} не найдена");
-
-        // Один владелец рабочего каталога: назначение не может сменить его во
-        // время хода, компакции или другого назначения.
-        if (!session.TryBeginTurn())
-            throw new InvalidOperationException("Агент занят. Повторите назначение после завершения хода.");
-
-        try
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            lock (session)
-            {
-                if (session.Killed) throw new InvalidOperationException("Агент уже остановлен");
-                card = _kanban.Assign(taskId, id, actor, out decisions)
-                    ?? throw new InvalidOperationException($"Задача {taskId} удалена во время назначения");
-                assigned = true;
-                session.Agent.CurrentTaskId = taskId;
-                _store?.SaveState(ToRecord(session));
-            }
-
-            // Сохраняем задание до EndTurn. Другой AssignTask, в том числе из
-            // SessionsChanged, не сможет обогнать это сообщение. Не держим
-            // lock(session) при захвате InboxGate.
-            if ((notify ?? decisions.Length > 0) || !string.IsNullOrWhiteSpace(firstMessage))
-            {
-                var message = string.IsNullOrWhiteSpace(firstMessage) ? BuildAssignmentMessage(taskId, card) : firstMessage;
-                if (decisions.Length > 0)
-                    message += $"\n\nРешения человека для {taskId}:\n- {string.Join("\n- ", decisions)}";
-                if (!string.IsNullOrWhiteSpace(taskNote))
-                    message += $"\n\nУточнение к заданию:\n{taskNote}";
-
-                var entry = _inbox.EnqueueMessage(id, message, actor);
-                SafeEvents.AppendAfterCommit(_events, entry, $"задача {taskId}, исполнитель {id.Value}");
-                wake = true;
-            }
-        }
-        finally
-        {
-            session.EndTurn();
-            if (assigned) SafeEvents.Invoke(SessionsChanged, OnEventError);
-        }
-        if (wake) Wake(id);
-    }
-
-    /// <summary>
-    /// Сообщение о назначении задачи. Агент получает задание ЦЕЛИКОМ — без
-    /// обрезки: что директор/человек написал в описании и критериях приёмки,
-    /// то исполнитель и видит (принцип DESIGN.md §4.3: харнесс туп, текст
-    /// маршрутизирует как есть). Пустые секции опускаются.
-    /// </summary>
-    private static string BuildAssignmentMessage(string taskId, TaskCard card)
-    {
-        var message =
-            $"Назначена задача {taskId}: {card.Title}. Статус: {card.Status}.";
-
-        if (!string.IsNullOrWhiteSpace(card.Description))
-        {
-            message += $"\n\nОписание:\n{card.Description}";
-        }
-
-        if (!string.IsNullOrWhiteSpace(card.AcceptanceCriteria))
-        {
-            message += $"\n\nКритерии приёмки:\n{card.AcceptanceCriteria}";
-        }
-
-        return message;
-    }
-
-    /// <summary>
     /// Восстановление сессий после рестарта (DESIGN.md §8.3): state.json → сессии,
     /// history.jsonl → разговоры, inbox.jsonl → inbox. Running → Idle (сирота
     /// сбрасывается). Профили должны быть зарегистрированы ДО вызова.
@@ -2314,7 +2182,6 @@ public sealed class AgentSupervisor
                     Name = record.Name,
                     ProfileId = record.ProfileId,
                     Persistent = record.Persistent,
-                    CurrentTaskId = record.CurrentTaskId,
                     ServerPreference = record.EffectiveServerPreference,
                     SoftServerPreference = record.SoftServerPreference,
                     SlotPriority = record.SlotPriority,
@@ -2909,7 +2776,6 @@ public sealed class AgentSupervisor
         var context = new ToolContext
         {
             AgentId = agentId,
-            TaskId = session.Agent.CurrentTaskId,
             // WorkDir сессии (worktree задачи либо пин директора). Нет WorkDir —
             // null: тулзы сами отвечают «нет рабочей директории». Фолбэка в
             // корень харнесса нет: молчаливая подстановка чужой папки запрещена.

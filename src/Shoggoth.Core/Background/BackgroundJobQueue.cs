@@ -4,8 +4,8 @@ namespace Shoggoth.Core.Background;
 
 /// <summary>
 /// Очередь фоновых джоб (BACKGROUND_JOBS.md волна 1): потокобезопасный снимок в
-/// памяти + write-through в <see cref="IBackgroundJobStore"/> (паттерн
-/// <c>JsonTaskBoard</c>). Единственный писатель — рантайм (§8.1).
+/// памяти + write-through в <see cref="IBackgroundJobStore"/>. Единственный
+/// писатель — рантайм (§8.1).
 ///
 /// Восстановление после рестарта: джобы в статусе Running (процесс упал, не успел
 /// завершить) возвращаются в Queued — их никто не исполняет.

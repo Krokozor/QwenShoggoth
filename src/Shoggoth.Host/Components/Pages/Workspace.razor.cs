@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Components.Web;
 using Microsoft.JSInterop;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Background;
-using Shoggoth.Core.Board;
+using Shoggoth.Core.BoardV2;
 using Shoggoth.Core.Browser;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Compaction;
@@ -35,7 +35,6 @@ using Shoggoth.Host.Components.Rail;
 using Shoggoth.Infrastructure.Config;
 using Shoggoth.Infrastructure.Llm;
 using Shoggoth.Infrastructure.Profiles;
-using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
 namespace Shoggoth.Host.Components.Pages;
 
@@ -56,9 +55,9 @@ public partial class Workspace
     private TodoService Todos => Proj.Todos;
 
     // KANBAN_VISIBILITY волна 1: доска нужна, чтобы чип над нодой показывал не
-    // только id задачи, но и её статус (цвет чипа). Find() дешёвый — снимок
-    // доски живёт в памяти (JsonTaskBoard D-12).
-    private KanbanService Board => Proj.Kanban;
+    // только id задачи, но и её статус (цвет чипа). V2: источник правды —
+    // KanbanV2 (опционален в контейнере — на всякий случай nullable).
+    private V2KanbanService? Board => Proj.KanbanV2;
 
     /// <summary>Сколько последних сообщений рендерить в ноде (страховка от длинных историй).</summary>
     private const int MaxMessages = 200;

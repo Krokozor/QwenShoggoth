@@ -1,5 +1,4 @@
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Testing;
@@ -26,11 +25,10 @@ public class AgentHierarchyTests : IDisposable
         _store = new JsonFileStore(_root);
         _agentStore = new FileAgentStore(_store);
         _events = new FileEventLog(_store);
-        _kanban = new KanbanService(new JsonTaskBoard(_store), _events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => new ScriptedLlmClient());
-        _supervisor = new AgentSupervisor(_tools, _events, _kanban, slots, _agentStore);
+        _supervisor = new AgentSupervisor(_tools, _events, slots, _agentStore);
         _supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",
@@ -47,7 +45,6 @@ public class AgentHierarchyTests : IDisposable
 
     private readonly InMemoryToolRegistry _tools = new();
     private readonly FileEventLog _events;
-    private readonly KanbanService _kanban;
 
     [Fact]
     public void Spawn_WithParent_PersistedAndRestored()
@@ -67,7 +64,7 @@ public class AgentHierarchyTests : IDisposable
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => new ScriptedLlmClient());
-        var restored = new AgentSupervisor(_tools, _events, _kanban, slots, _agentStore);
+        var restored = new AgentSupervisor(_tools, _events, slots, _agentStore);
         restored.RegisterProfile(new AgentProfile
         {
             Id = "worker",
@@ -126,12 +123,11 @@ public class AgentFileServiceTests : IDisposable
 
         var store = new JsonFileStore(Path.Combine(_root, "data"));
         var events = new FileEventLog(store);
-        var kanban = new KanbanService(new JsonTaskBoard(store), events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => new ScriptedLlmClient());
         _supervisor = new AgentSupervisor(
-            new InMemoryToolRegistry(), events, kanban, slots, new FileAgentStore(store));
+            new InMemoryToolRegistry(), events, slots, new FileAgentStore(store));
         _supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",

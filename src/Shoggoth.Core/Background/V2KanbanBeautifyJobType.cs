@@ -9,8 +9,7 @@ namespace Shoggoth.Core.Background;
 /// <summary>
 /// Бьютифай описания карточки V2 (KANBAN_V2.md §4): вспомогательная модель
 /// перерабатывает активную версию (или указанную базу при реролле), результат
-/// сохраняется новой версией в `versions/` и делается активной. Аналог
-/// <see cref="KanbanBeautifyJobType"/> для V1.
+/// сохраняется новой версией в `versions/` и делается активной.
 /// </summary>
 public sealed class V2KanbanBeautifyJobType : IBackgroundJobType
 {

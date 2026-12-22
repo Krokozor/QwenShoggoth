@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text;
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
@@ -12,7 +11,6 @@ using Shoggoth.Core.Tools;
 using Shoggoth.Infrastructure.Llm;
 using Shoggoth.Infrastructure.Storage;
 using Xunit;
-using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
 namespace Shoggoth.Core.Tests;
 
@@ -270,34 +268,6 @@ public class Wave2RegressionTests
         Assert.Equal("{\"a\":1}", call.ArgumentsJson);
     }
 
-    // ── P3-16: машина состояний канбана ───────────────────────────────────
-
-    [Fact]
-    public void Kanban_DoneNotTerminal_OnlyReachableFromReview()
-    {
-        var (service, _) = CreateKanban();
-        var card = service.Create("Задача");
-
-        // Backlog → Done: мимо ревью — нельзя.
-        Assert.Throws<InvalidOperationException>(
-            () => service.Move(card.Id, TaskStatus.Done, "human"));
-
-        // Легальный путь: Backlog → Review → Done.
-        service.Move(card.Id, TaskStatus.Review, "director");
-        service.Move(card.Id, TaskStatus.Done, "director");
-
-        // Done не терминальна: задачу можно вернуть на доработку (issue #50).
-        service.Move(card.Id, TaskStatus.Backlog, "human");
-        Assert.Equal(TaskStatus.Backlog, service.Find(card.Id)!.Status);
-
-        // Обратно в Done — только через Review; минуя ревью по-прежнему нельзя.
-        Assert.Throws<InvalidOperationException>(
-            () => service.Move(card.Id, TaskStatus.Done, "human"));
-        service.Move(card.Id, TaskStatus.Review, "director");
-        service.Move(card.Id, TaskStatus.Done, "director");
-        Assert.Equal(TaskStatus.Done, service.Find(card.Id)!.Status);
-    }
-
     // ── P2-5/P2-6: детекция обрыва стрима ─────────────────────────────────
 
     [Fact]
@@ -360,11 +330,10 @@ public class Wave2RegressionTests
         var root = Path.Combine(Path.GetTempPath(), "shoggoth_w2_" + Guid.NewGuid().ToString("N")[..8]);
         var store = new JsonFileStore(root);
         var events = new FileEventLog(store);
-        var kanban = new KanbanService(new JsonTaskBoard(store), events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => llm);
-        var supervisor = new AgentSupervisor(new InMemoryToolRegistry(), events, kanban, slots);
+        var supervisor = new AgentSupervisor(new InMemoryToolRegistry(), events, slots);
         supervisor.RegisterProfile(new AgentProfile { Id = "worker", Name = "Worker" });
         supervisor.RegisterProfile(new AgentProfile { Id = "director", Name = "Director" });
         return (supervisor, llm);
@@ -374,21 +343,12 @@ public class Wave2RegressionTests
     {
         var root = Path.Combine(Path.GetTempPath(), "shoggoth_w2_" + Guid.NewGuid().ToString("N")[..8]);
         var events = new FileEventLog(new JsonFileStore(root));
-        var kanban = new KanbanService(new JsonTaskBoard(new JsonFileStore(root)), events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => llm);
-        var supervisor = new AgentSupervisor(new InMemoryToolRegistry(), events, kanban, slots);
+        var supervisor = new AgentSupervisor(new InMemoryToolRegistry(), events, slots);
         supervisor.RegisterProfile(new AgentProfile { Id = "worker", Name = "Worker" });
         return supervisor;
-    }
-
-    private static (KanbanService Service, FileEventLog Events) CreateKanban()
-    {
-        var root = Path.Combine(Path.GetTempPath(), "shoggoth_w2kb_" + Guid.NewGuid().ToString("N")[..8]);
-        var store = new JsonFileStore(root);
-        var events = new FileEventLog(store);
-        return (new KanbanService(new JsonTaskBoard(store), events), events);
     }
 
     /// <summary>Батч tool-вызовов в одном ответе (для проверки терминала в середине).</summary>

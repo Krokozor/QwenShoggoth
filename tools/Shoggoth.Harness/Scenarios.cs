@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
+using Shoggoth.Core.BoardV2;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
@@ -10,7 +10,6 @@ using Shoggoth.Core.Tools;
 using Shoggoth.Core.Tools.Management;
 using Shoggoth.Infrastructure.Llm;
 using Shoggoth.Infrastructure.Storage;
-using TaskStatus = Shoggoth.Core.Board.TaskStatus;
 
 namespace Shoggoth.Harness;
 
@@ -20,73 +19,47 @@ namespace Shoggoth.Harness;
 /// </summary>
 public static class Scenarios
 {
-    /// <summary>Round-trip хранилища: TaskCard + DomainEvent через JsonFileStore.</summary>
+    /// <summary>Round-trip хранилища: карточка V2 (JsonV2CardStore) + DomainEvent через FileEventLog.</summary>
     public static async Task<int> StorageRoundtrip()
     {
         var root = Path.Combine(Path.GetTempPath(), "shoggoth_harness_" + Guid.NewGuid().ToString("N")[..8]);
         try
         {
             var store = new JsonFileStore(root);
-            var board = new JsonTaskBoard(store);
             var log = new FileEventLog(store);
-
-            var agentId = AgentId.New();
-            var card = new TaskCard
-            {
-                Id = "T-1",
-                Title = "Smoke",
-                Description = "storage-roundtrip",
-                Status = TaskStatus.Backlog,
-                Assignee = agentId,
-                CreatedBy = "harness",
-            };
-            board.Save(card);
-            log.Append(new DomainEvent
-            {
-                Type = "task.created",
-                PayloadJson = JsonSerializer.Serialize(card, JsonFileStore.Options),
-                Actor = "harness",
-            });
-
+            var boardDir = Path.Combine(root, "board-v2");
             var failures = new List<string>();
 
-            var loaded = board.Load();
-            if (loaded.Count != 1)
+            // Карточка V2: создание → «рестарт» (новый экземпляр стора на той же
+            // папке) → чтение обратно. Проверяем, что запись на диск переживает
+            // новый экземпляр сервиса.
+            var created = new V2KanbanService(new JsonV2CardStore(boardDir))
+                .Create("storage-roundtrip", "harness", title: "Smoke");
+            var reloaded = new V2KanbanService(new JsonV2CardStore(boardDir)).Find(created.Id);
+            if (reloaded is null)
             {
-                failures.Add($"ожидал 1 карточку, получил {loaded.Count}");
+                failures.Add("карточка не выжила round-trip");
             }
-            else
+            else if (reloaded.Status != CardStatus.Backlog)
             {
-                if (loaded[0].Id != "T-1") failures.Add($"id: ожидал T-1, получил {loaded[0].Id}");
-                if (loaded[0].Assignee != agentId) failures.Add("assignee (AgentId) не выжил round-trip");
-                if (loaded[0].Status != TaskStatus.Backlog) failures.Add("status не выжил round-trip");
+                failures.Add("status не выжил round-trip");
             }
 
+            // Смена статуса переживает «рестарт» (атомарная запись на диск).
+            new V2KanbanService(new JsonV2CardStore(boardDir))
+                .Move(created.Id, CardStatus.InProgress, "harness");
+            var afterMove = new V2KanbanService(new JsonV2CardStore(boardDir)).Find(created.Id);
+            if (afterMove?.Status != CardStatus.InProgress)
+            {
+                failures.Add("перемещение не пережало «рестарт»");
+            }
+
+            // Журнал событий: append → read → seq.
+            log.Append(new DomainEvent { Type = "task.created", Actor = "harness" });
             var events = log.Read();
-            if (events.Count != 1)
+            if (events.Count != 1 || events[0].Seq != 1 || events[0].Type != "task.created")
             {
-                failures.Add($"ожидал 1 событие, получил {events.Count}");
-            }
-            else if (events[0].Seq != 1 || events[0].Type != "task.created")
-            {
-                failures.Add($"событие: seq/type разошлись ({events[0].Seq}/{events[0].Type})");
-            }
-
-            // Обновление: второй Save с тем же id заменяет карточку, не дублирует.
-            card.Status = TaskStatus.InProgress;
-            board.Save(card);
-            var afterUpdate = board.Load();
-            if (afterUpdate.Count != 1 || afterUpdate[0].Status != TaskStatus.InProgress)
-            {
-                failures.Add("обновление не сработало (дубликат или status не применился)");
-            }
-
-            // Счётчик событий продолжает нумерацию после перечитывания журнала.
-            log.Append(new DomainEvent { Type = "task.status_changed", Actor = "harness" });
-            var eventsAfter = log.Read();
-            if (eventsAfter.Count != 2 || eventsAfter[^1].Seq != 2)
-            {
-                failures.Add($"продолжение нумерации seq: ожидал 2, получил {eventsAfter[^1].Seq}");
+                failures.Add($"событие: seq/type разошлись (count={events.Count})");
             }
 
             return Report("storage-roundtrip", failures);
@@ -164,7 +137,6 @@ public static class Scenarios
         {
             var store = new JsonFileStore(root);
             var events = new FileEventLog(store);
-            var kanban = new KanbanService(new JsonTaskBoard(store), events);
 
             var tools = new InMemoryToolRegistry();
             tools.Register(new ReadFileStub());
@@ -177,7 +149,7 @@ public static class Scenarios
                 [new ServerEndpoint { Id = "local", BaseUrl = "http://local/v1" }],
                 _ => llm);
 
-            var supervisor = new AgentSupervisor(tools, events, kanban, slots);
+            var supervisor = new AgentSupervisor(tools, events, slots);
             supervisor.RegisterProfile(new AgentProfile
             {
                 Id = "worker",
@@ -186,8 +158,7 @@ public static class Scenarios
                 AllowedTools = ["read_file"],
             });
 
-            var card = kanban.Create("Прочитать notes.txt", actor: "harness");
-            var workerId = supervisor.Spawn("worker", "Worker-1", taskId: card.Id);
+            var workerId = supervisor.Spawn("worker", "Worker-1");
             var outcome = await supervisor.RunTurnAsync(workerId);
 
             var failures = new List<string>();
@@ -201,13 +172,6 @@ public static class Scenarios
             if (supervisor.GetSession(workerId).LastReport != "Прочитал notes.txt, всё хорошо")
             {
                 failures.Add("отчёт: не сохранён в сессии");
-            }
-
-            // Авто-перехода в Review больше нет (вариант А): карточку двигает
-            // директор вручную, ход воркера её не трогает.
-            if (kanban.Find(card.Id)!.Status == TaskStatus.Review)
-            {
-                failures.Add("канбан: карточка сама ушла в Review (авто-переход не удалён)");
             }
 
             return Report("agent-turn", failures);
@@ -235,7 +199,6 @@ public static class Scenarios
         {
             var store = new JsonFileStore(root);
             var events = new FileEventLog(store);
-            var kanban = new KanbanService(new JsonTaskBoard(store), events);
             var agentStore = new FileAgentStore(store);
             var tools = new InMemoryToolRegistry();
             var llm = new ScriptedLlmClient();
@@ -244,9 +207,8 @@ public static class Scenarios
                 [new ServerEndpoint { Id = "local", BaseUrl = "http://local/v1" }],
                 _ => llm);
 
-            var supervisor = CreateSupervisor(tools, events, kanban, slots, agentStore);
-            var card = kanban.Create("Проверка персистентности", actor: "harness");
-            var workerId = supervisor.Spawn("worker", "Worker-1", taskId: card.Id);
+            var supervisor = CreateSupervisor(tools, events, slots, agentStore);
+            var workerId = supervisor.Spawn("worker", "Worker-1");
             await supervisor.RunTurnAsync(workerId);
 
             var failures = new List<string>();
@@ -254,7 +216,7 @@ public static class Scenarios
             // двигает директор вручную; ход воркера её не трогает.
 
             // «рестарт»: новый супервайзер на том же сторе
-            var restarted = CreateSupervisor(tools, events, kanban, slots, agentStore);
+            var restarted = CreateSupervisor(tools, events, slots, agentStore);
             var restored = restarted.RestoreSessions();
 
             if (restored != 1)
@@ -278,11 +240,6 @@ public static class Scenarios
                 {
                     failures.Add($"восстановление: разговор пуст ({session.Conversation.Count})");
                 }
-
-                if (session.Agent.CurrentTaskId != card.Id)
-                {
-                    failures.Add("восстановление: задача потерялась");
-                }
             }
 
             return Report("persistence", failures);
@@ -302,11 +259,10 @@ public static class Scenarios
     private static AgentSupervisor CreateSupervisor(
         InMemoryToolRegistry tools,
         FileEventLog events,
-        KanbanService kanban,
         SlotManager slots,
         FileAgentStore agentStore)
     {
-        var supervisor = new AgentSupervisor(tools, events, kanban, slots, agentStore);
+        var supervisor = new AgentSupervisor(tools, events, slots, agentStore);
         supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",

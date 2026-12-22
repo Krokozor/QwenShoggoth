@@ -24,7 +24,6 @@ public class FileAgentStoreTests : IDisposable
             Name = "Worker-1",
             ProfileId = "worker",
             Persistent = true,
-            CurrentTaskId = "T-1",
             State = AgentState.Idle,
             NextMessageId = 7,
             LastReport = "готово",
@@ -36,7 +35,6 @@ public class FileAgentStoreTests : IDisposable
         Assert.Equal("abc12345", loaded!.Id);
         Assert.Equal("Worker-1", loaded.Name);
         Assert.True(loaded.Persistent);
-        Assert.Equal("T-1", loaded.CurrentTaskId);
         Assert.Equal(AgentState.Idle, loaded.State);
         Assert.Equal(7, loaded.NextMessageId);
         Assert.Equal("готово", loaded.LastReport);

@@ -18,7 +18,7 @@
 
     Оболочка ноды (атрибуты, заголовок, ручка ресайза) — общий WorkspaceNode.
 *@
-@using Shoggoth.Core.Board
+@using Shoggoth.Core.BoardV2
 
 <WorkspaceNode NodeId="@NodeId"
                ParentId="@ParentId"
@@ -56,7 +56,7 @@
                 @foreach (var pea in ComputePeas())
                 {
                     <a class="board-pea pea-@pea.Status" @key="pea.Id"
-                       href="@($"/tasks/{Uri.EscapeDataString(pea.Id)}")"
+                       href="@($"/tasks/{pea.Id}")"
                        aria-label="@pea.Title"
                        data-task-id="@pea.Id"
                        style="left:@(pea.X)px; top:@(pea.Y)px; width:@(pea.Size)px; height:@(pea.Size)px; --blob-delay:@pea.BlobDelay; --blob-duration:@pea.BlobDuration; --pulse-delay:@pea.PulseDelay"
@@ -73,8 +73,8 @@
     [Parameter] public double AutoX { get; init; }
     [Parameter] public double AutoY { get; init; }
 
-    /// <summary>Все карточки доски (снимок Board.List()).</summary>
-    [Parameter] public IReadOnlyList<TaskCard> Cards { get; set; } = [];
+    /// <summary>Все карточки доски (снимок KanbanV2.List()).</summary>
+    [Parameter] public IReadOnlyList<V2Card> Cards { get; set; } = [];
 
     /// <summary>
     /// Эстетика аквариума (KANBAN_VISIBILITY волна 5): classic / aquarium /
@@ -96,15 +96,11 @@
     private const int HeaderH = 26;     // высота шапки ёмкости (горошины ниже)
     private const int Cols = 3;         // горошин в ряд внутри ёмкости
 
-    /// <summary>Диаметр горошины по приоритету (паритет с бейджем P{n} в
-    /// Kanban.razor: «больше = выше»): ≤0 — базовая, 1–2 — заметнее,
-    /// ≥3 — крупная. Потолок 14 px — сетка (ColW 24 px) это держит.</summary>
-    private static int SizeFor(int priority) => priority switch
-    {
-        >= 3 => 14,
-        >= 1 => 12,
-        _ => 10,
-    };
+    /// <summary>Диаметр горошины. V1 мерил её приоритетом (бейдж P{n}), но в V2
+    /// приоритета нет (снесён по дизайну, KANBAN_V2.md §3) — размер фиксирован.
+    /// «Веселее» (вариативность по todo/вложениям) — отдельная задача (заметка
+    /// владельца 2026-12-22).</summary>
+    private const int PeaSize = 12;
 
     /// <summary>Уровень «воды» в ёмкости стиля аквариума, % от высоты:
     /// пустая — 10%, каждая карточка +8, потолок 92% (шапка ёмкости сухая).</summary>
@@ -112,13 +108,13 @@
 
     private int AquariumW => VesselW * 5;
 
-    private static readonly TaskStatus[] Statuses =
+    private static readonly CardStatus[] Statuses =
     [
-        TaskStatus.Backlog,
-        TaskStatus.InProgress,
-        TaskStatus.Review,
-        TaskStatus.Done,
-        TaskStatus.Blocked,
+        CardStatus.Backlog,
+        CardStatus.InProgress,
+        CardStatus.Review,
+        CardStatus.Done,
+        CardStatus.Cancelled,
     ];
 
     /// <summary>Горошина: id задачи (= @key), тултип, статус, позиция, диаметр
@@ -129,7 +125,7 @@
     // текущей культуры (в ru-RU запятая: «111,000…px») — CSS такое значение
     // отбрасывает и горошина падает на top/left:0.
     private sealed record Pea(
-        string Id, string Title, TaskStatus Status, int X, int Y,
+        int Id, string Title, CardStatus Status, int X, int Y,
         int Size, string BlobDelay, string BlobDuration, string PulseDelay);
 
     /// <summary>
@@ -140,7 +136,7 @@
     /// </summary>
     private IEnumerable<Pea> ComputePeas()
     {
-        var counts = new Dictionary<TaskStatus, int>();
+        var counts = new Dictionary<CardStatus, int>();
         foreach (var card in Cards)
         {
             counts[card.Status] = counts.GetValueOrDefault(card.Status) + 1;
@@ -150,10 +146,10 @@
         // (Cards): иначе перестановка Load() между рендерами переставила бы
         // горошины местами вместо дрейфа. Порядок в дереве и слоты — из
         // одного прохода, поэтому стабильны.
-        var nextIndex = new Dictionary<TaskStatus, int>();
+        var nextIndex = new Dictionary<CardStatus, int>();
         var availH = AquariumH - HeaderH - 8;
         var style = NormalizedStyle;
-        foreach (var card in Cards.OrderBy(c => c.Id, StringComparer.Ordinal))
+        foreach (var card in Cards.OrderBy(c => c.Id))
         {
             var status = card.Status;
             var vesselIndex = Array.IndexOf(Statuses, status);
@@ -167,8 +163,8 @@
             var colW = VesselW / (double)Cols;
             var row = idx / Cols;
             var col = idx % Cols;
-            var hash = StableHash(card.Id);
-            var size = SizeFor(card.Priority);
+            var hash = StableHash(card.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            var size = PeaSize;
 
             // Геометрия по стилю. Классика — сетка на всю высоту; споры —
             // та же сетка, но с большим джиттером (рассеяно, не рядами);
@@ -230,8 +226,7 @@
             var pulseDelay = "-" + (pulseTenths / 10) + "." + (pulseTenths % 10) + "s";
             yield return new Pea(
                 card.Id,
-                $"{card.Id} · {card.Title} · {Label(status)}"
-                    + (card.Priority != 0 ? $" · P{card.Priority}" : ""),
+                $"T-{card.Id} · {card.Title} · {Label(status)}",
                 status,
                 (int)Math.Round(x),
                 (int)Math.Round(y),
@@ -258,17 +253,17 @@
         return (int)(h & 0x7fffffff);
     }
 
-    private static string VesselClass(TaskStatus status, int count) =>
+    private static string VesselClass(CardStatus status, int count) =>
         "board-vessel vessel-" + status + (count == 0 ? " is-empty" : "");
 
-    /// <summary>Метки статусов — паритет с Kanban.Header, чипом и виджетом.</summary>
-    private static string Label(TaskStatus status) => status switch
+    /// <summary>Метки статусов — паритет с KanbanV2.Header, чипом и виджетом.</summary>
+    private static string Label(CardStatus status) => status switch
     {
-        TaskStatus.Backlog => "Бэклог",
-        TaskStatus.InProgress => "В работе",
-        TaskStatus.Review => "Ревью",
-        TaskStatus.Done => "Готово",
-        TaskStatus.Blocked => "Заблокировано",
+        CardStatus.Backlog => "Бэклог",
+        CardStatus.InProgress => "В работе",
+        CardStatus.Review => "Ревью",
+        CardStatus.Done => "Готово",
+        CardStatus.Cancelled => "Отменена",
         _ => status.ToString(),
     };
 }

@@ -1,5 +1,4 @@
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
@@ -19,7 +18,6 @@ public class WakeLoopTests : IDisposable
         Path.Combine(Path.GetTempPath(), "shoggoth_wake_" + Guid.NewGuid().ToString("N")[..8]);
     private readonly FileAgentStore _agentStore;
     private readonly FileEventLog _events;
-    private readonly KanbanService _kanban;
     private readonly InMemoryToolRegistry _tools = new();
     private readonly ScriptedLlmClient _llm = new();
     private readonly AgentSupervisor _supervisor;
@@ -29,11 +27,10 @@ public class WakeLoopTests : IDisposable
         var store = new JsonFileStore(_root);
         _agentStore = new FileAgentStore(store);
         _events = new FileEventLog(store);
-        _kanban = new KanbanService(new JsonTaskBoard(store), _events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => _llm);
-        _supervisor = new AgentSupervisor(_tools, _events, _kanban, slots, _agentStore);
+        _supervisor = new AgentSupervisor(_tools, _events, slots, _agentStore);
         _supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",

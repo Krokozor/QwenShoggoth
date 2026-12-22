@@ -3,8 +3,8 @@ using Shoggoth.Core.Background;
 namespace Shoggoth.Infrastructure.Storage;
 
 /// <summary>
-/// Фоновые джобы на JSON-файле: background/jobs.json (паттерн <c>JsonTaskBoard</c>:
-/// read-modify-write под локом; частота мутаций низкая — джобы фоновые).
+/// Фоновые джобы на JSON-файле: background/jobs.json
+/// (read-modify-write под локом; частота мутаций низкая — джобы фоновые).
 /// Битый файл → карантин + пустой список (политика <c>JsonFileStore</c>, D-2).
 /// </summary>
 public sealed class JsonBackgroundJobStore : IBackgroundJobStore
@@ -62,7 +62,7 @@ public sealed class JsonBackgroundJobStore : IBackgroundJobStore
 
     private sealed class JobsFile
     {
-        /// <summary>Версия формата (миграции при эволюции схемы; см. JsonTaskBoard).</summary>
+        /// <summary>Версия формата (миграции при эволюции схемы).</summary>
         public int Version { get; set; } = 1;
 
         public List<BackgroundJob> Jobs { get; set; } = [];

@@ -16,7 +16,6 @@ internal static class SessionRecordMapper
         Name = session.Agent.Name,
         ProfileId = session.Agent.ProfileId,
         Persistent = session.Agent.Persistent,
-        CurrentTaskId = session.Agent.CurrentTaskId,
         ServerPreference = session.Agent.ServerPreference,
         SoftServerPreference = session.Agent.SoftServerPreference,
         WorkDir = session.WorkDir,

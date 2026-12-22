@@ -1,5 +1,4 @@
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
@@ -128,7 +127,6 @@ public class ServerToggleTests : IDisposable
     private readonly JsonFileStore _fileStore;
     private readonly FileAgentStore _agentStore;
     private readonly FileEventLog _events;
-    private readonly KanbanService _kanban;
     private readonly InMemoryToolRegistry _tools = new();
     private readonly ScriptedLlmClient _llm = new();
     private readonly SlotManager _slots;
@@ -138,7 +136,6 @@ public class ServerToggleTests : IDisposable
         _fileStore = new JsonFileStore(_root);
         _agentStore = new FileAgentStore(_fileStore);
         _events = new FileEventLog(_fileStore);
-        _kanban = new KanbanService(new JsonTaskBoard(_fileStore), _events);
         _slots = new SlotManager(
             [
                 new ServerEndpoint { Id = "a", BaseUrl = "http://a/v1" },
@@ -149,7 +146,7 @@ public class ServerToggleTests : IDisposable
 
     private AgentSupervisor CreateSupervisor()
     {
-        var supervisor = new AgentSupervisor(_tools, _events, _kanban, _slots, _agentStore);
+        var supervisor = new AgentSupervisor(_tools, _events, _slots, _agentStore);
         supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",

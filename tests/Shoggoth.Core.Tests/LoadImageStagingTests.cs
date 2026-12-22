@@ -1,5 +1,4 @@
 using Shoggoth.Core.Agents;
-using Shoggoth.Core.Board;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
@@ -42,7 +41,6 @@ public class LoadImageStagingTests : IDisposable
     {
         var store = new JsonFileStore(_root);
         var events = new FileEventLog(store);
-        var kanban = new KanbanService(new JsonTaskBoard(store), events);
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => _llm);
@@ -50,7 +48,7 @@ public class LoadImageStagingTests : IDisposable
         var multimodal = new MultimodalOptions();
         LoadImageTools.RegisterAll(tools, multimodal, new ToolLimitsOptions());
         var supervisor = new AgentSupervisor(
-            tools, events, kanban, slots,
+            tools, events, slots,
             new FileAgentStore(store),
             multimodal: multimodal);
         supervisor.RegisterProfile(new AgentProfile
