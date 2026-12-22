@@ -720,7 +720,7 @@ textarea { resize: vertical; min-height: 60px; }
 .attachment-meta { font-size: 11px; }
 
 /* Todo карточки V2: рабочая память всех, кто над ней работает. Read-only в
-   UI — правят агенты и директор через task_todo_v2. */
+   UI — правят агенты и директор через task_todo. */
 .todo-list {
     list-style: none;
     margin: 0;

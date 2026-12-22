@@ -212,13 +212,13 @@ public class V2ManagementToolsTests : IDisposable
         V2ManagementTools.RegisterAll(registry, _kanban, _supervisor);
 
         var names = registry.Definitions.Select(d => d.Name).ToList();
-        Assert.Contains("create_task_v2", names);
-        Assert.Contains("list_tasks_v2", names);
-        Assert.Contains("move_task_v2", names);
-        Assert.Contains("assign_task_v2", names);
-        Assert.Contains("task_history_v2", names);
-        Assert.Contains("my_task_v2", names);
-        Assert.Contains("task_todo_v2", names);
+        Assert.Contains("create_task", names);
+        Assert.Contains("list_tasks", names);
+        Assert.Contains("move_task", names);
+        Assert.Contains("assign_task", names);
+        Assert.Contains("task_history", names);
+        Assert.Contains("my_task", names);
+        Assert.Contains("task_todo", names);
     }
 
     private static ToolContext CtxFor(AgentId id) => new() { AgentId = id };

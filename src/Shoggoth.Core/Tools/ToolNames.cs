@@ -34,14 +34,16 @@ public static class ToolNames
     public const string PinFile = "pin_file";
     public const string UnpinFile = "unpin_file";
 
-    // ── Менеджмент V2 (KANBAN_V2.md) ─────────────────────────────────────────
-    public const string CreateTaskV2 = "create_task_v2";
-    public const string ListTasksV2 = "list_tasks_v2";
-    public const string MoveTaskV2 = "move_task_v2";
-    public const string AssignTaskV2 = "assign_task_v2";
-    public const string TaskHistoryV2 = "task_history_v2";
-    public const string MyTaskV2 = "my_task_v2";
-    public const string TaskTodoV2 = "task_todo_v2";
+    // ── Менеджмент канбана (KANBAN_V2.md) ────────────────────────────────────
+    // Канбан V2 — единственный канбан проекта (V1 снесён 2026-12-22). Суффикс
+    // `_v2` убран из имён тулз; «V2» оставлен как пометка в коде и доках.
+    public const string CreateTask = "create_task";
+    public const string ListTasks = "list_tasks";
+    public const string MoveTask = "move_task";
+    public const string AssignTask = "assign_task";
+    public const string TaskHistory = "task_history";
+    public const string MyTask = "my_task";
+    public const string TaskTodo = "task_todo";
 
     // ── Самосборка ───────────────────────────────────────────────────────────
     public const string RebuildHarness = "rebuild_harness";

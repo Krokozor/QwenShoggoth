@@ -14,7 +14,7 @@ public static partial class Api
     {
         // Файл вложения карточки: смотрелка (<img>) и скачивание (<a download>).
         // Имя файла санитизируется в сервисе (Path.GetFileName), traversal отсечён.
-        app.MapGet("/api/board-v2/cards/{cardId:int}/attachments/{fileName}", (
+        app.MapGet("/api/board/cards/{cardId:int}/attachments/{fileName}", (
             int cardId, string fileName, ProjectRegistry projects) =>
         {
             var p = projects.Active;

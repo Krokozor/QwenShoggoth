@@ -314,7 +314,7 @@ else
     }
 
     private string AttachmentUrl(string fileName) =>
-        $"/api/board-v2/cards/{Id}/attachments/{Uri.EscapeDataString(fileName)}";
+        $"/api/board/cards/{Id}/attachments/{Uri.EscapeDataString(fileName)}";
 
     private static bool IsImage(string fileName)
     {

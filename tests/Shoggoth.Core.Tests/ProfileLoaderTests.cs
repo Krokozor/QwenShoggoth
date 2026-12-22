@@ -33,7 +33,7 @@ public class ProfileLoaderTests : IDisposable
         Assert.Contains(profiles, p => p.Id == "manager");
         var worker = profiles.Single(p => p.Id == "worker");
         // воркер не управляет канбаном/агентами (V1-тулз сноса нет — проверяем V2)
-        Assert.Contains("create_task_v2", worker.DeniedTools);
+        Assert.Contains("create_task", worker.DeniedTools);
         Assert.Contains("spawn_agent", worker.DeniedTools);
         Assert.NotEmpty(worker.ResultContract);
 

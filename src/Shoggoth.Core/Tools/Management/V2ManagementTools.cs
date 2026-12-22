@@ -66,7 +66,7 @@ public static class V2ManagementTools
     /// <summary>
     /// Полный контракт карточки: всё, что нужно исполнителю — айди, статус,
     /// описание, todo, вложения и путь к папке карточки (куда класть файлы).
-    /// Используется и в my_task_v2 (дефолт), и в выдаче в чат при назначении.
+    /// Используется и в my_task (дефолт), и в выдаче в чат при назначении.
     /// </summary>
     internal static string BuildCardContract(V2KanbanService kanban, int cardId)
     {
@@ -111,7 +111,7 @@ public static class V2ManagementTools
     }
 }
 
-[Tool(ToolNames.CreateTaskV2,
+[Tool(ToolNames.CreateTask,
     "Create a V2 task. The description is the contract with the executor: state " +
     "the goal, context, what to do and acceptance criteria inside it. Title is " +
     "optional (derived from the description's first line if omitted). Statuses: " +
@@ -152,7 +152,7 @@ public sealed class CreateTaskV2Tool(V2KanbanService kanban) : ITool
     }
 }
 
-[Tool(ToolNames.ListTasksV2,
+[Tool(ToolNames.ListTasks,
     "List V2 tasks (oldest first) or get one task in detail with task_id: status, " +
     "assignee, active description and attachments.")]
 public sealed class ListTasksV2Tool(V2KanbanService kanban) : ITool
@@ -273,7 +273,7 @@ public sealed class ListTasksV2Tool(V2KanbanService kanban) : ITool
         string.IsNullOrWhiteSpace(text) ? "" : text.Trim().Split('\n')[0];
 }
 
-[Tool(ToolNames.MoveTaskV2,
+[Tool(ToolNames.MoveTask,
     "Move a V2 task between statuses. Statuses: backlog (to do), in_progress " +
     "(being done), review (ready for acceptance - show the result), done " +
     "(accepted by the human/director), cancelled (no longer needed, with a " +
@@ -324,7 +324,7 @@ public sealed class MoveTaskV2Tool(V2KanbanService kanban) : ITool
     }
 }
 
-[Tool(ToolNames.AssignTaskV2,
+[Tool(ToolNames.AssignTask,
     "Assign a V2 task to an agent by id or name. Omit agent to unassign. " +
     "Assignment is tracked by the board manager, not on the card.")]
 public sealed class AssignTaskV2Tool(V2KanbanService kanban, AgentSupervisor? supervisor) : ITool
@@ -399,7 +399,7 @@ public sealed class AssignTaskV2Tool(V2KanbanService kanban, AgentSupervisor? su
     }
 }
 
-[Tool(ToolNames.TaskHistoryV2,
+[Tool(ToolNames.TaskHistory,
     "Journal of a V2 card: creation, moves with reasons, assignments, " +
     "deletions. Newest entries first.")]
 public sealed class TaskHistoryV2Tool(V2KanbanService kanban) : ITool
@@ -464,7 +464,7 @@ public sealed class TaskHistoryV2Tool(V2KanbanService kanban) : ITool
     };
 }
 
-[Tool(ToolNames.MyTaskV2,
+[Tool(ToolNames.MyTask,
     "Get your assigned V2 kanban card and everything about it: id, status, " +
     "description, todo, attachments and the card folder path (where to put " +
     "files). By default returns the card assigned to you. Pass card_id to " +
@@ -591,7 +591,7 @@ public sealed class MyTaskV2Tool(V2KanbanService kanban) : ITool
     }
 }
 
-[Tool(ToolNames.TaskTodoV2,
+[Tool(ToolNames.TaskTodo,
     "Manage the todo list of a V2 kanban card — the shared working memory of " +
     "everyone working on it. action=add creates an item (text required); " +
     "action=close marks an item done (item_id required). By default operates " +
