@@ -40,7 +40,7 @@ public class GitToolsTests : IDisposable
             Path.Combine(_root, "workspaces"));
 
         var ensured = _workspace.EnsureWorktreeAsync(
-                _workspace.ResolveRepo(null)!, "T-1", "agent1")
+                _workspace.ResolveRepo("main")!, "T-1", "agent1")
             .GetAwaiter().GetResult();
         Assert.True(ensured.Success, ensured.Combined);
 
@@ -180,7 +180,7 @@ public class MergeBranchToolTests : IDisposable
     [Fact]
     public async Task PolicyHuman_Rejected()
     {
-        var card = _kanban.Create("Задача", mergePolicy: MergePolicy.Human);
+        var card = _kanban.Create("Задача", repo: "main", mergePolicy: MergePolicy.Human);
         var agentId = _supervisor.Spawn("worker", "Worker-1");
         await _supervisor.AssignTask(agentId, card.Id);
 
@@ -206,7 +206,7 @@ public class MergeBranchToolTests : IDisposable
     [Fact]
     public async Task DirectorPolicy_MergesAgentBranch()
     {
-        var card = _kanban.Create("Задача"); // MergePolicy.Director по умолчанию
+        var card = _kanban.Create("Задача", repo: "main"); // MergePolicy.Director по умолчанию
         var agentId = _supervisor.Spawn("worker", "Worker-1");
         await _supervisor.AssignTask(agentId, card.Id);
 

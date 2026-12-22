@@ -77,6 +77,10 @@ public sealed class HostRuntimeOptions
     /// (SlotManager.SlotWaitTimeout): насыщенный endpoint не вешает ход вечно.
     /// По исчерпании — SlotWaitTimeoutException, которую политика ретраев
     /// решает судьбу хода (см. <see cref="RetryMode"/>).
+    /// -1 — бесконечное ожидание (полезно при десятках чатов на мало слотов:
+    /// агенты тихо стоят в очереди, пока не обслужатся; отмена хода работает).
+    /// 0 и значения &lt; -1 — мусор (ручная правка файла) → дефолт при загрузке
+    /// (Sanitize), тот же контракт, что у MaxTurns/LlmStreamIdleTimeoutSeconds.
     /// </summary>
     public int SlotWaitTimeoutSeconds { get; set; } = 300;
 
@@ -175,7 +179,9 @@ public sealed class HostRuntimeOptions
             PersistentRetryMaxMinutes = defaults.PersistentRetryMaxMinutes;
         }
 
-        if (SlotWaitTimeoutSeconds is < 1 or > 86_400)
+        // Таймаут слота: -1 («бесконечно») или положительное; 0 и мусор глубже -1
+        // (ручная правка settings.json) → дефолт (иначе -5 стал бы бесконечностью).
+        if (SlotWaitTimeoutSeconds is 0 or < -1 or > 86_400)
         {
             SlotWaitTimeoutSeconds = defaults.SlotWaitTimeoutSeconds;
         }

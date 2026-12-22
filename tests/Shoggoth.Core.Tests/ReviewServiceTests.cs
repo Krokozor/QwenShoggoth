@@ -68,7 +68,7 @@ public class ReviewServiceTests : IDisposable
         bool commitFeature = true,
         MergePolicy policy = MergePolicy.Director,
         TaskStatus finalStatus = TaskStatus.Review,
-        string? repo = null)
+        string? repo = "main")
     {
         var card = _kanban.Create("Задача", repo: repo, mergePolicy: policy);
         var agentId = _supervisor.Spawn("worker", "Worker-1");
@@ -381,7 +381,7 @@ public class ReviewServiceTests : IDisposable
     {
         // D-5: безопасное удаление — неслитая работа остаётся в git.
         var card = _kanban.Create("Задача");
-        var repo = _workspace.ResolveRepo(null)!;
+        var repo = _workspace.ResolveRepo("main")!;
 
         await _git.RunAsync(_repo, ["checkout", "-b", GitWorkspace.GetTaskBranch(card.Id)]);
         File.WriteAllText(Path.Combine(_repo, "unmerged.txt"), "x");
@@ -409,7 +409,7 @@ public class ReviewServiceTests : IDisposable
         Assert.Contains(_events.Read(), e => e.Type == "review.approved_awaiting_human");
 
         // человек домердживает
-        var repo = _workspace.ResolveRepo(null)!;
+        var repo = _workspace.ResolveRepo("main")!;
         var merge = await _review.MergeIntoBaseAsync(repo, card.Id);
         Assert.True(merge.Success, merge.Combined);
         Assert.True(File.Exists(Path.Combine(_repo, "feature.txt")));
@@ -419,7 +419,7 @@ public class ReviewServiceTests : IDisposable
     [Fact]
     public async Task Approve_NoAssignee_Error()
     {
-        var card = _kanban.Create("Задача");
+        var card = _kanban.Create("Задача", repo: "main");
         _kanban.Move(card.Id, TaskStatus.Review, "test");
 
         var result = await _review.ReviewAsync(card.Id, ReviewVerdict.Approve, null, "director");
@@ -519,7 +519,7 @@ public class KillWorktreeTests : IDisposable
     [Fact]
     public async Task Kill_RemovesWorktree_KeepsBranch()
     {
-        var card = _kanban.Create("Задача");
+        var card = _kanban.Create("Задача", repo: "main");
         var agentId = _supervisor.Spawn("worker", "Worker-1");
         await _supervisor.AssignTask(agentId, card.Id);
 
@@ -541,7 +541,7 @@ public class KillWorktreeTests : IDisposable
         // Новое finding (верификация волны 4): карточка исчезла — в однорепо-воркспейсе
         // уборка однозначна и выполняется (регрессии нет); пропуск со следом
         // в журнале — только мультирепо-случай.
-        var card = _kanban.Create("Задача");
+        var card = _kanban.Create("Задача", repo: "main");
         var agentId = _supervisor.Spawn("worker", "Worker-1");
         await _supervisor.AssignTask(agentId, card.Id);
         var worktree = _supervisor.GetSession(agentId).WorkDir!;

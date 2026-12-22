@@ -1,0 +1,469 @@
+@page "/kanban-v2"
+@inject ProjectRegistry Projects
+@implements IDisposable
+
+<h1>Канбан V2</h1>
+
+@{
+    var allCards = Board?.List(includeDeleted) ?? [];
+    var byStatus = allCards.GroupBy(card => card.Status)
+        .ToDictionary(g => g.Key, g => g.ToList());
+    var damaged = Board?.DamagedIds ?? [];
+    // Одно чтение assignments.json на весь рендер вместо AssigneeOf на карточку.
+    var assigneeMap = Board?.AssigneeMap() ?? new Dictionary<int, string>();
+}
+
+@if (Board is null)
+{
+    <p class="muted">Проект не выбран или V2 не подключён.</p>
+}
+else
+{
+    <div class="toolbar">
+        <button class="btn" @onclick="() => OpenEditor(null)" title="Создать новую задачу">+ Новая задача</button>
+        <label title="Показывать карточки с tombstone (удалены человеком)"><input type="checkbox" @bind="includeDeleted" @bind:after="() => StateHasChanged()" /> Показывать удалённые</label>
+        <button class="btn" @onclick="() => StateHasChanged()" title="Перечитать доску с диска">↻ Обновить</button>
+    </div>
+
+    @if (damaged.Count > 0)
+    {
+        <p class="muted">⚠ Повреждённые карточки (card.json не читается): @string.Join(", ", damaged.Select(id => $"T-{id}"))</p>
+    }
+    @if (!string.IsNullOrWhiteSpace(dropError))
+    {
+        <div class="drop-error">⚠ @dropError</div>
+    }
+    @if (allCards.Count == 0)
+    {
+        <div class="board-empty">
+            <p class="muted">Задач нет. Создайте первую — она появится в «Бэклоге».</p>
+            <button class="btn btn-primary" @onclick="() => OpenEditor(null)">+ Новая задача</button>
+        </div>
+    }
+    else
+    {
+        <div class="board @(dragging is not null ? "dragging" : "")">
+            @foreach (var status in Columns)
+            {
+                var columnCards = byStatus.TryGetValue(status, out var cards) ? cards : [];
+                <div class="column col-@status @(columnCards.Any(c => expanded.ContainsKey(c.Id)) ? "column-focus" : "") @(dragOverStatus == status ? "drag-over" : "")"
+                     @ondrop="() => DropCard(status)"
+                     @ondragenter="() => EnterColumn(status)"
+                     @ondragleave="() => LeaveColumn(status)"
+                     @ondragover:preventDefault="true">
+                    <div class="column-header">
+                        <span class="col-dot"></span>
+                        <span class="col-name">@Header(status)</span>
+                        <span class="count">@columnCards.Count</span>
+                    </div>
+                    @foreach (var card in columnCards)
+                    {
+                        var isExpanded = expanded.ContainsKey(card.Id);
+                        var attachCount = Board.ListAttachments(card.Id).Count;
+                        <div class="card @(isExpanded ? "card-expanded" : "")" draggable="true"
+                             @ondragstart="() => dragging = card"
+                             @ondragend="EndDrag">
+                            <div class="card-title">
+                                <a href="@($"/tasks-v2/{card.Id}")" title="Открыть карточку">@(card.Title ?? FirstLine(card))</a>
+                                <button class="card-toggle"
+                                        aria-label="Развернуть карточку: описание, версии и журнал"
+                                        title="Развернуть: описание, версии и журнал"
+                                        @onclick="() => ToggleExpand(card)">@(isExpanded ? "▾" : "▸")</button>
+                            </div>
+                            <div class="card-meta">
+                                <span class="badge" title="Номер карточки">T-@card.Id</span>
+                                @if (card.IsDeleted)
+                                {
+                                    <span class="badge" title="Карточка удалена человеком">удалена</span>
+                                }
+                                else if (assigneeMap.TryGetValue(card.Id, out var assignee))
+                                {
+                                    <span class="badge badge-agent" title="Исполнитель">@assignee</span>
+                                }
+                                @if (attachCount > 0)
+                                {
+                                    <span class="badge" title="Вложения в папке карточки">📎 @attachCount</span>
+                                }
+                                @if (isExpanded)
+                                {
+                                    <button class="btn btn-xs" @onclick="() => OpenEditor(card.Id)"
+                                            title="Редактировать описание и вложения">✏️</button>
+                                }
+                            </div>
+                            @if (isExpanded && expanded.TryGetValue(card.Id, out var st))
+                            {
+                                <div class="card-detail">
+                                    <div class="card-version-head">
+                                        <span class="card-author" title="Автор версии">@(st.Viewed?.Author ?? "—")</span>
+                                        <span class="badge">@(st.Viewed?.Source ?? "")</span>
+                                        <span class="muted card-time">@(st.Viewed?.CreatedAt.LocalDateTime.ToString("dd.MM HH:mm") ?? "")</span>
+                                    </div>
+                                    @if (string.IsNullOrWhiteSpace(DisplayedText(st, card)))
+                                    {
+                                        <div class="muted card-desc">— нет описания —</div>
+                                    }
+                                    else
+                                    {
+                                        <div class="card-desc markdown">@((MarkupString)AgentMarkdown.Render(DisplayedText(st, card)))</div>
+                                    }
+                                    <div class="card-detail-actions">
+                                        @if (st.Visible.Count > 0)
+                                        {
+                                            <button class="btn btn-xs" disabled="@(st.ViewIndex <= 0)"
+                                                    aria-label="Предыдущая версия"
+                                                    title="Предыдущая версия"
+                                                    @onclick="() => PrevVersion(card.Id)">←</button>
+                                            <span class="muted">@(st.ViewIndex + 1)/@st.Visible.Count</span>
+                                            <button class="btn btn-xs"
+                                                    disabled="@(st.ViewIndex >= st.Visible.Count - 1)"
+                                                    aria-label="Следующая версия"
+                                                    title="Следующая версия"
+                                                    @onclick="() => NextVersion(card.Id)">→</button>
+                                            <button class="btn btn-xs" @onclick="() => Beautify(card.Id, true)"
+                                                    aria-label="Перегенерировать этот вариант"
+                                                    title="Реролл: перегенерировать этот вариант">↻</button>
+                                            @if (CanHide(st))
+                                            {
+                                                <button class="btn btn-xs btn-danger"
+                                                        aria-label="Скрыть версию (первая версия не удаляется)"
+                                                        title="Скрыть версию (первая версия не удаляется)"
+                                                        @onclick="() => HideVersion(card.Id)">✕</button>
+                                            }
+                                            @if (!IsViewingCurrent(card.Id))
+                                            {
+                                                <button class="btn btn-xs" @onclick="() => MakeCurrent(card.Id)"
+                                                        title="Сделать эту версию активной">сделать текущей</button>
+                                            }
+                                        }
+                                        <button class="btn btn-xs" @onclick="() => OpenEditor(card.Id)"
+                                                aria-label="Редактировать описание" title="Редактировать описание">✏️</button>
+                                    </div>
+                                    <div class="card-beautify">
+                                        <textarea rows="2" @bind="st.BeautifyInstruction"
+                                                  placeholder="Инструкция для бьютифая…"></textarea>
+                                        <div class="card-beautify-row">
+                                            <button class="btn" @onclick="() => Beautify(card.Id, false)"
+                                                    title="Переработать описание вспомогательной моделью и сохранить новой версией">✨ Бьютифай</button>
+                                            @if (LatestBeautifyJob(card.Id) is { } job)
+                                            {
+                                                <span class="badge" title="@(job.LastError ?? "")">джоба: @job.Status</span>
+                                            }
+                                        </div>
+                                        @if (st.BeautifyMessage is not null)
+                                        {
+                                            <span class="muted">@st.BeautifyMessage</span>
+                                        }
+                                    </div>
+                                </div>
+                                <div class="card-journal">
+                                    @foreach (var entry in st.Journal.OrderByDescending(e => e.Seq).Take(8))
+                                    {
+                                        <p class="muted">@(entry.Timestamp.LocalDateTime.ToString("dd.MM HH:mm")) · @V2Journal.Describe(entry) (@V2Journal.Actor(entry.Actor))@(entry.Reason is { } r ? $" — «{r}»" : "")</p>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                    @if (columnCards.Count == 0)
+                    {
+                        <div class="empty-col">— пусто —</div>
+                    }
+                </div>
+            }
+        </div>
+    }
+}
+
+<CardEditorModal Visible="editorOpen" Board="Board" CardId="editorCardId"
+                 OnSaved="OnEditorSaved" OnCancel="() => editorOpen = false" />
+
+@code {
+    [CascadingParameter] private ProjectContainer Proj { get; set; } = default!;
+
+    private Shoggoth.Core.BoardV2.V2KanbanService? Board => Proj.KanbanV2;
+
+    private static readonly Shoggoth.Core.BoardV2.CardStatus[] Columns =
+    [
+        Shoggoth.Core.BoardV2.CardStatus.Backlog,
+        Shoggoth.Core.BoardV2.CardStatus.InProgress,
+        Shoggoth.Core.BoardV2.CardStatus.Review,
+        Shoggoth.Core.BoardV2.CardStatus.Done,
+        Shoggoth.Core.BoardV2.CardStatus.Cancelled,
+    ];
+
+    private Shoggoth.Core.BoardV2.V2Card? dragging;
+    private Shoggoth.Core.BoardV2.CardStatus? dragOverStatus;
+    private readonly Dictionary<Shoggoth.Core.BoardV2.CardStatus, int> _dragEnterCount = new();
+    private string? dropError;
+    private bool includeDeleted;
+    private bool editorOpen;
+    private int? editorCardId;
+
+    private sealed class CardState
+    {
+        public List<Shoggoth.Core.BoardV2.DescriptionVersion> Versions { get; set; } = [];
+        public int ViewIndex { get; set; }
+        public string BeautifyInstruction { get; set; } = "";
+        public string? BeautifyMessage { get; set; }
+        public List<Shoggoth.Core.BoardV2.JournalEntry> Journal { get; set; } = [];
+
+        public List<Shoggoth.Core.BoardV2.DescriptionVersion> Visible =>
+            Versions.Where(v => !v.Hidden).ToList();
+
+        public Shoggoth.Core.BoardV2.DescriptionVersion? Viewed =>
+            Visible.Count > 0 && ViewIndex >= 0 && ViewIndex < Visible.Count
+                ? Visible[ViewIndex]
+                : null;
+    }
+
+    private readonly Dictionary<int, CardState> expanded = new();
+
+    protected override void OnInitialized()
+    {
+        if (Board is not null)
+        {
+            Proj.BackgroundRunner.Queue.Changed += OnBackgroundChanged;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (Board is not null)
+        {
+            Proj.BackgroundRunner.Queue.Changed -= OnBackgroundChanged;
+        }
+    }
+
+    private void OnBackgroundChanged() => InvokeAsync(StateHasChanged);
+
+    private void OpenEditor(int? cardId)
+    {
+        editorCardId = cardId;
+        editorOpen = true;
+    }
+
+    private void OnEditorSaved()
+    {
+        editorOpen = false;
+        StateHasChanged();
+    }
+
+    private string FirstLine(Shoggoth.Core.BoardV2.V2Card card)
+    {
+        var text = Board?.ReadActiveDescription(card.Id);
+        return string.IsNullOrWhiteSpace(text) ? "" : text.Trim().Split('\n')[0];
+    }
+
+    private static string Header(Shoggoth.Core.BoardV2.CardStatus status) => status switch
+    {
+        Shoggoth.Core.BoardV2.CardStatus.Backlog => "Бэклог",
+        Shoggoth.Core.BoardV2.CardStatus.InProgress => "В работе",
+        Shoggoth.Core.BoardV2.CardStatus.Review => "Ревью",
+        Shoggoth.Core.BoardV2.CardStatus.Done => "Готово",
+        Shoggoth.Core.BoardV2.CardStatus.Cancelled => "Отменено",
+        _ => status.ToString(),
+    };
+
+    private void DropCard(Shoggoth.Core.BoardV2.CardStatus status)
+    {
+        if (Board is not null && dragging is { } card && card.Status != status)
+        {
+            try
+            {
+                Board.Move(card.Id, status, "human");
+                dropError = null;
+            }
+            catch (InvalidOperationException ex)
+            {
+                // Карточка удалена/повреждена — остаётся на месте, но говорим об этом.
+                dropError = ex.Message;
+            }
+        }
+
+        EndDrag();
+    }
+
+    private void EndDrag()
+    {
+        dragging = null;
+        dragOverStatus = null;
+        _dragEnterCount.Clear();
+    }
+
+    // Подсветка колонки под курсором при перетаскивании. Счётчик dragenter/
+    // dragleave гасит дребезг от вложенных элементов (карточка внутри колонки).
+    private void EnterColumn(Shoggoth.Core.BoardV2.CardStatus status)
+    {
+        _dragEnterCount[status] = _dragEnterCount.GetValueOrDefault(status) + 1;
+        dragOverStatus = status;
+    }
+
+    private void LeaveColumn(Shoggoth.Core.BoardV2.CardStatus status)
+    {
+        var count = _dragEnterCount.GetValueOrDefault(status) - 1;
+        if (count <= 0)
+        {
+            _dragEnterCount.Remove(status);
+            if (dragOverStatus == status)
+            {
+                dragOverStatus = null;
+            }
+        }
+        else
+        {
+            _dragEnterCount[status] = count;
+        }
+    }
+
+    private void ToggleExpand(Shoggoth.Core.BoardV2.V2Card card)
+    {
+        if (!expanded.Remove(card.Id))
+        {
+            expanded[card.Id] = new CardState();
+            LoadVersions(card.Id);
+            LoadJournal(card.Id);
+        }
+    }
+
+    private void LoadVersions(int id)
+    {
+        if (Board is null || !expanded.TryGetValue(id, out var st))
+        {
+            return;
+        }
+
+        st.Versions = Board.ListDescriptionVersions(id).ToList();
+        var visible = st.Visible;
+        var active = Board.Find(id)?.ActiveDescription;
+        var idx = active is null ? -1 : visible.FindIndex(v => v.File == active);
+        st.ViewIndex = idx >= 0 ? idx : Math.Max(0, visible.Count - 1);
+    }
+
+    private void LoadJournal(int id)
+    {
+        if (Board is null || !expanded.TryGetValue(id, out var st))
+        {
+            return;
+        }
+
+        try
+        {
+            st.Journal = Board.ReadJournal(id).ToList();
+        }
+        catch (InvalidOperationException)
+        {
+            st.Journal = [];
+        }
+    }
+
+    private string DisplayedText(CardState st, Shoggoth.Core.BoardV2.V2Card card) =>
+        st.Viewed is { } viewed ? Board?.ReadDescriptionVersion(card.Id, viewed.File) ?? "" : Board?.ReadActiveDescription(card.Id) ?? "";
+
+    private static bool CanHide(CardState st) =>
+        st.Viewed is { } v && v.File != "v1.md";
+
+    private bool IsViewingCurrent(int id) =>
+        expanded.TryGetValue(id, out var st)
+        && st.Viewed is not null
+        && Board?.Find(id)?.ActiveDescription == st.Viewed.File;
+
+    private void PrevVersion(int id)
+    {
+        if (expanded.TryGetValue(id, out var st) && st.ViewIndex > 0)
+        {
+            st.ViewIndex--;
+        }
+    }
+
+    private void NextVersion(int id)
+    {
+        if (expanded.TryGetValue(id, out var st) && st.ViewIndex < st.Visible.Count - 1)
+        {
+            st.ViewIndex++;
+        }
+    }
+
+    private void MakeCurrent(int id)
+    {
+        if (Board is null || !expanded.TryGetValue(id, out var st) || st.Viewed is null)
+        {
+            return;
+        }
+
+        Board.SelectDescriptionVersion(id, st.Viewed.File, "human");
+        LoadVersions(id);
+    }
+
+    private void HideVersion(int id)
+    {
+        if (Board is null || !expanded.TryGetValue(id, out var st) || st.Viewed is null)
+        {
+            return;
+        }
+
+        Board.HideDescriptionVersion(id, st.Viewed.File, true, "human");
+        LoadVersions(id);
+    }
+
+    private void Beautify(int id, bool reroll)
+    {
+        if (Board is null || !expanded.TryGetValue(id, out var st))
+        {
+            return;
+        }
+
+        if (!reroll && string.IsNullOrWhiteSpace(st.BeautifyInstruction))
+        {
+            st.BeautifyMessage = "Введи инструкцию для переработки текста.";
+            return;
+        }
+
+        var payload = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            cardId = id,
+            instruction = st.BeautifyInstruction,
+            reroll,
+            baseVersion = reroll ? st.Viewed?.File : null,
+        });
+        Proj.BackgroundRunner.Enqueue(
+            Shoggoth.Core.Background.V2KanbanBeautifyJobType.TypeId,
+            payload,
+            [new Shoggoth.Core.Background.BackgroundJobStep { Instruction = st.BeautifyInstruction }]);
+        st.BeautifyMessage = reroll
+            ? "Реролл в очереди — выполнится на свободном слоте."
+            : "Бьютифай в очереди — выполнится на свободном слоте.";
+    }
+
+    private Shoggoth.Core.Background.BackgroundJob? LatestBeautifyJob(int id)
+    {
+        Shoggoth.Core.Background.BackgroundJob? found = null;
+        foreach (var job in Proj.BackgroundRunner.Queue.List())
+        {
+            if (job.Type != Shoggoth.Core.Background.V2KanbanBeautifyJobType.TypeId)
+            {
+                continue;
+            }
+
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(job.PayloadJson);
+                if (doc.RootElement.TryGetProperty("cardId", out var cardId)
+                    && cardId.GetInt32() != id)
+                {
+                    continue;
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                continue;
+            }
+
+            if (found is null || job.CreatedAt > found.CreatedAt)
+            {
+                found = job;
+            }
+        }
+
+        return found;
+    }
+}

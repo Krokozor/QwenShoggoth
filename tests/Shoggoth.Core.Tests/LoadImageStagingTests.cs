@@ -52,8 +52,7 @@ public class LoadImageStagingTests : IDisposable
         var supervisor = new AgentSupervisor(
             tools, events, kanban, slots,
             new FileAgentStore(store),
-            multimodal: multimodal,
-            defaultWorkDir: _root);
+            multimodal: multimodal);
         supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",

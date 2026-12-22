@@ -44,7 +44,9 @@ public sealed partial class SlotManager
     /// endpoint вешает ходы навсегда (директор стоит в очереди за собственным
     /// же зависшим стримом). Устанавливаемый: политика ретраев хода
     /// (config/settings.json, HostRuntimeOptions.SlotWaitTimeoutSeconds)
-    /// применяется из UI без рестарта хоста.
+    /// применяется из UI без рестарта хоста. <see cref="Timeout.InfiniteTimeSpan"/>
+    /// (-1 в настройках) — бесконечное ожидание: слот ждём, пока не освободится
+    /// (отмена хода работает); Cap — только внешняя отмена.
     /// </summary>
     public TimeSpan SlotWaitTimeout { get; set; }
 
@@ -1287,7 +1289,10 @@ public sealed partial class SlotManager
         private async Task AcquireSlotAsync(GenerationObservation? observation, CancellationToken cancellationToken)
         {
             using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            waitCts.CancelAfter(_manager.SlotWaitTimeout);
+            // -1 (бесконечное ожидание): таймаут не ставим — ждём слот сколько
+            // нужно; отмена хода (внешний токен) всё равно прерывает ожидание.
+            if (_manager.SlotWaitTimeout >= TimeSpan.Zero)
+                waitCts.CancelAfter(_manager.SlotWaitTimeout);
             try
             {
                 var admission = _manager.AcquireForRouteAsync(_serverId, _gate, _slotPriority, _agentId, waitCts.Token);

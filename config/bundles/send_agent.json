@@ -1,0 +1,11 @@
+{
+  "Format": "shoggoth.bundle/v1",
+  "Id": "send_agent",
+  "Name": "send_agent",
+  "Sources": [
+    {
+      "Path": "send_agent.cs",
+      "Content": "using Shoggoth.Core.Scripts;\n\n[Tool(\u0022send_agent\u0022, \u0022Send a message to a live agent by id or name (wakes it up). Use for directing ongoing work to an existing agent without spawning a new one.\u0022)]\npublic sealed class SendAgentTool : IScriptTool\n{\n    public sealed class Args\n    {\n        [ToolParameter(\u0022Agent id or name\u0022)]\n        public string Agent { get; set; } = \u0022\u0022;\n\n        [ToolParameter(\u0022Message text\u0022)]\n        public string Text { get; set; } = \u0022\u0022;\n    }\n\n    private readonly AgentsFacade _agents;\n\n    public SendAgentTool(AgentsFacade agents) { _agents = agents; }\n\n    public ToolDefinition Definition { get; } = ToolSchema.From\u003CSendAgentTool\u003E();\n\n    public Task\u003Cstring\u003E ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)\n    {\n        using var doc = ToolArguments.Parse(argumentsJson);\n        var agent = ToolArguments.GetString(doc, \u0022agent\u0022) ?? \u0022\u0022;\n        var text = ToolArguments.GetString(doc, \u0022text\u0022) ?? \u0022\u0022;\n        if (string.IsNullOrWhiteSpace(agent) || string.IsNullOrWhiteSpace(text))\n            return Task.FromResult(\u0022Error: agent and text are required\u0022);\n\n        var info = _agents.List().FirstOrDefault(a =\u003E\n            string.Equals(a.Name, agent, StringComparison.OrdinalIgnoreCase) ||\n            a.Id.Value.Equals(agent, StringComparison.OrdinalIgnoreCase));\n        if (info is null)\n            return Task.FromResult($\u0022Error: agent \u0027{agent}\u0027 not found\u0022);\n\n        _agents.Send(new AgentHandle(info.Id), text);\n        return Task.FromResult($\u0022Sent to {info.Name} ({info.Id.Value}).\u0022);\n    }\n\n    public static IScriptTool Create(ScriptServices services) =\u003E new SendAgentTool(services.Agents);\n}"
+    }
+  ]
+}

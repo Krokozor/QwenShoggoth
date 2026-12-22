@@ -14,6 +14,7 @@ using Shoggoth.Core.Llm;
 using Shoggoth.Core.Mcp;
 using Shoggoth.Core.Notifications;
 using Shoggoth.Core.Roslyn;
+using Shoggoth.Core.Scripts;
 using Shoggoth.Core.Serialization;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Storage;
@@ -356,12 +357,6 @@ public sealed class AgentSupervisor
     /// </summary>
     private readonly IBrowserHub? _browserHub;
 
-    /// <summary>
-    /// Дефолтная рабочая директория агентов (корень репозитория харнесса).
-    /// Если у сессии нет WorkDir (нет repo/worktree и директор не пинил),
-    /// shell/git-тулзы работают отсюда, а не падают с «нет рабочей директории».
-    /// </summary>
-    private readonly string? _defaultWorkDir;
     private readonly AgentLoop _loop = new();
 
     // Коллабораторы (аудит: разрез бог-класса). Каждая область вынесена в
@@ -413,7 +408,6 @@ public sealed class AgentSupervisor
         HostRuntimeOptions? hostOptions = null,
         RoslynOptions? roslynOptions = null,
         MultimodalOptions? multimodal = null,
-        string? defaultWorkDir = null,
         PinnedFilesService? pinnedFiles = null,
         IBrowserHub? browserHub = null)
     {
@@ -428,7 +422,6 @@ public sealed class AgentSupervisor
         _hostOptions = hostOptions;
         _roslynOptions = roslynOptions;
         _multimodal = multimodal;
-        _defaultWorkDir = defaultWorkDir;
         _browserHub = browserHub;
 
         // Хирургия истории: сессию ищет через FindSession, ход проводит
@@ -1342,11 +1335,10 @@ public sealed class AgentSupervisor
 
             var card = _kanban.Find(taskId);
 
-            // Новое finding (верификация волны 4): карточка исчезла — репозиторий
-            // задачи неизвестен. ResolveRepo(null) вернул бы первый (дефолтный),
-            // и в мультирепо-сетапе уборка ушла бы не туда. Единственный репозиторий
-            // воркспейса — однозначный случай, чистим в нём; иначе пропуск со
-            // следом в журнале.
+            // Карточка исчезла — репозиторий задачи неизвестен: ResolveRepo(null)
+            // возвращает null (дефолта нет), уборка в чужой репозиторий невозможна.
+            // Единственный репозиторий воркспейса — однозначный случай, чистим
+            // в нём; иначе пропуск со следом в журнале.
             RepoConfig? repo;
             if (card is not null)
             {
@@ -2965,6 +2957,9 @@ public sealed class AgentSupervisor
     {
         var basePrompt = session.Agent.SystemPromptOverride ?? session.Profile.SystemPrompt;
         var index = ShelfIndex.Render(session.ActiveShelves, _tools.Definitions);
+        // Push-контур discoverability V2 (SCRIPT_BUNDLES волна 4): компактный
+        // индекс домейн-API для директор/менеджер; воркеру — пусто (роль-гейт).
+        var domainApi = DomainApiIndex.Render(session.Profile.EffectiveRole);
         // Слои памяти L1–L3 (DESIGN §16.5): компакция складывает их в layers.json,
         // а не в промпт (QP-семантика: промпт производный). Раньше блок жил в
         // запечённом system-сообщении — замена ведущих system-сообщений циклом
@@ -2980,6 +2975,10 @@ public sealed class AgentSupervisor
         if (index.Length > 0)
         {
             parts.Add(index);
+        }
+        if (domainApi.Length > 0)
+        {
+            parts.Add(domainApi);
         }
         if (layersBlock.Length > 0)
         {
@@ -3105,9 +3104,10 @@ public sealed class AgentSupervisor
         {
             AgentId = agentId,
             TaskId = session.Agent.CurrentTaskId,
-            // WorkDir сессии (worktree задачи либо пин директора); если нет —
-            // дефолтная рабочая папка хоста, чтобы shell/git не умирали.
-            WorkDir = session.WorkDir ?? _defaultWorkDir,
+            // WorkDir сессии (worktree задачи либо пин директора). Нет WorkDir —
+            // null: тулзы сами отвечают «нет рабочей директории». Фолбэка в
+            // корень харнесса нет: молчаливая подстановка чужой папки запрещена.
+            WorkDir = session.WorkDir,
             // Артефакты и пути данных агента (автокаппинг вывода, detach-логи).
             // Null без стора — тесты/прямой запуск цикла.
             SaveAttachment = _store is null

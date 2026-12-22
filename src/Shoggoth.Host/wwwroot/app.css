@@ -417,11 +417,13 @@ textarea { resize: vertical; min-height: 60px; }
 .col-Review .col-dot { background: var(--warn); }
 .col-Done .col-dot { background: var(--ok); }
 .col-Blocked .col-dot { background: var(--err); }
+.col-Cancelled .col-dot { background: var(--muted, #888); }
 
 .col-InProgress .card { border-left: 3px solid var(--accent); }
 .col-Review .card { border-left: 3px solid var(--warn); }
 .col-Done .card { border-left: 3px solid var(--ok); }
 .col-Blocked .card { border-left: 3px solid var(--err); }
+.col-Cancelled .card { border-left: 3px solid var(--muted, #888); }
 
 .card {
     background: var(--panel-2);
@@ -448,6 +450,14 @@ textarea { resize: vertical; min-height: 60px; }
     text-decoration: none;
     font-weight: 500;
     flex: 1;
+    /* min-width: 0 — чтобы flex-элемент сжимался и обрезка срабатывала;
+       две строки с ellipsis: длинные названия не растягивают карточку. */
+    min-width: 0;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
 }
 
 .card-title a:hover { color: var(--accent); }
@@ -532,6 +542,205 @@ textarea { resize: vertical; min-height: 60px; }
     user-select: text;
     font-size: 13px;
 }
+
+/* ── Канбан V2: доводка вёрстки (UI-ревью 2026-12-22) ─────────────── */
+
+/* Drag-and-drop: пока карточку тащат, все колонки — зоны сброса (пунктир),
+   а колонка под курсором подсвечена. */
+.board.dragging .column {
+    border-style: dashed;
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
+.column.drag-over {
+    border-style: solid;
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+}
+
+/* Колонка с развёрнутой карточкой шире: быстрый просмотр не должен
+   сжиматься до 140px, где описание распадается на отдельные слова. */
+.column-focus {
+    flex: 2.6 1 0;
+    min-width: 320px;
+}
+
+/* Ошибка перетаскивания (карточку удалили/повредили) — показываем,
+   а не глотаем молча. */
+.drop-error {
+    margin: 0 0 10px;
+    padding: 8px 12px;
+    border: 1px solid var(--err);
+    border-radius: 6px;
+    color: var(--err);
+    background: color-mix(in srgb, var(--err) 8%, transparent);
+    font-size: 13px;
+}
+
+/* Описание карточки как markdown (как в чате): списки, заголовки, код.
+   white-space: normal отменяет pre-wrap .card-desc — markdown сам
+   раскладывает абзацы. */
+.card-desc.markdown,
+.description.markdown {
+    white-space: normal;
+    word-break: normal;
+    line-height: 1.5;
+}
+
+.card-desc.markdown p, .description.markdown p { margin: 0 0 6px; }
+.card-desc.markdown p:last-child, .description.markdown p:last-child { margin-bottom: 0; }
+
+.card-desc.markdown ul, .card-desc.markdown ol,
+.description.markdown ul, .description.markdown ol { margin: 0 0 6px; padding-left: 20px; }
+
+.card-desc.markdown h1, .card-desc.markdown h2, .card-desc.markdown h3,
+.card-desc.markdown h4,
+.description.markdown h1, .description.markdown h2, .description.markdown h3,
+.description.markdown h4 { font-size: 13px; font-weight: 600; margin: 8px 0 4px; }
+
+.card-desc.markdown code, .description.markdown code {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 0 4px;
+    font-size: 12px;
+}
+
+.card-desc.markdown pre, .description.markdown pre {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px;
+    overflow-x: auto;
+}
+
+.card-desc.markdown pre code, .description.markdown pre code {
+    border: none;
+    padding: 0;
+    background: none;
+}
+
+.card-desc.markdown blockquote, .description.markdown blockquote {
+    margin: 0 0 6px;
+    padding-left: 10px;
+    border-left: 3px solid var(--border);
+    color: var(--muted);
+}
+
+/* Модалка создания/правки карточки: подписи над полями, поля на всю
+   ширину. Раньше <label> был inline по умолчанию, и textarea выстреливала
+   в угол из-за baseline-выравнивания высокого inline-block. */
+.card-editor-modal { width: min(640px, 94vw); }
+
+.card-editor-modal .field-label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 12px;
+}
+
+.card-editor-modal .field-caption {
+    font-size: 13px;
+    color: var(--muted);
+}
+
+.card-editor-modal textarea,
+.card-editor-modal input {
+    width: 100%;
+}
+
+.card-editor-modal .field-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.card-editor-modal .field-row input { flex: 1; }
+
+/* Вложения карточки V2: список выводится из папки attachments/ (источник
+   правды — ФС), с превью картинок и скачиванием. Периодически обновляется,
+   пока карточка открыта (агент мог сбросить файл). */
+.attachments-block { margin-top: 12px; }
+
+.attachments-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.attachments-head h3 { margin: 0; }
+.attachments-hint { font-size: 12px; }
+
+.attachments-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.attachment-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel-2);
+}
+
+.attachment-thumb {
+    width: 48px;
+    height: 48px;
+    object-fit: cover;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    flex-shrink: 0;
+}
+
+.attachment-icon { font-size: 20px; flex-shrink: 0; }
+
+.attachment-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+}
+
+.attachment-name {
+    color: var(--text);
+    text-decoration: none;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.attachment-name:hover { color: var(--accent); }
+.attachment-meta { font-size: 11px; }
+
+/* Todo карточки V2: рабочая память всех, кто над ней работает. Read-only в
+   UI — правят агенты и директор через task_todo_v2. */
+.todo-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.todo-item {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 13px;
+}
+
+.todo-mark { flex-shrink: 0; }
+.todo-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.todo-done .todo-text { text-decoration: line-through; color: var(--muted); }
+.todo-by { font-size: 11px; flex-shrink: 0; }
 
 .card-edit {
     width: 100%;

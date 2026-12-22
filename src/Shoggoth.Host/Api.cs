@@ -39,6 +39,7 @@ public static partial class Api
 
         MapProjectsApi(app, projects);
         MapBoardApi(app, projects);
+        MapBoardV2Api(app, projects);
         MapBackgroundApi(app, projects);
         MapBrowserApi(app, projects);
         MapAgentsApi(app, projects);

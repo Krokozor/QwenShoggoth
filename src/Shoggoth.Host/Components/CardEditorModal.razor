@@ -1,0 +1,114 @@
+@* Модалка создания/редактирования карточки V2: описание (контракт),
+   название (опционально, генерится из первой строки описания) и вложения. *@
+@if (Visible)
+{
+    <div class="modal-overlay" @onclick="Cancel">
+        <div class="modal card-editor-modal" @onclick:stopPropagation>
+            <h3>@(CardId is null ? "Новая задача" : $"Карточка T-{CardId} — редактирование")</h3>
+
+            <label class="field-label">
+                <span class="field-caption">Описание — цель, контекст, что делать, критерии приёмки</span>
+                <textarea rows="8" @bind="description" placeholder="Что нужно сделать и как понять, что готово"></textarea>
+            </label>
+
+            <label class="field-label">
+                <span class="field-caption">Название (необязательно)</span>
+                <span class="field-row">
+                    <input @bind="title" placeholder="Пусто — первая строка описания" />
+                    <button type="button" class="btn" @onclick="GenerateTitle" title="Взять первую строку описания как название">✨</button>
+                </span>
+            </label>
+
+            <div class="field-label">
+                <span class="field-caption">Вложения — файлы в папку attachments/ карточки</span>
+                <InputFile OnChange="OnFilesSelected" multiple />
+                @if (selectedFiles.Count > 0)
+                {
+                    <span class="muted">Выбрано: @string.Join(", ", selectedFiles.Select(f => f.Name))</span>
+                }
+            </div>
+
+            <div class="modal-actions">
+                <button class="btn" @onclick="Cancel">Отмена</button>
+                <button class="btn btn-primary" @onclick="Save" disabled="@(string.IsNullOrWhiteSpace(description))">
+                    @(CardId is null ? "Создать" : "Сохранить")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public Shoggoth.Core.BoardV2.V2KanbanService? Board { get; set; }
+    [Parameter] public int? CardId { get; set; }
+    [Parameter] public EventCallback OnSaved { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    private string description = "";
+    private string title = "";
+    private List<IBrowserFile> selectedFiles = [];
+    private int? loadedCardId;
+
+    protected override void OnParametersSet()
+    {
+        if (Visible && CardId != loadedCardId)
+        {
+            loadedCardId = CardId;
+            description = "";
+            title = "";
+            selectedFiles = [];
+            if (Board is not null && CardId is { } id)
+            {
+                title = Board.Find(id)?.Title ?? "";
+                description = Board.ReadActiveDescription(id) ?? "";
+            }
+        }
+    }
+
+    private void OnFilesSelected(InputFileChangeEventArgs e) => selectedFiles = e.GetMultipleFiles().ToList();
+
+    private void GenerateTitle()
+    {
+        var first = description.Trim().Split('\n').FirstOrDefault(line => !string.IsNullOrWhiteSpace(line))?.Trim() ?? "";
+        title = first.Length > 60 ? first[..60].TrimEnd() + "…" : first;
+    }
+
+    private async Task Save()
+    {
+        if (Board is null || string.IsNullOrWhiteSpace(description))
+        {
+            return;
+        }
+
+        var titleArg = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
+        int id;
+        if (CardId is { } existing)
+        {
+            if (description != Board.ReadActiveDescription(existing))
+            {
+                Board.AddDescriptionVersion(existing, description, "human", "manual");
+            }
+
+            Board.SetTitle(existing, titleArg, "human");
+            id = existing;
+        }
+        else
+        {
+            id = Board.Create(description, "human", titleArg).Id;
+        }
+
+        foreach (var file in selectedFiles)
+        {
+            await using var stream = file.OpenReadStream(10 * 1024 * 1024);
+            using var memory = new MemoryStream();
+            await stream.CopyToAsync(memory);
+            Board.AddAttachment(id, file.Name, memory.ToArray(), "human");
+        }
+
+        selectedFiles = [];
+        await OnSaved.InvokeAsync();
+    }
+
+    private Task Cancel() => OnCancel.InvokeAsync();
+}

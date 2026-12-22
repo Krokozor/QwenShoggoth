@@ -1,0 +1,595 @@
+using Shoggoth.Core.Events;
+
+namespace Shoggoth.Core.BoardV2;
+
+/// <summary>Результат перемещения: карточка и предупреждение (не запрет, KANBAN_V2.md §2).</summary>
+public sealed record MoveResult(V2Card? Card, string? Warning);
+
+/// <summary>Состояние поиска карточки: отличаем «удалена» от «никогда не была».</summary>
+public enum V2CardLookup
+{
+    Found,
+    Deleted,
+    Missing,
+    Damaged,
+}
+
+/// <summary>
+/// Менеджер канбана V2 (KANBAN_V2.md): единственный писатель папок карточек
+/// и владелец отношений «карточка ↔ агент». Инварианты в коде — только
+/// целостности: уникальный ID, непустая Description, проверка Revision.
+/// Всё поведенческое — предупреждения и промпты, не запреты.
+/// </summary>
+public sealed class V2KanbanService
+{
+    public const int MaxReasonLength = 200;
+
+    private readonly IV2CardStore _store;
+    private readonly object _gate = new();
+
+    public V2KanbanService(IV2CardStore store) => _store = store;
+
+    /// <summary>Создать карточку. Description обязательна; Title опциональна.</summary>
+    public V2Card Create(string description, string actor, string? title = null)
+    {
+        if (string.IsNullOrWhiteSpace(description))
+        {
+            throw new InvalidOperationException("Description обязательна: это контракт с исполнителем.");
+        }
+
+        lock (_gate)
+        {
+            var id = _store.AllocateId();
+            var versionFile = "v1.md";
+            _store.WriteVersion(id, versionFile, description);
+            _store.SaveVersionIndex(id, [new DescriptionVersion(
+                versionFile, actor, "original", DateTimeOffset.UtcNow)]);
+            var card = new V2Card
+            {
+                Id = id,
+                Status = CardStatus.Backlog,
+                Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim(),
+                ActiveDescription = versionFile,
+                CreatedBy = actor,
+                Revision = 1,
+            };
+            _store.Save(card);
+            AppendJournalLocked(id, "card.created", actor, version: versionFile);
+            return card.Snapshot();
+        }
+    }
+
+    public IReadOnlyList<V2Card> List(bool includeDeleted = false)
+    {
+        lock (_gate)
+        {
+            return _store.List(includeDeleted).Select(card => card.Snapshot()).ToList();
+        }
+    }
+
+    /// <summary>ID повреждённых карточек при последнем <see cref="List"/>
+    /// (счётчик их не наполняет: <c>AllocateId</c> внутри делает List и сбрасывает список).</summary>
+    public IReadOnlyList<int> DamagedIds
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _store.DamagedIds;
+            }
+        }
+    }
+
+    public V2CardLookup Lookup(int id)
+    {
+        lock (_gate)
+        {
+            try
+            {
+                var card = _store.Load(id);
+                if (card is null)
+                {
+                    return V2CardLookup.Missing;
+                }
+
+                return card.IsDeleted ? V2CardLookup.Deleted : V2CardLookup.Found;
+            }
+            catch (DamagedCardException)
+            {
+                return V2CardLookup.Damaged;
+            }
+        }
+    }
+
+    /// <summary>Скелет карточки или `null` (нет / удалена / повреждена — различать через <see cref="Lookup"/>).</summary>
+    public V2Card? Find(int id)
+    {
+        lock (_gate)
+        {
+            try
+            {
+                return _store.Load(id)?.Snapshot();
+            }
+            catch (DamagedCardException)
+            {
+                return null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Журнал карточки (события с актором и временем). Читается и у удалённых
+    /// карточек: tombstone — это запись в истории, аудит имеет его видеть
+    /// (KANBAN_V2.md §5).
+    /// </summary>
+    public IReadOnlyList<JournalEntry> ReadJournal(int id)
+    {
+        lock (_gate)
+        {
+            RequireCardLocked(id);
+            return _store.ReadJournal(id);
+        }
+    }
+
+    /// <summary>
+    /// Текст активной версии описания; `null`, если файла нет. Читается и у
+    /// удалённых карточек (tombstone хранит файлы — UI и тулзы показывают их).
+    /// </summary>
+    public string? ReadActiveDescription(int id)
+    {
+        lock (_gate)
+        {
+            var card = RequireCardLocked(id);
+            return _store.ReadDescription(id, card.ActiveDescription);
+        }
+    }
+
+    /// <summary>
+    /// Текст конкретной версии описания по имени файла (`versions/&lt;file&gt;`).
+    /// Имя санитизируется до базового: путь с traversal — не версия карточки.
+    /// </summary>
+    public string? ReadDescriptionVersion(int id, string file)
+    {
+        lock (_gate)
+        {
+            RequireCardLocked(id);
+            return _store.ReadDescription(id, Path.GetFileName(file));
+        }
+    }
+
+    public IReadOnlyList<DescriptionVersion> ListDescriptionVersions(int id)
+    {
+        lock (_gate)
+        {
+            RequireCardLocked(id);
+            return _store.ReadVersionIndex(id);
+        }
+    }
+
+    /// <summary>
+    /// Новая версия описания (генерация/правка юзера). Файл версии не
+    /// перезаписывается; при `makeActive` указатель в скелете переезжает.
+    /// </summary>
+    public DescriptionVersion AddDescriptionVersion(int id, string text, string actor, string source, bool makeActive = true, string? author = null)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            throw new InvalidOperationException("Текст версии описания не может быть пустым.");
+        }
+
+        lock (_gate)
+        {
+            var card = RequireAliveLocked(id);
+            var index = _store.ReadVersionIndex(id).ToList();
+            var next = index.Select(v => int.TryParse(v.File[1..^3], out var n) ? n : 0).DefaultIfEmpty(0).Max() + 1;
+            var file = $"v{next}.md";
+            _store.WriteVersion(id, file, text);
+            var version = new DescriptionVersion(file, author ?? actor, source, DateTimeOffset.UtcNow);
+            index.Add(version);
+            _store.SaveVersionIndex(id, index);
+            AppendJournalLocked(id, "description_version_created", actor, version: file);
+            if (makeActive)
+            {
+                card.ActiveDescription = file;
+                TouchLocked(card);
+                _store.Save(card);
+                AppendJournalLocked(id, "description_version_selected", actor, version: file);
+            }
+
+            return version;
+        }
+    }
+
+    /// <summary>Сделать существующую версию активной (переключить указатель, файл не создаётся).</summary>
+    public void SelectDescriptionVersion(int id, string file, string actor)
+    {
+        lock (_gate)
+        {
+            var card = RequireAliveLocked(id);
+            var version = _store.ReadVersionIndex(id).FirstOrDefault(v => v.File == file)
+                ?? throw new InvalidOperationException($"Версия {file} у карточки {id} не найдена.");
+            if (version.Hidden)
+            {
+                throw new InvalidOperationException($"Версия {file} скрыта.");
+            }
+
+            if (card.ActiveDescription == file)
+            {
+                return;
+            }
+
+            card.ActiveDescription = file;
+            TouchLocked(card);
+            _store.Save(card);
+            AppendJournalLocked(id, "description_version_selected", actor, version: file);
+        }
+    }
+
+    /// <summary>Изменить заголовок (пусто — сбросить в null, UI возьмёт первую строку описания).</summary>
+    public void SetTitle(int id, string? title, string actor)
+    {
+        lock (_gate)
+        {
+            var card = RequireAliveLocked(id);
+            var newTitle = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
+            if (card.Title == newTitle)
+            {
+                return;
+            }
+
+            var oldTitle = card.Title;
+            card.Title = newTitle;
+            TouchLocked(card);
+            _store.Save(card);
+            AppendJournalLocked(id, "title_changed", actor, from: oldTitle, to: newTitle);
+        }
+    }
+
+    /// <summary>
+    /// Файлы вложений — из папки `attachments/` (источник правды), а не из
+    /// скелета. Читается и у удалённых карточек (tombstone хранит файлы).
+    /// </summary>
+    public IReadOnlyList<AttachmentInfo> ListAttachments(int id)
+    {
+        lock (_gate)
+        {
+            RequireCardLocked(id);
+            return _store.ListAttachments(id);
+        }
+    }
+
+    /// <summary>
+    /// Содержимое файла вложения (для смотрелки/скачивания в UI) или `null`.
+    /// Имя санитизируется до базового. Читается и у удалённых карточек.
+    /// </summary>
+    public byte[]? ReadAttachment(int id, string fileName)
+    {
+        lock (_gate)
+        {
+            RequireCardLocked(id);
+            return _store.ReadAttachment(id, Path.GetFileName(fileName));
+        }
+    }
+
+    /// <summary>
+    /// Сбросить файл в папку карточки (имя санитизируется до базового).
+    /// Скелет не меняется: вложения живут в ФС, а не в card.json.
+    /// </summary>
+    public void AddAttachment(int id, string fileName, byte[] bytes, string actor)
+    {
+        var safeName = Path.GetFileName(fileName);
+        if (string.IsNullOrWhiteSpace(safeName))
+        {
+            throw new InvalidOperationException("Имя файла вложения пустое.");
+        }
+
+        lock (_gate)
+        {
+            RequireAliveLocked(id);
+            _store.WriteAttachment(id, safeName, bytes);
+            AppendJournalLocked(id, "attachment_added", actor, file: safeName);
+        }
+    }
+
+    /// <summary>Убрать вложение (файл удаляется из папки).</summary>
+    public void RemoveAttachment(int id, string fileName, string actor)
+    {
+        var safeName = Path.GetFileName(fileName);
+        lock (_gate)
+        {
+            RequireAliveLocked(id);
+            if (!_store.ListAttachments(id).Any(a => string.Equals(a.Name, safeName, StringComparison.Ordinal)))
+            {
+                throw new InvalidOperationException($"Вложения {safeName} у карточки {id} нет.");
+            }
+
+            _store.DeleteAttachment(id, safeName);
+            AppendJournalLocked(id, "attachment_removed", actor, file: safeName);
+        }
+    }
+
+    /// <summary>Список todo карточки. Пустой, если `todo.json` нет.</summary>
+    public IReadOnlyList<TodoItem> ListTodo(int id)
+    {
+        lock (_gate)
+        {
+            RequireCardLocked(id);
+            return _store.ReadTodo(id)?.Items ?? [];
+        }
+    }
+
+    /// <summary>
+    /// Добавить пункт todo. Пункты — общая память всех, кто работает над
+    /// карточкой (решение владельца 2026-12-22): и директор, и исполнитель
+    /// могут добавлять и закрывать. Возвращает созданный пункт.
+    /// </summary>
+    public TodoItem AddTodoItem(int id, string text, string actor)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            throw new InvalidOperationException("Текст пункта todo пустой.");
+        }
+
+        lock (_gate)
+        {
+            RequireAliveLocked(id);
+            var items = _store.ReadTodo(id)?.Items.ToList() ?? [];
+            var item = new TodoItem(NextTodoId(items), text.Trim());
+            items.Add(item);
+            _store.WriteTodo(id, new TodoList(items));
+            AppendJournalLocked(id, "todo_item_added", actor, reason: item.Text);
+            return item;
+        }
+    }
+
+    /// <summary>Закрыть пункт todo (`Done`/`DoneBy`/`DoneAt`). Пункт не удаляется.</summary>
+    public TodoItem CloseTodoItem(int id, string itemId, string actor)
+    {
+        lock (_gate)
+        {
+            RequireAliveLocked(id);
+            var items = _store.ReadTodo(id)?.Items.ToList() ?? [];
+            var index = items.FindIndex(i => string.Equals(i.Id, itemId, StringComparison.Ordinal));
+            if (index < 0)
+            {
+                throw new InvalidOperationException($"Пункт todo {itemId} у карточки {id} не найден.");
+            }
+
+            var closed = items[index] with { Done = true, DoneBy = actor, DoneAt = DateTimeOffset.UtcNow };
+            items[index] = closed;
+            _store.WriteTodo(id, new TodoList(items));
+            AppendJournalLocked(id, "todo_item_closed", actor, reason: closed.Text);
+            return closed;
+        }
+    }
+
+    /// <summary>
+    /// Карточка, назначенная агенту, или `null`. Для `my_task_v2`: агент по
+    /// своему id спрашивает у канбана «что у меня» — единственный источник
+    /// правды «кому какая карточка» (KANBAN_V2.md §3). Считаем, что у агента
+    /// одна карточка; если вдруг несколько — возвращается первая.
+    /// </summary>
+    public int? CardIdForAgent(string agentId)
+    {
+        lock (_gate)
+        {
+            return _store.LoadAssignments().FirstOrDefault(a => a.AgentId == agentId)?.CardId;
+        }
+    }
+
+    /// <summary>Абсолютный путь к папке карточки — агенту нужна ссылка на вложения.</summary>
+    public string CardFolderPath(int id) => _store.GetCardDir(id);
+
+    private static string NextTodoId(IReadOnlyList<TodoItem> items)
+    {
+        var max = items
+            .Select(i => int.TryParse(i.Id.AsSpan(1), out var n) ? n : 0)
+            .DefaultIfEmpty(0)
+            .Max();
+        return $"t{max + 1}";
+    }
+
+    public void HideDescriptionVersion(int id, string file, bool hidden, string actor)
+    {
+        lock (_gate)
+        {
+            RequireAliveLocked(id);
+            var index = _store.ReadVersionIndex(id).ToList();
+            var position = index.FindIndex(v => v.File == file);
+            if (position < 0)
+            {
+                throw new InvalidOperationException($"Версия {file} у карточки {id} не найдена.");
+            }
+
+            index[position] = index[position] with { Hidden = hidden };
+            _store.SaveVersionIndex(id, index);
+        }
+    }
+
+    /// <summary>
+    /// Переместить карточку. Переходы свободные, кроме `Done` из `Review` —
+    /// и то не запрет, а предупреждение (KANBAN_V2.md §2): приёмка пропущена.
+    /// </summary>
+    public MoveResult Move(int id, CardStatus status, string actor, string? reason = null, long? expectedRevision = null)
+    {
+        lock (_gate)
+        {
+            var card = RequireAliveLocked(id);
+            if (expectedRevision.HasValue && card.Revision != expectedRevision.Value)
+            {
+                throw new InvalidOperationException($"Карточка {id} изменилась. Обновите её перед перемещением.");
+            }
+
+            var from = card.Status;
+            var warning = status == CardStatus.Done && from != CardStatus.Review
+                ? $"Перемещаешь в Done без Review — приёмка пропущена."
+                : null;
+            card.Status = status;
+            TouchLocked(card);
+            _store.Save(card);
+            AppendJournalLocked(id, "status_changed", actor,
+                from: from.ToString(), to: status.ToString(), reason: NormalizeReason(reason));
+            return new MoveResult(card.Snapshot(), warning);
+        }
+    }
+
+    /// <summary>
+    /// Назначить агента (или снять назначение при `agentId == null`).
+    /// Отношение владеет менеджер (`assignments.json`), не карточка.
+    /// </summary>
+    public V2Card Assign(int id, string? agentId, string actor)
+    {
+        lock (_gate)
+        {
+            var card = RequireAliveLocked(id);
+            var assignments = _store.LoadAssignments().ToList();
+            assignments.RemoveAll(a => a.CardId == id);
+            if (!string.IsNullOrWhiteSpace(agentId))
+            {
+                assignments.Add(new CardAssignment(id, agentId.Trim()));
+            }
+
+            _store.SaveAssignments(assignments);
+            TouchLocked(card);
+            _store.Save(card);
+            AppendJournalLocked(id, string.IsNullOrWhiteSpace(agentId) ? "unassigned" : "assigned",
+                actor, agent: string.IsNullOrWhiteSpace(agentId) ? null : agentId.Trim());
+            return card.Snapshot();
+        }
+    }
+
+    /// <summary>Агент, которому назначена карточка, или `null`.</summary>
+    public string? AssigneeOf(int id)
+    {
+        lock (_gate)
+        {
+            return _store.LoadAssignments().FirstOrDefault(a => a.CardId == id)?.AgentId;
+        }
+    }
+
+    /// <summary>
+    /// Карта «карточка → исполнитель» одним чтением assignments.json — для
+    /// списков вместо <see cref="AssigneeOf"/> на каждую карточку (N+1).
+    /// У карточки не больше одного исполнителя: <see cref="Assign"/> снимает
+    /// предыдущего перед новым.
+    /// </summary>
+    public IReadOnlyDictionary<int, string> AssigneeMap()
+    {
+        lock (_gate)
+        {
+            var map = new Dictionary<int, string>();
+            foreach (var a in _store.LoadAssignments())
+            {
+                map[a.CardId] = a.AgentId;
+            }
+
+            return map;
+        }
+    }
+
+    /// <summary>
+    /// Снять все назначения агента (убит/удалён): записи уходят из
+    /// assignments.json, на каждой живой карточке — событие unassigned в журнал.
+    /// Файлы карточек не трогаются (KANBAN_V2.md §3, §5). Возвращает ID
+    /// затронутых карточек.
+    /// </summary>
+    public IReadOnlyList<int> UnassignAgent(string agentId)
+    {
+        lock (_gate)
+        {
+            var assignments = _store.LoadAssignments().ToList();
+            var affected = assignments.Where(a => a.AgentId == agentId).Select(a => a.CardId).ToList();
+            if (affected.Count == 0)
+            {
+                return affected;
+            }
+
+            assignments.RemoveAll(a => a.AgentId == agentId);
+            _store.SaveAssignments(assignments);
+
+            foreach (var cardId in affected)
+            {
+                var card = _store.Load(cardId);
+                if (card is { IsDeleted: false })
+                {
+                    TouchLocked(card);
+                    _store.Save(card);
+                }
+
+                AppendJournalLocked(cardId, "unassigned", Actors.Runtime, agent: agentId);
+            }
+
+            return affected;
+        }
+    }
+
+    /// <summary>
+    /// Удалить карточку — только человеком (UI). Tombstone: файлы остаются,
+    /// скелет получает `DeletedAt`/`DeletedBy`, назначение снимается, в журнал
+    /// пишется событие. ID не переиспользуется (счётчик не откатывается).
+    /// </summary>
+    public V2Card Delete(int id, string actor, string? reason = null)
+    {
+        if (actor != Actors.Human)
+        {
+            throw new InvalidOperationException("Удаление карточки — только человеком (UI), не агенту и не директору.");
+        }
+
+        lock (_gate)
+        {
+            var card = RequireAliveLocked(id);
+            _store.SaveAssignments(_store.LoadAssignments().Where(a => a.CardId != id).ToList());
+            card.DeletedAt = DateTimeOffset.UtcNow;
+            card.DeletedBy = actor;
+            TouchLocked(card);
+            _store.Save(card);
+            AppendJournalLocked(id, "card.deleted", actor, reason: NormalizeReason(reason));
+            return card.Snapshot();
+        }
+    }
+
+    private V2Card RequireAliveLocked(int id)
+    {
+        var card = _store.Load(id) ?? throw new InvalidOperationException($"Карточка {id} не найдена.");
+        if (card.IsDeleted)
+        {
+            throw new InvalidOperationException(
+                $"Карточка {id} удалена {(card.DeletedBy is { } by ? $"{by} " : "")}в {card.DeletedAt:dd.MM HH:mm}. Работа по ней отменена.");
+        }
+
+        return card;
+    }
+
+    /// <summary>Карточка существует — живая или tombstone. Для чтений: удалённые
+    /// карточки видны аудиту и UI; мутации требуют живую (<see cref="RequireAliveLocked"/>).</summary>
+    private V2Card RequireCardLocked(int id)
+    {
+        return _store.Load(id) ?? throw new InvalidOperationException($"Карточка {id} не найдена.");
+    }
+
+    private void TouchLocked(V2Card card)
+    {
+        card.Revision++;
+        card.UpdatedAt = DateTimeOffset.UtcNow;
+    }
+
+    private void AppendJournalLocked(int id, string type, string actor,
+        string? from = null, string? to = null, string? reason = null,
+        string? agent = null, string? version = null, string? file = null)
+    {
+        var seq = _store.ReadJournal(id).Select(e => e.Seq).DefaultIfEmpty(0).Max() + 1;
+        _store.AppendJournal(id, new JournalEntry(
+            seq, DateTimeOffset.UtcNow, type, actor, From: from, To: to, Reason: reason, Agent: agent, Version: version, File: file));
+    }
+
+    public static string? NormalizeReason(string? reason)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            return null;
+        }
+
+        reason = reason.Trim();
+        return reason.Length <= MaxReasonLength ? reason : reason[..MaxReasonLength] + "…";
+    }
+}

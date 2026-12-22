@@ -60,7 +60,7 @@ public sealed partial class CoreReviewTests : IDisposable
         var git = new GitWorkspace(_git, _repos, workspaceDir, project.Id);
         var tools = new InMemoryToolRegistry();
         var supervisor = new AgentSupervisor(tools, events, kanban, slots, agents,
-            gitWorkspace: git, defaultWorkDir: _root);
+            gitWorkspace: git);
         supervisor.RegisterProfile(new AgentProfile { Id = DefaultProfiles.Director, Name = "Director" });
         supervisor.RegisterProfile(new AgentProfile { Id = DefaultProfiles.Worker, Name = "Worker" });
         var review = new ReviewService(kanban, git, _git, supervisor, events);
@@ -162,8 +162,8 @@ public sealed partial class CoreReviewTests : IDisposable
         await InitRepo();
         var p = Standalone();
         var worker = Worker(p);
-        var first = p.Kanban.Create("First");
-        var second = p.Kanban.Create("Second");
+        var first = p.Kanban.Create("First", repo: "repo");
+        var second = p.Kanban.Create("Second", repo: "repo");
         await p.Supervisor.AssignTask(worker, first.Id, notify: false);
         await p.Supervisor.AssignTask(worker, second.Id, notify: true);
         var expected = p.Supervisor.GetSession(worker).WorkDir;
@@ -183,7 +183,7 @@ public sealed partial class CoreReviewTests : IDisposable
         await InitRepo();
         var p = Standalone();
         var id = Worker(p);
-        var task = p.Kanban.Create("Existing checkout");
+        var task = p.Kanban.Create("Existing checkout", repo: "repo");
         await p.Supervisor.AssignTask(id, task.Id);
         var path = p.Supervisor.GetSession(id).WorkDir!;
         Assert.True((await _git.RunAsync(path, ["checkout", "-b", "other"])).Success);
@@ -201,7 +201,7 @@ public sealed partial class CoreReviewTests : IDisposable
         await InitRepo();
         var p = Standalone();
         var id = Worker(p);
-        var first = p.Kanban.Create("First");
+        var first = p.Kanban.Create("First", repo: "repo");
         var missing = p.Kanban.Create("Missing", repo: "not-configured");
         await p.Supervisor.AssignTask(id, first.Id, notify: false);
         var path = p.Supervisor.GetSession(id).WorkDir;
@@ -247,7 +247,7 @@ public sealed partial class CoreReviewTests : IDisposable
         await InitRepo();
         var p = Standalone();
         var worker = Worker(p);
-        var card = p.Kanban.Create("In progress");
+        var card = p.Kanban.Create("In progress", repo: "repo");
         await p.Supervisor.AssignTask(worker, card.Id, notify: false);
         var path = p.Supervisor.GetSession(worker).WorkDir!;
         File.WriteAllText(Path.Combine(path, "readme.txt"), "edited");
@@ -266,7 +266,7 @@ public sealed partial class CoreReviewTests : IDisposable
         await InitRepo();
         var p = Standalone();
         var id = Worker(p);
-        var task = p.Kanban.Create("Local work");
+        var task = p.Kanban.Create("Local work", repo: "repo");
         await p.Supervisor.AssignTask(id, task.Id, notify: false);
         var path = p.Supervisor.GetSession(id).WorkDir!;
         if (ignored)

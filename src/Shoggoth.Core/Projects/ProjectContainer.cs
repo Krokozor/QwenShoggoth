@@ -37,6 +37,9 @@ public sealed class ProjectContainer
 
     public required KanbanService Kanban { get; init; }
 
+    /// <summary>Канбан V2 (KANBAN_V2.md §7): параллельная система в board-v2/.</summary>
+    public Shoggoth.Core.BoardV2.V2KanbanService? KanbanV2 { get; init; }
+
     public required AgentSupervisor Supervisor { get; init; }
 
     /// <summary>Кольцевой буфер сигналов внимания (USER_ATTENTION): финальные

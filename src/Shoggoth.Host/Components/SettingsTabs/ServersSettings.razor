@@ -259,9 +259,9 @@
                 <input type="number" class="@SettingsFormHelpers.InvalidClass(RetryBackoffMaxMs is >= 1 and <= 600000)"
                        @bind="RetryBackoffMaxMs" @bind:after="PersistRetryPolicy" />
             </label>
-            <label title="Сколько секунд одна аренда ждёт свободного серверного слота, прежде чем ход получит SlotWaitTimeoutException (дальше решает политика ретраев).">
+            <label title="Сколько секунд одна аренда ждёт свободного серверного слота, прежде чем ход получит SlotWaitTimeoutException (дальше решает политика ретраев). -1 = бесконечное ожидание: слот ждём, пока не освободится (полезно при десятках чатов на мало слотов); отмена хода работает.">
                 Таймаут ожидания слота, с
-                <input type="number" class="@SettingsFormHelpers.InvalidClass(SlotWaitTimeoutSeconds is >= 1 and <= 86400)"
+                <input type="number" class="@SettingsFormHelpers.InvalidClass(SlotWaitTimeoutSeconds is -1 or (>= 1 and <= 86400))"
                        @bind="SlotWaitTimeoutSeconds" @bind:after="PersistRetryPolicy" />
             </label>
             <label title="Как выбирать сервер при явном списке приоритетов, если ход не влезает в контекст: «сжимать на первом» — строгий порядок (сжимаем/ждём на первом сервере, способном обслужить ход); «сначала без сжатия» — берём сервер, где полный ход влезает целиком, и лишь если такого нет — сжимаем на первом.">
@@ -621,9 +621,9 @@
             return;
         }
 
-        if (SlotWaitTimeoutSeconds is < 1 or > 86_400)
+        if (SlotWaitTimeoutSeconds is not -1 and (< 1 or > 86_400))
         {
-            await OnStatus.InvokeAsync("Ошибка: таймаут ожидания слота — 1..86400 секунд.");
+            await OnStatus.InvokeAsync("Ошибка: таймаут ожидания слота — 1..86400 секунд или -1 (бесконечно).");
             SlotWaitTimeoutSeconds = HostOptions.SlotWaitTimeoutSeconds;
             return;
         }
@@ -634,10 +634,14 @@
         // SlotManager читает таймаут слота при каждой аренде.
         HostOptions.ApplyRetryPolicy(mode, RetryMaxAttempts, RetryBackoffBaseMs, RetryBackoffMaxMs, PersistentRetryMaxMinutes);
         HostOptions.SlotWaitTimeoutSeconds = SlotWaitTimeoutSeconds;
-        Slots.SlotWaitTimeout = TimeSpan.FromSeconds(SlotWaitTimeoutSeconds);
+        Slots.SlotWaitTimeout = SlotWaitTimeoutSeconds < 0
+            ? System.Threading.Timeout.InfiniteTimeSpan
+            : TimeSpan.FromSeconds(SlotWaitTimeoutSeconds);
         HostSettingsStore.Save(Paths.SettingsFile, HostOptions);
         RetryMode = mode; // нормализованное имя в select
-        await OnStatus.InvokeAsync($"Политика ретраев хода: {mode} (действует со следующего хода).");
+        await OnStatus.InvokeAsync(SlotWaitTimeoutSeconds < 0
+            ? $"Политика ретраев хода: {mode}; ожидание слота — бесконечное (действует со следующего хода)."
+            : $"Политика ретраев хода: {mode} (действует со следующего хода).");
     }
 
     private async Task PersistServerSelection()

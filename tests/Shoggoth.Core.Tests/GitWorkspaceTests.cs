@@ -111,7 +111,7 @@ public class GitWorkspaceTests : IDisposable
     }
 
     private RepoConfig Repo() =>
-        _workspace.ResolveRepo(null) ?? throw new InvalidOperationException("репозиторий не найден");
+        _workspace.ResolveRepo("main") ?? throw new InvalidOperationException("репозиторий не найден");
 
     public void Dispose()
     {
@@ -176,7 +176,7 @@ public class AssignTaskWorktreeTests : IDisposable
     [Fact]
     public async Task AssignTask_CreatesWorktree_SetsWorkDir()
     {
-        var card = _kanban.Create("Задача");
+        var card = _kanban.Create("Задача", repo: "main");
         var agentId = _supervisor.Spawn("worker", "Worker-1");
 
         await _supervisor.AssignTask(agentId, card.Id);
@@ -190,7 +190,7 @@ public class AssignTaskWorktreeTests : IDisposable
     [Fact]
     public async Task RestoreSessions_RecomputesWorkDir()
     {
-        var card = _kanban.Create("Задача");
+        var card = _kanban.Create("Задача", repo: "main");
         var agentId = _supervisor.Spawn("worker", "Worker-1");
         await _supervisor.AssignTask(agentId, card.Id);
 

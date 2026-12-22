@@ -23,34 +23,48 @@ namespace Shoggoth.Core.Tools.Browser;
 /// </summary>
 public static class BrowserTools
 {
-    public static void RegisterAll(
+    /// <summary>
+    /// Регистрация браузерных тулз; возвращает список зарегистрированных —
+    /// для трекинга builtin-бандла «browser» (SCRIPT_BUNDLES волна 3:
+    /// type-aware выгрузка бандла снимает ровно свои тулзы).
+    /// </summary>
+    public static IReadOnlyList<ITool> RegisterAll(
         InMemoryToolRegistry registry, IBrowserHub hub, ToolLimitsOptions limits,
         IBrowserConfigStore? configStore = null)
     {
+        var tools = new List<ITool>();
+        void Register(ITool tool)
+        {
+            registry.Register(tool);
+            tools.Add(tool);
+        }
+
         // Волна 1.
-        registry.Register(new BrowserNavigateTool(hub));
-        registry.Register(new BrowserScreenshotTool(hub));
-        registry.Register(new BrowserExtractTool(hub, limits));
-        registry.Register(new BrowserClickTool(hub));
-        registry.Register(new BrowserTypeTool(hub));
-        registry.Register(new BrowserWaitTool(hub, limits));
+        Register(new BrowserNavigateTool(hub));
+        Register(new BrowserScreenshotTool(hub));
+        Register(new BrowserExtractTool(hub, limits));
+        Register(new BrowserClickTool(hub));
+        Register(new BrowserTypeTool(hub));
+        Register(new BrowserWaitTool(hub, limits));
         // Волна 2: ввод, вкладки, диагностика, скачивания.
-        registry.Register(new BrowserKeyTool(hub));
-        registry.Register(new BrowserSelectTool(hub));
-        registry.Register(new BrowserScrollTool(hub));
-        registry.Register(new BrowserFindTool(hub));
-        registry.Register(new BrowserEvaluateTool(hub));
-        registry.Register(new BrowserFetchTool(hub));
-        registry.Register(new BrowserDownloadTool(hub));
-        registry.Register(new BrowserUploadTool(hub));
-        registry.Register(new BrowserTabsTool(hub));
-        registry.Register(new BrowserConsoleTool(hub));
-        registry.Register(new BrowserNetworkTool(hub));
+        Register(new BrowserKeyTool(hub));
+        Register(new BrowserSelectTool(hub));
+        Register(new BrowserScrollTool(hub));
+        Register(new BrowserFindTool(hub));
+        Register(new BrowserEvaluateTool(hub));
+        Register(new BrowserFetchTool(hub));
+        Register(new BrowserDownloadTool(hub));
+        Register(new BrowserUploadTool(hub));
+        Register(new BrowserTabsTool(hub));
+        Register(new BrowserConsoleTool(hub));
+        Register(new BrowserNetworkTool(hub));
         // Волна 5: настройка браузера агентом (T-5, владелец 2026-12-18).
         if (configStore is not null)
         {
-            registry.Register(new BrowserConfigTool(configStore));
+            Register(new BrowserConfigTool(configStore));
         }
+
+        return tools;
     }
 }
 

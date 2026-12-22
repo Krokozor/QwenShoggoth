@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Board;
 using Shoggoth.Core.Background;
+using Shoggoth.Core.Bundles;
 using Shoggoth.Core.Browser;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Compaction;
@@ -16,6 +17,7 @@ using Shoggoth.Core.Projects;
 using Shoggoth.Core.Review;
 using Shoggoth.Core.Roslyn;
 using Shoggoth.Core.Runtime;
+using Shoggoth.Core.Scripts;
 using Shoggoth.Core.Security;
 using Shoggoth.Core.SelfBuild;
 using Shoggoth.Core.Serialization;
@@ -323,8 +325,11 @@ builder.Services.AddSingleton<SlotManager>(services => new SlotManager(
                     : TimeSpan.FromSeconds(hostOptions.LlmStreamIdleTimeoutSeconds)))),
     // Таймаут ожидания слота из config/settings.json (issue #48): насыщенный
     // endpoint не вешает ход вечно; по исчерпании — SlotWaitTimeoutException,
-    // которую политика ретраев хода решает судьба хода.
-    slotWaitTimeout: TimeSpan.FromSeconds(hostOptions.SlotWaitTimeoutSeconds),
+    // которую политика ретраев хода решает судьба хода. -1 = бесконечное
+    // ожидание (TimeSpan.InfiniteTimeSpan) — валидацию мусора делает Sanitize.
+    slotWaitTimeout: hostOptions.SlotWaitTimeoutSeconds < 0
+        ? System.Threading.Timeout.InfiniteTimeSpan
+        : TimeSpan.FromSeconds(hostOptions.SlotWaitTimeoutSeconds),
     // W3-9: при удалении endpoint'а / смене его URL или ключа вытеснять записи
     // кэша старого baseUrl. Аудит: вытесненный клиент ДИСПОЗИТСЯ — раньше
     // TryRemove(out _) ронял HttpClient (утечка сокетов на каждое изменение).
@@ -483,6 +488,10 @@ ProjectContainer Factory(
     var board = new JsonTaskBoard(store);
     var kanban = new KanbanService(board, events);
     kanban.Attention = attention;
+    // KANBAN_V2: параллельная система (KANBAN_V2.md §7) — свои данные в
+    // board-v2/, свои тулзы; V1 не трогается.
+    var v2Kanban = new Shoggoth.Core.BoardV2.V2KanbanService(
+        new Shoggoth.Infrastructure.Storage.JsonV2CardStore(Path.Combine(projectDir, "board-v2")));
     var agents = new FileAgentStore(store);
     // D-2 культура: битые строки history/inbox видны в логе и UI, а не
     // исчезают молча (тихий пропуск = тихая потеря сообщений).
@@ -518,7 +527,6 @@ ProjectContainer Factory(
         hostOptions: hostOptions,
         roslynOptions: roslynOptions,
         multimodal: multimodal,
-        defaultWorkDir: repoRoot,
         pinnedFiles: pinned,
         browserHub: browserHub);
     supervisor.ServerPreference = serverPreferenceOptions;
@@ -558,17 +566,40 @@ ProjectContainer Factory(
         }
     };
 
+    // KANBAN_V2 (§3, §5): убийство агента снимает его назначения с карточек —
+    // иначе мёртвый агент висит исполнителем вечно, а подтверждение удаления
+    // врёт про «карточка в работе у агента X». Файлы карточек не трогаются.
+    supervisor.AgentKilled += agentId =>
+    {
+        try
+        {
+            v2Kanban.UnassignAgent(agentId.Value);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(
+                $"[kanban-v2] сбой снятия назначений агента {agentId.Value}: {ex.Message}");
+        }
+    };
+
     var review = new ReviewService(kanban, gitWorkspace, gitService, supervisor, events);
     var todos = new TodoService(agents, events);
     var descriptions = new TaskDescriptionService(new JsonTaskDescriptionStore(store), kanban, events);
     var history = new TaskHistoryService(events);
     var files = new AgentFileService(supervisor, agents);
 
+    // SCRIPT_BUNDLES волна 3: загрузчик бандлов (манифесты config/bundles +
+    // builtin-бандлы). Создаётся ДО регистрации тулз: браузер регистрируется
+    // как builtin-бандл, а не прямой вызов RegisterAll.
+    var bundlesDir = Path.Combine(configDirectory, "bundles");
+    var bundleLoader = new BundleLoader(bundlesDir, supervisor, todos, toolRegistry);
+
     ProjectContainer? owner = null;
     var specifications = Environment.GetEnvironmentVariable("SHOGGOTH_SPECIFICATIONS") == "0" ? null
         : new SpecificationService(project.Id, kanban, new JsonSpecificationStore(projectDir),
             action => projectsHolder!.WithActiveProject(owner!, action));
     ManagementTools.RegisterAll(toolRegistry, kanban, supervisor, pinned, history, specifications);
+    Shoggoth.Core.Tools.Management.V2ManagementTools.RegisterAll(toolRegistry, v2Kanban, supervisor);
     ShelfTools.RegisterAll(toolRegistry, supervisor);
     GitTools.RegisterAll(toolRegistry, gitService, gitWorkspace, kanban, supervisor);
     ReviewTools.RegisterAll(toolRegistry, review);
@@ -583,8 +614,18 @@ ProjectContainer Factory(
     if (browserHub is not null)
     {
         // T-5 (владелец 2026-12-18): тулза настройки браузера агентом.
+        // SCRIPT_BUNDLES волна 3, пилот: браузер — управляемый builtin-бандл
+        // (bundle_status/load/unload/reload); код остаётся встроенным, а
+        // загрузчик треканет список зарегистрированных тулз для type-aware
+        // выгрузки бандла.
         var configStore = new BrowserConfigStoreAdapter(browserFile);
-        BrowserTools.RegisterAll(toolRegistry, browserHub, toolLimits, configStore);
+        bundleLoader.RegisterBuiltin("browser", "Browser", () =>
+            BrowserTools.RegisterAll(toolRegistry, browserHub, toolLimits, configStore));
+        var browserLoad = bundleLoader.Load("browser");
+        if (!browserLoad.Ok)
+        {
+            Console.Error.WriteLine($"[bundles] browser: {browserLoad.Message}");
+        }
     }
 
     // ROSLYN.md волны 2-3: тулзы анализа/рефакторинга C#-кода (полка
@@ -601,6 +642,18 @@ ProjectContainer Factory(
     toolRegistry.Register(new RebuildTool(rebuildService));
     toolRegistry.Register(new TodoWriteTool(todos));
 
+    // SCRIPT_BUNDLES волны 1–3: домейн-API V2 (скрипты против фасада agents),
+    // генерация тулз, бандлы (source + builtin). Роль-гейт — внутри тулз.
+    ScriptTools.RegisterAll(toolRegistry, supervisor, todos, bundlesDir);
+    BundleTools.RegisterAll(toolRegistry, supervisor, bundleLoader);
+
+    // Автозагрузка source-бандлов на старте: сбой одного бандла не роняет старт
+    // (compile-гейт: не зарегистрировали — не отчитались).
+    foreach (var (bundleId, bundleError) in bundleLoader.LoadAllFromStore())
+    {
+        Console.Error.WriteLine($"[bundles] {bundleId}: {bundleError}");
+    }
+
     // MCP (волна 2): управляющие тулзы. Динамические тулзы подключённых
     // серверов ({server}_{tool}) добавляет McpToolRegistrar (бутстрап +
     // ServersChanged/ContainersChanged).
@@ -616,6 +669,7 @@ ProjectContainer Factory(
     var backgroundQueue = new BackgroundJobQueue(new JsonBackgroundJobStore(store));
     var backgroundTypes = new BackgroundJobTypeRegistry();
     backgroundTypes.Register(new KanbanBeautifyJobType(kanban, descriptions));
+    backgroundTypes.Register(new Shoggoth.Core.Background.V2KanbanBeautifyJobType(v2Kanban));
     backgroundTypes.Register(new ProjectNameJobType(() => projectsHolder, agents));
     var backgroundRunner = new BackgroundJobRunner(
         backgroundQueue, backgroundTypes, backgroundOptions, slots, events);
@@ -631,6 +685,7 @@ ProjectContainer Factory(
         Events = events,
         Agents = agents,
         Kanban = kanban,
+        KanbanV2 = v2Kanban,
         Supervisor = supervisor,
         Attention = attention,
         Git = gitWorkspace,

@@ -1,0 +1,555 @@
+@page "/tasks-v2/{Id:int}"
+@inject ProjectRegistry Projects
+@implements IDisposable
+
+@if (Board is null)
+{
+    <p class="muted">Проект не выбран или V2 не подключён.</p>
+}
+else if (card is null)
+{
+    <p class="muted">Карточка не найдена.</p>
+}
+else
+{
+    <h1>T-@card.Id — @(card.Title ?? FirstLine())</h1>
+    <p class="muted">
+        Статус: <b>@Header(card.Status)</b> · Создана: @card.CreatedBy, @(card.CreatedAt.LocalDateTime.ToString("dd.MM HH:mm"))
+        · Исполнитель: @(Board.AssigneeOf(card.Id) ?? "—")
+    </p>
+
+    @if (card.IsDeleted)
+    {
+        <p>⚠ Карточка удалена @(card.DeletedBy) в @(card.DeletedAt?.LocalDateTime.ToString("dd.MM HH:mm")). Работа по ней отменена.</p>
+    }
+    else
+    {
+        <div class="panel">
+            <h2>Описание (активная версия: @card.ActiveDescription)</h2>
+            @if (string.IsNullOrWhiteSpace(DisplayedText()))
+            {
+                <p class="muted">— нет описания —</p>
+            }
+            else
+            {
+                <div class="description markdown">@((MarkupString)AgentMarkdown.Render(DisplayedText()))</div>
+            }
+            <div class="card-detail-actions">
+                @if (versions.Count > 0)
+                {
+                    <button class="btn btn-xs" disabled="@(viewIndex <= 0)" title="Предыдущая версия" @onclick="PrevVersion">←</button>
+                    <span class="muted">@(viewIndex + 1)/@versions.Count</span>
+                    <button class="btn btn-xs" disabled="@(viewIndex >= versions.Count - 1)" title="Следующая версия" @onclick="NextVersion">→</button>
+                    <button class="btn btn-xs" title="Реролл: перегенерировать этот вариант" @onclick="() => Beautify(true)">↻</button>
+                    @if (viewed is { } v && v.File != "v1.md")
+                    {
+                        <button class="btn btn-xs btn-danger" title="Скрыть версию (первая версия не удаляется)" @onclick="HideViewed">✕</button>
+                    }
+                    @if (viewed is not null && card.ActiveDescription != viewed.File)
+                    {
+                        <button class="btn btn-xs" title="Сделать эту версию активной" @onclick="MakeViewedCurrent">сделать текущей</button>
+                    }
+                }
+                <button class="btn btn-xs" title="Редактировать описание и вложения" @onclick="() => editorOpen = true">✏️ Редактировать</button>
+            </div>
+            <div class="card-beautify">
+                <textarea rows="2" @bind="beautifyInstruction" placeholder="Инструкция для бьютифая…"></textarea>
+                <div class="card-beautify-row">
+                    <button class="btn" title="Переработать описание вспомогательной моделью и сохранить новой версией" @onclick="() => Beautify(false)">✨ Бьютифай</button>
+                    @if (LatestBeautifyJob() is { } job)
+                    {
+                        <span class="badge" title="@(job.LastError ?? "")">джоба: @job.Status</span>
+                    }
+                </div>
+                @if (beautifyMessage is not null)
+                {
+                    <span class="muted">@beautifyMessage</span>
+                }
+            </div>
+            <div class="attachments-block">
+                <div class="attachments-head">
+                    <h3>Вложения</h3>
+                    <span class="muted attachments-hint">файлы в папке attachments/ карточки</span>
+                    <button class="btn btn-xs" title="Обновить список из папки" @onclick="ReloadAttachments">↻</button>
+                </div>
+                @if (attachments.Count == 0)
+                {
+                    <p class="muted">— файлов нет —</p>
+                }
+                else
+                {
+                    <div class="attachments-list">
+                        @foreach (var att in attachments)
+                        {
+                            <div class="attachment-row">
+                                @if (IsImage(att.Name))
+                                {
+                                    <a href="@AttachmentUrl(att.Name)" target="_blank" title="Открыть в новой вкладке">
+                                        <img class="attachment-thumb" src="@AttachmentUrl(att.Name)" alt="@att.Name" loading="lazy" />
+                                    </a>
+                                }
+                                else
+                                {
+                                    <span class="attachment-icon">📎</span>
+                                }
+                                <div class="attachment-info">
+                                    <a class="attachment-name" href="@AttachmentUrl(att.Name)" download>@att.Name</a>
+                                    <span class="muted attachment-meta">@FormatSize(att.Size) · @att.ModifiedAt.LocalDateTime.ToString("dd.MM HH:mm")</span>
+                                </div>
+                                <button class="btn btn-xs btn-danger" title="Убрать вложение из карточки" @onclick="() => RemoveAttachment(att.Name)">✕</button>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>Todo</h2>
+            @if (todo.Count == 0)
+            {
+                <p class="muted">— пунктов нет —</p>
+            }
+            else
+            {
+                <ul class="todo-list">
+                    @foreach (var item in todo)
+                    {
+                        <li class="todo-item @(item.Done ? "todo-done" : "")">
+                            <span class="todo-mark">@(item.Done ? "☑" : "☐")</span>
+                            <span class="todo-text">@item.Text</span>
+                            @if (item.Done && item.DoneBy is { } by)
+                            {
+                                <span class="muted todo-by">— @by</span>
+                            }
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+
+        <div class="panel">
+            <h2>Перемещение</h2>
+            <input @bind="moveReason" placeholder="Причина (одно предложение — попадёт в журнал)" />
+            @foreach (var status in Columns)
+            {
+                <button class="btn" disabled="@(card.Status == status)" @onclick="() => MoveTo(status)">@Header(status)</button>
+            }
+            @if (!string.IsNullOrWhiteSpace(moveWarning))
+            {
+                <p>⚠ @moveWarning</p>
+            }
+        </div>
+
+        <div class="panel">
+            <h2>Назначение</h2>
+            <select @bind="selectedAgent">
+                <option value="">— снять назначение —</option>
+                @foreach (var session in Proj.Supervisor.Sessions)
+                {
+                    <option value="@session.Agent.Id.Value">@session.Agent.Name (@session.Agent.Id.Value)</option>
+                }
+            </select>
+            <button class="btn" @onclick="AssignSelected">Применить</button>
+        </div>
+
+        <div class="panel">
+            <h2>Журнал</h2>
+            @foreach (var entry in journal.OrderByDescending(e => e.Seq))
+            {
+                <p class="muted">@(entry.Timestamp.LocalDateTime.ToString("dd.MM HH:mm")) · @V2Journal.Describe(entry) (@V2Journal.Actor(entry.Actor))@(entry.Reason is { } r ? $" — «{r}»" : "")</p>
+            }
+        </div>
+
+        <div class="panel">
+            <h2>Удаление</h2>
+            @if (!string.IsNullOrWhiteSpace(deleteWarning))
+            {
+                <p>⚠ @deleteWarning</p>
+            }
+            @if (!confirmDelete)
+            {
+                <button class="btn btn-danger" @onclick="() => confirmDelete = true">Удалить карточку</button>
+            }
+            else
+            {
+                <p>⚠ Удаление — tombstone: файлы карточки останутся, карточка исчезнет с доски.
+                    @if (Board.AssigneeOf(card.Id) is { } agent)
+                    {
+                        <text>Карточка в работе у агента @agent — удаление прервёт его работу (он получит сообщение в inbox).</text>
+                    }</p>
+                <input @bind="deleteReason" placeholder="Причина удаления (необязательно)" />
+                <button class="btn btn-danger" @onclick="DoDelete">Подтвердить удаление</button>
+                <button class="btn" @onclick="() => confirmDelete = false">Отмена</button>
+            }
+        </div>
+    }
+}
+
+<CardEditorModal Visible="editorOpen" Board="Board" CardId="editorOpen ? Id : null"
+                 OnSaved="OnEditorSaved" OnCancel="() => editorOpen = false" />
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    [CascadingParameter] private ProjectContainer Proj { get; set; } = default!;
+
+    private Shoggoth.Core.BoardV2.V2KanbanService? Board => Proj.KanbanV2;
+
+    private Shoggoth.Core.BoardV2.V2Card? card;
+    private List<Shoggoth.Core.BoardV2.DescriptionVersion> versions = [];
+    private List<Shoggoth.Core.BoardV2.JournalEntry> journal = [];
+    private int viewIndex;
+    private string beautifyInstruction = "";
+    private string? beautifyMessage;
+    private string moveReason = "";
+    private string? moveWarning;
+    private string selectedAgent = "";
+    private bool editorOpen;
+    private bool confirmDelete;
+    private string deleteReason = "";
+    private string? deleteWarning;
+    private List<Shoggoth.Core.BoardV2.AttachmentInfo> attachments = [];
+    private List<Shoggoth.Core.BoardV2.TodoItem> todo = [];
+    private System.Threading.Timer? _attachmentTimer;
+    private bool _disposed;
+
+    private Shoggoth.Core.BoardV2.DescriptionVersion? viewed =>
+        versions.Count > 0 && viewIndex >= 0 && viewIndex < versions.Count ? versions[viewIndex] : null;
+
+    private static readonly Shoggoth.Core.BoardV2.CardStatus[] Columns =
+    [
+        Shoggoth.Core.BoardV2.CardStatus.Backlog,
+        Shoggoth.Core.BoardV2.CardStatus.InProgress,
+        Shoggoth.Core.BoardV2.CardStatus.Review,
+        Shoggoth.Core.BoardV2.CardStatus.Done,
+        Shoggoth.Core.BoardV2.CardStatus.Cancelled,
+    ];
+
+    protected override void OnInitialized()
+    {
+        Reload();
+        if (Board is not null)
+        {
+            Proj.BackgroundRunner.Queue.Changed += OnBackgroundChanged;
+            // Периодическое обновление папки вложений: агент мог сбросить файл,
+            // пока карточка открыта в UI (KANBAN_V2.md §5). Опрос — потому что
+            // «файл появился на диске» не является событием, на которое подписаться.
+            _attachmentTimer = new System.Threading.Timer(_ => OnAttachmentTimerTick(), null,
+                TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10));
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _attachmentTimer?.Dispose();
+        if (Board is not null)
+        {
+            Proj.BackgroundRunner.Queue.Changed -= OnBackgroundChanged;
+        }
+    }
+
+    private void OnBackgroundChanged() => InvokeAsync(StateHasChanged);
+
+    private void OnAttachmentTimerTick()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            InvokeAsync(() =>
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                ReloadAttachments();
+                ReloadTodo();
+                StateHasChanged();
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // Компонент уничтожен между проверкой и вызовом — игнорируем.
+        }
+    }
+
+    private void ReloadTodo()
+    {
+        if (Board is null)
+        {
+            return;
+        }
+
+        try
+        {
+            todo = Board.ListTodo(Id).ToList();
+        }
+        catch (InvalidOperationException)
+        {
+            todo = [];
+        }
+    }
+
+    private void ReloadAttachments()
+    {
+        if (Board is null)
+        {
+            return;
+        }
+
+        try
+        {
+            attachments = Board.ListAttachments(Id).ToList();
+        }
+        catch (InvalidOperationException)
+        {
+            attachments = [];
+        }
+    }
+
+    private string AttachmentUrl(string fileName) =>
+        $"/api/board-v2/cards/{Id}/attachments/{Uri.EscapeDataString(fileName)}";
+
+    private static bool IsImage(string fileName)
+    {
+        // Те же расширения, что умеет эндпоинт раздачи (ImageMimes): png/jpg/
+        // jpeg/gif/webp. Прочее отдаётся octet-stream — превью не было бы.
+        var ext = System.IO.Path.GetExtension(fileName).ToLowerInvariant();
+        return ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp";
+    }
+
+    private static string FormatSize(long bytes) => bytes switch
+    {
+        < 1024 => $"{bytes} Б",
+        < 1024 * 1024 => $"{bytes / 1024.0:0.#} КБ",
+        < 1024L * 1024 * 1024 => $"{bytes / (1024.0 * 1024):0.#} МБ",
+        _ => $"{bytes / (1024.0 * 1024 * 1024):0.#} ГБ",
+    };
+
+    private void Reload()
+    {
+        if (Board is null)
+        {
+            return;
+        }
+
+        try
+        {
+            card = Board.Find(Id);
+            if (card is not null)
+            {
+                versions = Board.ListDescriptionVersions(Id).Where(v => !v.Hidden).ToList();
+                var active = versions.FindIndex(v => v.File == card.ActiveDescription);
+                viewIndex = active >= 0 ? active : Math.Max(0, versions.Count - 1);
+                journal = Board.ReadJournal(Id).ToList();
+                selectedAgent = Board.AssigneeOf(Id) ?? "";
+                ReloadAttachments();
+                ReloadTodo();
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            card = null;
+        }
+    }
+
+    private string FirstLine()
+    {
+        var text = Board?.ReadActiveDescription(Id);
+        return string.IsNullOrWhiteSpace(text) ? "" : text.Trim().Split('\n')[0];
+    }
+
+    private string DisplayedText() =>
+        viewed is { } v ? Board?.ReadDescriptionVersion(Id, v.File) ?? "" : Board?.ReadActiveDescription(Id) ?? "";
+
+    private static string Header(Shoggoth.Core.BoardV2.CardStatus status) => status switch
+    {
+        Shoggoth.Core.BoardV2.CardStatus.Backlog => "Бэклог",
+        Shoggoth.Core.BoardV2.CardStatus.InProgress => "В работе",
+        Shoggoth.Core.BoardV2.CardStatus.Review => "Ревью",
+        Shoggoth.Core.BoardV2.CardStatus.Done => "Готово",
+        Shoggoth.Core.BoardV2.CardStatus.Cancelled => "Отменено",
+        _ => status.ToString(),
+    };
+
+    private void PrevVersion()
+    {
+        if (viewIndex > 0) viewIndex--;
+    }
+
+    private void NextVersion()
+    {
+        if (viewIndex < versions.Count - 1) viewIndex++;
+    }
+
+    private void MakeViewedCurrent()
+    {
+        if (Board is null || viewed is null)
+        {
+            return;
+        }
+
+        Board.SelectDescriptionVersion(Id, viewed.File, "human");
+        Reload();
+    }
+
+    private void HideViewed()
+    {
+        if (Board is null || viewed is null)
+        {
+            return;
+        }
+
+        Board.HideDescriptionVersion(Id, viewed.File, true, "human");
+        Reload();
+    }
+
+    private void Beautify(bool reroll)
+    {
+        if (Board is null || !reroll && string.IsNullOrWhiteSpace(beautifyInstruction))
+        {
+            beautifyMessage = "Введи инструкцию для переработки текста.";
+            return;
+        }
+
+        var payload = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            cardId = Id,
+            instruction = beautifyInstruction,
+            reroll,
+            baseVersion = reroll ? viewed?.File : null,
+        });
+        Proj.BackgroundRunner.Enqueue(
+            Shoggoth.Core.Background.V2KanbanBeautifyJobType.TypeId,
+            payload,
+            [new Shoggoth.Core.Background.BackgroundJobStep { Instruction = beautifyInstruction }]);
+        beautifyMessage = reroll
+            ? "Реролл в очереди — выполнится на свободном слоте."
+            : "Бьютифай в очереди — выполнится на свободном слоте.";
+    }
+
+    private Shoggoth.Core.Background.BackgroundJob? LatestBeautifyJob()
+    {
+        Shoggoth.Core.Background.BackgroundJob? found = null;
+        foreach (var job in Proj.BackgroundRunner.Queue.List())
+        {
+            if (job.Type != Shoggoth.Core.Background.V2KanbanBeautifyJobType.TypeId)
+            {
+                continue;
+            }
+
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(job.PayloadJson);
+                if (doc.RootElement.TryGetProperty("cardId", out var cardId) && cardId.GetInt32() != Id)
+                {
+                    continue;
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                continue;
+            }
+
+            if (found is null || job.CreatedAt > found.CreatedAt)
+            {
+                found = job;
+            }
+        }
+
+        return found;
+    }
+
+    private void MoveTo(Shoggoth.Core.BoardV2.CardStatus status)
+    {
+        if (Board is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var result = Board.Move(Id, status, "human", string.IsNullOrWhiteSpace(moveReason) ? null : moveReason);
+            moveWarning = result.Warning;
+            moveReason = "";
+            Reload();
+        }
+        catch (InvalidOperationException ex)
+        {
+            moveWarning = ex.Message;
+        }
+    }
+
+    private void AssignSelected()
+    {
+        if (Board is null)
+        {
+            return;
+        }
+
+        Board.Assign(Id, string.IsNullOrWhiteSpace(selectedAgent) ? null : selectedAgent, "human");
+        Reload();
+    }
+
+    private void RemoveAttachment(string fileName)
+    {
+        if (Board is null)
+        {
+            return;
+        }
+
+        Board.RemoveAttachment(Id, fileName, "human");
+        Reload();
+    }
+
+    private void OnEditorSaved()
+    {
+        editorOpen = false;
+        Reload();
+    }
+
+    private void DoDelete()
+    {
+        if (Board is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var assignee = Board.AssigneeOf(Id);
+            Board.Delete(Id, "human", string.IsNullOrWhiteSpace(deleteReason) ? null : deleteReason);
+
+            // KANBAN_V2.md §5: агенту в inbox — «задача отменена удалением,
+            // прекращай работу». Без пробуждения: агент сам дочитает ход и
+            // увидит сообщение в следующем.
+            if (assignee is { } agentId)
+            {
+                try
+                {
+                    Proj.Supervisor.Send(new AgentId(agentId),
+                        $"Задача T-{Id} удалена человеком. Работа по ней отменена — прекрати и доложи, что успел.",
+                        Actors.Human, wake: false);
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"[kanban-v2] не удалось уведомить исполнителя T-{Id}: {ex.Message}");
+                }
+            }
+
+            Reload();
+        }
+        catch (InvalidOperationException ex)
+        {
+            // Карточка уже удалена (другая вкладка/агент) — показать, не падать.
+            deleteWarning = ex.Message;
+            confirmDelete = false;
+        }
+    }
+}

@@ -227,8 +227,9 @@ public sealed partial class SlotManager
             using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
             var retries = _holdSlot ? Retries : new TurnRetryBudget();
             var timeout = _manager.SlotWaitTimeout;
+            var infinite = timeout < TimeSpan.Zero; // -1: ждём исполнителя бесконечно
             var started = Stopwatch.GetTimestamp();
-            budget.CancelAfter(timeout);
+            if (!infinite) budget.CancelAfter(timeout);
             var admitted = IsSlotHeld;
             try
             {
@@ -307,6 +308,16 @@ public sealed partial class SlotManager
                     lastRejection = rejection;
                     if (!retries.CanRetry) throw rejection;
                     var delay = retries.NextDelay(rejection.Delay);
+                    if (infinite)
+                    {
+                        // Бесконечное ожидание слота: бюджет хода не обрывает ход —
+                        // ретрай после бэкоффа, кап — retries.CanRetry (время
+                        // persistent или число попыток), а не таймаут аренды.
+                        var pausedInfinite = Stopwatch.GetTimestamp();
+                        await Task.Delay(delay, budget.Token);
+                        retryDelay = Stopwatch.GetElapsedTime(pausedInfinite);
+                        continue;
+                    }
                     var remaining = timeout - Stopwatch.GetElapsedTime(started);
                     if (retries.Policy.Mode == RetryModes.Persistent && retries.Remaining < remaining)
                     {

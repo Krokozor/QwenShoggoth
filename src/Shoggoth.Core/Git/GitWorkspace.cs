@@ -84,13 +84,15 @@ public sealed class GitWorkspace
         WorkspaceRoot = Path.GetFullPath(workspaceRoot);
     }
 
-    /// <summary>Репозиторий по имени; только если имя не задано — первый (дефолт).</summary>
+    /// <summary>Репозиторий по явному имени. Null/пустое имя — null: дефолта нет,
+    /// молчаливый выбор «первого по алфавиту» запрещён (карточка без Repo —
+    /// это карточка без worktree, а не «любой первый репозиторий»).</summary>
     public RepoConfig? ResolveRepo(string? repoName)
     {
         lock (_gate)
         {
-            if (!string.IsNullOrWhiteSpace(repoName)) return _repos.GetValueOrDefault(repoName);
-            return _repos.Values.OrderBy(r => r.Name, StringComparer.Ordinal).FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(repoName)) return null;
+            return _repos.GetValueOrDefault(repoName);
         }
     }
 

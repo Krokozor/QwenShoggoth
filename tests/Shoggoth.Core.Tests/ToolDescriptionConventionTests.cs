@@ -85,6 +85,21 @@ public class ToolDescriptionConventionTests
     }
 
     [Fact]
+    public void AllToolClasses_HaveNestedArgs()
+    {
+        // [Tool] регистрируется через ToolSchema.From, который ТРЕБУЕТ вложенный
+        // Args (иначе InvalidOperationException на регистрации — BundleStatusTool
+        // однажды уронил старт хоста на этом). Тулзы без [Tool] (рукописные
+        // Definition, как ShellTool/PtyReadTool) под правило не попадают.
+        foreach (var toolType in ToolTypes())
+        {
+            Assert.True(toolType.GetNestedType("Args") is not null,
+                $"тулза {toolType.Name} имеет [Tool], но без вложенного класса Args — " +
+                "ToolSchema.From бросит на регистрации (краш старта хоста)");
+        }
+    }
+
+    [Fact]
     public void RenderedTools_NoPlaceholdersLeft_ValidSchema()
     {
         foreach (var toolType in ToolTypes())

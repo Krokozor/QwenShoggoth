@@ -84,6 +84,38 @@ public class HostSettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public void Load_MinusOneSlotWaitTimeout_KeptAsInfinite()
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "settings.json");
+        File.WriteAllText(path, """{ "slotWaitTimeoutSeconds": -1 }""");
+
+        var options = HostSettingsStore.Load(path);
+
+        // -1 = бесконечное ожидание слота — легальное значение (тот же паттерн,
+        // что у MaxTurns/LlmStreamIdleTimeoutSeconds): десятки чатов на мало слотов.
+        Assert.Equal(-1, options.SlotWaitTimeoutSeconds);
+    }
+
+    [Fact]
+    public void Load_InvalidSlotWaitTimeout_SanitizedToDefault()
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "settings.json");
+
+        // 0 и значения глубже -1 — мусор ручной правки → дефолт (Sanitize);
+        // иначе -5 стал бы бесконечностью.
+        File.WriteAllText(path, """{ "slotWaitTimeoutSeconds": 0 }""");
+        Assert.Equal(300, HostSettingsStore.Load(path).SlotWaitTimeoutSeconds);
+
+        File.WriteAllText(path, """{ "slotWaitTimeoutSeconds": -7 }""");
+        Assert.Equal(300, HostSettingsStore.Load(path).SlotWaitTimeoutSeconds);
+
+        File.WriteAllText(path, """{ "slotWaitTimeoutSeconds": 86401 }""");
+        Assert.Equal(300, HostSettingsStore.Load(path).SlotWaitTimeoutSeconds);
+    }
+
+    [Fact]
     public void Load_CompactionStrategy_NormalizedOrSanitized()
     {
         Directory.CreateDirectory(_root);

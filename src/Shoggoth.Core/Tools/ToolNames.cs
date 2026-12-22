@@ -47,6 +47,15 @@ public static class ToolNames
     public const string PinFile = "pin_file";
     public const string UnpinFile = "unpin_file";
 
+    // ── Менеджмент V2 (KANBAN_V2.md) ─────────────────────────────────────────
+    public const string CreateTaskV2 = "create_task_v2";
+    public const string ListTasksV2 = "list_tasks_v2";
+    public const string MoveTaskV2 = "move_task_v2";
+    public const string AssignTaskV2 = "assign_task_v2";
+    public const string TaskHistoryV2 = "task_history_v2";
+    public const string MyTaskV2 = "my_task_v2";
+    public const string TaskTodoV2 = "task_todo_v2";
+
     // ── Ревью ────────────────────────────────────────────────────────────────
     public const string ReviewTask = "review_task";
 
@@ -107,6 +116,16 @@ public static class ToolNames
     public const string RoslynRename = "roslyn_rename";
     public const string RoslynMoveType = "roslyn_move_type";
     public const string RoslynReferenceReport = "roslyn_reference_report";
+
+    // ── Скрипты (SCRIPT_BUNDLES: домейн-API V2 + генерация тулз) ──────────────
+    public const string AgentsApi = "agents_api";
+    public const string DescribeApi = "describe_api";
+    public const string CreateTool = "create_tool";
+    public const string RemoveTool = "remove_tool";
+    public const string BundleStatus = "bundle_status";
+    public const string BundleLoad = "bundle_load";
+    public const string BundleUnload = "bundle_unload";
+    public const string BundleReload = "bundle_reload";
 
     // ── Терминальные (завершают ход, DESIGN.md §4.3) ─────────────────────────
     // report_done/ask_director удалены (DIRECTOR_PROTOCOL, волна 1): чистовой
