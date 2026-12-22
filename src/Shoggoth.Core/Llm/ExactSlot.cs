@@ -17,6 +17,7 @@ public sealed class ExactSlot
 
     public string Id { get; }
     public string Generation { get; }
+    public bool LoadModel { get; internal set; }
     public bool Started { get; private set; }
 
     public void Begin(CancellationToken token)
@@ -54,5 +55,22 @@ public sealed class SlotRejectedException(TimeSpan delay) : Exception("Шлюз 
     public TimeSpan Delay { get; } = delay;
 }
 
-public sealed class UnknownGenerationException(Exception cause)
-    : Exception("Исход отправки на шлюз неизвестен. Автоматический повтор отключён. Проверьте результат вручную.", cause);
+/// <summary>Причина остановки не доказывает, что движок не принял задание.</summary>
+public sealed class UnknownGenerationException : Exception
+{
+    public UnknownGenerationException(Exception cause, CancellationToken turnToken = default)
+        : this(cause, Describe(cause, turnToken)) { }
+
+    internal UnknownGenerationException(Exception cause, string reason)
+        : base(reason + "Исход отправки на шлюз неизвестен. Автоматический повтор отключён. Проверьте результат вручную.", cause) { }
+
+    private static string Describe(Exception cause, CancellationToken turnToken) => cause switch
+    {
+        OperationCanceledException when turnToken.IsCancellationRequested => "Ход отменён после отправки запроса. ",
+        // HttpClient с ResponseHeadersRead завершает свой таймер до чтения SSE.
+        OperationCanceledException { InnerException: TimeoutException } => "Истёк срок ожидания заголовков шлюза. ",
+        LlmStreamTimeoutException => "Превышен лимит простоя потока после получения заголовков. ",
+        LlmHttpStatusException http => $"Шлюз вернул HTTP {http.StatusCode}. ",
+        _ => "",
+    };
+}
