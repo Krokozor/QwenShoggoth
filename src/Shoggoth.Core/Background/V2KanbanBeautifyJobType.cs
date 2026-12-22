@@ -13,7 +13,7 @@ namespace Shoggoth.Core.Background;
 /// </summary>
 public sealed class V2KanbanBeautifyJobType : IBackgroundJobType
 {
-    public const string TypeId = "kanban-v2-beautify";
+    public const string TypeId = "kanban-beautify";
 
     private readonly V2KanbanService _kanban;
 

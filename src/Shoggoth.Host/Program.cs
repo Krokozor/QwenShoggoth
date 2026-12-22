@@ -561,7 +561,7 @@ ProjectContainer Factory(
         catch (Exception ex)
         {
             Console.Error.WriteLine(
-                $"[kanban-v2] сбой снятия назначений агента {agentId.Value}: {ex.Message}");
+                $"[kanban] сбой снятия назначений агента {agentId.Value}: {ex.Message}");
         }
     };
 
@@ -578,7 +578,7 @@ ProjectContainer Factory(
         catch (Exception ex)
         {
             Console.Error.WriteLine(
-                $"[kanban-v2] не удалось уведомить исполнителя {agentId}: {ex.Message}");
+                $"[kanban] не удалось уведомить исполнителя {agentId}: {ex.Message}");
         }
     };
 

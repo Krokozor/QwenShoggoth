@@ -386,7 +386,7 @@ public sealed class AssignTaskV2Tool(V2KanbanService kanban, AgentSupervisor? su
             {
                 // Назначение уже записано; сбой доставки — не причина ронять тулзу.
                 Console.Error.WriteLine(
-                    $"[kanban-v2] не удалось отправить контракт агенту {session.Agent.Id.Value}: {ex.Message}");
+                    $"[kanban] не удалось отправить контракт агенту {session.Agent.Id.Value}: {ex.Message}");
             }
 
             return Task.FromResult(
