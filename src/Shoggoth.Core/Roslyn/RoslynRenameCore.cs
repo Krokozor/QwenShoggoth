@@ -101,6 +101,12 @@ internal static class RoslynRenameCore
         var byDocument = new Dictionary<DocumentId, List<(int Position, int Length)>>();
         var affectedProjects = new HashSet<ProjectId>();
 
+        // Аудит #138: позиции деклараций (якорь пост-проверки привязок) и позиции
+        // имён конструкторов/деструкторов (исключены из пост-проверки — они биндятся
+        // к символам конструктора/деструктора, а не к типу).
+        var declPositions = new Dictionary<DocumentId, List<int>>();
+        var exemptPositions = new Dictionary<DocumentId, HashSet<int>>();
+
         // Декларация сама по себе: FindReferencesAsync в этой версии Roslyn возвращает
         // только ИСПОЛЬЗОВАНИЯ, декларацию в locations нет (проверено пробником).
         // Без этого rename переименовал бы вызовы, но не сам член → сломанный код.
@@ -121,6 +127,12 @@ internal static class RoslynRenameCore
                 continue;
             }
             AddReplacement(byDocument, solution, documentId, namePosition.Value, name.Length, affectedProjects);
+            if (!declPositions.TryGetValue(documentId, out var declList))
+            {
+                declList = [];
+                declPositions[documentId] = declList;
+            }
+            declList.Add(namePosition.Value);
             // Конструкторы/деструкторы носят имя типа, но их локаций в
             // symbol.Locations нет — только декларация типа (проверено пробником:
             // у типа одна локация, сам идентификатор). Без явного обхода rename
@@ -136,6 +148,7 @@ internal static class RoslynRenameCore
                     {
                         AddReplacement(byDocument, solution, documentId,
                             member.Identifier.SpanStart, name.Length, affectedProjects);
+                        AddExempt(exemptPositions, documentId, member.Identifier.SpanStart);
                     }
                 }
                 foreach (var destructor in typeDecl.Members.OfType<DestructorDeclarationSyntax>())
@@ -144,6 +157,7 @@ internal static class RoslynRenameCore
                     {
                         AddReplacement(byDocument, solution, documentId,
                             destructor.Identifier.SpanStart, name.Length, affectedProjects);
+                        AddExempt(exemptPositions, documentId, destructor.Identifier.SpanStart);
                     }
                 }
             }
@@ -181,11 +195,13 @@ internal static class RoslynRenameCore
         // 3. Пробный rename в памяти.
         var modified = solution;
         var changedDocuments = new List<(Document, string)>();
+        var appliedByDocument = new Dictionary<DocumentId, List<int>>();
         foreach (var (documentId, replacements) in byDocument)
         {
             var document = modified.GetDocument(documentId)!;
             var text = await document.GetTextAsync(ct);
             var newText = text.ToString();
+            var applied = new List<int>();
             // Замены с конца — позиции не сдвигаются.
             foreach (var (position, length) in replacements.OrderByDescending(r => r.Position))
             {
@@ -200,7 +216,9 @@ internal static class RoslynRenameCore
                     continue;
                 }
                 newText = newText[..position] + newName + newText[next..];
+                applied.Add(position);
             }
+            appliedByDocument[documentId] = applied;
             modified = modified.WithDocumentText(documentId, SourceText.From(newText));
             changedDocuments.Add((modified.GetDocument(documentId)!, newText));
         }
@@ -213,6 +231,22 @@ internal static class RoslynRenameCore
             {
                 Error = $"Rename rejected: '{newName}' collides ({newErrors.Count} compiler error(s)). Nothing changed.\n" +
                         string.Join("\n", newErrors.Take(10).Select(e => "  " + e)),
+            };
+        }
+
+        // 4.5. Аудит #138: текстовая замена может «перехватить» ссылку на коллидирующий
+        // символ — rename поля Cost → extra превращает `Cost + extra` в `extra + extra`,
+        // где оба операнда теперь параметр. Компилятор ошибок не видит, но семантика
+        // меняется. Проверяем привязки пробного результата до записи на диск.
+        var bindingViolations = await CheckReferenceBindingsAsync(
+            modified, appliedByDocument, declPositions, exemptPositions, name, newName, ct);
+        if (bindingViolations.Count > 0)
+        {
+            return new Outcome
+            {
+                Error = $"Rename rejected: '{name}' → '{newName}' меняет привязку {bindingViolations.Count} " +
+                        $"ссылки (например, теперь '{bindingViolations[0]}'). Компилятор ошибок не показывает, " +
+                        "но семантика кода меняется. Ничего не изменено.",
             };
         }
 
@@ -253,6 +287,148 @@ internal static class RoslynRenameCore
         }
         list.Add((position, length));
         affectedProjects.Add(solution.GetDocument(documentId)!.Project.Id);
+    }
+
+    private static void AddExempt(
+        Dictionary<DocumentId, HashSet<int>> exemptPositions, DocumentId documentId, int position)
+    {
+        if (!exemptPositions.TryGetValue(documentId, out var set))
+        {
+            set = [];
+            exemptPositions[documentId] = set;
+        }
+        set.Add(position);
+    }
+
+    /// <summary>
+    /// Аудит #138: после текстовой замены каждая ссылка должна остаться привязана
+    /// к переименованному символу. Якорь — символ декларации (GetDeclaredSymbol в
+    /// позиции объявления); для каждой затронутой ссылки резолвим символ в пробном
+    /// решении (GetSymbolInfo). Привязка не к якорю → нарушение. Позиции деклараций
+    /// и имён конструкторов/деструкторов исключены. Символы из разных компиляций
+    /// (cross-project) сравниваем по Kind + display-имени.
+    /// </summary>
+    private static async Task<List<string>> CheckReferenceBindingsAsync(
+        Solution modified,
+        Dictionary<DocumentId, List<int>> appliedByDocument,
+        Dictionary<DocumentId, List<int>> declPositions,
+        Dictionary<DocumentId, HashSet<int>> exemptPositions,
+        string name, string newName, CancellationToken ct)
+    {
+        var delta = newName.Length - name.Length;
+        var violations = new List<string>();
+
+        // Якорь: переименованный символ — GetDeclaredSymbol в первой позиции декларации.
+        ISymbol? renamed = null;
+        foreach (var (documentId, decls) in declPositions)
+        {
+            if (decls.Count == 0)
+            {
+                continue;
+            }
+            var doc = modified.GetDocument(documentId);
+            var tree = doc is null ? null : await doc.GetSyntaxTreeAsync(ct);
+            var semantic = doc is null ? null : await doc.GetSemanticModelAsync(ct);
+            if (tree is null || semantic is null)
+            {
+                continue;
+            }
+            var root = await tree.GetRootAsync(ct);
+            var applied = appliedByDocument.TryGetValue(documentId, out var ap) ? ap : [];
+            applied.Sort();
+            var idx = applied.IndexOf(decls[0]);
+            var declShifted = idx >= 0 ? decls[0] + delta * idx : decls[0];
+            if (declShifted < 0 || declShifted >= root.Span.Length)
+            {
+                continue;
+            }
+            var declToken = root.FindToken(declShifted);
+            if (declToken.Parent is null)
+            {
+                continue;
+            }
+            renamed = semantic.GetDeclaredSymbol(declToken.Parent, ct);
+            if (renamed is not null)
+            {
+                break;
+            }
+        }
+        if (renamed is null)
+        {
+            return violations; // якорь не разрешился — rename не блокируем
+        }
+
+        foreach (var (documentId, applied) in appliedByDocument)
+        {
+            if (applied.Count == 0)
+            {
+                continue;
+            }
+            var document = modified.GetDocument(documentId);
+            if (document is null)
+            {
+                continue;
+            }
+            var tree = await document.GetSyntaxTreeAsync(ct);
+            var semantic = await document.GetSemanticModelAsync(ct);
+            if (tree is null || semantic is null)
+            {
+                continue;
+            }
+            var root = await tree.GetRootAsync(ct);
+            applied.Sort();
+            var decls = declPositions.TryGetValue(documentId, out var d) ? d : [];
+            var exempt = exemptPositions.TryGetValue(documentId, out var e) ? e : null;
+            for (var i = 0; i < applied.Count; i++)
+            {
+                var pos = applied[i];
+                if (decls.Contains(pos))
+                {
+                    continue; // декларация — якорь
+                }
+                if (exempt is not null && exempt.Contains(pos))
+                {
+                    continue; // имя конструктора/деструктора
+                }
+                var shifted = pos + delta * i;
+                if (shifted < 0 || shifted >= root.Span.Length)
+                {
+                    continue;
+                }
+                var token = root.FindToken(shifted);
+                if (token.Span.Start != shifted || token.Parent is null)
+                {
+                    continue;
+                }
+                var bound = semantic.GetSymbolInfo(token.Parent, ct).Symbol;
+                if (bound is null)
+                {
+                    continue; // не резолвится — реальный сломает DiffErrors
+                }
+                if (!SameSymbol(bound, renamed))
+                {
+                    violations.Add($"{name} → {bound.ToDisplayString()}");
+                }
+            }
+        }
+        return violations;
+    }
+
+    private static bool SameSymbol(ISymbol a, ISymbol b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+        if (SymbolEqualityComparer.Default.Equals(a, b))
+        {
+            return true;
+        }
+        // Cross-compilation (разные проекты): kind + display-имя.
+        var kindA = a.Kind;
+        var kindB = b.Kind;
+        return kindA == kindB
+            && string.Equals(a.ToDisplayString(), b.ToDisplayString(), StringComparison.Ordinal);
     }
 
     /// <summary>

@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Text;
 using Shoggoth.Core.Roslyn;
@@ -246,5 +247,84 @@ public sealed class RoslynRenameCoreTests
 
         Assert.NotNull(outcome.Error);
         Assert.Contains("not found", outcome.Error);
+    }
+
+    // ── Аудит #138: привязка ссылок после rename ────────────────────────────
+
+    /// <summary>Компилирует проект солюшена (как библиотеку) и вызывает Consumer.Use(3) — результат метода.</summary>
+    private static async Task<int> InvokeUseAsync(Solution solution)
+    {
+        var project = solution.Projects.First();
+        var compilation = await project.GetCompilationAsync();
+        Assert.NotNull(compilation);
+        compilation = compilation!.WithOptions(
+            compilation.Options.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        using var ms = new MemoryStream();
+        var emit = compilation.Emit(ms);
+        Assert.True(emit.Success, string.Join("\n", emit.Diagnostics));
+        ms.Seek(0, SeekOrigin.Begin);
+        var assembly = Assembly.Load(ms.ToArray());
+        var type = assembly.GetType("Consumer");
+        Assert.NotNull(type);
+        var method = type!.GetMethod("Use");
+        Assert.NotNull(method);
+        return (int)method!.Invoke(null, [3])!;
+    }
+
+    [Fact]
+    public async Task Rename_FieldToParameterName_Rejected_BindingChanged()
+    {
+        // Аудит #138: rename поля Cost → extra, когда в методе есть параметр extra.
+        // Ссылка «перехватывается» параметром: `Cost + extra` → `extra + extra`, где
+        // оба операнда — параметр. Компилятор ошибок не показывает, но результат
+        // метода меняется (Use(3): 13 → 6). До фикса тулза принимала это и рапортовала
+        // «diagnostics: clean». Теперь rename отклоняется.
+        const string src =
+            "public class Consumer\n{\n    private const int Cost = 10;\n    public static int Use(int extra) => Cost + extra;\n}";
+        var (_, solution) = CreateWorkspace(src, "public class Other { }");
+
+        Assert.Equal(13, await InvokeUseAsync(solution)); // до: Use(3) == 13
+
+        var outcome = await RoslynRenameCore.ApplyAsync(solution, "Cost", "extra", null, null, TestRoot, CancellationToken.None);
+
+        Assert.NotNull(outcome.Error); // после: отклонено, ничего не меняется
+        Assert.Contains("Rename rejected", outcome.Error);
+        Assert.Null(outcome.ChangedFiles);
+    }
+
+    [Fact]
+    public async Task Rename_FieldToNonColliding_KeepsSemantics()
+    {
+        // Контроль #138: rename Cost → Price (коллизии нет) — проходит, ссылка по-прежнему
+        // указывает на поле, результат метода не меняется (Use(3) == 10 + 3 == 13).
+        const string src =
+            "public class Consumer\n{\n    private const int Cost = 10;\n    public static int Use(int extra) => Cost + extra;\n}";
+        var (_, solution) = CreateWorkspace(src, "public class Other { }");
+
+        var outcome = await RoslynRenameCore.ApplyAsync(solution, "Cost", "Price", null, null, TestRoot, CancellationToken.None);
+
+        Assert.Null(outcome.Error);
+        var text = await DocumentTextAsync(outcome.Modified!, "A.cs");
+        Assert.Contains("private const int Price = 10;", text);
+        Assert.Contains("Price + extra", text);
+        Assert.Equal(13, await InvokeUseAsync(outcome.Modified!));
+    }
+
+    [Fact]
+    public async Task Rename_FieldToCollidingName_QualifiedReference_Allowed()
+    {
+        // Аудит #138 (страховка от ложных отказов): rename Cost → extra, когда в методе
+        // есть параметр extra, но ссылка квалифицирована (Consumer.Cost) — `Consumer.extra`
+        // по-прежнему указывает на поле (квалификатор типа исключает параметр). Привязка
+        // сохранена, rename проходит.
+        const string src =
+            "public class Consumer\n{\n    private const int Cost = 10;\n    public static int Use(int extra) => Consumer.Cost + extra;\n}";
+        var (_, solution) = CreateWorkspace(src, "public class Other { }");
+
+        var outcome = await RoslynRenameCore.ApplyAsync(solution, "Cost", "extra", null, null, TestRoot, CancellationToken.None);
+
+        Assert.Null(outcome.Error);
+        var text = await DocumentTextAsync(outcome.Modified!, "A.cs");
+        Assert.Contains("Consumer.extra + extra", text);
     }
 }

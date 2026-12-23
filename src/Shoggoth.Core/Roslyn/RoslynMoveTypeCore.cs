@@ -119,12 +119,14 @@ internal static class RoslynMoveTypeCore
             return new Outcome { Error = $"'{typeName}' is partial — v1 moves whole types; move all parts together" };
         }
 
-        // ToString(), а не GetText(): у имени namespace в «namespace Ns1\n{» к
-        // токену приклеен trailing trivia (перенос), GetText() его тащит.
-        var oldNamespace = typeNode.Ancestors()
-            .OfType<NamespaceDeclarationSyntax>().FirstOrDefault()?.Name.ToString()
-            ?? typeNode.Ancestors()
-            .OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault()?.Name.ToString();
+        // Аудит #140: полное имя namespace берём из символа (ContainingNamespace), а не
+        // из ближайшего синтаксического namespace — для вложенных «namespace Outer {
+        // namespace Inner {» последний вернул бы только «Inner», и после переноса полное
+        // имя типа изменилось бы (Outer.Inner.Foo → Inner.Foo). ContainingNamespace
+        // учитывает все уровни вложенности; глобальное пространство → null.
+        var oldNamespace = type.ContainingNamespace is null or { IsGlobalNamespace: true }
+            ? null
+            : type.ContainingNamespace.ToDisplayString();
         var targetNamespace = string.IsNullOrWhiteSpace(newNamespace) ? oldNamespace : newNamespace;
 
         // 3. Цели: новый файл / тот же файл.
@@ -211,7 +213,7 @@ internal static class RoslynMoveTypeCore
         var oldUsages = usagesByDocument.TryGetValue(oldDocumentId, out var ol) ? ol.Count : 0;
         if (oldUsages > 0)
         {
-            finalOldText = UpdateReferences(finalOldText, oldNamespace, targetNamespace, typeName);
+            finalOldText = UpdateReferences(finalOldText, oldNamespace, targetNamespace, typeName, GetNonCodeSpans(finalOldText));
         }
         fileWrites[oldFilePath] = finalOldText;
         changedFiles.Add((oldFilePath, oldUsages > 0 ? "type removed; references updated" : "type removed"));
@@ -230,7 +232,7 @@ internal static class RoslynMoveTypeCore
             var document = solution.GetDocument(documentId)!;
             var path = DocKey(document, root);
             var text = (await document.GetTextAsync(ct)).ToString();
-            var updated = UpdateReferences(text, oldNamespace, targetNamespace, typeName);
+            var updated = UpdateReferences(text, oldNamespace, targetNamespace, typeName, GetNonCodeSpans(text));
             fileWrites[path] = updated;
             changedFiles.Add((path, oldNamespace is not null
                 ? "qualified names rewritten"
@@ -309,12 +311,15 @@ internal static class RoslynMoveTypeCore
     /// <summary>
     /// Обновление ссылок в тексте документа: квалификаторы OldNs.Type → NewNs.Type
     /// (с проверкой границ) + using NewNs для неквалифицированных ссылок.
+    /// <paramref name="protectedSpans"/> —.span'ы литералов и комментариев (аудит
+    /// #139): замены и поиск using/namespace их не трогают.
     /// </summary>
-    private static string UpdateReferences(string text, string? oldNamespace, string? targetNamespace, string typeName)
+    private static string UpdateReferences(
+        string text, string? oldNamespace, string? targetNamespace, string typeName, List<TextSpan> protectedSpans)
     {
         if (oldNamespace is not null && targetNamespace is not null && oldNamespace != targetNamespace)
         {
-            text = ReplaceQualified(text, $"{oldNamespace}.{typeName}", $"{targetNamespace}.{typeName}");
+            text = ReplaceQualified(text, $"{oldNamespace}.{typeName}", $"{targetNamespace}.{typeName}", protectedSpans);
         }
         if (targetNamespace is null)
         {
@@ -322,16 +327,22 @@ internal static class RoslynMoveTypeCore
         }
         var usingDirective = $"using {targetNamespace};";
         var hasUsing = text.Contains(usingDirective, StringComparison.Ordinal);
-        var inNamespace = HasNamespaceDeclaration(text, targetNamespace);
+        var inNamespace = HasNamespaceDeclaration(text, targetNamespace, protectedSpans);
         if (hasUsing || inNamespace)
         {
             return text;
         }
-        // Вставка после последнего using (или в начало файла).
+        // Вставка после последнего using (или в начало файла). «using » внутри
+        // литерала/комментария — не директива (аудит #139).
         var lastUsingEnd = -1;
         int index = 0;
         while ((index = text.IndexOf("using ", index, StringComparison.Ordinal)) >= 0)
         {
+            if (IsInsideAny(protectedSpans, index, "using ".Length))
+            {
+                index += "using ".Length;
+                continue;
+            }
             var semi = text.IndexOf(';', index);
             if (semi < 0)
             {
@@ -358,13 +369,19 @@ internal static class RoslynMoveTypeCore
     /// «namespace Ns» встречается внутри «namespace NsExtended» — using не
     /// вставился бы, и неквалифицированные ссылки не скомпилировались бы.
     /// Идентификатор читается до не-идентификатора («\n», «;», «{», пробел).
+    /// Вхождения внутри литералов/комментариев игнорируются (аудит #139).
     /// </summary>
-    private static bool HasNamespaceDeclaration(string text, string ns)
+    private static bool HasNamespaceDeclaration(string text, string ns, List<TextSpan> protectedSpans)
     {
         const string keyword = "namespace ";
         var index = 0;
         while ((index = text.IndexOf(keyword, index, StringComparison.Ordinal)) >= 0)
         {
+            if (IsInsideAny(protectedSpans, index, keyword.Length))
+            {
+                index += keyword.Length;
+                continue;
+            }
             var start = index + keyword.Length;
             var end = start;
             while (end < text.Length &&
@@ -382,28 +399,100 @@ internal static class RoslynMoveTypeCore
         return false;
     }
 
-    private static string ReplaceQualified(string text, string oldQualified, string newQualified)
+    private static string ReplaceQualified(
+        string text, string oldQualified, string newQualified, List<TextSpan> protectedSpans)
     {
-        var result = text;
-        int index = 0;
-        while ((index = result.IndexOf(oldQualified, index, StringComparison.Ordinal)) >= 0)
+        // Сначала собираем ВСЕ валидные позиции совпадений (на исходном тексте),
+        // исключая попадания в защищённые span'ы (литералы/комментарии — аудит
+        // #139), затем заменяем с конца — позиции не сдвигаются.
+        var matches = new List<int>();
+        var index = 0;
+        while ((index = text.IndexOf(oldQualified, index, StringComparison.Ordinal)) >= 0)
         {
             var beforeOk = index == 0
-                || !(char.IsLetterOrDigit(result[index - 1]) || result[index - 1] == '_' || result[index - 1] == '.');
+                || !(char.IsLetterOrDigit(text[index - 1]) || text[index - 1] == '_' || text[index - 1] == '.');
             var after = index + oldQualified.Length;
-            var afterOk = after == result.Length
-                || !(char.IsLetterOrDigit(result[after]) || result[after] == '_' || result[after] == '.');
-            if (beforeOk && afterOk)
+            var afterOk = after == text.Length
+                || !(char.IsLetterOrDigit(text[after]) || text[after] == '_' || text[after] == '.');
+            if (beforeOk && afterOk && !IsInsideAny(protectedSpans, index, oldQualified.Length))
             {
-                result = result[..index] + newQualified + result[after..];
-                index = after + (newQualified.Length - oldQualified.Length);
+                matches.Add(index);
             }
-            else
+            index += oldQualified.Length;
+        }
+        if (matches.Count == 0)
+        {
+            return text;
+        }
+        var sb = new StringBuilder(text);
+        for (var i = matches.Count - 1; i >= 0; i--)
+        {
+            sb.Remove(matches[i], oldQualified.Length);
+            sb.Insert(matches[i], newQualified);
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Span'ы «не-кода» — строковые/символьные/raw-строковые литералы и комментарии.
+    /// Текстовые замены (аудит #139) и поиск using/namespace их не трогают:
+    /// «Old.Foo» внутри строки — это данные, а не ссылка на тип.
+    /// </summary>
+    private static List<TextSpan> GetNonCodeSpans(string text)
+    {
+        var spans = new List<TextSpan>();
+        var root = CSharpSyntaxTree.ParseText(text).GetRoot();
+        foreach (var token in root.DescendantTokens())
+        {
+            if (IsLiteralToken(token))
             {
-                index += oldQualified.Length;
+                spans.Add(token.Span);
+            }
+            foreach (var trivia in token.LeadingTrivia)
+            {
+                if (IsCommentTrivia(trivia))
+                {
+                    spans.Add(trivia.Span);
+                }
+            }
+            foreach (var trivia in token.TrailingTrivia)
+            {
+                if (IsCommentTrivia(trivia))
+                {
+                    spans.Add(trivia.Span);
+                }
             }
         }
-        return result;
+        return spans;
+    }
+
+    private static bool IsLiteralToken(SyntaxToken token) =>
+        token.IsKind(SyntaxKind.StringLiteralToken)
+        || token.IsKind(SyntaxKind.CharacterLiteralToken)
+        || token.IsKind(SyntaxKind.InterpolatedStringTextToken)
+        || token.IsKind(SyntaxKind.SingleLineRawStringLiteralToken)
+        || token.IsKind(SyntaxKind.MultiLineRawStringLiteralToken)
+        || token.IsKind(SyntaxKind.Utf8StringLiteralToken)
+        || token.IsKind(SyntaxKind.Utf8SingleLineRawStringLiteralToken)
+        || token.IsKind(SyntaxKind.Utf8MultiLineRawStringLiteralToken);
+
+    private static bool IsCommentTrivia(SyntaxTrivia trivia) =>
+        trivia.IsKind(SyntaxKind.SingleLineCommentTrivia)
+        || trivia.IsKind(SyntaxKind.MultiLineCommentTrivia)
+        || trivia.IsKind(SyntaxKind.SingleLineDocumentationCommentTrivia)
+        || trivia.IsKind(SyntaxKind.MultiLineDocumentationCommentTrivia);
+
+    private static bool IsInsideAny(List<TextSpan> spans, int start, int length)
+    {
+        var end = start + length;
+        foreach (var span in spans)
+        {
+            if (start < span.End && span.Start < end)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static async Task<List<ISymbol>> FindDeclarationsAsync(Solution solution, string name, CancellationToken ct)

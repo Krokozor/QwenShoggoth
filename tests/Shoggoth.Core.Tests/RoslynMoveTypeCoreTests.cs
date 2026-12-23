@@ -235,4 +235,89 @@ public sealed class RoslynMoveTypeCoreTests
         Assert.NotNull(outcome.Error);
         Assert.Contains("not found", outcome.Error);
     }
+
+    // ── Аудит #139: строковые литералы не трогаются ──────────────────────────
+
+    [Fact]
+    public async Task MoveType_StringLiteral_NotReplaced()
+    {
+        // Аудит #139: «Old.Foo» внутри строкового литерала — данные, а не ссылка
+        // на тип. При переносе типа литерал должен остаться нетронутым, а ссылка
+        // в коде — переписаться.
+        const string a = "namespace Old\n{\n    public class Foo\n    {\n        public int Get() => 5;\n    }\n}";
+        const string b = "public class Consumer\n{\n    public static string Use() => \"Old.Foo\" + new Old.Foo().Get();\n}";
+        var (_, solution) = CreateWorkspace(("Source.cs", a), ("Consumer.cs", b));
+
+        var outcome = await RoslynMoveTypeCore.ApplyAsync(solution, "Foo", null, "Moved.cs", "Modern", TestRoot, CancellationToken.None);
+
+        Assert.Null(outcome.Error);
+        var textB = await DocumentTextAsync(outcome.Modified!, "Consumer.cs");
+        Assert.Contains("\"Old.Foo\"", textB);      // литерал цел
+        Assert.Contains("new Modern.Foo()", textB); // ссылка переписана
+    }
+
+    [Fact]
+    public async Task MoveType_Comment_NotReplaced()
+    {
+        // Аудит #139: комментарий — тоже не-код; «Old.Foo» внутри него не переписывается.
+        const string a = "namespace Old\n{\n    public class Foo\n    {\n    }\n}";
+        const string b = "// see Old.Foo for details\npublic class Consumer\n{\n    public Old.Foo Make() { return new Old.Foo(); }\n}";
+        var (_, solution) = CreateWorkspace(("Source.cs", a), ("Consumer.cs", b));
+
+        var outcome = await RoslynMoveTypeCore.ApplyAsync(solution, "Foo", null, "Moved.cs", "Modern", TestRoot, CancellationToken.None);
+
+        Assert.Null(outcome.Error);
+        var textB = await DocumentTextAsync(outcome.Modified!, "Consumer.cs");
+        Assert.Contains("// see Old.Foo for details", textB); // комментарий цел
+        Assert.Contains("new Modern.Foo()", textB);           // ссылка переписана
+    }
+
+    // ── Аудит #140: полное имя namespace при вложенных объявлениях ───────────
+
+    [Fact]
+    public async Task MoveType_NestedNamespace_KeepsFullName()
+    {
+        // Аудит #140: для вложенных «namespace Outer { namespace Inner {» перенос без
+        // new_namespace должен сохранить полное имя Outer.Inner.Foo (а не урезать до Inner.Foo).
+        const string a = "namespace Outer\n{\n    namespace Inner\n    {\n        public class Foo\n        {\n        }\n    }\n}";
+        var (_, solution) = CreateWorkspace(("Source.cs", a));
+
+        var outcome = await RoslynMoveTypeCore.ApplyAsync(solution, "Foo", null, "Moved.cs", null, TestRoot, CancellationToken.None);
+
+        Assert.Null(outcome.Error);
+        Assert.Equal("Outer.Inner", outcome.OldNamespace);
+        Assert.Equal("Outer.Inner", outcome.NewNamespace);
+        var textMoved = await DocumentTextAsync(outcome.Modified!, "Moved.cs");
+        Assert.Contains("Outer.Inner", textMoved);
+    }
+
+    [Fact]
+    public async Task MoveType_CompoundNamespace_KeepsFullName()
+    {
+        // Составная запись «namespace Outer.Inner {» — то же полное имя сохраняется.
+        const string a = "namespace Outer.Inner\n{\n    public class Foo\n    {\n    }\n}";
+        var (_, solution) = CreateWorkspace(("Source.cs", a));
+
+        var outcome = await RoslynMoveTypeCore.ApplyAsync(solution, "Foo", null, "Moved.cs", null, TestRoot, CancellationToken.None);
+
+        Assert.Null(outcome.Error);
+        Assert.Equal("Outer.Inner", outcome.OldNamespace);
+        var textMoved = await DocumentTextAsync(outcome.Modified!, "Moved.cs");
+        Assert.Contains("Outer.Inner", textMoved);
+    }
+
+    [Fact]
+    public async Task MoveType_FileScopedNamespace_KeepsFullName()
+    {
+        // Файловая запись «namespace Outer.Inner;» — то же полное имя сохраняется.
+        const string a = "namespace Outer.Inner;\n\npublic class Foo\n{\n}\n";
+        var (_, solution) = CreateWorkspace(("Source.cs", a));
+
+        var outcome = await RoslynMoveTypeCore.ApplyAsync(solution, "Foo", null, "Moved.cs", null, TestRoot, CancellationToken.None);
+
+        Assert.Null(outcome.Error);
+        Assert.Equal("Outer.Inner", outcome.OldNamespace);
+        var textMoved = await DocumentTextAsync(outcome.Modified!, "Moved.cs");
+        Assert.Contains("Outer.Inner", textMoved);
+    }
 }

@@ -202,7 +202,7 @@ public class BrowserConfigStoreTests : IDisposable
     }
 
     [Fact]
-    public void Update_ConcurrentPatches_BothSurvive()
+    public async Task Update_ConcurrentPatches_BothSurvive()
     {
         // #146: два параллельных Update с разными полями — чтение, мутация и
         // запись под одним гейтом, обе правки выживают (раньше Load→mutate→Save
@@ -223,7 +223,7 @@ public class BrowserConfigStoreTests : IDisposable
                 BrowserConfigStore.Update(ConfigFile, c => c.Locale = "fr-FR");
             }),
         };
-        Task.WaitAll(tasks);
+        await Task.WhenAll(tasks);
 
         var config = BrowserConfigStore.Load(ConfigFile);
 
