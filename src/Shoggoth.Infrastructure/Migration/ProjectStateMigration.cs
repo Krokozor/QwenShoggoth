@@ -47,7 +47,9 @@ public static class ProjectStateMigration
         // Голый workspaces/ не триггер миграции, когда проектный layout уже
         // есть: в новом layout workspaces/<projectId> — каталоги проектов, а
         // не legacy-каталоги задач (R03: удаление default не должно его
-        // воскрешать).
+        // воскрешать). Но если в workspaces/ остались дети, не являющиеся id
+        // проектов или default, — миграция была прервана до переноса рабочих
+        // папок (#141): падаем в MoveLegacy и доносим остаток.
         var workspacesOnly = legacy.Count == 1
             && Path.GetFileName(legacy[0]).Equals("workspaces", StringComparison.OrdinalIgnoreCase);
         var hasProjectLayout = Directory.Exists(Path.Combine(fullData, "projects"))
@@ -56,18 +58,22 @@ public static class ProjectStateMigration
         // R03 + здоровый layout: переносить нечего — и отчёт о пропущенных
         // печатать нечем. Иначе КАЖДЫЙ старт хоста спамит варнингами на все
         // хостовые записи корня data (browser-profile, notifications.json, …),
-        // хотя миграция не делает ничего. Выходим ДО отчёта.
-        if (workspacesOnly && hasProjectLayout)
+        // хотя миграция не делает ничего. Выходим ДО отчёта. Здоровый layout —
+        // дети workspaces только из id проектов; отсутствующий projects.json
+        // здесь не признак незавершённой миграции (это потерянный кэш —
+        // EnsureCache его перестроит), а вот legacy-дети в workspaces — да.
+        if (workspacesOnly && hasProjectLayout && !HasLegacyWorkspaces(fullData))
         {
-            EnsureFreshDefaultProject(fullData);
             EnsureCache(fullData);
             return;
         }
 
         ReportSkippedEntries(fullData, log);
 
-        // Без layout workspaces/<task> — прежний формат, переносим.
-        if (legacy.Count > 0 && (!workspacesOnly || !hasProjectLayout))
+        // Без layout workspaces/<task> — прежний формат, переносим. Здоровый
+        // workspaces-only layout уже обработан ранним выходом выше, поэтому
+        // здесь достаточно legacy.Count > 0.
+        if (legacy.Count > 0)
         {
             MoveLegacy(fullData, legacy, reposFile, log);
         }
@@ -237,6 +243,36 @@ public static class ProjectStateMigration
         return new HashSet<string>(
             Directory.EnumerateDirectories(projectsDir).Select(dir => Path.GetFileName(dir)!),
             StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// #141: есть ли в workspaces/ дети, не являющиеся id проектов или default?
+    /// Да — в каталоге остались legacy-папки задач, значит миграция была
+    /// прервана до переноса рабочих папок и её нужно продолжить (MoveLegacy).
+    /// Нет (пусто либо только каталоги проектов) — layout здоров (R03).
+    /// </summary>
+    private static bool HasLegacyWorkspaces(string fullData)
+    {
+        var workspacesDir = Path.Combine(fullData, "workspaces");
+        if (!Directory.Exists(workspacesDir))
+        {
+            return false;
+        }
+
+        var projectIds = ProjectIds(fullData);
+        foreach (var child in Directory.EnumerateFileSystemEntries(workspacesDir))
+        {
+            var name = Path.GetFileName(child);
+            if (name.Equals(DefaultProjectId, StringComparison.OrdinalIgnoreCase)
+                || projectIds.Contains(name))
+            {
+                continue; // каталог проекта НОВОГО layout — не legacy
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>Чистая установка (нет legacy, нет проектов): создать default.</summary>

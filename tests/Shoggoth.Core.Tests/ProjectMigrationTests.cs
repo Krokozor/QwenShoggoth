@@ -378,6 +378,65 @@ public class ProjectMigrationTests : IDisposable
     }
 
     [Fact]
+    public void Migrate_DeletedLastProject_NotResurrected()
+    {
+        // #142: инициализированное хранилище с нулём проектов (projects.json=[],
+        // projects/ пуст) — легальное состояние после удаления последнего
+        // проекта. Рестарт не должен воскрешать default. Раньше пустая папка
+        // workspaces/ приводила к пересозданию default (поведение зависело
+        // от наличия папки).
+        Directory.CreateDirectory(Path.Combine(_dataDir, "projects"));
+        Directory.CreateDirectory(Path.Combine(_dataDir, "workspaces"));
+        File.WriteAllText(Path.Combine(_dataDir, "projects.json"), "[]");
+
+        ProjectStateMigration.Migrate(_dataDir);
+
+        Assert.Empty(Store().LoadAll()); // default не воскрешён
+    }
+
+    [Fact]
+    public void Migrate_DeletedLastProject_NoWorkspacesFolder_NotResurrected()
+    {
+        // #142 контроль: workspaces/ тоже убрана — результат тот же (пустой
+        // список), поведение больше не зависит от пустой папки.
+        Directory.CreateDirectory(Path.Combine(_dataDir, "projects"));
+        File.WriteAllText(Path.Combine(_dataDir, "projects.json"), "[]");
+
+        ProjectStateMigration.Migrate(_dataDir);
+
+        Assert.Empty(Store().LoadAll());
+    }
+
+    [Fact]
+    public void Migrate_InterruptedWorkspacesMove_ResumesOnRetry()
+    {
+        // #141: миграция упала на переносе workspaces (agents уже перенесены
+        // в projects/default, но project.json/projects.json не записаны).
+        // Рестарт не должен принимать workspaces/ за здоровый layout —
+        // legacy-ворктри доносим в workspaces/default/.
+        Directory.CreateDirectory(Path.Combine(_dataDir, "agents", "agent11111"));
+        File.WriteAllText(Path.Combine(_dataDir, "agents", "agent11111", "state.json"), "{}");
+        Directory.CreateDirectory(Path.Combine(_dataDir, "workspaces", "T-1", "agent11111"));
+        File.WriteAllText(
+            Path.Combine(_dataDir, "workspaces", "T-1", "agent11111", "marker.txt"), "marker");
+
+        // Состояние после сбоя: agents перенесены, project.json/projects.json
+        // отсутствуют, workspaces/T-1 на месте.
+        Directory.CreateDirectory(Path.Combine(_dataDir, "projects", "default"));
+        Directory.Move(
+            Path.Combine(_dataDir, "agents"),
+            Path.Combine(_dataDir, "projects", "default", "agents"));
+
+        ProjectStateMigration.Migrate(_dataDir); // повтор: доносим перенос
+
+        Assert.True(File.Exists(Path.Combine(
+            _dataDir, "workspaces", "default", "T-1", "agent11111", "marker.txt")));
+        Assert.False(Directory.Exists(Path.Combine(_dataDir, "workspaces", "T-1")));
+        var project = Assert.Single(Store().LoadAll());
+        Assert.Equal("default", project.Id);
+    }
+
+    [Fact]
     public void Migrate_BareWorkspacesHealthyLayout_NoSkipReportSpam()
     {
         // Репро лавины: workspaces/<projectId> — каталог НОВОГО layout (не legacy-

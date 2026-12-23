@@ -141,6 +141,29 @@ public class ProjectRegistryTests : IDisposable
     }
 
     [Fact]
+    public async Task LoadAll_PausesInactiveProject_TurnRejected()
+    {
+        // #145: при первичной загрузке НЕактивные проекты ставятся на паузу —
+        // их supervisor не проводит ходы. Иначе продолжение после ребилда
+        // (ContinueAfterRebuildAsync) или прямой ход разбудили бы агентов
+        // спящего проекта: SetActive паузит лишь прежний активный, а при
+        // загрузке не паузит никто.
+        Seed("aaaa1111", "А", DateTimeOffset.UtcNow.AddHours(-2));
+        Seed("bbbb2222", "Б", DateTimeOffset.UtcNow.AddHours(-1));
+
+        _registry.LoadAll(); // активен Б, А — на паузе
+
+        var a = _registry.Containers.Single(c => c.Project.Id == "aaaa1111");
+        var agentId = a.Supervisor.Spawn(DefaultProfiles.Worker, "Воркер");
+        _llm.EnqueueText("не должен выполниться");
+
+        var outcome = await a.Supervisor.RunTurnAsync(agentId);
+
+        Assert.True(outcome.Canceled); // приостановленный проект — ход отклонён
+        Assert.Empty(_llm.Requests);   // запроса к модели нет
+    }
+
+    [Fact]
     public void Create_SpawnsDirector_BecomesActive()
     {
         Seed("aaaa1111", "Первый", DateTimeOffset.UtcNow.AddHours(-1));

@@ -390,6 +390,13 @@ public sealed class AgentSupervisor
     private readonly ConcurrentDictionary<AgentId, CancellationTokenSource> _turnCts = new();
     private volatile bool _paused;
 
+    // #145: продолжение хода после ребилда (T-17), отложенное пока проект на
+    // паузе. Маркер потребляется хостом до ContinueAfterRebuildAsync, поэтому
+    // «пропустить» нельзя — запоминаем агента и проводим ход в Resume
+    // (активация проекта). Пишется/чистится под _deferredGate.
+    private readonly object _deferredGate = new();
+    private AgentId? _deferredContinueAfterRebuild;
+
     /// <summary>
     /// Глобальные приоритеты серверов (SERVER_PREFERENCE): хвост цепочки
     /// «нода → профиль → глобал → авто». Ставится из Program.cs
@@ -1701,7 +1708,10 @@ public sealed class AgentSupervisor
                 var route = _finalTextRouter.Route(
                     session,
                     outcome.FinalText!,
-                    isUserTurn: !hasNonHumanSource);
+                    isUserTurn: !hasNonHumanSource,
+                    // #136: результат текущего хода — для строки отправителя в блоке
+                    // статуса (LastError обновится только в finally, после маршрутизации).
+                    senderDiagnostic: outcome.Error ?? turnWarning);
 
                 // SLOT_LIFETIME: слот держим ТОЛЬКО когда ответ ушёл человеку, а
                 // отчитываться ещё есть кому (воркер/менеджер с живым спавнером) —
@@ -1972,9 +1982,28 @@ public sealed class AgentSupervisor
     /// хост (Program.cs) вызывает это при старте и проводит continue-turn:
     /// модель получает разговор as-is (tool-результат rebuild уже записан) и
     /// продолжает работу — рестарт не точка паузы. Busy/мёртвый → тихий пропуск.
+    /// Проект на паузе (#145) → продолжение откладывается до Resume: маркер уже
+    /// потреблён хостом, а приостановленный проект не должен занимать слоты.
     /// </summary>
     public async Task ContinueAfterRebuildAsync(AgentId id, CancellationToken cancellationToken = default)
     {
+        // Проверка _paused и запись отложенного — под одним _deferredGate:
+        // иначе Resume успел бы между проверкой и записью (проект уже
+        // возобновлён, а маркер записан после разбора Resume) — продолжение
+        // потерялось бы. Атомарность закрывает гонку «отложенный ход × Resume».
+        lock (_deferredGate)
+        {
+            if (_paused)
+            {
+                // Приостановленный проект не проводит ход (PROJECTS.md: агенты
+                // спят, слоты не потребляются). Маркер continue.request хост уже
+                // съел (TakeContinueRequest), поэтому не теряем продолжение:
+                // запоминаем агента и проведём ход в Resume при активации.
+                _deferredContinueAfterRebuild = id;
+                return;
+            }
+        }
+
         try
         {
             // Если ход уже идёт (кто-то разбудил раньше) — RunTurnAsync вернёт
@@ -2018,7 +2047,28 @@ public sealed class AgentSupervisor
             session.TakeHeldSlot()?.Release();
     }
 
-    internal void Resume() => _paused = false;
+    internal void Resume()
+    {
+        // #145: проект возобновлён — проводим отложенное на паузе продолжение
+        // хода после ребилда (T-17). Асинхронно: Resume вызывается под локом
+        // wake-цикла (StartWakeLoop), а ход — долгая операция.
+        // Снятие паузы и забор отложенного — под одним _deferredGate (атомарно
+        // относительно проверки в ContinueAfterRebuildAsync). Отложенный ход
+        // сам перепроверит _paused (теперь false), а TryBeginTurn защитит от
+        // параллельного хода.
+        AgentId? deferred;
+        lock (_deferredGate)
+        {
+            _paused = false;
+            deferred = _deferredContinueAfterRebuild;
+            _deferredContinueAfterRebuild = null;
+        }
+
+        if (deferred is { } id)
+        {
+            _ = Task.Run(() => ContinueAfterRebuildAsync(id));
+        }
+    }
 
     /// <summary>
     /// Отменить ВСЕ идущие ходы (пауза проекта, PROJECTS.md): семантика
@@ -2131,6 +2181,58 @@ public sealed class AgentSupervisor
     }
 
     /// <summary>
+    /// #144: восполняет результаты tool_call в прерванной истории. Если у
+    /// ПОСЛЕДНЕГО assistant-сообщения с вызовами нет tool-ответов на часть из
+    /// них (история оборвалась посреди хода — FlushAllHistory во время тулза или
+    /// жёсткое завершение процесса), дописывает синтетический Tool-ответ на
+    /// каждый незакрытый вызов. Разговор остаётся well-formed для следующего
+    /// запроса (сервер не отвергнет tool_call без tool-ответа), тулзы НЕ
+    /// переисполняются. Вызывается под RestoreSessions до создания сессии.
+    /// </summary>
+    private static void RepairUnclosedToolCalls(List<ChatMessage> conversation)
+    {
+        // Незакрытым может быть только ПОСЛЕДНЕЕ assistant с вызовами: предыдущие
+        // закрыты своими tool-ответами (иначе история сломалась бы раньше).
+        var lastAssistant = conversation.LastOrDefault(m =>
+            m.Role == ChatRole.Assistant && m.ToolCalls.Count > 0);
+        if (lastAssistant is null)
+        {
+            return;
+        }
+
+        // Вызовы, уже получившие ответ (id уникальны, поэтому tool-ответ на
+        // вызов может стоять только после самого assistant-сообщения).
+        var answered = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var message in conversation)
+        {
+            if (message.Role == ChatRole.Tool && message.ToolCallId is { } callId)
+            {
+                answered.Add(callId);
+            }
+        }
+
+        const string placeholder = "(результат неизвестен — вызов прерван остановкой хоста)";
+        var nextId = conversation.Count > 0 ? conversation.Max(m => m.Id) + 1 : 1;
+        foreach (var call in lastAssistant.ToolCalls)
+        {
+            if (call.Id is null || answered.Contains(call.Id))
+            {
+                continue;
+            }
+
+            conversation.Add(new ChatMessage
+            {
+                Id = nextId++,
+                Role = ChatRole.Tool,
+                ToolCallId = call.Id,
+                Content = placeholder,
+                Evidence = new(1, CallOutcome.Canceled, placeholder.Length, placeholder.Length),
+                Timestamp = DateTimeOffset.UtcNow,
+            });
+        }
+    }
+
+    /// <summary>
     /// Восстановление сессий после рестарта (DESIGN.md §8.3): state.json → сессии,
     /// history.jsonl → разговоры, inbox.jsonl → inbox. Running → Idle (сирота
     /// сбрасывается). Профили должны быть зарегистрированы ДО вызова.
@@ -2206,6 +2308,14 @@ public sealed class AgentSupervisor
                 });
                 persistedCount = 0;
             }
+
+            // #144: история, прерванная внутри инструмента (FlushAllHistory во
+            // время вызова или жёсткое завершение процесса), обрывается на
+            // assistant(tool_calls) без результатов. AgentLoop отправляет
+            // разговор в запрос как есть — сервер отверг бы tool_call без
+            // tool-ответа. Восполняем пропуск синтетическими ответами (без
+            // повторного исполнения тулзов): исход явно помечен неизвестным.
+            RepairUnclosedToolCalls(conversation);
 
             var session = new AgentSession
             {

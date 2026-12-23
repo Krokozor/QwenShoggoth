@@ -166,6 +166,48 @@ public class FinalTextRouterTests : IDisposable
     }
 
     [Fact]
+    public void Route_SenderLine_UsesCurrentTurnDiagnostic_NotStaleLastError()
+    {
+        // #136: строка статуса ОТПРАВИТЕЛЯ берёт результат текущего хода
+        // (senderDiagnostic), а не устаревший session.LastError — иначе новый
+        // успешный отчёт нёс бы ОШИБКУ прошлого хода. Остальные подчинённые
+        // сохраняют свои ошибки.
+        var director = NewSession("Dir");
+        var worker = NewSession("W1", spawnedBy: director.Agent.Id);
+        var other = NewSession("W2", spawnedBy: director.Agent.Id);
+        worker.LastError = "ошибка прошлого хода"; // устарела (отправитель)
+        other.LastError = "ошибка другого";        // должна остаться
+
+        // Текущий ход воркера чистый (ошибки/предупреждений нет) → senderDiagnostic = null.
+        _router.Route(worker, "отчёт", isUserTurn: false, senderDiagnostic: null);
+
+        var message = Assert.Single(director.Inbox);
+        // Отправитель (W1): свежий отчёт, без устаревшей ОШИБКИ.
+        Assert.Contains("отчёт: отчёт", message.Text);
+        Assert.DoesNotContain("ошибка прошлого хода", message.Text);
+        // Другой подчинённый (W2): его ошибка сохранена.
+        Assert.Contains("ошибка другого", message.Text);
+    }
+
+    [Fact]
+    public void Route_SenderLine_ShowsCurrentTurnDiagnostic_WhenPresent()
+    {
+        // Предупреждение текущего хода видно в строке отправителя (вместо
+        // устаревшего LastError) — результат хода не теряется.
+        var director = NewSession("Dir");
+        var worker = NewSession("W1", spawnedBy: director.Agent.Id);
+        worker.LastError = "старая";
+
+        _router.Route(
+            worker, "отчёт", isUserTurn: false,
+            senderDiagnostic: "предупреждение текущего хода");
+
+        var message = Assert.Single(director.Inbox);
+        Assert.Contains("предупреждение текущего хода", message.Text);
+        Assert.DoesNotContain("старая", message.Text);
+    }
+
+    [Fact]
     public void AttentionSignal_RecordedWhenNoActiveDescendant()
     {
         var director = NewSession("Dir");

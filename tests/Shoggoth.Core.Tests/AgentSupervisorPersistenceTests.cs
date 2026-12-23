@@ -225,6 +225,92 @@ public class AgentSupervisorPersistenceTests : IDisposable
     }
 
     [Fact]
+    public void RestoreSessions_RepairUnclosedToolCalls_AppendsSyntheticResponses()
+    {
+        // #144: история, прерванная внутри инструмента (FlushAllHistory во время
+        // вызова или жёсткое завершение процесса), обрывается на
+        // assistant(tool_calls) без результатов. Восстановление восполняет пропуск
+        // синтетическими tool-ответами — разговор well-formed для следующего
+        // запроса, тулз НЕ переисполняется.
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "Worker-1");
+
+        _agentStore.SaveHistory(id.Value,
+        [
+            new ChatMessage { Id = 1, Role = ChatRole.System, Content = "sys" },
+            new ChatMessage { Id = 2, Role = ChatRole.User, Content = "задача" },
+            new ChatMessage
+            {
+                Id = 3,
+                Role = ChatRole.Assistant,
+                Content = "",
+                ToolCalls = [new ToolCall { Id = "call_hold", Name = "hold", ArgumentsJson = "{}" }],
+            },
+        ]);
+
+        var restarted = CreateSupervisor();
+        restarted.RestoreSessions();
+
+        var session = restarted.GetSession(id);
+        var tool = Assert.Single(session.Conversation, m => m.Role == ChatRole.Tool);
+        Assert.Equal("call_hold", tool.ToolCallId);
+        Assert.Contains("результат неизвестен", tool.Content);
+    }
+
+    [Fact]
+    public void RestoreSessions_ClosedToolCalls_NoSyntheticResponses()
+    {
+        // Контроль: корректная история (все вызовы получены) — восстановление
+        // ничего не дописывает.
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "Worker-1");
+
+        _agentStore.SaveHistory(id.Value,
+        [
+            new ChatMessage { Id = 1, Role = ChatRole.System, Content = "sys" },
+            new ChatMessage { Id = 2, Role = ChatRole.User, Content = "задача" },
+            new ChatMessage
+            {
+                Id = 3,
+                Role = ChatRole.Assistant,
+                Content = "",
+                ToolCalls = [new ToolCall { Id = "call_1", Name = "hold", ArgumentsJson = "{}" }],
+            },
+            new ChatMessage { Id = 4, Role = ChatRole.Tool, Content = "ок", ToolCallId = "call_1" },
+        ]);
+
+        var restarted = CreateSupervisor();
+        restarted.RestoreSessions();
+
+        var session = restarted.GetSession(id);
+        Assert.Single(session.Conversation, m => m.Role == ChatRole.Tool); // только настоящий
+    }
+
+    [Fact]
+    public async Task ContinueAfterRebuild_WhenPaused_DeferredUntilResume()
+    {
+        // #145: проект на паузе — продолжение после ребилда НЕ проводит ход
+        // (nil-запроса к модели), а откладывается до Resume (активации). Маркер
+        // уже потреблён хостом, а спящий проект не должен занимать слоты.
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "Worker-1");
+        supervisor.Pause();
+        _llm.EnqueueText("продолжение");
+
+        await supervisor.ContinueAfterRebuildAsync(id);
+        Assert.Empty(_llm.Requests); // ход не проведён
+
+        supervisor.Resume(); // активация: отложенное продолжение проводит ход ровно один раз
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (_llm.Requests.Count == 0 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(20);
+        }
+
+        Assert.Single(_llm.Requests);
+    }
+
+    [Fact]
     public void FinalAnswerToUser_PersistsAndRestores()
     {
         // DIRECTOR_PROTOCOL волна 2: тогл «кому уходит ответ» персистится

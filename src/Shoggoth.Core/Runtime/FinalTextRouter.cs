@@ -76,10 +76,19 @@ public sealed class FinalTextRouter
     /// <paramref name="isUserTurn"/> — юзер-ход (весь батч human или пустой):
     /// тогда тогл «Юзер» оставляет текст в чате; автономный ход — всегда
     /// спавнеру (тогл игнорируется, DIRECTOR_PROTOCOL волна 2).
+    /// <paramref name="senderDiagnostic"/> — результат ТЕКУЩЕГО хода отправителя
+    /// (его ошибка/предупреждение). Блок статуса подчинённых собирается до того,
+    /// как супервайзер запишет его в <c>session.LastError</c> (в finally), поэтому
+    /// для строки отправителя берём этот аргумент, а не устаревший <c>LastError</c>
+    /// (аудит #136: иначе новый успешный отчёт нёс бы ОШИБКУ прошлого хода).
     /// </summary>
     /// <returns>Куда ушёл текст — для решения об удержании/освобождении слота
     /// (SLOT_LIFETIME): только <see cref="FinalTextRoute.AnsweredHuman"/> держит слот.</returns>
-    public FinalTextRoute Route(AgentSession session, string text, bool isUserTurn)
+    public FinalTextRoute Route(
+        AgentSession session,
+        string text,
+        bool isUserTurn,
+        string? senderDiagnostic = null)
     {
         session.LastReport = text;
         var actor = Actors.Agent(session.Agent.Id.Value);
@@ -140,7 +149,7 @@ public sealed class FinalTextRouter
         // Статус подчинённых — в конец отчёта (DIRECTOR_PROTOCOL): получатель
         // (директор/менеджер) видит состояние всей команды и может переиспользовать
         // или убить лишнего, не вызывая list_agents на каждый отчёт.
-        var statusBlock = BuildSubordinateStatus(spawner);
+        var statusBlock = BuildSubordinateStatus(spawner, session.Agent.Id, senderDiagnostic);
         var reportText = statusBlock.Length == 0 ? text : text + "\n\n" + statusBlock;
 
         // CHAT_STYLE_EDGES: отчёт наверх — связь «подчиненный → директор» для
@@ -219,7 +228,10 @@ public sealed class FinalTextRouter
     /// отчёт и ошибки — и может переиспользовать или убить лишнего. Пустая строка —
     /// подчинённых нет.
     /// </summary>
-    private string BuildSubordinateStatus(AgentId recipient)
+    /// <param name="senderId">Отправитель отчёта: его строка статуса берётся из
+    /// результата текущего хода (<paramref name="senderDiagnostic"/>), а не из
+    /// устаревшего <c>LastError</c> сессии (аудит #136).</param>
+    private string BuildSubordinateStatus(AgentId recipient, AgentId senderId, string? senderDiagnostic)
     {
         // BFS по поддереву SpawnedBy (иерархия вкладывается: директор →
         // менеджер → воркеры). visited страхует от цикла.
@@ -235,7 +247,8 @@ public sealed class FinalTextRouter
             {
                 if (session.Agent.SpawnedBy == current && visited.Add(session.Agent.Id))
                 {
-                    lines.Add(FormatSubordinateLine(session));
+                    var error = session.Agent.Id == senderId ? senderDiagnostic : session.LastError;
+                    lines.Add(FormatSubordinateLine(session, error));
                     queue.Enqueue(session.Agent.Id);
                 }
             }
@@ -251,7 +264,7 @@ public sealed class FinalTextRouter
     }
 
     /// <summary>Строка статуса одного подчинённого: имя, id, состояние, отчёт, ошибка.</summary>
-    private static string FormatSubordinateLine(AgentSession session)
+    private static string FormatSubordinateLine(AgentSession session, string? error)
     {
         var agent = session.Agent;
         var line = $"- {agent.Name} ({agent.Id.Value}): {agent.State}";
@@ -260,9 +273,9 @@ public sealed class FinalTextRouter
             line += $", отчёт: {TruncateText(report, 80)}";
         }
 
-        if (session.LastError is { } error)
+        if (error is { } err)
         {
-            line += $", ОШИБКА: {TruncateText(error, 80)}";
+            line += $", ОШИБКА: {TruncateText(err, 80)}";
         }
 
         return line;

@@ -94,6 +94,23 @@ public sealed class ProjectRegistry
                 .First();
 
             _active = active;
+
+            // #145: синхронизировать состояние исполнителей с индексом — все
+            // НЕактивные проекты ставим на паузу (их supervisor'ы получают
+            // _paused). Иначе продолжение после ребилда
+            // (ContinueAfterRebuildAsync) или прямой ход разбудят агентов
+            // спящего проекта: SetActive паузит прежний активный, а при
+            // первичной загрузке не паузит никто. На загрузке Pause безопасен:
+            // wake-цикла и ходов ещё нет, OnPaused видит пустые сессии
+            // (RestoreSessions впереди).
+            foreach (var container in _containers.Values)
+            {
+                if (!ReferenceEquals(container, active))
+                {
+                    container.Pause();
+                }
+            }
+
             PersistStatuses(active.Project.Id);
             return _containers.Count;
         }

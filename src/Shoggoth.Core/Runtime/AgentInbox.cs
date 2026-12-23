@@ -242,8 +242,14 @@ public sealed class AgentInbox
                 message = message with { Text = AppendPinnedFiles(message.Text) };
             }
 
-            session.Inbox.Enqueue(message with { DeliveryId = Guid.NewGuid() });
-            PersistInbox(session);
+            // Порядок из Send (аудит #137): сначала файл (источник истины),
+            // потом зеркало в памяти. При сбое записи сообщение в очередь НЕ
+            // попадает — иначе скрытая копия доживала бы до следующего
+            // PersistInbox и «доставлялась» попутно со следующим сообщением
+            // (отчёт + уведомление об ошибке директору одним ходом).
+            message = message with { DeliveryId = Guid.NewGuid() };
+            _store?.SaveInbox(target.Value, [.. session.Inbox, message]);
+            session.Inbox.Enqueue(message);
         }
 
         _raiseSessionsChanged();
