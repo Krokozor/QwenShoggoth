@@ -26,21 +26,36 @@
 > валидацией типа, чтение, отмена/ретрай/пауза); очередь/раннер/реестр —
 > внутренности подсистемы, наружу не отдаются. Постановка инпроцессно (страницы
 > KanbanV2/TaskDetailsV2, `ProjectNameTrigger`); HTTP — только чтение очереди
-> (`/api/background/jobs`). UI: вкладка «Фоновые задачи» (Settings), control-plane
-> на Dashboard (пауза/отмена/ретрай/детали джобы, live через `Changed`), статус
-> джобы на карточке (`V2KanbanBeautifyJobType.LatestForCard`). Тесты:
-> `BackgroundJobTests` (19) + `BackgroundJobsFacadeTests` (10) +
-> `BeautifyPayloadContractTests` (10) + `ProjectNamingTests` + `BoardV2Tests`.
+> (`/api/background/jobs`). UI: отдельная страница `/background` (весь UI
+> подсистемы: очередь + control-plane пауза/отмена/ретрай/детали + фильтр
+> «только требующие проверки» + лента хода исполнения, live через `Changed`),
+> вкладка «Фоновые задачи» (Settings), статус джобы на карточке
+> (`V2KanbanBeautifyJobType.LatestForCard`). Дашборд от фона разгружен (остался
+> обзором). Тесты: `BackgroundJobTests` (19) + `BackgroundJobsFacadeTests` (10) +
+> `BeautifyPayloadContractTests` (10) + `BeautifyReconciliationTests` (11) +
+> `ProjectNamingTests` + `BoardV2Tests`.
 >
 > Консолидация (2026-12-23): подсистема сведена в самодостаточный кусок с чёткой
 > точкой входа — фасад `BackgroundJobs` (раньше вызывающие лазили в очередь/раннер/
 > реестр через `ProjectContainer.Background*`); контрольные операции (отмена/ретрай/
-> пауза) и UI на дашборде. Санитория: мёртвые поля `DescriptionRevision`/
-> `DescriptionSourceId` снесены; wire-контракты payload'ов вынесены в общие DTO
-> (`BeautifyPayload`, `ProjectNamePayload`) — producer и consumer делят тип;
-> дубль «последняя джоба карточки» свёрнут в `LatestForCard` (баг-фикс: payload
-> без `cardId` больше не матчится под любую карточку). Форматы wire не менялись.
-> Страховка — `BeautifyPayloadContractTests` + `BackgroundJobsFacadeTests`.
+> пауза) и весь UI вынесены на страницу `/background`. Санитория: мёртвые поля
+> `DescriptionRevision`/`DescriptionSourceId` снесены; wire-контракты payload'ов
+> вынесены в общие DTO (`BeautifyPayload`, `ProjectNamePayload`) — producer и
+> consumer делят тип; дубль «последняя джоба карточки» свёрнут в `LatestForCard`
+> (баг-фикс: payload без `cardId` больше не матчится под любую карточку). Форматы
+> wire не менялись. Страховка — `BeautifyPayloadContractTests` +
+> `BackgroundJobsFacadeTests`.
+>
+> Адаптация PR #107 (2026-12-23; исходный PR осиротел — база до сноса V1-канбана,
+> правились несуществующие файлы): взяты идеи, переизданы на V2 + фасад.
+> **Авто-сверка результата**: якорь — `DescriptionVersion.JobId` (опциональный,
+> совместим со старыми записями); applier бьютифая пишет `job.Id` в версию;
+> `IBackgroundJobType.TryConfirmStoredResult` (опциональный контракт, default null)
+> — раннер сверяет `Unknown`-джобы при старте проекта и после ошибки применения →
+> `Готово` без повторной генерации (скрытые версии считаются, но не воскрешаются;
+> битый payload/нет карточки → «Нужна проверка»). HTTP-ретраи (проблема В PR) уже
+> закрыты портом #104 в main. UI-идеи PR (шаги/фильтр ручной проверки) живы на
+> `/background`. Страховка — `BeautifyReconciliationTests` (11).
 >
 > Доработка карточки канбана (2026-12-11, UI_PLAN §1.6.1): развёрнутая карточка
 > на доске (`Kanban.razor`) — описание + навигатор версий (← N →, ↻ реролл от
