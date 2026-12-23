@@ -16,6 +16,20 @@
         ? allJobs.Where(j => j.Status == BackgroundJobStatus.Unknown).ToList()
         : allJobs;
     var trail = BuildTrail();
+    var queued = allJobs.Count(j => j.Status == BackgroundJobStatus.Queued);
+    var running = allJobs.Count(j => j.Status == BackgroundJobStatus.Running);
+    var done = allJobs.Count(j => j.Status == BackgroundJobStatus.Done);
+    var needsCheck = allJobs.Count(j => j.Status == BackgroundJobStatus.Unknown);
+}
+
+@if (allJobs.Count > 0)
+{
+    <div class="bg-summary">
+        <span class="sum-chip">в очереди <b>@queued</b></span>
+        <span class="sum-chip running">исполняется <b>@running</b></span>
+        <span class="sum-chip ok">готово <b>@done</b></span>
+        <span class="sum-chip warn">нужна проверка <b>@needsCheck</b></span>
+    </div>
 }
 
 <div class="toolbar">
@@ -63,11 +77,30 @@ else
                         @job.Type
                         @if (V2KanbanBeautifyJobType.TaskIdFor(job) is { } cardId)
                         {
-                            <span class="muted"> · T-@cardId</span>
+                            <a class="card-link" href="/tasks/@cardId" title="Открыть карточку T-@cardId"> · T-@cardId</a>
                         }
                     </td>
                     <td><span class="badge @StatusClass(job.Status)">@StatusLabel(job.Status)</span></td>
-                    <td class="muted">@ProgressOf(job, trail)</td>
+                    <td class="muted">
+                        @if (job.Steps.Count > 0)
+                        {
+                            <span class="step-dots" title="Шаги: завершено @(job.CompletedSteps ?? 0) из @(job.Steps.Count)">
+                                @foreach (var i in Enumerable.Range(0, job.Steps.Count))
+                                {
+                                    var doneCount = job.CompletedSteps ?? 0;
+                                    <span class="step-dot @(i < doneCount ? "done" : i == doneCount && job.Status == BackgroundJobStatus.Running ? "current" : "")"></span>
+                                }
+                            </span>
+                            @if (job.Status == BackgroundJobStatus.Running)
+                            {
+                                <text>@StepText(job)</text>
+                            }
+                        }
+                        else
+                        {
+                            @ProgressOf(job, trail)
+                        }
+                    </td>
                     <td>@job.Attempts</td>
                     <td class="muted">@(job.LastError ?? "—")</td>
                     <td>
@@ -209,26 +242,25 @@ else
 
     private static string StatusClass(BackgroundJobStatus status) => status switch
     {
-        BackgroundJobStatus.Done => "badge-ok",
-        BackgroundJobStatus.Failed or BackgroundJobStatus.Unknown => "badge-down",
-        _ => "",
+        BackgroundJobStatus.Running => "badge-agent", // accent — активна
+        BackgroundJobStatus.Done => "badge-ok", // зелёный
+        BackgroundJobStatus.Failed => "badge-down", // красный — ошибка
+        BackgroundJobStatus.Unknown => "badge-run", // жёлтый — нужна проверка (не ошибка)
+        _ => "", // Queued / Cancelled — нейтральные
     };
 
-    /// <summary>
-    /// Живой ход джобы: для running — прогресс шагов из состояния FSM
-    /// (<see cref="BackgroundJob.CompletedSteps"/> / Steps.Count); когда все шаги
-    /// сделаны и идёт применение — «Применяю результат…»; иначе — последний detail событий.
-    /// </summary>
+    /// <summary>Текст прогресса для running-джобы с шагами: «Шаг N/M» или «Применяю результат…».</summary>
+    private static string StepText(BackgroundJob job)
+    {
+        var completed = job.CompletedSteps ?? 0;
+        return completed >= job.Steps.Count
+            ? " · Применяю результат…"
+            : $" · Шаг {completed + 1}/{job.Steps.Count}";
+    }
+
+    /// <summary>Ход для джоб без шагов: последний detail событий или «—».</summary>
     private static string ProgressOf(BackgroundJob job, Dictionary<string, List<DomainEvent>> trail)
     {
-        if (job.Status == BackgroundJobStatus.Running && job.Steps.Count > 0)
-        {
-            var completed = job.CompletedSteps ?? 0;
-            return completed >= job.Steps.Count
-                ? "Применяю результат…"
-                : $"Шаг {completed + 1}/{job.Steps.Count}";
-        }
-
         if (job.Status != BackgroundJobStatus.Running || !trail.TryGetValue(job.Id, out var events))
         {
             return "—";

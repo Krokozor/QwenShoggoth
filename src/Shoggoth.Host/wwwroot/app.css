@@ -799,6 +799,48 @@ textarea { resize: vertical; min-height: 60px; }
    Табличные цифры — чтобы меняющееся значение не дёргало ширину бейджа. */
 .badge-rate { color: var(--accent); font-variant-numeric: tabular-nums; }
 
+/* ── Фоновые задачи (/background, BACKGROUND_QUEUE.md) ───────────────
+   Summary-чипы, точки прогресса шагов, ссылка на карточку. */
+
+.bg-summary { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+
+.bg-summary .sum-chip {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 4px 10px;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.bg-summary .sum-chip b { font-size: 14px; color: var(--text); margin-left: 2px; }
+.bg-summary .sum-chip.running b { color: var(--accent); }
+.bg-summary .sum-chip.ok b { color: var(--ok); }
+.bg-summary .sum-chip.warn b { color: var(--warn); }
+
+/* Точки прогресса шагов: done — залиты, current — пульсируют, остальные — контур. */
+.step-dots { display: inline-flex; gap: 4px; align-items: center; vertical-align: middle; margin-right: 6px; }
+
+.step-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    background: transparent;
+    display: inline-block;
+}
+
+.step-dot.done { background: var(--ok); border-color: var(--ok); }
+.step-dot.current { background: var(--accent); border-color: var(--accent); animation: bg-pulse 1.2s ease-in-out infinite; }
+
+@keyframes bg-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+}
+
+.card-link { color: var(--muted); text-decoration: none; }
+.card-link:hover { color: var(--accent); text-decoration: underline; }
+
 /* ── Журнал карточки (CARD_JOURNAL) ─────────────────────────────
    Тоггл «📜» в card-meta + таймлайн (TaskTimeline.razor): общий
    для канбана и страницы задачи. */
