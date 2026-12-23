@@ -45,6 +45,19 @@ using Shoggoth.Infrastructure.Shell;
 using Shoggoth.Infrastructure.Storage;
 using Microsoft.Extensions.Logging;
 
+// Русский в логах должен быть читаемым: на Windows кодовая страница консоли может
+// не содержать кириллицу, и тогда при записи в stdout/stderr русский превращается
+// в «?». UTF-8 задаётся до билдера и до любых логов — Console.Out/Error подхватят
+// эту кодировку. Без консоли (полный редирект) сеттер может бросить — не критично.
+try
+{
+    Console.OutputEncoding = System.Text.Encoding.UTF8;
+}
+catch
+{
+    // нет консоли — кодировка не важна
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Enum'ы строками в JSON API.
