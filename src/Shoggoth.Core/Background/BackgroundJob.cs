@@ -2,8 +2,10 @@ namespace Shoggoth.Core.Background;
 
 /// <summary>
 /// Статус фоновой джобы (docs/internal/plans/BACKGROUND_JOBS.md).
-/// Queued → Running → Done | Failed; при отказе Running → Queued (ре-энqueue
-/// с кулдауном) до капа попыток, затем Failed.
+/// Queued → Running → Done | Failed | Cancelled; при отказе Running → Queued (ре-энqueue
+/// с кулдауном) до капа попыток, затем Failed. Failed → Queued — ручной ретрай
+/// (фасад <see cref="BackgroundJobs"/>). Unknown — исход отправки неизвестен
+/// (ручное решение).
 /// </summary>
 public enum BackgroundJobStatus
 {
@@ -11,6 +13,7 @@ public enum BackgroundJobStatus
     Running,
     Done,
     Failed,
+    Cancelled,
     Unknown,
 }
 

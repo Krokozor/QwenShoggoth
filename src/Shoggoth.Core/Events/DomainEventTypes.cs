@@ -84,6 +84,7 @@ public static class DomainEventTypes
     public const string JobStepDone = "job.step_done";
     public const string JobDone = "job.done";
     public const string JobFailed = "job.failed";
+    public const string JobCancelled = "job.cancelled";
 
     // ── todo.* (TODO-план агента, DESIGN.md §19) ─────────────────────────────
     public const string TodoUpdated = "todo.updated";

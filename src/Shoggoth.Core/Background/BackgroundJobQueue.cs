@@ -76,11 +76,12 @@ public sealed class BackgroundJobQueue
     {
         job.DispatchingStep = started ? step : null;
         job.UpdatedAt = DateTimeOffset.UtcNow;
+        return true;
     });
 
     public void MarkUnknown(string jobId) => Mutate(jobId, Unknown);
 
-    private static void Unknown(BackgroundJob job)
+    private static bool Unknown(BackgroundJob job)
     {
         job.Status = BackgroundJobStatus.Unknown;
         // DispatchingStep may be null (MarkUnknown without a started dispatch):
@@ -90,6 +91,7 @@ public sealed class BackgroundJobQueue
             : "Исход отправки неизвестен. Проверьте результат вручную.";
         job.CooldownUntil = null;
         job.UpdatedAt = DateTimeOffset.UtcNow;
+        return true;
     }
 
     public void Complete(string jobId) => Mutate(jobId, job =>
@@ -97,6 +99,7 @@ public sealed class BackgroundJobQueue
         job.Status = BackgroundJobStatus.Done;
         job.CooldownUntil = null;
         job.UpdatedAt = DateTimeOffset.UtcNow;
+        return true;
     });
 
     /// <summary>Джоба провалена окончательно (кап попыток) → failed.</summary>
@@ -107,6 +110,7 @@ public sealed class BackgroundJobQueue
         job.LastError = error;
         job.CooldownUntil = null;
         job.UpdatedAt = DateTimeOffset.UtcNow;
+        return true;
     });
 
     /// <summary>
@@ -125,7 +129,56 @@ public sealed class BackgroundJobQueue
             job.CooldownUntil = cooldown is null ? null : DateTimeOffset.UtcNow + cooldown.Value;
             job.LastError = error;
             job.UpdatedAt = DateTimeOffset.UtcNow;
+            return true;
         });
+
+    /// <summary>
+    /// Пауза: раннер перестаёт брать новые джобы (идущие доводятся до конца).
+    /// Состояние в памяти — не персистится (рестарт хоста → очередь активна).
+    /// </summary>
+    private volatile bool _paused;
+
+    public bool Paused
+    {
+        get => _paused;
+        set => _paused = value;
+    }
+
+    /// <summary>
+    /// Отменить джобу в очереди (queued → cancelled). Идущая джоба доводится
+    /// до конца (отмена не прерывает LLM-вызов); done/failed/cancelled — false.
+    /// </summary>
+    public bool Cancel(string jobId) => Mutate(jobId, job =>
+    {
+        if (job.Status != BackgroundJobStatus.Queued)
+        {
+            return false;
+        }
+
+        job.Status = BackgroundJobStatus.Cancelled;
+        job.CooldownUntil = null;
+        job.UpdatedAt = DateTimeOffset.UtcNow;
+        return true;
+    });
+
+    /// <summary>
+    /// Ретрай проваленной джобы (failed → queued, попытки/ошибка/кулдаун сброшены).
+    /// Прочие статусы — false.
+    /// </summary>
+    public bool Retry(string jobId) => Mutate(jobId, job =>
+    {
+        if (job.Status != BackgroundJobStatus.Failed)
+        {
+            return false;
+        }
+
+        job.Status = BackgroundJobStatus.Queued;
+        job.Attempts = 0;
+        job.LastError = null;
+        job.CooldownUntil = null;
+        job.UpdatedAt = DateTimeOffset.UtcNow;
+        return true;
+    });
 
     /// <summary>Снимок всех джоб (для UI/дашборда).</summary>
     public IReadOnlyList<BackgroundJob> List()
@@ -144,21 +197,30 @@ public sealed class BackgroundJobQueue
         }
     }
 
-    private void Mutate(string jobId, Action<BackgroundJob> mutate)
+    private bool Mutate(string jobId, Func<BackgroundJob, bool> mutate)
     {
+        bool changed;
         lock (_gate)
         {
             var job = Snapshot.Find(candidate => candidate.Id == jobId);
             if (job is null)
             {
-                return;
+                return false;
             }
 
-            mutate(job);
-            _store.Save(job);
+            changed = mutate(job);
+            if (changed)
+            {
+                _store.Save(job);
+            }
         }
 
-        SafeEvents.Invoke(Changed);
+        if (changed)
+        {
+            SafeEvents.Invoke(Changed);
+        }
+
+        return changed;
     }
 
     /// <summary>Снимок (под _gate): ленивое чтение файла + восстановление счётчика и running→queued.</summary>

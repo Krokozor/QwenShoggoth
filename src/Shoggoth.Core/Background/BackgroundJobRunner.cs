@@ -88,6 +88,22 @@ public sealed class BackgroundJobRunner
         var semaphore = new SemaphoreSlim(Math.Max(1, _options.Concurrency));
         while (!cancellationToken.IsCancellationRequested)
         {
+            // Пауза (фасад BackgroundJobs.Pause): новые джобы не берём; идущие
+            // доводятся до конца. Опрос — тот же интервал, что и для пустой очереди.
+            if (_queue.Paused)
+            {
+                try
+                {
+                    await Task.Delay(PollInterval, cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    break; // shutdown
+                }
+
+                continue;
+            }
+
             try
             {
                 await semaphore.WaitAsync(cancellationToken);
