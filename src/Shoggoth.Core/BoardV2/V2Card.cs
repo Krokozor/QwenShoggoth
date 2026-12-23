@@ -84,13 +84,19 @@ public sealed record TodoItem(
 /// <summary>Список todo карточки (`todo.json`). Пункты не удаляются, а закрываются.</summary>
 public sealed record TodoList(List<TodoItem> Items);
 
-/// <summary>Метаданные версии описания (в `versions/index.json`). Файл версии — чистый Markdown.</summary>
+/// <summary>
+/// Метаданные версии описания (в `versions/index.json`). Файл версии — чистый Markdown.
+/// <paramref name="JobId"/> — якорь авто-сверки: id фоновой джобы, создавшей версию
+/// (бьютифай/реролл); null — версия не из джобы (оригинал/ручная правка) или запись
+/// старше поля (BACKGROUND_JOBS.md).
+/// </summary>
 public sealed record DescriptionVersion(
     string File,
     string Author,
     string Source,
     DateTimeOffset CreatedAt,
-    bool Hidden = false);
+    bool Hidden = false,
+    string? JobId = null);
 
 /// <summary>Отношение «карточка ↔ агент» (в `assignments.json`). Владелец — менеджер канбана.</summary>
 public sealed record CardAssignment(int CardId, string AgentId);

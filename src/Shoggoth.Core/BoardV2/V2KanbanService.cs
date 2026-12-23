@@ -197,8 +197,10 @@ public sealed class V2KanbanService
     /// <summary>
     /// Новая версия описания (генерация/правка юзера). Файл версии не
     /// перезаписывается; при `makeActive` указатель в скелете переезжает.
+    /// <paramref name="jobId"/> — id фоновой джобы, создавшей версию (якорь
+    /// авто-сверки результата; null — версия не из джобы).
     /// </summary>
-    public DescriptionVersion AddDescriptionVersion(int id, string text, string actor, string source, bool makeActive = true, string? author = null)
+    public DescriptionVersion AddDescriptionVersion(int id, string text, string actor, string source, bool makeActive = true, string? author = null, string? jobId = null)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -213,7 +215,7 @@ public sealed class V2KanbanService
             var next = index.Select(v => int.TryParse(v.File[1..^3], out var n) ? n : 0).DefaultIfEmpty(0).Max() + 1;
             var file = $"v{next}.md";
             _store.WriteVersion(id, file, text);
-            version = new DescriptionVersion(file, author ?? actor, source, DateTimeOffset.UtcNow);
+            version = new DescriptionVersion(file, author ?? actor, source, DateTimeOffset.UtcNow, JobId: jobId);
             index.Add(version);
             _store.SaveVersionIndex(id, index);
             AppendJournalLocked(id, "description_version_created", actor, version: file);

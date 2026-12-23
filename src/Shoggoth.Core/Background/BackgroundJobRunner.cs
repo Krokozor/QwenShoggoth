@@ -86,6 +86,11 @@ public sealed class BackgroundJobRunner
         // AvailableWaitHandle не трогаем — у SemaphoreSlim нет ресурса, диспоз
         // и так no-op, так что просто оставляем его жить до GC.
         var semaphore = new SemaphoreSlim(Math.Max(1, _options.Concurrency));
+
+        // Стартовая авто-сверка (BACKGROUND_JOBS.md): Unknown-джобы, результат
+        // которых уже сохранён, закрываются как done без повторной генерации.
+        ReconcileStoredResults();
+
         while (!cancellationToken.IsCancellationRequested)
         {
             // Пауза (фасад BackgroundJobs.Pause): новые джобы не берём; идущие
@@ -145,6 +150,34 @@ public sealed class BackgroundJobRunner
                     semaphore.Release();
                 }
             }, CancellationToken.None);
+        }
+    }
+
+    /// <summary>
+    /// Авто-сверка <see cref="BackgroundJobStatus.Unknown"/>-джоб (BACKGROUND_JOBS.md):
+    /// если тип подтверждает, что результат уже сохранён (версия с этим jobId есть в
+    /// истории), джоба закрывается как done — без повторной генерации и без ручной
+    /// проверки. Вызывается при старте раннера (открытие проекта). Сверка не вызывает
+    /// модель и не меняет данные; типы без сверки (<see cref="IBackgroundJobType.TryConfirmStoredResult"/>
+    /// → null) остаются «Нужна проверка».
+    /// </summary>
+    private void ReconcileStoredResults()
+    {
+        foreach (var job in _queue.List())
+        {
+            if (job.Status != BackgroundJobStatus.Unknown)
+            {
+                continue;
+            }
+
+            var type = _registry.Find(job.Type);
+            if (type is null || type.TryConfirmStoredResult(job) != true)
+            {
+                continue;
+            }
+
+            _queue.Complete(job.Id);
+            Emit(DomainEventTypes.JobDone, job, "результат уже сохранён — авто-сверка");
         }
     }
 
@@ -219,6 +252,15 @@ public sealed class BackgroundJobRunner
         }
         catch (Exception ex)
         {
+            // Применение могло пройти частично (версия записана, потом ошибка):
+            // сверяем до ретрая — не регенерировать уже сохранённый результат.
+            if (type.TryConfirmStoredResult(job) == true)
+            {
+                _queue.Complete(job.Id);
+                Emit(DomainEventTypes.JobDone, job, "результат уже сохранён — сверка после ошибки");
+                return;
+            }
+
             var attempts = job.Attempts + 1;
             if (attempts >= _options.MaxAttempts)
             {

@@ -39,4 +39,15 @@ public interface IBackgroundJobType
         string output,
         string? endpointId = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Опциональная авто-сверка результата (BACKGROUND_JOBS.md): подтверждает ли тип,
+    /// что результат этой джобы уже сохранён (например, версия описания с этим
+    /// <see cref="BackgroundJob.Id"/> есть в истории)? Вызывается раннером для
+    /// <see cref="BackgroundJobStatus.Unknown"/>-джоб при старте проекта и после
+    /// ошибки применения. <c>null</c> — тип сверку не поддерживает (джоба остаётся
+    /// «Нужна проверка»); <c>true</c> — результат сохранён, джобу можно закрыть без
+    /// повторной генерации. Сверка не вызывает модель и не меняет данные.
+    /// </summary>
+    bool? TryConfirmStoredResult(BackgroundJob job) => null;
 }
