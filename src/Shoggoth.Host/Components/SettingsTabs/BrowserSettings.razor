@@ -113,25 +113,38 @@
 
     private async Task SaveBrowser()
     {
-        // Загружаем существующий конфиг (не затираем UserDataDir и прочее,
-        // чего нет в форме), применяем поля формы, клампим и сохраняем.
-        var config = BrowserConfigStore.Load(Paths.BrowserFile);
-        config.Enabled = BrowserEnabled;
-        config.Headless = BrowserHeadless;
-        config.Channel = string.IsNullOrWhiteSpace(BrowserChannel) ? null : BrowserChannel.Trim();
-        config.ExecutablePath = string.IsNullOrWhiteSpace(BrowserExecutablePath)
-            ? null
-            : BrowserExecutablePath.Trim();
-        config.ViewportWidth = BrowserViewportWidth;
-        config.ViewportHeight = BrowserViewportHeight;
-        config.MaxPages = BrowserMaxPages;
-        config.OperationTimeoutSeconds = BrowserOperationTimeout;
-        config.PageIdleTimeoutMinutes = BrowserIdleTimeoutMinutes;
-        config.WatchIntervalSeconds = BrowserWatchInterval;
-        config.WatchCooldownSeconds = BrowserWatchCooldown;
-        config.Sanitize();
-        BrowserConfigStore.Save(Paths.BrowserFile, config);
+        // Атомарное обновление (BrowserConfigStore.Update, аудит #146/#147):
+        // чтение, применение полей формы и запись под одним гейтом —
+        // параллельный browser_config не теряет правок, а битый файл не
+        // затирается дефолтами (Sanitize внутри Update).
+        try
+        {
+            BrowserConfigStore.Update(Paths.BrowserFile, config =>
+            {
+                // Загружаем существующий конфиг (не затираем UserDataDir и прочее,
+                // чего нет в форме), применяем поля формы.
+                config.Enabled = BrowserEnabled;
+                config.Headless = BrowserHeadless;
+                config.Channel = string.IsNullOrWhiteSpace(BrowserChannel) ? null : BrowserChannel.Trim();
+                config.ExecutablePath = string.IsNullOrWhiteSpace(BrowserExecutablePath)
+                    ? null
+                    : BrowserExecutablePath.Trim();
+                config.ViewportWidth = BrowserViewportWidth;
+                config.ViewportHeight = BrowserViewportHeight;
+                config.MaxPages = BrowserMaxPages;
+                config.OperationTimeoutSeconds = BrowserOperationTimeout;
+                config.PageIdleTimeoutMinutes = BrowserIdleTimeoutMinutes;
+                config.WatchIntervalSeconds = BrowserWatchInterval;
+                config.WatchCooldownSeconds = BrowserWatchCooldown;
+            });
+        }
+        catch (BrowserConfigReadException ex)
+        {
+            await OnSaved.InvokeAsync($"Не сохранено: {ex.Message}");
+            return;
+        }
+
         await OnSaved.InvokeAsync("Сохранено (config/browser.json). Применяется при следующем запуске браузера " +
-                 "(рестарт хоста); watch-интервал детектора изменений — на каждом тике воркера.");
+                                 "(рестарт хоста); watch-интервал детектора изменений — на каждом тике воркера.");
     }
 }

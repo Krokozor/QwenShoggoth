@@ -1156,7 +1156,9 @@ public sealed class BrowserNetworkTool : ITool
     "Read or update browser configuration (viewport, headless, channel, watch settings). " +
     "Action: get (current config) or set (JSON patch, merged over current values — " +
     "fields absent from the patch keep their current values). " +
-    "Changes apply on the next browser start.",
+    "Launch parameters (viewport, headless, channel, locale, timezone, proxy, user agent, " +
+    "executable path, timeouts, max pages) apply after a Host restart; watcher settings " +
+    "(enabled, watch interval/cooldown) are re-read by the watcher on every tick.",
     Group = ToolGroup.Browser)]
 public sealed class BrowserConfigTool : ITool
 {
@@ -1184,10 +1186,10 @@ public sealed class BrowserConfigTool : ITool
         using var document = ToolArguments.Parse(argumentsJson);
         var args = ToolBinding.Bind<Args>(document);
 
-        var config = _store.Load();
         if (string.Equals(args.Action, "get", StringComparison.OrdinalIgnoreCase))
         {
-            return System.Text.Json.JsonSerializer.Serialize(config,
+            var current = _store.Load();
+            return System.Text.Json.JsonSerializer.Serialize(current,
                 new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
         }
 
@@ -1223,9 +1225,8 @@ public sealed class BrowserConfigTool : ITool
                 }
 
                 // Сначала собираем ВСЕ значения в буфер: ошибка в середине
-                // (невалидный тип, null для value-типа) не должна оставить
-                // config частично мутированным — Save() не дойдёт, а Load()
-                // вернёт уже изменённую ссылку в следующем вызове.
+                // (невалидный тип, null для value-типа) не должна приводить к
+                // обращению к хранилищу — Update не вызовется, файл не тронут.
                 var pending = new List<(System.Reflection.PropertyInfo Property, object? Value)>();
                 foreach (var (key, element) in patch)
                 {
@@ -1249,14 +1250,28 @@ public sealed class BrowserConfigTool : ITool
                     pending.Add((prop, element.Deserialize(prop.PropertyType, jsonOptions)));
                 }
 
-                foreach (var (property, value) in pending)
+                // Аудит #146/#147: чтение, применение и запись — одна операция
+                // хранилища (под гейтом файла): параллельный патч не теряет
+                // правок, а битый browser.json не затирается дефолтами.
+                _store.Update(config =>
                 {
-                    property.SetValue(config, value);
-                }
+                    foreach (var (property, value) in pending)
+                    {
+                        property.SetValue(config, value);
+                    }
+                });
 
-                config.Sanitize();
-                _store.Save(config);
-                return "Конфигурация браузера обновлена. Изменения применятся при следующем запуске браузера.";
+                // Аудит #149: хаб кэширует конфиг в конструкторе — параметры
+                // запуска применяются только после рестарта Host; watch-параметры
+                // воркер перечитывает из файла на каждом тике.
+                return "Конфигурация браузера обновлена (config/browser.json). " +
+                       "Параметры запуска применятся после рестарта хоста; " +
+                       "watch-настройки (включено, интервал и кулдаун детектора изменений) " +
+                       "воркер перечитывает на каждом тике.";
+            }
+            catch (BrowserConfigReadException ex)
+            {
+                return $"Error: {ex.Message}";
             }
             catch (Exception ex)
             {
