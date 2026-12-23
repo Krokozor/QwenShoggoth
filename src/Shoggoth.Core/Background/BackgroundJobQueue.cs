@@ -68,7 +68,19 @@ public sealed class BackgroundJobQueue
 
             job.Status = BackgroundJobStatus.Running;
             job.UpdatedAt = now;
-            _store.Save(job);
+            try
+            {
+                _store.Save(job);
+            }
+            catch
+            {
+                // Аудит 2026-12-23 #108: сбой записи откатываем in-memory переход —
+                // иначе джоба остаётся Running в памяти и Queued на диске, а исключение
+                // роняет весь цикл выдачи (RunAsync его не ловил).
+                job.Status = BackgroundJobStatus.Queued;
+                throw;
+            }
+
             return job;
         }
     }

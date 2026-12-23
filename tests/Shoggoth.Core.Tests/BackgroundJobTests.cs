@@ -149,6 +149,41 @@ public class BackgroundJobTests : IDisposable
     }
 
     [Fact]
+    public void TryDequeue_SaveFails_RollsBackToQueued()
+    {
+        // Аудит 2026-12-23 #108: сбой записи при переходе Queued→Running откатывает
+        // in-memory мутацию — иначе джоба остаётся Running в памяти и Queued на диске,
+        // а исключение роняет весь цикл выдачи (RunAsync его не ловил).
+        var inner = new JsonBackgroundJobStore(Store());
+        var queue = new BackgroundJobQueue(new FailingOnRunningSaveStore(inner));
+        var job = queue.Enqueue("test", "{}");
+
+        Assert.Throws<IOException>(() => queue.TryDequeue());
+
+        Assert.Equal(BackgroundJobStatus.Queued, queue.Get(job.Id)!.Status); // откат в памяти
+        Assert.Equal(BackgroundJobStatus.Queued,
+            new BackgroundJobQueue(inner).Get(job.Id)!.Status);               // и на диске
+    }
+
+    /// <summary>Стор, ловящий переход в Running (сбой записи на TryDequeue).</summary>
+    private sealed class FailingOnRunningSaveStore(IBackgroundJobStore inner) : IBackgroundJobStore
+    {
+        public IReadOnlyList<BackgroundJob> Load() => inner.Load();
+
+        public void Save(BackgroundJob job)
+        {
+            if (job.Status == BackgroundJobStatus.Running)
+            {
+                throw new IOException("сбой записи при переходе в Running");
+            }
+
+            inner.Save(job);
+        }
+
+        public void Delete(string jobId) => inner.Delete(jobId);
+    }
+
+    [Fact]
     public void Queue_CounterRestored_NoIdCollisionAfterReload()
     {
         var store = new JsonBackgroundJobStore(Store());

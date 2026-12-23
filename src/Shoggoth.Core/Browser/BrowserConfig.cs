@@ -110,6 +110,12 @@ public sealed class BrowserConfig
         OperationTimeoutSeconds = Clamp(OperationTimeoutSeconds, 5, 300);
         WatchIntervalSeconds = Clamp(WatchIntervalSeconds, 0, 3600);
         WatchCooldownSeconds = Clamp(WatchCooldownSeconds, 0, 86400);
+        // Аудит 2026-12-23 #148: явный null в JSON («screencast»:null) перекрывает
+        // initializer свойства — Screencast.Sanitize() бросил бы NullReferenceException,
+        // а catch в BrowserConfigStore.Load его не ловит (только Json/IO/Unauthorized)
+        // → падение инициализации Host. Восстанавливаем дефолт, соседние значения
+        // сохраняем.
+        Screencast ??= new ScreencastOptions();
         Screencast.Sanitize();
     }
 

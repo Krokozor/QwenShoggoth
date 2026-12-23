@@ -118,7 +118,29 @@ public sealed class BackgroundJobRunner
                 break; // shutdown
             }
 
-            var job = _queue.TryDequeue(IsRunnable);
+            BackgroundJob? job;
+            try
+            {
+                job = _queue.TryDequeue(IsRunnable);
+            }
+            catch (Exception)
+            {
+                // Аудит 2026-12-23 #108: разовый сбой записи джобы (IOException хранилища)
+                // не должен останавливать ВЕСЬ цикл выдачи — джоба откачена в Queued
+                // внутри TryDequeue, отпускаем семафор и продолжаем опрос.
+                semaphore.Release();
+                try
+                {
+                    await Task.Delay(PollInterval, cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+
+                continue;
+            }
+
             if (job is null)
             {
                 semaphore.Release();
@@ -231,7 +253,16 @@ public sealed class BackgroundJobRunner
                 // Шаг завершён: фиксируем прогресс (CompletedSteps). При последующем
                 // отказе Requeue-гард уйдёт в Unknown, а не молча перегенерит шаг.
                 _queue.CompleteStep(job.Id, i);
-                Emit(DomainEventTypes.JobStepDone, job, $"шаг {i + 1}/{job.Steps.Count} на {endpoint.Id}");
+                try
+                {
+                    Emit(DomainEventTypes.JobStepDone, job, $"шаг {i + 1}/{job.Steps.Count} на {endpoint.Id}");
+                }
+                catch (Exception)
+                {
+                    // Аудит 2026-12-23 #111: событие step_done — диагностическое.
+                    // Сбой записи журнала не должен терять уже сгенерированный ответ
+                    // (ApplyAsync ниже): шаг учтён (CompleteStep), ответ в `previous`.
+                }
             }
 
             await type.ApplyAsync(job, previous, endpoint.Id, cancellationToken);
@@ -270,8 +301,19 @@ public sealed class BackgroundJobRunner
             var attempts = job.Attempts + 1;
             if (attempts >= _options.MaxAttempts)
             {
-                _queue.Fail(job.Id, ex.Message, attempts);
-                Emit(DomainEventTypes.JobFailed, job, ex.Message);
+                // Аудит 2026-12-23 #111: если шаг уже выполнен (CompletedSteps > 0),
+                // Fail → ручной Retry регенерил бы сделанную работу. Unknown (ручная
+                // проверка) — та же семантика, что у Requeue-гарда частичного прогресса.
+                if ((job.CompletedSteps ?? 0) > 0)
+                {
+                    _queue.MarkUnknown(job.Id, ex.Message);
+                    Emit(DomainEventTypes.JobFailed, job, job.LastError);
+                }
+                else
+                {
+                    _queue.Fail(job.Id, ex.Message, attempts);
+                    Emit(DomainEventTypes.JobFailed, job, ex.Message);
+                }
             }
             else
             {

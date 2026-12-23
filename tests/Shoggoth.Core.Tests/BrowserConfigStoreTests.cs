@@ -135,4 +135,21 @@ public class BrowserConfigStoreTests : IDisposable
 
         Assert.Equal("browser-profile", config.UserDataDir);
     }
+
+    [Fact]
+    public void Load_NullScreencast_RestoresDefaults_NotThrow()
+    {
+        // Аудит 2026-12-23 #148: явный null в JSON («screencast»:null) перекрывает
+        // initializer свойства — Screencast.Sanitize() бросил бы NullReferenceException,
+        // а catch в Load его не ловит (только Json/IO/Unauthorized) → падение
+        // инициализации Host. Теперь дефолт восстанавливается, соседние значения
+        // сохраняются.
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(ConfigFile, """{"screencast":null,"viewportWidth":1701}""");
+
+        var config = BrowserConfigStore.Load(ConfigFile);
+
+        Assert.NotNull(config.Screencast);
+        Assert.Equal(1701, config.ViewportWidth); // соседнее значение сохранено
+    }
 }
