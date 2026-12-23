@@ -1849,6 +1849,22 @@ public sealed class AgentSupervisor
     /// </summary>
     private void PersistHistory(AgentSession session)
     {
+        // Аудит 2026-12-23 #143: снимок + хвост + запись + счётчик под
+        // ConversationGate. Иначе гонка завершения хода и FlushAllHistory
+        // (shutdown): оба потока видят прежний HistoryPersistedCount и дописывают
+        // один фрагмент дважды (дубль в истории). Именно ConversationGate, а не
+        // lock(session): DrainInbox зовёт PersistHistory ПОД ConversationGate, и
+        // lock(session) дал бы дедлок ConversationGate ↔ session (DrainInbox:
+        // ConversationGate → session; конец хода: session → ConversationGate).
+        // ConversationGate реентерабелен — повторный захват тем же потоком безопасен.
+        lock (session.ConversationGate)
+        {
+            PersistHistoryLocked(session);
+        }
+    }
+
+    private void PersistHistoryLocked(AgentSession session)
+    {
         var snapshot = session.ConversationSnapshot();
         var persisted = session.HistoryPersistedCount;
         if (snapshot.Count == persisted)
