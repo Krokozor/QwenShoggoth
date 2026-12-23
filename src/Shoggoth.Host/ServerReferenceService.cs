@@ -44,6 +44,13 @@ public sealed class ServerReferenceService
             // рестарта — забытый сервер воскресал бы из server-preference.json.
             RegisterCleanup(id =>
             {
+                // Снимок исходного состояния: при сбое записи откатываем память,
+                // и повторный Forget снова выполнит удаление и сохранение
+                // (issue #132 — повторный Forget после IOException оставлял сервер
+                // в дисковом списке приоритетов: Remove уже вернул false, и
+                // сохранение пропускалось).
+                var original = new List<string>(serverPreference.AllowedEndpoints);
+                var originalSoft = serverPreference.SoftGlobal;
                 var changed = serverPreference.AllowedEndpoints.Remove(id);
                 // Мягкость без списка бессмысленна (как и в Settings.Save):
                 // опустевший глобальный список сбрасывает SoftGlobal, иначе
@@ -54,9 +61,23 @@ public sealed class ServerReferenceService
                     changed = true;
                 }
 
-                if (changed)
+                if (!changed)
+                {
+                    return;
+                }
+
+                try
                 {
                     ServerPreferenceStore.Save(_paths.ServerPreferenceFile, serverPreference);
+                }
+                catch
+                {
+                    // Откат: восстанавливаем список (порядок значим — снимок
+                    // оригинала) и флаг, чтобы повтор был идентичен первому.
+                    serverPreference.AllowedEndpoints.Clear();
+                    serverPreference.AllowedEndpoints.AddRange(original);
+                    serverPreference.SoftGlobal = originalSoft;
+                    throw;
                 }
             });
         }
@@ -115,18 +136,34 @@ public sealed class ServerReferenceService
     /// <summary>Убрать Id из белых списков всех типов фоновых джоб.</summary>
     private void ForgetFromBackground(string serverId)
     {
-        var changed = false;
+        var touched = new List<BackgroundJobTypeOptions>();
         foreach (var type in _background.Types.Values)
         {
             if (type.AllowedEndpoints.Remove(serverId))
             {
-                changed = true;
+                touched.Add(type);
             }
         }
 
-        if (changed)
+        if (touched.Count == 0)
+        {
+            return;
+        }
+
+        try
         {
             BackgroundConfigStore.Save(_paths.BackgroundFile, _background);
+        }
+        catch
+        {
+            // Откат памяти: возвращаем Id (порядок в белом списке не значим),
+            // чтобы повторный Forget снова сохранил изменение (issue #132).
+            foreach (var type in touched)
+            {
+                type.AllowedEndpoints.Add(serverId);
+            }
+
+            throw;
         }
     }
 }

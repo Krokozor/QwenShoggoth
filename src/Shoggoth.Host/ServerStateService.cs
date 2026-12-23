@@ -72,9 +72,15 @@ public sealed class ServerStateService
     /// </summary>
     public void SetEnabled(string id, bool enabled)
     {
-        _slots.SetEnabled(id, enabled);
+        bool changed;
         lock (_gate)
         {
+            // Мутация слота и файла под ОДНОЙ блокировкой: два конкурентных toggle
+            // сериализуются, in-memory и дисковое состояние всегда сходятся
+            // (issue #131). Слот мутируется тихо (TrySetEnabled) — уведомление
+            // бросается после выхода из блокировки, чтобы обработчик подписчика
+            // не мог заблокироваться на конкурентном SetEnabled (дедлок).
+            _slots.TrySetEnabled(id, enabled, out changed);
             if (!_file.States.TryGetValue(id, out var state))
             {
                 state = new ServerState { Kind = KindOf(id) };
@@ -83,9 +89,11 @@ public sealed class ServerStateService
 
             state.Enabled = enabled;
             state.LastSeen = DateTimeOffset.UtcNow;
+            // Согласованный снимок под блокировкой (Save сериализует _file под ним).
+            Save();
         }
 
-        Save();
+        if (changed) _slots.NotifyEnabledChanged();
     }
 
     /// <summary>Отметить сервер замеченным (обновить lastSeen для отсчёта TTL).</summary>
@@ -149,16 +157,16 @@ public sealed class ServerStateService
         return removed;
     }
 
-    /// <summary>Персистить состояние на диск.</summary>
+    /// <summary>Персистить состояние на диск (согласованный снимок под блокировкой).</summary>
     public void Save()
     {
-        ServerStateFile snapshot;
+        // Сериализация под _gate: конкурентная мутация состояний (toggle/MarkSeen/
+        // prune из других потоков) не может поймать полувыверенное состояние файла
+        // (issue #131 — Save раньше передавал ссылку на изменяемый _file).
         lock (_gate)
         {
-            snapshot = _file;
+            ServerStateStore.Save(_path, _file);
         }
-
-        ServerStateStore.Save(_path, snapshot);
     }
 
     private string KindOf(string id) =>

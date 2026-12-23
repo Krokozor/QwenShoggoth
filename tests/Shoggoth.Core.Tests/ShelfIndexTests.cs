@@ -1,3 +1,4 @@
+using Shoggoth.Core.Agents;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Tools;
 using Xunit;
@@ -47,6 +48,42 @@ public class ShelfIndexTests
         var rendered = ShelfIndex.Render(["roslyn"], [Def("csharp_search", ToolGroup.Roslyn)]);
 
         Assert.Contains("| roslyn | active | its 1 tool is in your prompt: csharp_search.", rendered);
+    }
+
+    [Fact]
+    public void Render_ActiveShelf_ExcludesProfileDeniedTools()
+    {
+        // issue #135: индекс не должен обещать тулзы, запрещённые профилем, —
+        // иначе промпт расходится с фактическим доступом (гейт исполнения их
+        // отклонит). Фильтр по ToolPolicy.IsRegistryAllowed.
+        var definitions = new[]
+        {
+            Def("browser_click", ToolGroup.Browser),
+            Def("probe_browser", ToolGroup.Browser),
+        };
+        var profile = new AgentProfile { Id = "p", DeniedTools = ["probe_browser"] };
+
+        var rendered = ShelfIndex.Render(["Browser"], definitions, profile);
+
+        Assert.Contains("browser_click", rendered);
+        Assert.DoesNotContain("probe_browser", rendered);
+        // Осталась одна тулза — формулировка единственного числа.
+        Assert.Contains("its 1 tool is in your prompt: browser_click.", rendered);
+    }
+
+    [Fact]
+    public void Render_ActiveShelf_NoProfile_ListsAllTools()
+    {
+        // Null-профиль (тесты/прямой запуск) — без фильтрации: прежнее поведение.
+        var definitions = new[]
+        {
+            Def("browser_click", ToolGroup.Browser),
+            Def("probe_browser", ToolGroup.Browser),
+        };
+
+        var rendered = ShelfIndex.Render(["Browser"], definitions);
+
+        Assert.Contains("its 2 tools are in your prompt: browser_click, probe_browser.", rendered);
     }
 
     [Fact]

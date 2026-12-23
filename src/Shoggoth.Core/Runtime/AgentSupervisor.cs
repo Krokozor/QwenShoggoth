@@ -1486,17 +1486,31 @@ public sealed class AgentSupervisor
             // SLOT_LIFETIME: аренда слота на весь ход (не на стрим). Переиспользуем
             // удерживаемую с прошлого хода (ответ человеку — слот тёплый), иначе берём
             // новую. Ход владеет арендой до finally; HeldSlotLease очищен под неё.
-            var tools = BuildToolDefinitions(session, out var gatewayCatalog);
-            if (session.Profile.EffectiveRole == AgentRole.Director && _slots.ModelProfiles.DirectorNote(_slots) is { } note)
-                gatewayCatalog = gatewayCatalog is null ? note : gatewayCatalog + "\n" + note;
+            // Части промпта хода (tools/каталог/системный промпт) — производные
+            // от состояния сессии (полки, профиль). Собираются через BuildTurnPrompt,
+            // чтобы пересобрать их при изменении авторитетного состояния в середине
+            // хода: смена сервера (staged-снятие полок, issue #133) или компакция
+            // (issue #134). Раньше tools/каталог захватывались один раз на старте
+            // хода, и повторный запрос нёс схемы снятой полки.
+            (IReadOnlyList<ToolDefinition> Tools, string? GatewayCatalog, string? SystemPrompt) BuildTurnPrompt()
+            {
+                var t = BuildToolDefinitions(session, out var gc);
+                if (session.Profile.EffectiveRole == AgentRole.Director && _slots.ModelProfiles.DirectorNote(_slots) is { } note)
+                    gc = gc is null ? note : gc + "\n" + note;
+                return (t, gc, AssembleSystemPrompt(session));
+            }
+
+            var (tools, gatewayCatalog, systemPrompt) = BuildTurnPrompt();
+            // Снимок полок на момент сборки промпта: если за время аренды слота они
+            // изменились (смена сервера сняла staged-полки), части пересобираются ниже.
+            var shelvesAtPrompt = session.ActiveShelves.ToArray();
             var limits = session.Profile.Limits;
             var advertised = McpToolSearch.ForTurn(session.Profile, _tools, tools)?.Tools ?? tools;
             var imageEstimate = _multimodal?.ImageTokenEstimate ?? MultimodalOptions.DefaultImageTokenEstimate;
             var conversation = session.ConversationSnapshot();
-            // Промпт на ход (SHELF_PROMPT) собирается ДО расчёта бюджета: оценка
-            // влезет ли ход, должна учитывать собранный промпт (индекс полок),
-            // а не запечённое system-сообщение истории.
-            var systemPrompt = AssembleSystemPrompt(session);
+            // Промпт на ход (SHELF_PROMPT) собран в BuildTurnPrompt выше — до расчёта
+            // бюджета: оценка влезет ли ход, должна учитывать собранный промпт
+            // (индекс полок), а не запечённое system-сообщение истории.
             var promptConversation = WithAssembledSystemPrompt(conversation, systemPrompt);
             // Предрасчёт компакции (шаг 3): влезет ли после сжатия? 0 — сжимать нечего.
             var compactedPrompt = _compaction is null
@@ -1514,6 +1528,16 @@ public sealed class AgentSupervisor
             // в аренду — без них device-routing (#73) для хода мёртв.
             turnLease = await _leases.AcquireWithRetryAsync(
                 session, requirements, strategy, skipBusy, retryPolicy, linkedCts.Token);
+
+            // TOOL_SHELVES (issue #133): смена сервера при аренде снимает staged-
+            // полки (TurnLeaseAcquirer.RecordServerFallback → FlushPending). Части
+            // промпта собраны ДО аренды — если полки изменились, пересобираем
+            // tools/каталог/промпт из актуальной сессии, иначе первый запрос на
+            // новый сервер нёс бы схемы снятой полки (гейт исполнения отклонил бы).
+            if (!session.ActiveShelves.SequenceEqual(shelvesAtPrompt))
+            {
+                (tools, gatewayCatalog, systemPrompt) = BuildTurnPrompt();
+            }
 
             // Горячая смена сервера (CHAT_SLOTS волна 4): перед каждым шагом
             // генерации клиент хода перечитывает пиннинг чата — переключение
@@ -1547,15 +1571,19 @@ public sealed class AgentSupervisor
 
             // После принудительной компакции разговор и слои памяти меняются —
             // запрос пересобираем: собранный промпт производный (SHELF_PROMPT),
-            // старый request нес бы до-компакционный промпт без слоёв.
+            // старый request нес бы до-компакционный промпт без слоёв. Компакция
+            // снимает и staged-полки (ShelfManager.OnCompacted), поэтому tools и
+            // каталог пересобираются ВМЕСТЕ с промптом (issue #134) — иначе повтор
+            // нёс бы схемы снятой полки при уже обновлённом индексе.
             void RebuildRequestAfterCompaction()
             {
+                (tools, gatewayCatalog, systemPrompt) = BuildTurnPrompt();
                 request = BuildLoopRequest(
                     session,
                     migrator,
                     string.IsNullOrWhiteSpace(turnLease.Endpoint.Model) ? null : turnLease.Endpoint.Model,
                     turnLease.ServerId,
-                    turnLease.Endpoint.Vision, tools, gatewayCatalog, AssembleSystemPrompt(session));
+                    turnLease.Endpoint.Vision, tools, gatewayCatalog, systemPrompt);
                 request.OnEmptyRetry = trace.EmptyRetried;
                 request.OnToolMeasured = trace.ToolFinished;
             }
@@ -2772,7 +2800,9 @@ public sealed class AgentSupervisor
     private string? AssembleSystemPrompt(AgentSession session)
     {
         var basePrompt = session.Agent.SystemPromptOverride ?? session.Profile.SystemPrompt;
-        var index = ShelfIndex.Render(session.ActiveShelves, _tools.Definitions);
+        // Индекс полок перечисляет только тулзы, доступные профилю (issue #135):
+        // обещание в промпте не должно расходиться с фактическим доступом.
+        var index = ShelfIndex.Render(session.ActiveShelves, _tools.Definitions, session.Profile);
         // Push-контур discoverability V2 (SCRIPT_BUNDLES волна 4): компактный
         // индекс домейн-API для директор/менеджер; воркеру — пусто (роль-гейт).
         var domainApi = DomainApiIndex.Render(session.Profile.EffectiveRole);
@@ -2938,6 +2968,9 @@ public sealed class AgentSupervisor
         var context = new ToolContext
         {
             AgentId = agentId,
+            // Профиль агента — для фильтрации описаний тулз по политике доступа
+            // (activate_shelf/индекс полок, issue #135).
+            Profile = session.Profile,
             // WorkDir агента: явный set_workdir (worktree задачи либо пин
             // директора) важнее; иначе — папка проекта по умолчанию (PROJECTS.md
             // «Рабочая папка»: «работаем тут»). Ни того, ни другого нет → null:

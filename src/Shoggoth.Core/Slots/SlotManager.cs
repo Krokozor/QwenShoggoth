@@ -100,12 +100,27 @@ public sealed partial class SlotManager
     /// </summary>
     public bool SetEnabled(string id, bool enabled)
     {
-        bool changed;
+        var found = TrySetEnabled(id, enabled, out var changed);
+        if (changed) Events.SafeEvents.Invoke(EnabledChanged);
+        return found;
+    }
+
+    /// <summary>
+    /// Мутация endpoint.Enabled под блокировкой БЕОП уведомлений (SERVER_TOGGLE).
+    /// Возвращает, найден ли endpoint; <paramref name="changed"/> — изменилось ли
+    /// значение. Уведомление — забота вызывающего: ServerStateService бросает его
+    /// после персиста в файл, чтобы in-memory и дисковое состояние сходились
+    /// атомарно (issue #131 — два конкурентных SetEnabled могли оставить
+    /// SlotManager включённым, а server-states.json выключенным).
+    /// </summary>
+    public bool TrySetEnabled(string id, bool enabled, out bool changed)
+    {
         lock (_gate)
         {
             var endpoint = _endpoints.Find(e => e.Id == id);
             if (endpoint is null)
             {
+                changed = false;
                 return false;
             }
 
@@ -113,10 +128,12 @@ public sealed partial class SlotManager
             endpoint.Enabled = enabled;
             if (!enabled && endpoint.ExactRouting) _gates[id].RejectWaiters();
             Dispatch();
+            return true;
         }
-        if (changed) Events.SafeEvents.Invoke(EnabledChanged);
-        return true;
     }
+
+    /// <summary>Бросить событие EnabledChanged (уведомление после персиста toggle'а).</summary>
+    public void NotifyEnabledChanged() => Events.SafeEvents.Invoke(EnabledChanged);
 
     /// <summary>
     /// Endpoint существует И выключен вручную (SERVER_TOGGLE)? Для

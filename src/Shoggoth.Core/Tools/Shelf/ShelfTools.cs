@@ -73,7 +73,7 @@ public sealed class ActivateShelfTool : ITool
             return Task.FromResult("Error: сессия агента не найдена");
         }
 
-        var tools = GroupToolNames(_registry, shelf);
+        var tools = GroupToolNames(_registry, shelf, context.Profile);
         return Task.FromResult(result switch
         {
             ShelfResult.AlreadyActive =>
@@ -86,10 +86,16 @@ public sealed class ActivateShelfTool : ITool
         });
     }
 
-    internal static string GroupToolNames(IToolRegistry registry, ToolGroup group)
+    /// <summary>
+    /// Имена тулз группы для ответа активации/деактивации. Профиль фильтрует
+    /// список по <see cref="ToolPolicy"/> (issue #135): ответ не обещает тулзы,
+    /// исполнение которых профиль запретит. Null-профиль (тесты) — без фильтра.
+    /// </summary>
+    internal static string GroupToolNames(IToolRegistry registry, ToolGroup group, Agents.AgentProfile? profile = null)
     {
         var names = registry.Definitions
-            .Where(definition => definition.Group == group)
+            .Where(definition => definition.Group == group
+                && (profile is null || ToolPolicy.IsRegistryAllowed(profile, definition.Name)))
             .Select(definition => definition.Name)
             .ToList();
         return names.Count == 0
@@ -154,7 +160,7 @@ public sealed class DeactivateShelfTool : ITool
             return Task.FromResult($"Полка '{shelf}' не активна.");
         }
 
-        var tools = ActivateShelfTool.GroupToolNames(_registry, shelf);
+        var tools = ActivateShelfTool.GroupToolNames(_registry, shelf, context.Profile);
         return Task.FromResult(
             $"Полка '{shelf}' помечена на деактивацию — тулзы выйдут из промпта при ближайшей " +
             $"естественной смене промпта (компакция/смена сервера/рестарт). До тех пор тулзы " +

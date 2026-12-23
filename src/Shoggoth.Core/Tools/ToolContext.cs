@@ -22,6 +22,15 @@ public sealed class ToolContext
 {
     public required AgentId AgentId { get; init; }
 
+    /// <summary>
+    /// Профиль агента хода (ROLE_TOOL_ACCESS): тулзы, чьи описания/каталоги
+    /// они рендерят (activate_shelf, индекс полок), фильтруют список тулз по
+    /// <see cref="Tools.ToolPolicy"/>, чтобы обещание в промпте не расходилось
+    /// с фактическим доступом (issue #135). Null — тесты/прямой запуск: без
+    /// фильтрации (прежнее поведение).
+    /// </summary>
+    public AgentProfile? Profile { get; init; }
+
     public string? WorkDir { get; init; }
 
     // Как и ReportOutput, состояние относится к одному последовательному вызову.

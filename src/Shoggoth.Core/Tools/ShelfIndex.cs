@@ -24,7 +24,8 @@ public static class ShelfIndex
 {
     public static string Render(
         IReadOnlyCollection<string> activeShelves,
-        IReadOnlyList<ToolDefinition> definitions)
+        IReadOnlyList<ToolDefinition> definitions,
+        Agents.AgentProfile? profile = null)
     {
         var groups = Enum.GetValues<ToolGroup>()
             .Where(g => g != ToolGroup.Core)
@@ -53,8 +54,13 @@ public static class ShelfIndex
             var name = group.ToString().ToLowerInvariant();
             if (activeShelves.Contains(group.ToString(), StringComparer.OrdinalIgnoreCase))
             {
+                // Инвариант «рекламируется = разрешено» (DESIGN §16.6): индекс
+                // перечисляет только тулзы, доступные профилю (ToolPolicy), —
+                // иначе промпт обещает тулзы, исполнение которые отклонит
+                // (issue #135).
                 var tools = definitions
-                    .Where(d => d.Group == group)
+                    .Where(d => d.Group == group
+                        && (profile is null || ToolPolicy.IsRegistryAllowed(profile, d.Name)))
                     .Select(d => d.Name)
                     .OrderBy(n => n, StringComparer.Ordinal)
                     .ToList();

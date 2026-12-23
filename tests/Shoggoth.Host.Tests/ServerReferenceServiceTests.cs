@@ -3,6 +3,7 @@ using Shoggoth.Core.Background;
 using Shoggoth.Core.Projects;
 using Shoggoth.Core.Slots;
 using Shoggoth.Host;
+using Shoggoth.Infrastructure.Config;
 using Shoggoth.Infrastructure.Storage;
 using Xunit;
 
@@ -143,6 +144,43 @@ public class ServerReferenceServiceTests : IDisposable
 
         Assert.Equal(["server-y"], preference.AllowedEndpoints);
         Assert.True(preference.SoftGlobal);
+    }
+
+    [Fact]
+    public void Forget_AfterWriteFailure_RetryPersistsRemoval()
+    {
+        // issue #132: при сбое записи (IOException) память откатывается, и
+        // повторный Forget персистит удаление. Без отката Remove уже вернул бы
+        // false, сохранение пропускалось — и сервер оставался в дисковом списке
+        // приоритетов (расхождение памяти и диска).
+        var preference = new ServerPreferenceOptions
+        {
+            AllowedEndpoints = ["server-x", "server-y"],
+            SoftGlobal = true,
+        };
+        var service = new ServerReferenceService(
+            new ProjectRegistry(new EmptyProjectStore(), _ => throw new InvalidOperationException()),
+            new BackgroundJobOptions(),
+            Paths(),
+            preference);
+
+        // Файл должен существовать, чтобы AtomicFile.Replace целился в него и
+        // блокировка срабатывала.
+        ServerPreferenceStore.Save(Paths().ServerPreferenceFile, preference);
+
+        // Заблокировать запись в файл — сохранение первого Forget падает.
+        using (new FileStream(Paths().ServerPreferenceFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Assert.Throws<IOException>(() => service.Forget("server-x"));
+        }
+
+        // Повтор после разблокировки: сервер исчезает из памяти и с диска.
+        service.Forget("server-x");
+
+        Assert.Equal(["server-y"], preference.AllowedEndpoints);
+        var saved = JsonSerializer.Deserialize<ServerPreferenceOptions>(
+            File.ReadAllText(Paths().ServerPreferenceFile), JsonFileStore.Options);
+        Assert.Equal(["server-y"], saved!.AllowedEndpoints);
     }
 
     /// <summary>Пустой store: Active в реестре остаётся null — чистка пинов агентов/профилей пропускается.</summary>

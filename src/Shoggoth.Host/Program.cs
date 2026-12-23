@@ -842,6 +842,11 @@ var serverStateTimer = new System.Threading.Timer(_ =>
         }
 
         states.PruneExpired();
+        // Персистить обновлённые отметки: MarkSeen правит только память, а
+        // PruneExpired сохраняет лишь при удалениях. Без этого на рестарте
+        // устаревший дисковый LastSeen вычистил бы по TTL ещё видимый сервер,
+        // и тот вернулся бы включённым (issue #130).
+        states.Save();
     }
     catch
     {
