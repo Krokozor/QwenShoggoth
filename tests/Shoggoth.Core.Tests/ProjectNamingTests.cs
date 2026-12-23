@@ -68,7 +68,7 @@ public class ProjectNamingTests : IDisposable
         supervisor.RegisterProfile(new AgentProfile { Id = DefaultProfiles.Director, Name = "Директор" });
         supervisor.RegisterProfile(new AgentProfile { Id = DefaultProfiles.Worker, Name = "Работник" });
 
-        var backgroundQueue = new BackgroundJobQueue(new JsonBackgroundJobStore(store));
+        var backgroundQueue = new BackgroundJobQueue();
         var backgroundTypes = new BackgroundJobTypeRegistry();
         backgroundTypes.Register(new ProjectNameJobType(() => _registry, agents));
         var backgroundRunner = new BackgroundJobRunner(backgroundQueue, backgroundTypes, _options, slots, events);
@@ -108,6 +108,9 @@ public class ProjectNamingTests : IDisposable
         var job = Assert.Single(container.Background.List());
         Assert.Equal(ProjectNameJobType.TypeId, job.Type);
         Assert.Contains(container.Project.Id, job.PayloadJson);
+        // #113: триггер обязан передать шаг — джоба без шагов падает без запроса
+        // к модели (цикл шагов раннера не выполняется, ApplyAsync("") → ошибка).
+        Assert.Single(job.Steps);
     }
 
     [Fact]

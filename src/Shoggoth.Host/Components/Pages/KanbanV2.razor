@@ -148,6 +148,10 @@ else
                                             {
                                                 <span class="badge" title="@(job.LastError ?? "")">джоба: @job.Status</span>
                                             }
+                                            @if (card.Beautify is not null)
+                                            {
+                                                <button class="btn btn-xs btn-danger" title="Убрать намерение «бьютифай запрошен» — при рестарте джоба не будет ре-энqueue'ена (идущую джобу не отменяет)" @onclick="() => DismissBeautify(card.Id, st)">✕ сбросить запрос</button>
+                                            }
                                         </div>
                                         @if (st.BeautifyMessage is not null)
                                         {
@@ -418,6 +422,12 @@ else
             return;
         }
 
+        // Приёмка на стороне карточки (KANBAN_V2.md §5): ставим намерение «бьютифай
+        // запрошен» ДО постановки — переживёт рестарт; при незакрытом намерении
+        // recovery-шаг ре-энqueue'ит джобу. Applier гасит флаг при записи результата.
+        Board!.RequestBeautify(id, new Shoggoth.Core.BoardV2.BeautifyRequest(
+            st.BeautifyInstruction, reroll, reroll ? st.Viewed?.File : null));
+
         Proj.Background.Enqueue(
             V2KanbanBeautifyJobType.TypeId,
             JsonSerializer.Serialize(new BeautifyPayload
@@ -435,4 +445,30 @@ else
 
     private BackgroundJob? LatestBeautifyJob(int id)
         => V2KanbanBeautifyJobType.LatestForCard(Proj.Background.List(), id);
+
+    /// <summary>
+    /// Сброс намерения «бьютифай запрошен» (приёмка на стороне карточки, KANBAN_V2.md §5):
+    /// гасит Beautify на карточке, чтобы при рестарте recovery не ре-энqueue'ил джобу —
+    /// иначе перманентно провалившаяся джоба воскрешалась бы при каждом перезапуске.
+    /// Идущую джобу не отменяет, только намерение.
+    /// </summary>
+    private void DismissBeautify(int id, CardState st)
+    {
+        if (Board is null)
+        {
+            return;
+        }
+
+        try
+        {
+            Board.ClearBeautify(id);
+            st.BeautifyMessage = "Запрос бьютифая сброшен — при рестарте джоба не будет ре-энqueue'ена.";
+        }
+        catch (InvalidOperationException)
+        {
+            // Карточку успели удалить — намерение уже мертво, сбрасывать нечего.
+        }
+
+        StateHasChanged();
+    }
 }

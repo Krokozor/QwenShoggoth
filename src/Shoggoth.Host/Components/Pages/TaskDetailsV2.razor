@@ -60,6 +60,10 @@ else
                     {
                         <span class="badge" title="@(job.LastError ?? "")">джоба: @job.Status</span>
                     }
+                    @if (card.Beautify is not null)
+                    {
+                        <button class="btn btn-xs btn-danger" title="Убрать намерение «бьютифай запрошен» — при рестарте джоба не будет ре-энqueue'ена (идущую джобу не отменяет)" @onclick="DismissBeautify">✕ сбросить запрос</button>
+                    }
                 </div>
                 @if (beautifyMessage is not null)
                 {
@@ -418,6 +422,11 @@ else
             return;
         }
 
+        // Приёмка на стороне карточки (KANBAN_V2.md §5): намерение «бьютифай запрошен»
+        // ставится ДО постановки — переживёт рестарт, recovery ре-энqueue'ит джобу.
+        Board!.RequestBeautify(Id, new Shoggoth.Core.BoardV2.BeautifyRequest(
+            beautifyInstruction, reroll, reroll ? viewed?.File : null));
+
         Proj.Background.Enqueue(
             V2KanbanBeautifyJobType.TypeId,
             JsonSerializer.Serialize(new BeautifyPayload
@@ -435,6 +444,31 @@ else
 
     private BackgroundJob? LatestBeautifyJob()
         => V2KanbanBeautifyJobType.LatestForCard(Proj.Background.List(), Id);
+
+    /// <summary>
+    /// Сброс намерения «бьютифай запрошен» (приёмка на стороне карточки, KANBAN_V2.md §5):
+    /// гасит <see cref="Shoggoth.Core.BoardV2.V2Card.Beautify"/>, чтобы при рестарте
+    /// recovery не ре-энqueue'ил джобу — иначе перманентно провалившаяся джоба воскрешалась
+    /// бы при каждом перезапуске. Идущую джобу не отменяет, только намерение.
+    /// </summary>
+    private void DismissBeautify()
+    {
+        if (Board is null)
+        {
+            return;
+        }
+
+        try
+        {
+            Board.ClearBeautify(Id);
+            beautifyMessage = "Запрос бьютифая сброшен — при рестарте джоба не будет ре-энqueue'ена.";
+            Reload();
+        }
+        catch (InvalidOperationException)
+        {
+            // Карточку успели удалить — намерение уже мертво, сбрасывать нечего.
+        }
+    }
 
     private void MoveTo(Shoggoth.Core.BoardV2.CardStatus status)
     {

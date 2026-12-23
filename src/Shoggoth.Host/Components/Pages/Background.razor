@@ -4,7 +4,7 @@
 
 <h1>Фоновые задачи</h1>
 <p class="muted">
-    «Хвостовая» очередь низкоприоритетных операций на слотах (BACKGROUND_JOBS.md):
+    «Хвостовая» очередь низкоприоритетных операций на слотах (BACKGROUND_QUEUE.md §7):
     берут слот только когда агентам не нужно. Здесь весь UI подсистемы — очередь,
     управление (пауза/отмена/ретрай) и ход исполнения. Настройки типов (серверы,
     системные инструкции, кап попыток) — в «Настройках → Фоновые задачи».
@@ -12,14 +12,10 @@
 
 @{
     var allJobs = Jobs.List().OrderByDescending(j => j.CreatedAt).ToList();
-    var jobs = onlyNeedsCheck
-        ? allJobs.Where(j => j.Status == BackgroundJobStatus.Unknown).ToList()
-        : allJobs;
     var trail = BuildTrail();
     var queued = allJobs.Count(j => j.Status == BackgroundJobStatus.Queued);
     var running = allJobs.Count(j => j.Status == BackgroundJobStatus.Running);
     var done = allJobs.Count(j => j.Status == BackgroundJobStatus.Done);
-    var needsCheck = allJobs.Count(j => j.Status == BackgroundJobStatus.Unknown);
 }
 
 @if (allJobs.Count > 0)
@@ -28,7 +24,6 @@
         <span class="sum-chip">в очереди <b>@queued</b></span>
         <span class="sum-chip running">исполняется <b>@running</b></span>
         <span class="sum-chip ok">готово <b>@done</b></span>
-        <span class="sum-chip warn">нужна проверка <b>@needsCheck</b></span>
     </div>
 }
 
@@ -41,18 +36,11 @@
     {
         <span class="muted">Очередь на паузе — новые джобы не берутся.</span>
     }
-    <label title="Показывать только джобы, ожидающие ручной проверки (Unknown): исход отправки неизвестен и авто-сверка не помогла.">
-        <input type="checkbox" @bind="onlyNeedsCheck" @bind:after="() => StateHasChanged()" /> Только требующие проверки
-    </label>
 </div>
 
-@if (jobs.Count == 0)
+@if (allJobs.Count == 0)
 {
-    <p class="muted">
-        @(onlyNeedsCheck
-            ? "Нет джоб, требующих проверки."
-            : "Очередь пуста — хвостовых операций нет.")
-    </p>
+    <p class="muted">Очередь пуста — хвостовых операций нет.</p>
 }
 else
 {
@@ -69,7 +57,7 @@ else
             </tr>
         </thead>
         <tbody>
-            @foreach (var job in jobs.Take(50))
+            @foreach (var job in allJobs.Take(50))
             {
                 <tr>
                     <td><code>@job.Id</code></td>
@@ -81,26 +69,7 @@ else
                         }
                     </td>
                     <td><span class="badge @StatusClass(job.Status)">@StatusLabel(job.Status)</span></td>
-                    <td class="muted">
-                        @if (job.Steps.Count > 0)
-                        {
-                            <span class="step-dots" title="Шаги: завершено @(job.CompletedSteps ?? 0) из @(job.Steps.Count)">
-                                @foreach (var i in Enumerable.Range(0, job.Steps.Count))
-                                {
-                                    var doneCount = job.CompletedSteps ?? 0;
-                                    <span class="step-dot @(i < doneCount ? "done" : i == doneCount && job.Status == BackgroundJobStatus.Running ? "current" : "")"></span>
-                                }
-                            </span>
-                            @if (job.Status == BackgroundJobStatus.Running)
-                            {
-                                <text>@StepText(job)</text>
-                            }
-                        }
-                        else
-                        {
-                            @ProgressOf(job, trail)
-                        }
-                    </td>
+                    <td class="muted">@ProgressOf(job, trail)</td>
                     <td>@job.Attempts</td>
                     <td class="muted">@(job.LastError ?? "—")</td>
                     <td>
@@ -171,7 +140,6 @@ else
 
     private IEventLog Events => Proj.Events;
 
-    private bool onlyNeedsCheck;
     private readonly HashSet<string> expandedJobs = new();
     private BackgroundJobs? subscribedJobs;
 
@@ -236,7 +204,6 @@ else
         BackgroundJobStatus.Done => "Готово",
         BackgroundJobStatus.Failed => "Провалена",
         BackgroundJobStatus.Cancelled => "Отменена",
-        BackgroundJobStatus.Unknown => "Нужна проверка",
         _ => status.ToString(),
     };
 
@@ -245,20 +212,10 @@ else
         BackgroundJobStatus.Running => "badge-agent", // accent — активна
         BackgroundJobStatus.Done => "badge-ok", // зелёный
         BackgroundJobStatus.Failed => "badge-down", // красный — ошибка
-        BackgroundJobStatus.Unknown => "badge-run", // жёлтый — нужна проверка (не ошибка)
         _ => "", // Queued / Cancelled — нейтральные
     };
 
-    /// <summary>Текст прогресса для running-джобы с шагами: «Шаг N/M» или «Применяю результат…».</summary>
-    private static string StepText(BackgroundJob job)
-    {
-        var completed = job.CompletedSteps ?? 0;
-        return completed >= job.Steps.Count
-            ? " · Применяю результат…"
-            : $" · Шаг {completed + 1}/{job.Steps.Count}";
-    }
-
-    /// <summary>Ход для джоб без шагов: последний detail событий или «—».</summary>
+    /// <summary>Ход running-джобы: последний detail событий из журнала или «—».</summary>
     private static string ProgressOf(BackgroundJob job, Dictionary<string, List<DomainEvent>> trail)
     {
         if (job.Status != BackgroundJobStatus.Running || !trail.TryGetValue(job.Id, out var events))

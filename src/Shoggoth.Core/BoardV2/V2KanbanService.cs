@@ -197,10 +197,8 @@ public sealed class V2KanbanService
     /// <summary>
     /// Новая версия описания (генерация/правка юзера). Файл версии не
     /// перезаписывается; при `makeActive` указатель в скелете переезжает.
-    /// <paramref name="jobId"/> — id фоновой джобы, создавшей версию (якорь
-    /// авто-сверки результата; null — версия не из джобы).
     /// </summary>
-    public DescriptionVersion AddDescriptionVersion(int id, string text, string actor, string source, bool makeActive = true, string? author = null, string? jobId = null)
+    public DescriptionVersion AddDescriptionVersion(int id, string text, string actor, string source, bool makeActive = true, string? author = null)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -215,7 +213,7 @@ public sealed class V2KanbanService
             var next = index.Select(v => VersionNumber(v.File)).DefaultIfEmpty(0).Max() + 1;
             var file = $"v{next}.md";
             _store.WriteVersion(id, file, text);
-            version = new DescriptionVersion(file, author ?? actor, source, DateTimeOffset.UtcNow, JobId: jobId);
+            version = new DescriptionVersion(file, author ?? actor, source, DateTimeOffset.UtcNow);
             index.Add(version);
             _store.SaveVersionIndex(id, index);
             AppendJournalLocked(id, "description_version_created", actor, version: file);
@@ -270,6 +268,60 @@ public sealed class V2KanbanService
         }
 
         SafeEvents.Invoke(Changed); // D-8: вне лока
+    }
+
+    /// <summary>
+    /// Ставит намерение «бьютифай запрошен» на карточку (приёмка на стороне карточки,
+    /// KANBAN_V2.md §5). Вызывается при клике юзера до постановки джобы. Applier гасит
+    /// намерение при записи результата; при рестарте незакрытые намерения ре-энqueue'ит
+    /// recovery. Revision не трогает — намерение внутреннее, с правками юзера не спорит.
+    /// </summary>
+    public void RequestBeautify(int id, BeautifyRequest request)
+    {
+        lock (_gate)
+        {
+            var card = RequireAliveLocked(id);
+            card.Beautify = request;
+            card.UpdatedAt = DateTimeOffset.UtcNow;
+            _store.Save(card);
+        }
+
+        SafeEvents.Invoke(Changed);
+    }
+
+    /// <summary>Гасит намерение «бьютифай запрошен» — приёмка: applier вызывает при записи результата.</summary>
+    public void ClearBeautify(int id)
+    {
+        lock (_gate)
+        {
+            var card = RequireAliveLocked(id);
+            if (card.Beautify is null)
+            {
+                return; // намерения нет — нечего гасить, события нет
+            }
+
+            card.Beautify = null;
+            card.UpdatedAt = DateTimeOffset.UtcNow;
+            _store.Save(card);
+        }
+
+        SafeEvents.Invoke(Changed);
+    }
+
+    /// <summary>
+    /// Карточки с незакрытым намерением бьютифая — для ре-энqueue при рестарте
+    /// (recovery-шаг, BACKGROUND_QUEUE.md §7.6). Tombstone'ы не входят: намерение
+    /// гибнет вместе с карточкой.
+    /// </summary>
+    public IReadOnlyList<V2Card> ListBeautifyRequested()
+    {
+        lock (_gate)
+        {
+            return _store.List(includeDeleted: false)
+                .Where(card => card.Beautify is not null)
+                .Select(card => card.Snapshot())
+                .ToList();
+        }
     }
 
     /// <summary>Изменить заголовок (пусто — сбросить в null, UI возьмёт первую строку описания).</summary>

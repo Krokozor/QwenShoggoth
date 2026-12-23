@@ -47,7 +47,7 @@ public class BackgroundJobsFacadeTests : IDisposable
             failureThreshold: 100);
         var registry = new BackgroundJobTypeRegistry();
         registry.Register(new NoopJobType());
-        var queue = new BackgroundJobQueue(new JsonBackgroundJobStore(Store()));
+        var queue = new BackgroundJobQueue();
         var events = new FileEventLog(Store());
         var runner = new BackgroundJobRunner(queue, registry, options, slots, events);
         return (new BackgroundJobs(queue, runner, registry, events), queue, llm);

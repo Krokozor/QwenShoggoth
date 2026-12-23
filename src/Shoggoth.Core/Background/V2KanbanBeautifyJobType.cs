@@ -75,37 +75,11 @@ public sealed class V2KanbanBeautifyJobType : IBackgroundJobType
             Actors.Background,
             payload.Reroll ? "reroll" : "beautify",
             makeActive: true,
-            author: endpointId,
-            jobId: job.Id);
+            author: endpointId);
+        // Приёмка (KANBAN_V2.md §5): гасим намерение «бьютифай запрошен» на карточке —
+        // результат записан, при рестарте джоба уже не ре-энqueue'ится.
+        _kanban.ClearBeautify(payload.CardId);
         return Task.CompletedTask;
-    }
-
-    /// <summary>
-    /// Авто-сверка: есть ли у карточки версия, созданная этой джобой (тот же
-    /// <see cref="BeautifyPayload"/>.CardId + <see cref="BackgroundJob.Id"/> в
-    /// <see cref="DescriptionVersion.JobId"/>). Скрытые версии тоже считаются
-    /// «сохранённым результатом» (джоба отработала; скрытие — отдельное действие
-    /// пользователя), но навигатор их не воскрешает. Битый payload / отсутствующая
-    /// карточка → <c>null</c> (авто-сверка недоступна, джоба остаётся на ручную
-    /// проверку).
-    /// </summary>
-    public bool? TryConfirmStoredResult(BackgroundJob job)
-    {
-        try
-        {
-            var payload = Parse(job.PayloadJson);
-            if (payload.CardId == 0)
-            {
-                return null; // payload без карточки — сверять нечего
-            }
-
-            return _kanban.ListDescriptionVersions(payload.CardId)
-                .Any(v => v.JobId == job.Id);
-        }
-        catch (InvalidOperationException)
-        {
-            return null; // карточка не найдена/недоступна — без авто-сверки
-        }
     }
 
     private static BeautifyPayload Parse(string payloadJson)

@@ -11,7 +11,7 @@ using Shoggoth.Core.Storage;
 namespace Shoggoth.Core.Background;
 
 /// <summary>
-/// Исполнитель фоновых джоб (BACKGROUND_JOBS.md волна 1): тянет джобы из очереди,
+/// Исполнитель фоновых джоб (BACKGROUND_QUEUE.md §7): тянет джобы из очереди,
 /// резолвит endpoint из разрешённого списка типа, выполняет цепочку шагов (LLM-вызовы
 /// через <see cref="SlotManager"/> с наименьшим приоритетом слотов), применяет результат.
 ///
@@ -87,10 +87,6 @@ public sealed class BackgroundJobRunner
         // и так no-op, так что просто оставляем его жить до GC.
         var semaphore = new SemaphoreSlim(Math.Max(1, _options.Concurrency));
 
-        // Стартовая авто-сверка (BACKGROUND_JOBS.md): Unknown-джобы, результат
-        // которых уже сохранён, закрываются как done без повторной генерации.
-        ReconcileStoredResults();
-
         while (!cancellationToken.IsCancellationRequested)
         {
             // Пауза (фасад BackgroundJobs.Pause): новые джобы не берём; идущие
@@ -118,6 +114,23 @@ public sealed class BackgroundJobRunner
                 break; // shutdown
             }
 
+            // #112: пауза могла прийти, пока ждали семафор (исполнитель был занят) —
+            // перепроверяем перед выдачей, иначе джоба стартует на паузе.
+            if (_queue.Paused)
+            {
+                semaphore.Release();
+                try
+                {
+                    await Task.Delay(PollInterval, cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    break; // shutdown
+                }
+
+                continue;
+            }
+
             BackgroundJob? job;
             try
             {
@@ -125,9 +138,9 @@ public sealed class BackgroundJobRunner
             }
             catch (Exception)
             {
-                // Аудит 2026-12-23 #108: разовый сбой записи джобы (IOException хранилища)
-                // не должен останавливать ВЕСЬ цикл выдачи — джоба откачена в Queued
-                // внутри TryDequeue, отпускаем семафор и продолжаем опрос.
+                // TryDequeue теперь чисто in-memory и бросить не должен, но страховка
+                // остаётся (аудит 2026-12-23 #108): неожиданный сбой не должен
+                // останавливать ВЕСЬ цикл выдачи — отпускаем семафор и продолжаем опрос.
                 semaphore.Release();
                 try
                 {
@@ -175,34 +188,6 @@ public sealed class BackgroundJobRunner
         }
     }
 
-    /// <summary>
-    /// Авто-сверка <see cref="BackgroundJobStatus.Unknown"/>-джоб (BACKGROUND_JOBS.md):
-    /// если тип подтверждает, что результат уже сохранён (версия с этим jobId есть в
-    /// истории), джоба закрывается как done — без повторной генерации и без ручной
-    /// проверки. Вызывается при старте раннера (открытие проекта). Сверка не вызывает
-    /// модель и не меняет данные; типы без сверки (<see cref="IBackgroundJobType.TryConfirmStoredResult"/>
-    /// → null) остаются «Нужна проверка».
-    /// </summary>
-    private void ReconcileStoredResults()
-    {
-        foreach (var job in _queue.List())
-        {
-            if (job.Status != BackgroundJobStatus.Unknown)
-            {
-                continue;
-            }
-
-            var type = _registry.Find(job.Type);
-            if (type is null || type.TryConfirmStoredResult(job) != true)
-            {
-                continue;
-            }
-
-            _queue.Complete(job.Id);
-            Emit(DomainEventTypes.JobDone, job, "результат уже сохранён — авто-сверка");
-        }
-    }
-
     /// <summary>Джобу можно брать: тип зарегистрирован и включён в настройках.</summary>
     private bool IsRunnable(BackgroundJob job)
     {
@@ -247,35 +232,21 @@ public sealed class BackgroundJobRunner
             for (var i = 0; i < job.Steps.Count; i++)
             {
                 var prompt = type.BuildPrompt(job, i, job.Steps[i], previous, options);
-                var step = i;
-                previous = await CompleteAsync(client, endpoint.Model, options.SystemPrompt, prompt,
-                    started => _queue.MarkDispatch(job.Id, step, started), cancellationToken);
-                // Шаг завершён: фиксируем прогресс (CompletedSteps). При последующем
-                // отказе Requeue-гард уйдёт в Unknown, а не молча перегенерит шаг.
-                _queue.CompleteStep(job.Id, i);
+                previous = await CompleteAsync(client, endpoint.Model, options.SystemPrompt, prompt, cancellationToken);
                 try
                 {
                     Emit(DomainEventTypes.JobStepDone, job, $"шаг {i + 1}/{job.Steps.Count} на {endpoint.Id}");
                 }
                 catch (Exception)
                 {
-                    // Аудит 2026-12-23 #111: событие step_done — диагностическое.
-                    // Сбой записи журнала не должен терять уже сгенерированный ответ
-                    // (ApplyAsync ниже): шаг учтён (CompleteStep), ответ в `previous`.
+                    // Событие step_done — диагностическое: сбой записи журнала не должен
+                    // терять уже сгенерированный ответ (ApplyAsync ниже), ответ в `previous`.
                 }
             }
 
             await type.ApplyAsync(job, previous, endpoint.Id, cancellationToken);
             _queue.Complete(job.Id);
             Emit(DomainEventTypes.JobDone, job, null);
-        }
-        catch (Exception ex) when (ex is UnknownGenerationException || job.DispatchingStep is not null)
-        {
-            // Аудит 2026-12-23 (раунд 2) #6: передаём исходную ошибку как cause —
-            // иначе LastError/JobFailed получают общий «исход отправки неизвестен»
-            // и юзер не видит, что именно упало.
-            _queue.MarkUnknown(job.Id, ex.Message);
-            Emit(DomainEventTypes.JobFailed, job, job.LastError);
         }
         catch (SlotRejectedException ex)
         {
@@ -289,31 +260,13 @@ public sealed class BackgroundJobRunner
         }
         catch (Exception ex)
         {
-            // Применение могло пройти частично (версия записана, потом ошибка):
-            // сверяем до ретрая — не регенерировать уже сохранённый результат.
-            if (type.TryConfirmStoredResult(job) == true)
-            {
-                _queue.Complete(job.Id);
-                Emit(DomainEventTypes.JobDone, job, "результат уже сохранён — сверка после ошибки");
-                return;
-            }
-
+            // Отказ → ре-энqueue с кулдауном и капом попыток. Бэклог рантаймовый:
+            // краш убивает джобу, незакрытые намерения ре-энqueue'ит приёмщик (§7).
             var attempts = job.Attempts + 1;
             if (attempts >= _options.MaxAttempts)
             {
-                // Аудит 2026-12-23 #111: если шаг уже выполнен (CompletedSteps > 0),
-                // Fail → ручной Retry регенерил бы сделанную работу. Unknown (ручная
-                // проверка) — та же семантика, что у Requeue-гарда частичного прогресса.
-                if ((job.CompletedSteps ?? 0) > 0)
-                {
-                    _queue.MarkUnknown(job.Id, ex.Message);
-                    Emit(DomainEventTypes.JobFailed, job, job.LastError);
-                }
-                else
-                {
-                    _queue.Fail(job.Id, ex.Message, attempts);
-                    Emit(DomainEventTypes.JobFailed, job, ex.Message);
-                }
+                _queue.Fail(job.Id, ex.Message, attempts);
+                Emit(DomainEventTypes.JobFailed, job, ex.Message);
             }
             else
             {
@@ -331,7 +284,6 @@ public sealed class BackgroundJobRunner
         string? model,
         string systemPrompt,
         string prompt,
-        Action<bool> markDispatch,
         CancellationToken cancellationToken)
     {
         var messages = new List<ChatMessage>();
@@ -345,7 +297,6 @@ public sealed class BackgroundJobRunner
         var request = new LlmRequest
         {
             Messages = messages,
-            MarkDispatch = markDispatch,
             Model = string.IsNullOrWhiteSpace(model) ? null : model,
             Temperature = 0.4,
             MaxTokens = 4096,

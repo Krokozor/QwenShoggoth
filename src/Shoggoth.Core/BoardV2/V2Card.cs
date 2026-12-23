@@ -48,6 +48,14 @@ public sealed class V2Card
     /// <summary>Защита от перезатирания: правка отклоняется, если ревизия не совпала.</summary>
     public long Revision { get; set; }
 
+    /// <summary>
+    /// Намерение «бьютифай запрошен, результат не принят» (приёмка на стороне карточки,
+    /// KANBAN_V2.md §5): хранится, чтобы при рестарте честно ре-энqueue'ить джобу
+    /// (инструкция/reroll/база). `null` — намерения нет; гасится applier'ом при записи
+    /// результата.
+    /// </summary>
+    public BeautifyRequest? Beautify { get; set; }
+
     /// <summary>Tombstone: удаление человеком (KANBAN_V2.md §5). `null`/`null` — живая карточка.</summary>
     public DateTimeOffset? DeletedAt { get; set; }
 
@@ -86,17 +94,23 @@ public sealed record TodoList(List<TodoItem> Items);
 
 /// <summary>
 /// Метаданные версии описания (в `versions/index.json`). Файл версии — чистый Markdown.
-/// <paramref name="JobId"/> — якорь авто-сверки: id фоновой джобы, создавшей версию
-/// (бьютифай/реролл); null — версия не из джобы (оригинал/ручная правка) или запись
-/// старше поля (BACKGROUND_JOBS.md).
 /// </summary>
 public sealed record DescriptionVersion(
     string File,
     string Author,
     string Source,
     DateTimeOffset CreatedAt,
-    bool Hidden = false,
-    string? JobId = null);
+    bool Hidden = false);
+
+/// <summary>
+/// Намерение «бьютифай запрошен» (приёмка на стороне карточки, KANBAN_V2.md §5):
+/// данные запроса, чтобы при рестарте честно ре-энqueue'ить джобу. Хранится в
+/// <see cref="V2Card.Beautify"/>; гасится applier'ом при записи результата.
+/// </summary>
+/// <param name="Instruction">Инструкция переработки (пусто — «улучши описание»).</param>
+/// <param name="Reroll">Реролл от просмотренной версии.</param>
+/// <param name="BaseVersion">Имя файла базы (реролл «этого варианта»); null — активная версия.</param>
+public sealed record BeautifyRequest(string Instruction, bool Reroll = false, string? BaseVersion = null);
 
 /// <summary>Отношение «карточка ↔ агент» (в `assignments.json`). Владелец — менеджер канбана.</summary>
 public sealed record CardAssignment(int CardId, string AgentId);

@@ -77,7 +77,7 @@ public class ProjectRegistryTests : IDisposable
         supervisor.RegisterProfile(new AgentProfile { Id = DefaultProfiles.Director, Name = "Директор" });
         supervisor.RegisterProfile(new AgentProfile { Id = DefaultProfiles.Worker, Name = "Работник" });
 
-        var backgroundQueue = new BackgroundJobQueue(new JsonBackgroundJobStore(store));
+        var backgroundQueue = new BackgroundJobQueue();
         var backgroundTypes = new BackgroundJobTypeRegistry();
         var backgroundRunner = new BackgroundJobRunner(backgroundQueue, backgroundTypes, new BackgroundJobOptions(), slots, events);
 

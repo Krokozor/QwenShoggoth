@@ -69,11 +69,15 @@ public sealed class ProjectNameTrigger : IDisposable
         }
 
         _enqueued = true;
+        // #113: джоба без шагов структурно пуста — цикл шагов раннера не выполнится,
+        // ApplyAsync("") упадёт без запроса к модели. Передаём один шаг (промпт всё
+        // равно строит BuildPrompt из истории; инструкция — подпись для UI/журнала).
         _jobs.Enqueue(
             ProjectNameJobType.TypeId,
             JsonSerializer.Serialize(
                 new ProjectNamePayload { ProjectId = _container.Project.Id, DirectorId = agentId.Value },
-                DomainJson.Options));
+                DomainJson.Options),
+            [new BackgroundJobStep { Instruction = "Придумай название проекта по переписке с директором." }]);
     }
 
     public void Dispose() => _container.Supervisor.OnAgentEvent -= OnAgentEvent;

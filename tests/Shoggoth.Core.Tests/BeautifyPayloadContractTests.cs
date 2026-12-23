@@ -10,11 +10,11 @@ using Xunit;
 namespace Shoggoth.Core.Tests;
 
 /// <summary>
-/// Wire-контракт payload'а джобы «kanban-beautify» (BACKGROUND_JOBS.md): UI
+/// Wire-контракт payload'а джобы «kanban-beautify» (BACKGROUND_QUEUE.md §7): UI
 /// (KanbanV2/TaskDetailsV2) сериализует camelCase {cardId, instruction,
 /// reroll, baseVersion} и ставит джобу в очередь; <see cref="V2KanbanBeautifyJobType"/>
-/// её читает. Формат переживает рестарты (data/background/) и снос V1-канбана —
-/// тесты фиксируют и форму producer'а, и разбор consumer'а (страховка рефакторинга).
+/// её читает. Тесты фиксируют и форму producer'а, и разбор consumer'а
+/// (страховка рефакторинга контракта).
 /// </summary>
 public class BeautifyPayloadContractTests : IDisposable
 {
@@ -106,6 +106,65 @@ public class BeautifyPayloadContractTests : IDisposable
         Assert.Equal("reroll", version.Source);
     }
 
+    // ── Приёмка на стороне карточки (KANBAN_V2.md §5, BACKGROUND_QUEUE.md §7) ──
+    // Карточка — приёмщик: хранит намерение «бьютифай запрошен» (BeautifyRequest),
+    // applier гасит его при записи результата; при рестарте recovery ре-энqueue'ит
+    // незакрытые намерения (ListBeautifyRequested). Подсистема джоб о приёмке не знает.
+
+    [Fact]
+    public void RequestBeautify_SetsIntent_ListBeautifyRequested_ReturnsCard()
+    {
+        var card = _service.Create("Короткая идея", Actors.Human);
+        Assert.Empty(_service.ListBeautifyRequested());
+
+        _service.RequestBeautify(card.Id, new BeautifyRequest("Разверни", Reroll: true, "v1.md"));
+
+        var requested = Assert.Single(_service.ListBeautifyRequested());
+        Assert.Equal(card.Id, requested.Id);
+        Assert.Equal("Разверни", requested.Beautify!.Instruction);
+        Assert.True(requested.Beautify.Reroll);
+        Assert.Equal("v1.md", requested.Beautify.BaseVersion);
+    }
+
+    [Fact]
+    public void ClearBeautify_ClearsIntent()
+    {
+        var card = _service.Create("Короткая идея", Actors.Human);
+        _service.RequestBeautify(card.Id, new BeautifyRequest("Разверни"));
+        Assert.Single(_service.ListBeautifyRequested());
+
+        _service.ClearBeautify(card.Id);
+
+        Assert.Empty(_service.ListBeautifyRequested());
+    }
+
+    [Fact]
+    public async Task ApplyAsync_WritesVersion_AndClearsBeautifyIntent()
+    {
+        // Приёмка: applier пишет версию и гасит намерение — при рестарте джоба уже
+        // не ре-энqueue'ится (намерение закрыто).
+        var card = _service.Create("Оригинал", Actors.Human);
+        _service.RequestBeautify(card.Id, new BeautifyRequest("Разверни"));
+        var job = Job(UiPayload(card.Id, "Разверни", reroll: false, baseVersion: null));
+
+        await new V2KanbanBeautifyJobType(_service).ApplyAsync(job, "Развёрнутая идея", endpointId: "slot-1");
+
+        Assert.Empty(_service.ListBeautifyRequested()); // намерение погашено
+        Assert.Equal("Развёрнутая идея", _service.ReadActiveDescription(card.Id));
+    }
+
+    [Fact]
+    public void ListBeautifyRequested_ExcludesDeletedCards()
+    {
+        // Намерение гибнет вместе с карточкой: tombstone не попадает в recovery.
+        var card = _service.Create("Короткая идея", Actors.Human);
+        _service.RequestBeautify(card.Id, new BeautifyRequest("Разверни"));
+
+        _service.Delete(card.Id, Actors.Human);
+
+        Assert.Empty(_service.ListBeautifyRequested());
+    }
+
     [Fact]
     public void MalformedPayload_FallsBackToEmpty_CardNotFound()
     {
@@ -125,7 +184,7 @@ public class BeautifyPayloadContractTests : IDisposable
     public void BeautifyPayload_SerializesToCamelCaseWireFormat()
     {
         // Producer-сторона контракта: DTO сериализуется ровно в тот camelCase,
-        // который UI писал анонимкой до консолидации и который лежит в data/background/.
+        // который пишет UI и читает V2KanbanBeautifyJobType (контракт producer ↔ consumer).
         var json = JsonSerializer.Serialize(new BeautifyPayload
         {
             CardId = 3,
@@ -141,8 +200,7 @@ public class BeautifyPayloadContractTests : IDisposable
         Assert.Equal("v2.md", doc.RootElement.GetProperty("baseVersion").GetString());
     }
 
-    private BackgroundJobQueue Queue() =>
-        new(new JsonBackgroundJobStore(new JsonFileStore(Path.Combine(_root, "bg"))));
+    private BackgroundJobQueue Queue() => new();
 
     [Fact]
     public void LatestForCard_IgnoresOtherTypesAndCards_PicksNewest()

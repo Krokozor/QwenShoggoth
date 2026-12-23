@@ -705,8 +705,9 @@ ProjectContainer Factory(
         supervisor.RegisterProfile(profile);
     }
 
-    // Фоновые джобы проекта (BACKGROUND_JOBS.md): очередь + типы + раннер + фасад.
-    var backgroundQueue = new BackgroundJobQueue(new JsonBackgroundJobStore(store));
+    // Фоновые джобы проекта (BACKGROUND_QUEUE.md §7): очередь (рантайм, без персиста)
+    // + типы + раннер + фасад.
+    var backgroundQueue = new BackgroundJobQueue();
     var backgroundTypes = new BackgroundJobTypeRegistry();
     backgroundTypes.Register(new Shoggoth.Core.Background.V2KanbanBeautifyJobType(v2Kanban));
     backgroundTypes.Register(new ProjectNameJobType(() => projectsHolder, agents));
@@ -1019,6 +1020,38 @@ foreach (var container in projects.Containers)
 app.Logger.LogInformation("Восстановлено сессий агентов: {Restored}", restoredSessions);
 
 projects.EnsureDirectors();
+
+// Recovery незакрытых намерений (BACKGROUND_QUEUE.md §7.6): бэклог — рантайм-данные,
+// при рестарте очередь пуста. Бьютифай юзер-инициируемый и событийного ре-триггера
+// не имеет, поэтому приёмщик ре-энqueue'ит свои незакрытые намерения — карточки с
+// намерением BeautifyRequest. (Именование trigger-driven: ProjectNameTrigger
+// ре-энqueue'ит на ходах директора, в рестарт-рекавери не входит.) Шаг стоит после
+// загрузки состояния (LoadAll/RestoreSessions/EnsureDirectors) и до запуска
+// раннера/wake-цикла. Best-effort: сбой рекавери не роняет старт.
+if (projects.Active is { } activeProject && activeProject.KanbanV2 is { } kanban)
+{
+    try
+    {
+        foreach (var card in kanban.ListBeautifyRequested())
+        {
+            var req = card.Beautify!;
+            activeProject.Background.Enqueue(
+                V2KanbanBeautifyJobType.TypeId,
+                JsonSerializer.Serialize(new BeautifyPayload
+                {
+                    CardId = card.Id,
+                    Instruction = req.Instruction,
+                    Reroll = req.Reroll,
+                    BaseVersion = req.BaseVersion,
+                }, DomainJson.Options),
+                [new BackgroundJobStep { Instruction = req.Instruction }]);
+        }
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogWarning(ex, "Recovery намерений бьютифая не удался (best-effort)");
+    }
+}
 
 // T-17: агент запросил rebuild посреди хода → продолжаем его работу после
 // подъёма новой версии. Маркер записал RebuildTool перед рестартом; история

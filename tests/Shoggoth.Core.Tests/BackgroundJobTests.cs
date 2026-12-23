@@ -1,18 +1,17 @@
-using System.Runtime.CompilerServices;
 using Shoggoth.Core.Background;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Testing;
 using Shoggoth.Infrastructure.Storage;
-using Shoggoth.Infrastructure.Llm;
 using Xunit;
 
 namespace Shoggoth.Core.Tests;
 
 /// <summary>
-/// Фоновые джобы (BACKGROUND_JOBS.md волна 1): очередь + восстановление, раннер
+/// Фоновые джобы (BACKGROUND_QUEUE.md §7): очередь (рантайм, без персиста) + раннер
 /// (цепочка шагов, ретраи с кулдауном, кап попыток, «нет endpoint'а» ≠ попытка),
-/// резолв endpoint'а из разрешённого списка.
+/// резолв endpoint'а из разрешённого списка. Краш-безопасность (Unknown/маркеры/
+/// CompletedSteps) снята вместе с персистом бэклога — приёмка на стороне приёмщика.
 /// </summary>
 public class BackgroundJobTests : IDisposable
 {
@@ -41,7 +40,7 @@ public class BackgroundJobTests : IDisposable
     [Fact]
     public void Queue_EnqueueDequeue_Completes()
     {
-        var queue = new BackgroundJobQueue(new JsonBackgroundJobStore(Store()));
+        var queue = new BackgroundJobQueue();
 
         var job = queue.Enqueue("test", "{}");
         Assert.Equal(BackgroundJobStatus.Queued, job.Status);
@@ -56,149 +55,9 @@ public class BackgroundJobTests : IDisposable
     }
 
     [Fact]
-    public void Queue_Persistence_ReloadsJobs()
-    {
-        var store = new JsonBackgroundJobStore(Store());
-        var queue1 = new BackgroundJobQueue(store);
-        queue1.Enqueue("test", "{\"a\":1}");
-
-        var queue2 = new BackgroundJobQueue(store);
-        var job = Assert.Single(queue2.List());
-        Assert.Equal("test", job.Type);
-        Assert.Equal("{\"a\":1}", job.PayloadJson);
-    }
-
-    [Fact]
-    public void Queue_RunningJob_RecoveredToQueuedOnReload()
-    {
-        // Упавший процесс оставил running — исполнять некому, при перечитании
-        // джоба возвращается в queued (иначе зависла бы навсегда).
-        var store = new JsonBackgroundJobStore(Store());
-        var queue1 = new BackgroundJobQueue(store);
-        var job = queue1.Enqueue("test", "{}");
-        queue1.TryDequeue(); // → Running
-        Assert.Equal(BackgroundJobStatus.Running, queue1.Get(job.Id)!.Status);
-
-        var queue2 = new BackgroundJobQueue(store);
-        Assert.Equal(BackgroundJobStatus.Queued, queue2.Get(job.Id)!.Status);
-    }
-
-    [Fact]
-    public void InFlightExactStepRequiresManualDecisionOnReload()
-    {
-        var store = new JsonBackgroundJobStore(Store());
-        var queue = new BackgroundJobQueue(store);
-        var job = queue.Enqueue("test", "{}");
-        queue.TryDequeue();
-        queue.MarkDispatch(job.Id, 0, true);
-        var recovered = new BackgroundJobQueue(store);
-        Assert.Null(recovered.TryDequeue());
-        Assert.Equal(BackgroundJobStatus.Unknown, recovered.Get(job.Id)!.Status);
-        Assert.Contains("вручную", recovered.Get(job.Id)!.LastError);
-        Assert.Null(new BackgroundJobQueue(store).TryDequeue());
-    }
-
-    [Fact]
-    public void ConfirmedRejectionClearsMarkerBeforeReload()
-    {
-        var store = new JsonBackgroundJobStore(Store());
-        var queue = new BackgroundJobQueue(store);
-        var job = queue.Enqueue("test", "{}");
-        queue.TryDequeue();
-        queue.MarkDispatch(job.Id, 0, true);
-        queue.MarkDispatch(job.Id, 0, false);
-        Assert.Equal(job.Id, new BackgroundJobQueue(store).TryDequeue()!.Id);
-    }
-
-    [Fact]
-    public void MarkUnknown_ClearsDispatchingMarker_KeepsStepNumberInError()
-    {
-        // Аудит 2026-12-23 #4: после MarkUnknown маркер «отправляется» устаревал
-        // (исход отправки уже неизвестен) — джоба выглядела «ещё отправляющейся».
-        // Теперь сбрасывается, но текст ошибки сохраняет номер шага (маркер
-        // используется до сброса).
-        var queue = new BackgroundJobQueue(new JsonBackgroundJobStore(Store()));
-        var job = queue.Enqueue("test", "{}");
-        queue.TryDequeue();
-        queue.MarkDispatch(job.Id, 2, true);
-
-        queue.MarkUnknown(job.Id);
-
-        var unknown = queue.Get(job.Id)!;
-        Assert.Equal(BackgroundJobStatus.Unknown, unknown.Status);
-        Assert.Null(unknown.DispatchingStep);
-        Assert.Contains("шага 3", unknown.LastError);
-    }
-
-    [Fact]
-    public void MarkUnknown_WithCause_KeepsOriginalError()
-    {
-        // Аудит 2026-12-23 (раунд 2) #6: MarkUnknown терял исходную ошибку —
-        // LastError сводился к общему «исход отправки неизвестен», и юзер не
-        // видел, что именно упало. Причина дописывается в сообщение.
-        var queue = new BackgroundJobQueue(new JsonBackgroundJobStore(Store()));
-        var job = queue.Enqueue("test", "{}");
-        queue.TryDequeue();
-        queue.MarkDispatch(job.Id, 0, true);
-
-        queue.MarkUnknown(job.Id, "timeout при соединении с сервером");
-
-        var unknown = queue.Get(job.Id)!;
-        Assert.Equal(BackgroundJobStatus.Unknown, unknown.Status);
-        Assert.Contains("timeout при соединении с сервером", unknown.LastError);
-    }
-
-    [Fact]
-    public void TryDequeue_SaveFails_RollsBackToQueued()
-    {
-        // Аудит 2026-12-23 #108: сбой записи при переходе Queued→Running откатывает
-        // in-memory мутацию — иначе джоба остаётся Running в памяти и Queued на диске,
-        // а исключение роняет весь цикл выдачи (RunAsync его не ловил).
-        var inner = new JsonBackgroundJobStore(Store());
-        var queue = new BackgroundJobQueue(new FailingOnRunningSaveStore(inner));
-        var job = queue.Enqueue("test", "{}");
-
-        Assert.Throws<IOException>(() => queue.TryDequeue());
-
-        Assert.Equal(BackgroundJobStatus.Queued, queue.Get(job.Id)!.Status); // откат в памяти
-        Assert.Equal(BackgroundJobStatus.Queued,
-            new BackgroundJobQueue(inner).Get(job.Id)!.Status);               // и на диске
-    }
-
-    /// <summary>Стор, ловящий переход в Running (сбой записи на TryDequeue).</summary>
-    private sealed class FailingOnRunningSaveStore(IBackgroundJobStore inner) : IBackgroundJobStore
-    {
-        public IReadOnlyList<BackgroundJob> Load() => inner.Load();
-
-        public void Save(BackgroundJob job)
-        {
-            if (job.Status == BackgroundJobStatus.Running)
-            {
-                throw new IOException("сбой записи при переходе в Running");
-            }
-
-            inner.Save(job);
-        }
-
-        public void Delete(string jobId) => inner.Delete(jobId);
-    }
-
-    [Fact]
-    public void Queue_CounterRestored_NoIdCollisionAfterReload()
-    {
-        var store = new JsonBackgroundJobStore(Store());
-        var queue1 = new BackgroundJobQueue(store);
-        queue1.Enqueue("test", "{}"); // bg-0001
-
-        var queue2 = new BackgroundJobQueue(store);
-        var second = queue2.Enqueue("test", "{}");
-        Assert.Equal("bg-0002", second.Id); // счётчик восстановлен, коллизии нет
-    }
-
-    [Fact]
     public void Queue_Cooldown_JobNotDequeuedUntilExpired()
     {
-        var queue = new BackgroundJobQueue(new JsonBackgroundJobStore(Store()));
+        var queue = new BackgroundJobQueue();
         var job = queue.Enqueue("test", "{}");
 
         // Кулдаун в будущем — джобу не берут.
@@ -210,48 +69,12 @@ public class BackgroundJobTests : IDisposable
         Assert.NotNull(queue.TryDequeue());
     }
 
-    // ── FSM: CompletedSteps и краш-безопасность (BACKGROUND_QUEUE.md §3) ────
-
     [Fact]
-    public void CompleteStep_IncrementsCompletedSteps_Guarded()
+    public void Requeue_GoesQueued_CountsAttempt()
     {
-        var queue = new BackgroundJobQueue(new JsonBackgroundJobStore(Store()));
-        var job = queue.Enqueue("test", "{}", [new BackgroundJobStep(), new BackgroundJobStep()]);
-        queue.TryDequeue(); // → Running
-
-        queue.CompleteStep(job.Id, 0);
-        Assert.Equal(1, queue.Get(job.Id)!.CompletedSteps);
-
-        queue.CompleteStep(job.Id, 1);
-        Assert.Equal(2, queue.Get(job.Id)!.CompletedSteps);
-
-        // Гард: не по порядку / двойной счёт отклоняются (CompletedSteps != step).
-        queue.CompleteStep(job.Id, 0);
-        Assert.Equal(2, queue.Get(job.Id)!.CompletedSteps);
-    }
-
-    [Fact]
-    public void Requeue_PartialProgress_GoesUnknown_NotQueued()
-    {
-        // Частичный прогресс (1 из 2 шагов) — Requeue не возвращает молча в очередь
-        // (повтор сгенерировал бы уже сделанный шаг), а уходит в Unknown.
-        var queue = new BackgroundJobQueue(new JsonBackgroundJobStore(Store()));
-        var job = queue.Enqueue("test", "{}", [new BackgroundJobStep(), new BackgroundJobStep()]);
-        queue.TryDequeue();
-        queue.CompleteStep(job.Id, 0);
-
-        queue.Requeue(job.Id, countAttempt: true, TimeSpan.Zero, "сбой");
-
-        var requeued = queue.Get(job.Id)!;
-        Assert.Equal(BackgroundJobStatus.Unknown, requeued.Status);
-        Assert.Contains("Выполнено шагов 1 из 2", requeued.LastError);
-    }
-
-    [Fact]
-    public void Requeue_NoProgress_GoesQueued()
-    {
-        // Прогресса нет (шаги не завершены) — ретрай допустим (Queued).
-        var queue = new BackgroundJobQueue(new JsonBackgroundJobStore(Store()));
+        // Ретрай после отказа: ре-энqueue с учётом попытки (кулдаун — на усмотрение
+        // раннера). Гарда «частичный прогресс → Unknown» больше нет (бэклог рантаймовый).
+        var queue = new BackgroundJobQueue();
         var job = queue.Enqueue("test", "{}");
         queue.TryDequeue();
 
@@ -262,98 +85,7 @@ public class BackgroundJobTests : IDisposable
         Assert.Equal(1, requeued.Attempts);
     }
 
-    [Fact]
-    public void Recovery_RunningWithPartialProgress_GoesUnknown()
-    {
-        // Краш после шага 0: при перечитании джоба не уходит в Queued (пере-генеряла
-        // бы сделанный шаг), а становится Unknown (ручная проверка) и не берётся в работу.
-        var store = new JsonBackgroundJobStore(Store());
-        var queue1 = new BackgroundJobQueue(store);
-        var job = queue1.Enqueue("test", "{}", [new BackgroundJobStep(), new BackgroundJobStep()]);
-        queue1.TryDequeue();
-        queue1.CompleteStep(job.Id, 0);
-
-        var queue2 = new BackgroundJobQueue(store);
-        Assert.Equal(BackgroundJobStatus.Unknown, queue2.Get(job.Id)!.Status);
-        Assert.Null(queue2.TryDequeue());
-    }
-
-    [Fact]
-    public void Complete_SetsCompletedStepsToTotal()
-    {
-        var queue = new BackgroundJobQueue(new JsonBackgroundJobStore(Store()));
-        var job = queue.Enqueue("test", "{}", [new BackgroundJobStep(), new BackgroundJobStep()]);
-        queue.TryDequeue();
-        queue.CompleteStep(job.Id, 0);
-
-        queue.Complete(job.Id);
-        var done = queue.Get(job.Id)!;
-        Assert.Equal(BackgroundJobStatus.Done, done.Status);
-        Assert.Equal(2, done.CompletedSteps); // все шаги отмечены завершёнными
-        Assert.Null(done.DispatchingStep);
-    }
-
     // ── Раннер ─────────────────────────────────────────────────────────────
-
-    private sealed class InterruptAfterPost(Action onPost, bool rejected = false) : HttpMessageHandler
-    {
-        public int Posts { get; private set; }
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
-        {
-            Posts++;
-            onPost();
-            if (rejected)
-            {
-                var response = new HttpResponseMessage(System.Net.HttpStatusCode.Conflict)
-                {
-                    Content = new StringContent("""{"accepted":false,"error":{"message":"slot_busy"}}""")
-                };
-                response.Headers.RetryAfter = new(TimeSpan.FromSeconds(60));
-                return Task.FromResult(response);
-            }
-            throw new HttpRequestException("lost");
-        }
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AddressedBackgroundStepPersistsBeforePostAndDoesNotRunTwice(bool rejected)
-    {
-        var store = new JsonBackgroundJobStore(Store());
-        var queue = new BackgroundJobQueue(store);
-        var type = new RecordingJobType();
-        var job = queue.Enqueue("test", "{}", [new BackgroundJobStep()]);
-        int? persisted = null;
-        var handler = new InterruptAfterPost(() => persisted = store.Load().Single().DispatchingStep, rejected);
-        var slots = new SlotManager([], e => new RetryingLlmClient(
-            new OpenAiLlmClient(e.BaseUrl, handler, gateway: true)));
-        var endpoint = new ServerEndpoint { Id = "x", BaseUrl = "https://gateway.invalid/p/eA/v1",
-            Model = "x", GatewayManaged = true, ExactRouting = true, MaxParallel = 1 };
-        var device = new GatewayDevice("abcd12345678", new string('e', 32), true, false,
-            new Dictionary<string, DeviceModel> { ["x"] = new(16384) });
-        if (rejected)
-        {
-            slots.SlotWaitTimeout = TimeSpan.FromMilliseconds(200);
-            slots.RefreshRequested += () => slots.SyncGateway([(endpoint, 1)],
-                new GatewayCapacity("https://gateway.invalid/v1", DateTimeOffset.UtcNow.AddMilliseconds(1),
-                    DateTimeOffset.UtcNow, TimeSpan.FromMinutes(1), [device]));
-        }
-        slots.SyncGateway([(endpoint, 1)], new GatewayCapacity("https://gateway.invalid/v1", DateTimeOffset.UtcNow,
-            DateTimeOffset.UtcNow, TimeSpan.FromMinutes(1), [device]));
-        var types = new BackgroundJobTypeRegistry();
-        types.Register(type);
-        var runner = new BackgroundJobRunner(queue, types,
-            new BackgroundJobOptions { Concurrency = 1, RetryCooldownSeconds = 0, MaxAttempts = 3 },
-            slots, new FileEventLog(Store()));
-        await RunUntilTerminalAsync(runner, job.Id, CancellationToken.None);
-        Assert.Equal(0, persisted);
-        Assert.Equal(1, handler.Posts);
-        Assert.Equal(rejected ? BackgroundJobStatus.Failed : BackgroundJobStatus.Unknown, job.Status);
-        if (rejected) Assert.Null(job.DispatchingStep);
-        Assert.Null(type.AppliedOutput);
-        Assert.Null(new BackgroundJobQueue(store).TryDequeue());
-    }
 
     [Fact]
     public async Task Runner_SingleStep_CompletesAndApplies()
@@ -399,8 +131,6 @@ public class BackgroundJobTests : IDisposable
         Assert.Contains("prev=", type.Prompts[0]);
         Assert.Contains("prev=шаг1", type.Prompts[1]); // выход шага 1 → вход шага 2
         Assert.Equal("шаг2", type.AppliedOutput);
-        // Раннер зафиксировал прогресс каждого шага (FSM CompletedSteps).
-        Assert.Equal(2, runner.Queue.Get(job.Id)!.CompletedSteps);
     }
 
     [Fact]
@@ -461,7 +191,7 @@ public class BackgroundJobTests : IDisposable
         options.GetOrAddType("test").AllowedEndpoints = ["only"];
         var registry = new BackgroundJobTypeRegistry();
         registry.Register(type);
-        var queue = new BackgroundJobQueue(new JsonBackgroundJobStore(Store()));
+        var queue = new BackgroundJobQueue();
         var runner = new BackgroundJobRunner(queue, registry, options, slots, new FileEventLog(Store()));
 
         var job = runner.Enqueue("test", "{}", [new BackgroundJobStep { Instruction = "i" }]);
@@ -564,7 +294,7 @@ public class BackgroundJobTests : IDisposable
             failureThreshold: 100); // ретраи не должны ронять endpoint в Down
         var registry = new BackgroundJobTypeRegistry();
         registry.Register(type);
-        var queue = new BackgroundJobQueue(new JsonBackgroundJobStore(Store()));
+        var queue = new BackgroundJobQueue();
         var runner = new BackgroundJobRunner(
             queue, registry, options, slots, new FileEventLog(Store()));
         return (runner, new CancellationTokenSource());
@@ -583,7 +313,7 @@ public class BackgroundJobTests : IDisposable
             while (DateTime.UtcNow < deadline)
             {
                 var job = runner.Queue.Get(jobId);
-                if (job is { Status: BackgroundJobStatus.Done or BackgroundJobStatus.Failed or BackgroundJobStatus.Unknown })
+                if (job is { Status: BackgroundJobStatus.Done or BackgroundJobStatus.Failed })
                 {
                     return;
                 }

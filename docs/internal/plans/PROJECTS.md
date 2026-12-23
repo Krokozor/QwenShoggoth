@@ -62,7 +62,8 @@ data/workspaces/<projectId>/<taskId>/...   # git-ворктри проекта
 `JsonFileStore(каталог проекта)`, `KanbanService`, `IEventLog`, `IAgentStore`,
 `AgentSupervisor`, `ReviewService`, `GitWorkspace` (корень
 `workspaces/<projectId>`), `PinnedFilesService`, `TodoService`,
-`TaskDescriptionService`, `BackgroundJobQueue` (+ `JsonBackgroundJobStore`).
+`TaskDescriptionService`, `BackgroundJobQueue` (рантайм-бэклог, без стора —
+BACKGROUND_QUEUE.md §7).
 
 Класс контейнера — в Core (поля — интерфейсы/типы Core), сборка — в
 композиционном корне Host (слои не нарушаем, guard-тесты зелёные).
