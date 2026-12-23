@@ -45,6 +45,9 @@ src/Shoggoth.Host/config/repos.json
 /config/toolbar.json
 # Настройки рантайма хоста (HostRuntimeOptions, «Настройки → Рантайм») — user-конфиг.
 /config/settings.json
+# Рантайм-состояние серверов (здоровье/LastSeen + enabled-тогглы): хост обновляет
+# на ходу, дерево пачкается — не версионируется.
+/config/server-states.json
 
 # Logs and debug artifacts
 *.log

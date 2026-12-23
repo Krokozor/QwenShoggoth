@@ -122,7 +122,7 @@ else
                 {
                     <tr>
                         <td colspan="7" class="muted">
-                            <p><b>Payload:</b> <code>@job.PayloadJson</code></p>
+                            <p><b>Payload:</b> <code>@ReadablePayload(job.PayloadJson)</code></p>
                             <p><b>Шаги:</b>
                                 @(job.Steps.Count == 0
                                     ? "—"
@@ -328,6 +328,27 @@ else
         catch (System.Text.Json.JsonException)
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Payload для показа: парсит и пересобирает JSON с encoder'ом без \u-экранирования
+    /// не-ASCII, чтобы кириллица была читаемой (хранимый payload может содержать
+    /// \u0420... escapes от сериализации при постановке). Битый JSON — показываем как есть.
+    /// </summary>
+    private static string ReadablePayload(string json)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            return System.Text.Json.JsonSerializer.Serialize(doc, new System.Text.Json.JsonSerializerOptions
+            {
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            });
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return json;
         }
     }
 }
