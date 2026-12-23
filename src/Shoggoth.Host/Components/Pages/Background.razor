@@ -59,7 +59,13 @@ else
             {
                 <tr>
                     <td><code>@job.Id</code></td>
-                    <td>@job.Type</td>
+                    <td>
+                        @job.Type
+                        @if (V2KanbanBeautifyJobType.TaskIdFor(job) is { } cardId)
+                        {
+                            <span class="muted"> · T-@cardId</span>
+                        }
+                    </td>
                     <td><span class="badge @StatusClass(job.Status)">@StatusLabel(job.Status)</span></td>
                     <td class="muted">@ProgressOf(job, trail)</td>
                     <td>@job.Attempts</td>
@@ -208,9 +214,21 @@ else
         _ => "",
     };
 
-    /// <summary>Живой ход джобы: последний detail из её событий (для running — текущий шаг).</summary>
+    /// <summary>
+    /// Живой ход джобы: для running — прогресс шагов из состояния FSM
+    /// (<see cref="BackgroundJob.CompletedSteps"/> / Steps.Count); когда все шаги
+    /// сделаны и идёт применение — «Применяю результат…»; иначе — последний detail событий.
+    /// </summary>
     private static string ProgressOf(BackgroundJob job, Dictionary<string, List<DomainEvent>> trail)
     {
+        if (job.Status == BackgroundJobStatus.Running && job.Steps.Count > 0)
+        {
+            var completed = job.CompletedSteps ?? 0;
+            return completed >= job.Steps.Count
+                ? "Применяю результат…"
+                : $"Шаг {completed + 1}/{job.Steps.Count}";
+        }
+
         if (job.Status != BackgroundJobStatus.Running || !trail.TryGetValue(job.Id, out var events))
         {
             return "—";

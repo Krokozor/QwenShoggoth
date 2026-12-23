@@ -228,6 +228,9 @@ public sealed class BackgroundJobRunner
                 var step = i;
                 previous = await CompleteAsync(client, endpoint.Model, options.SystemPrompt, prompt,
                     started => _queue.MarkDispatch(job.Id, step, started), cancellationToken);
+                // Шаг завершён: фиксируем прогресс (CompletedSteps). При последующем
+                // отказе Requeue-гард уйдёт в Unknown, а не молча перегенерит шаг.
+                _queue.CompleteStep(job.Id, i);
                 Emit(DomainEventTypes.JobStepDone, job, $"шаг {i + 1}/{job.Steps.Count} на {endpoint.Id}");
             }
 

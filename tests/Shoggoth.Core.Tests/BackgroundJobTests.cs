@@ -137,6 +137,89 @@ public class BackgroundJobTests : IDisposable
         Assert.NotNull(queue.TryDequeue());
     }
 
+    // ── FSM: CompletedSteps и краш-безопасность (BACKGROUND_QUEUE.md §3) ────
+
+    [Fact]
+    public void CompleteStep_IncrementsCompletedSteps_Guarded()
+    {
+        var queue = new BackgroundJobQueue(new JsonBackgroundJobStore(Store()));
+        var job = queue.Enqueue("test", "{}", [new BackgroundJobStep(), new BackgroundJobStep()]);
+        queue.TryDequeue(); // → Running
+
+        queue.CompleteStep(job.Id, 0);
+        Assert.Equal(1, queue.Get(job.Id)!.CompletedSteps);
+
+        queue.CompleteStep(job.Id, 1);
+        Assert.Equal(2, queue.Get(job.Id)!.CompletedSteps);
+
+        // Гард: не по порядку / двойной счёт отклоняются (CompletedSteps != step).
+        queue.CompleteStep(job.Id, 0);
+        Assert.Equal(2, queue.Get(job.Id)!.CompletedSteps);
+    }
+
+    [Fact]
+    public void Requeue_PartialProgress_GoesUnknown_NotQueued()
+    {
+        // Частичный прогресс (1 из 2 шагов) — Requeue не возвращает молча в очередь
+        // (повтор сгенерировал бы уже сделанный шаг), а уходит в Unknown.
+        var queue = new BackgroundJobQueue(new JsonBackgroundJobStore(Store()));
+        var job = queue.Enqueue("test", "{}", [new BackgroundJobStep(), new BackgroundJobStep()]);
+        queue.TryDequeue();
+        queue.CompleteStep(job.Id, 0);
+
+        queue.Requeue(job.Id, countAttempt: true, TimeSpan.Zero, "сбой");
+
+        var requeued = queue.Get(job.Id)!;
+        Assert.Equal(BackgroundJobStatus.Unknown, requeued.Status);
+        Assert.Contains("Выполнено шагов 1 из 2", requeued.LastError);
+    }
+
+    [Fact]
+    public void Requeue_NoProgress_GoesQueued()
+    {
+        // Прогресса нет (шаги не завершены) — ретрай допустим (Queued).
+        var queue = new BackgroundJobQueue(new JsonBackgroundJobStore(Store()));
+        var job = queue.Enqueue("test", "{}");
+        queue.TryDequeue();
+
+        queue.Requeue(job.Id, countAttempt: true, TimeSpan.Zero, "сбой");
+
+        var requeued = queue.Get(job.Id)!;
+        Assert.Equal(BackgroundJobStatus.Queued, requeued.Status);
+        Assert.Equal(1, requeued.Attempts);
+    }
+
+    [Fact]
+    public void Recovery_RunningWithPartialProgress_GoesUnknown()
+    {
+        // Краш после шага 0: при перечитании джоба не уходит в Queued (пере-генеряла
+        // бы сделанный шаг), а становится Unknown (ручная проверка) и не берётся в работу.
+        var store = new JsonBackgroundJobStore(Store());
+        var queue1 = new BackgroundJobQueue(store);
+        var job = queue1.Enqueue("test", "{}", [new BackgroundJobStep(), new BackgroundJobStep()]);
+        queue1.TryDequeue();
+        queue1.CompleteStep(job.Id, 0);
+
+        var queue2 = new BackgroundJobQueue(store);
+        Assert.Equal(BackgroundJobStatus.Unknown, queue2.Get(job.Id)!.Status);
+        Assert.Null(queue2.TryDequeue());
+    }
+
+    [Fact]
+    public void Complete_SetsCompletedStepsToTotal()
+    {
+        var queue = new BackgroundJobQueue(new JsonBackgroundJobStore(Store()));
+        var job = queue.Enqueue("test", "{}", [new BackgroundJobStep(), new BackgroundJobStep()]);
+        queue.TryDequeue();
+        queue.CompleteStep(job.Id, 0);
+
+        queue.Complete(job.Id);
+        var done = queue.Get(job.Id)!;
+        Assert.Equal(BackgroundJobStatus.Done, done.Status);
+        Assert.Equal(2, done.CompletedSteps); // все шаги отмечены завершёнными
+        Assert.Null(done.DispatchingStep);
+    }
+
     // ── Раннер ─────────────────────────────────────────────────────────────
 
     private sealed class InterruptAfterPost(Action onPost, bool rejected = false) : HttpMessageHandler
@@ -243,6 +326,8 @@ public class BackgroundJobTests : IDisposable
         Assert.Contains("prev=", type.Prompts[0]);
         Assert.Contains("prev=шаг1", type.Prompts[1]); // выход шага 1 → вход шага 2
         Assert.Equal("шаг2", type.AppliedOutput);
+        // Раннер зафиксировал прогресс каждого шага (FSM CompletedSteps).
+        Assert.Equal(2, runner.Queue.Get(job.Id)!.CompletedSteps);
     }
 
     [Fact]

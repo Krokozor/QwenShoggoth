@@ -186,4 +186,33 @@ public class BeautifyPayloadContractTests : IDisposable
     {
         Assert.Null(V2KanbanBeautifyJobType.LatestForCard(Queue().List(), 1));
     }
+
+    // ── TaskIdFor (для UI: «какая карточка») ────────────────────────────────
+
+    [Fact]
+    public void TaskIdFor_BeautifyJob_ReturnsCardId()
+    {
+        var queue = Queue();
+        var job = queue.Enqueue(V2KanbanBeautifyJobType.TypeId, UiPayload(42, "i", false, null));
+
+        Assert.Equal(42, V2KanbanBeautifyJobType.TaskIdFor(job));
+    }
+
+    [Fact]
+    public void TaskIdFor_NonBeautifyJob_ReturnsNull()
+    {
+        var queue = Queue();
+        var job = queue.Enqueue("project-name", "{}");
+
+        Assert.Null(V2KanbanBeautifyJobType.TaskIdFor(job));
+    }
+
+    [Fact]
+    public void TaskIdFor_MalformedPayload_ReturnsNull()
+    {
+        var queue = Queue();
+        var job = queue.Enqueue(V2KanbanBeautifyJobType.TypeId, "{битый");
+
+        Assert.Null(V2KanbanBeautifyJobType.TaskIdFor(job));
+    }
 }

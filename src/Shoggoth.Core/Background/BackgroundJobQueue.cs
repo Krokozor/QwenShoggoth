@@ -79,6 +79,25 @@ public sealed class BackgroundJobQueue
         return true;
     });
 
+    /// <summary>
+    /// Шаг завершён: инкремент <see cref="BackgroundJob.CompletedSteps"/>, снятие маркера
+    /// отправки. Гард: только для Running-джобы и только если это следующий шаг к
+    /// завершению (<see cref="BackgroundJob.CompletedSteps"/> == step) — защита от
+    /// двойного счёта и шагов не по порядку. Вызывается раннером после CompleteAsync шага.
+    /// </summary>
+    internal void CompleteStep(string jobId, int step) => Mutate(jobId, job =>
+    {
+        if (job.Status != BackgroundJobStatus.Running || (job.CompletedSteps ?? 0) != step)
+        {
+            return false;
+        }
+
+        job.CompletedSteps = step + 1;
+        job.DispatchingStep = null;
+        job.UpdatedAt = DateTimeOffset.UtcNow;
+        return true;
+    });
+
     public void MarkUnknown(string jobId) => Mutate(jobId, Unknown);
 
     private static bool Unknown(BackgroundJob job)
@@ -86,9 +105,12 @@ public sealed class BackgroundJobQueue
         job.Status = BackgroundJobStatus.Unknown;
         // DispatchingStep may be null (MarkUnknown without a started dispatch):
         // без гарда интерполяция `null + 1` дала бы пустое место вместо номера шага.
+        var completed = job.CompletedSteps ?? 0;
         job.LastError = job.DispatchingStep is { } started
             ? $"Исход отправки шага {started + 1} неизвестен. Проверьте результат вручную."
-            : "Исход отправки неизвестен. Проверьте результат вручную.";
+            : completed > 0
+                ? $"Выполнено шагов {completed} из {job.Steps.Count}. Частичный прогресс — повтор недопустим (сгенерировал бы уже сделанную работу). Проверьте результат вручную."
+                : "Исход отправки неизвестен. Проверьте результат вручную.";
         job.CooldownUntil = null;
         job.UpdatedAt = DateTimeOffset.UtcNow;
         return true;
@@ -97,6 +119,8 @@ public sealed class BackgroundJobQueue
     public void Complete(string jobId) => Mutate(jobId, job =>
     {
         job.Status = BackgroundJobStatus.Done;
+        job.DispatchingStep = null;
+        job.CompletedSteps = job.Steps.Count;
         job.CooldownUntil = null;
         job.UpdatedAt = DateTimeOffset.UtcNow;
         return true;
@@ -116,10 +140,22 @@ public sealed class BackgroundJobQueue
     /// <summary>
     /// Вернуть джобу в очередь (queued). <paramref name="countAttempt"/> — учесть
     /// попытку (кулдаун после отказа); false — отмена/нет ёмкости (попытка не тратится).
+    ///
+    /// Гард краш-безопасности: при частичном прогрессе (завершённый шаг
+    /// <see cref="BackgroundJob.CompletedSteps"/> > 0 или идущая отправка
+    /// <see cref="BackgroundJob.DispatchingStep"/>) джоба НЕ возвращается в Queued —
+    /// повтор сгенерировал бы уже сделанную работу. Вместо этого → Unknown
+    /// (ручная проверка). Возврат в Queued допустим только до первой успешной генерации.
     /// </summary>
     public void Requeue(string jobId, bool countAttempt, TimeSpan? cooldown, string? error) =>
         Mutate(jobId, job =>
         {
+            if (job.DispatchingStep is not null || (job.CompletedSteps ?? 0) > 0)
+            {
+                Unknown(job);
+                return true;
+            }
+
             job.Status = BackgroundJobStatus.Queued;
             if (countAttempt)
             {
@@ -246,7 +282,10 @@ public sealed class BackgroundJobQueue
 
                 if (job.Status == BackgroundJobStatus.Running)
                 {
-                    if (job.DispatchingStep is not null) Unknown(job);
+                    // Частичный прогресс (завершённый шаг или идущая отправка) — Unknown
+                    // (ручная проверка), а не молчаливый ре-энqueue: повтор сгенерировал
+                    // бы уже сделанную работу. Queued — только до первой успешной генерации.
+                    if (job.DispatchingStep is not null || (job.CompletedSteps ?? 0) > 0) Unknown(job);
                     else job.Status = BackgroundJobStatus.Queued;
                     job.UpdatedAt = DateTimeOffset.UtcNow;
                     _store.Save(job);

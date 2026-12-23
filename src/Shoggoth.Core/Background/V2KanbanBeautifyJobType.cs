@@ -122,6 +122,21 @@ public sealed class V2KanbanBeautifyJobType : IBackgroundJobType
     }
 
     /// <summary>
+    /// Id карточки для бьютифай-джобы (для UI: «какая карточка»). Null — не
+    /// бьютифай, либо битый payload / карточка не указана.
+    /// </summary>
+    public static int? TaskIdFor(BackgroundJob job)
+    {
+        if (job.Type != TypeId)
+        {
+            return null;
+        }
+
+        var payload = Parse(job.PayloadJson);
+        return payload.CardId == 0 ? null : payload.CardId;
+    }
+
+    /// <summary>
     /// Последняя джоба бьютифая карточки — статус-бейдж на карточке
     /// (KanbanV2/TaskDetailsV2). Чужие типы и битые payload'ы пропускаются;
     /// payload'ы старых и новых записей парсятся одним <see cref="BeautifyPayload"/>.
