@@ -72,6 +72,7 @@ public class ProjectNamingTests : IDisposable
         var backgroundTypes = new BackgroundJobTypeRegistry();
         backgroundTypes.Register(new ProjectNameJobType(() => _registry, agents));
         var backgroundRunner = new BackgroundJobRunner(backgroundQueue, backgroundTypes, _options, slots, events);
+        var backgroundJobs = new BackgroundJobs(backgroundQueue, backgroundRunner, backgroundTypes, events);
 
         var container = new ProjectContainer
         {
@@ -84,15 +85,13 @@ public class ProjectNamingTests : IDisposable
             Supervisor = supervisor,
             Pinned = new PinnedFilesService(Path.Combine(projectDir, "pinned-files.json")),
             Todos = new TodoService(agents, events),
-            Background = backgroundQueue,
-            BackgroundTypes = backgroundTypes,
-            BackgroundRunner = backgroundRunner,
+            Background = backgroundJobs,
             ToolRegistry = new InMemoryToolRegistry(),
             Files = new AgentFileService(supervisor, agents),
             ClosePersistence = () => store.Close(),
         };
 
-        _ = new ProjectNameTrigger(container, backgroundRunner, _options);
+        _ = new ProjectNameTrigger(container, backgroundJobs, _options);
         return container;
     }
 

@@ -231,7 +231,7 @@ else
         Reload();
         if (Board is not null)
         {
-            Proj.BackgroundRunner.Queue.Changed += OnBackgroundChanged;
+            Proj.Background.Changed += OnBackgroundChanged;
             // Периодическое обновление папки вложений: агент мог сбросить файл,
             // пока карточка открыта в UI (KANBAN_V2.md §5). Опрос — потому что
             // «файл появился на диске» не является событием, на которое подписаться.
@@ -246,7 +246,7 @@ else
         _attachmentTimer?.Dispose();
         if (Board is not null)
         {
-            Proj.BackgroundRunner.Queue.Changed -= OnBackgroundChanged;
+            Proj.Background.Changed -= OnBackgroundChanged;
         }
     }
 
@@ -418,7 +418,7 @@ else
             return;
         }
 
-        Proj.BackgroundRunner.Enqueue(
+        Proj.Background.Enqueue(
             V2KanbanBeautifyJobType.TypeId,
             JsonSerializer.Serialize(new BeautifyPayload
             {
@@ -434,7 +434,7 @@ else
     }
 
     private BackgroundJob? LatestBeautifyJob()
-        => V2KanbanBeautifyJobType.LatestForCard(Proj.BackgroundRunner.Queue, Id);
+        => V2KanbanBeautifyJobType.LatestForCard(Proj.Background.List(), Id);
 
     private void MoveTo(Shoggoth.Core.BoardV2.CardStatus status)
     {

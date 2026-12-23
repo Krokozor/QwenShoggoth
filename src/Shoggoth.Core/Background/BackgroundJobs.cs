@@ -34,6 +34,13 @@ public sealed class BackgroundJobs
     /// <summary>Реестр типов (вкладка настроек: список типов + опции по типу).</summary>
     public BackgroundJobTypeRegistry Types => _types;
 
+    /// <summary>Очередь изменилась (enqueue/complete/cancel/retry) — для live-UI.</summary>
+    public event Action? Changed
+    {
+        add => _queue.Changed += value;
+        remove => _queue.Changed -= value;
+    }
+
     /// <summary>
     /// Поставить джобу в очередь (событие job.queued). Неизвестный тип —
     /// <see cref="ArgumentException"/>: отказ на постановке, а не в ране.

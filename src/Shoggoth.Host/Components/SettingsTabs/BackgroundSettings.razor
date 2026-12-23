@@ -61,7 +61,7 @@
     /// <summary>«Забыть» из ServerPicker вкладки: родитель чистит все списки и буфер.</summary>
     [Parameter] public EventCallback<string> OnForget { get; set; }
 
-    private BackgroundJobTypeRegistry JobTypes => Projects.Active?.BackgroundTypes
+    private BackgroundJobTypeRegistry JobTypes => Projects.Active?.Background.Types
         ?? throw new InvalidOperationException("Проект не выбран");
 
     protected override void OnInitialized() => LoadBackground();

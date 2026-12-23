@@ -42,20 +42,14 @@ public sealed class ProjectContainer
 
     public required TodoService Todos { get; init; }
 
-    public required BackgroundJobQueue Background { get; init; }
-
     /// <summary>
-    /// Реестр типов фоновых джоб проекта (экземпляры типов захватывают сервисы
-    /// контейнера — на проект свой).
+    /// Фоновые джобы (хвостовая очередь, BACKGROUND_JOBS.md): единая точка входа
+    /// в подсистему — фасад <see cref="BackgroundJobs"/> (постановка/чтение/
+    /// отмена/ретрай/пауза). Очередь/раннер/реестр типов — внутренности
+    /// подсистемы, наружу не отдаются. Hosted-сервис крутит раннер только
+    /// активного проекта.
     /// </summary>
-    public required BackgroundJobTypeRegistry BackgroundTypes { get; init; }
-
-    /// <summary>
-    /// Раннер фоновых джоб проекта (хвостовая очередь, BACKGROUND_JOBS.md):
-    /// очередь/типы/события — проекта, слоты и опции — глобальные.
-    /// Hosted-сервис крутит раннер только активного проекта.
-    /// </summary>
-    public required BackgroundJobRunner BackgroundRunner { get; init; }
+    public required BackgroundJobs Background { get; init; }
 
     /// <summary>
     /// Реестр тулз проекта: тулзы захватывают сервисы контейнера (менеджмент/

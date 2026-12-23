@@ -54,7 +54,7 @@ public sealed class BackgroundJobRunnerService(ProjectRegistry registry) : Backg
                     cts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                     var token = cts.Token;
                     task = Task.Run(
-                        () => active.BackgroundRunner.RunAsync(token),
+                        () => active.Background.RunAsync(token),
                         CancellationToken.None);
                 }
             }

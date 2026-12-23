@@ -17,17 +17,17 @@ namespace Shoggoth.Core.Projects;
 public sealed class ProjectNameTrigger : IDisposable
 {
     private readonly ProjectContainer _container;
-    private readonly BackgroundJobRunner _runner;
+    private readonly BackgroundJobs _jobs;
     private readonly BackgroundJobOptions _options;
     private bool _enqueued;
 
     public ProjectNameTrigger(
         ProjectContainer container,
-        BackgroundJobRunner runner,
+        BackgroundJobs jobs,
         BackgroundJobOptions options)
     {
         _container = container;
-        _runner = runner;
+        _jobs = jobs;
         _options = options;
         container.Supervisor.OnAgentEvent += OnAgentEvent;
     }
@@ -69,7 +69,7 @@ public sealed class ProjectNameTrigger : IDisposable
         }
 
         _enqueued = true;
-        _runner.Enqueue(
+        _jobs.Enqueue(
             ProjectNameJobType.TypeId,
             JsonSerializer.Serialize(
                 new ProjectNamePayload { ProjectId = _container.Project.Id, DirectorId = agentId.Value },

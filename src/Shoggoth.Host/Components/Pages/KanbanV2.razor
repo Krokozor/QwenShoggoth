@@ -222,7 +222,7 @@ else
     {
         if (Board is not null)
         {
-            Proj.BackgroundRunner.Queue.Changed += OnBackgroundChanged;
+            Proj.Background.Changed += OnBackgroundChanged;
         }
     }
 
@@ -230,7 +230,7 @@ else
     {
         if (Board is not null)
         {
-            Proj.BackgroundRunner.Queue.Changed -= OnBackgroundChanged;
+            Proj.Background.Changed -= OnBackgroundChanged;
         }
     }
 
@@ -418,7 +418,7 @@ else
             return;
         }
 
-        Proj.BackgroundRunner.Enqueue(
+        Proj.Background.Enqueue(
             V2KanbanBeautifyJobType.TypeId,
             JsonSerializer.Serialize(new BeautifyPayload
             {
@@ -434,5 +434,5 @@ else
     }
 
     private BackgroundJob? LatestBeautifyJob(int id)
-        => V2KanbanBeautifyJobType.LatestForCard(Proj.BackgroundRunner.Queue, id);
+        => V2KanbanBeautifyJobType.LatestForCard(Proj.Background.List(), id);
 }

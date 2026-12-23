@@ -79,6 +79,7 @@ public class ProjectRegistryTests : IDisposable
 
         var backgroundQueue = new BackgroundJobQueue(new JsonBackgroundJobStore(store));
         var backgroundTypes = new BackgroundJobTypeRegistry();
+        var backgroundRunner = new BackgroundJobRunner(backgroundQueue, backgroundTypes, new BackgroundJobOptions(), slots, events);
 
         return new ProjectContainer
         {
@@ -91,9 +92,7 @@ public class ProjectRegistryTests : IDisposable
             Supervisor = supervisor,
             Pinned = new PinnedFilesService(Path.Combine(projectDir, "pinned-files.json")),
             Todos = new TodoService(agents, events),
-            Background = backgroundQueue,
-            BackgroundTypes = backgroundTypes,
-            BackgroundRunner = new BackgroundJobRunner(backgroundQueue, backgroundTypes, new BackgroundJobOptions(), slots, events),
+            Background = new BackgroundJobs(backgroundQueue, backgroundRunner, backgroundTypes, events),
             ToolRegistry = new InMemoryToolRegistry(),
             Files = new AgentFileService(supervisor, agents),
             ClosePersistence = () => store.Close(),

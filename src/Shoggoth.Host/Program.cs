@@ -684,7 +684,7 @@ ProjectContainer Factory(
         supervisor.RegisterProfile(profile);
     }
 
-    // Фоновые джобы проекта (BACKGROUND_JOBS.md): очередь + типы + раннер.
+    // Фоновые джобы проекта (BACKGROUND_JOBS.md): очередь + типы + раннер + фасад.
     var backgroundQueue = new BackgroundJobQueue(new JsonBackgroundJobStore(store));
     var backgroundTypes = new BackgroundJobTypeRegistry();
     backgroundTypes.Register(new Shoggoth.Core.Background.V2KanbanBeautifyJobType(v2Kanban));
@@ -693,6 +693,8 @@ ProjectContainer Factory(
         backgroundQueue, backgroundTypes, backgroundOptions, slots, events);
     // NOTIFICATIONS: job.done / job.failed — в глобальную панель уведомлений.
     backgroundRunner.Notifications = notifications;
+    // Единая точка входа в подсистему (постановка/чтение/управление) — фасад.
+    var backgroundJobs = new BackgroundJobs(backgroundQueue, backgroundRunner, backgroundTypes, events);
 
     var container = new ProjectContainer
     {
@@ -706,9 +708,7 @@ ProjectContainer Factory(
         Attention = attention,
         Pinned = pinned,
         Todos = todos,
-        Background = backgroundQueue,
-        BackgroundTypes = backgroundTypes,
-        BackgroundRunner = backgroundRunner,
+        Background = backgroundJobs,
         ToolRegistry = toolRegistry,
         Files = files,
         // Удаление проекта: закрыть персистентность ДО удаления каталогов —
@@ -754,7 +754,7 @@ ProjectContainer Factory(
 
     // Авто-именование (PROJECTS.md «Именование», волна 4): триггер подписан
     // на ходы директора; экземпляр жив через подписку на событие супервайзера.
-    _ = new ProjectNameTrigger(container, backgroundRunner, backgroundOptions);
+    _ = new ProjectNameTrigger(container, backgroundJobs, backgroundOptions);
     return container;
 }
 

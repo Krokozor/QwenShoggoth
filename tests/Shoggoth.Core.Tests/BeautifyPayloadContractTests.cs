@@ -155,7 +155,7 @@ public class BeautifyPayloadContractTests : IDisposable
         old.CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-5);
         otherCard.CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-1);
 
-        Assert.Equal(newest.Id, V2KanbanBeautifyJobType.LatestForCard(queue, 1)!.Id);
+        Assert.Equal(newest.Id, V2KanbanBeautifyJobType.LatestForCard(queue.List(), 1)!.Id);
     }
 
     [Fact]
@@ -165,7 +165,7 @@ public class BeautifyPayloadContractTests : IDisposable
         queue.Enqueue(V2KanbanBeautifyJobType.TypeId, "{битый");
         var good = queue.Enqueue(V2KanbanBeautifyJobType.TypeId, UiPayload(7, "i", false, null));
 
-        Assert.Equal(good.Id, V2KanbanBeautifyJobType.LatestForCard(queue, 7)!.Id);
+        Assert.Equal(good.Id, V2KanbanBeautifyJobType.LatestForCard(queue.List(), 7)!.Id);
     }
 
     [Fact]
@@ -177,13 +177,13 @@ public class BeautifyPayloadContractTests : IDisposable
         var queue = Queue();
         queue.Enqueue(V2KanbanBeautifyJobType.TypeId, "{}");
 
-        Assert.Null(V2KanbanBeautifyJobType.LatestForCard(queue, 1));
-        Assert.NotNull(V2KanbanBeautifyJobType.LatestForCard(queue, 0));
+        Assert.Null(V2KanbanBeautifyJobType.LatestForCard(queue.List(), 1));
+        Assert.NotNull(V2KanbanBeautifyJobType.LatestForCard(queue.List(), 0));
     }
 
     [Fact]
     public void LatestForCard_EmptyQueue_Null()
     {
-        Assert.Null(V2KanbanBeautifyJobType.LatestForCard(Queue(), 1));
+        Assert.Null(V2KanbanBeautifyJobType.LatestForCard(Queue().List(), 1));
     }
 }

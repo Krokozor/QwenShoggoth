@@ -93,14 +93,14 @@ public sealed class V2KanbanBeautifyJobType : IBackgroundJobType
     }
 
     /// <summary>
-    /// Последняя джоба бьютифая карточки в очереди — статус-бейдж на карточке
+    /// Последняя джоба бьютифая карточки — статус-бейдж на карточке
     /// (KanbanV2/TaskDetailsV2). Чужие типы и битые payload'ы пропускаются;
     /// payload'ы старых и новых записей парсятся одним <see cref="BeautifyPayload"/>.
     /// </summary>
-    public static BackgroundJob? LatestForCard(BackgroundJobQueue queue, int cardId)
+    public static BackgroundJob? LatestForCard(IReadOnlyList<BackgroundJob> jobs, int cardId)
     {
         BackgroundJob? found = null;
-        foreach (var job in queue.List())
+        foreach (var job in jobs)
         {
             if (job.Type != TypeId)
             {
