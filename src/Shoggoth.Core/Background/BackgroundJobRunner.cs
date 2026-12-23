@@ -240,7 +240,10 @@ public sealed class BackgroundJobRunner
         }
         catch (Exception ex) when (ex is UnknownGenerationException || job.DispatchingStep is not null)
         {
-            _queue.MarkUnknown(job.Id);
+            // Аудит 2026-12-23 (раунд 2) #6: передаём исходную ошибку как cause —
+            // иначе LastError/JobFailed получают общий «исход отправки неизвестен»
+            // и юзер не видит, что именно упало.
+            _queue.MarkUnknown(job.Id, ex.Message);
             Emit(DomainEventTypes.JobFailed, job, job.LastError);
         }
         catch (SlotRejectedException ex)

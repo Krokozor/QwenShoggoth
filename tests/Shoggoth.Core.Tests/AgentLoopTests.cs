@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Llm;
@@ -116,6 +117,57 @@ public class AgentLoopTests
         Assert.Equal(3, conversation.Count);
         Assert.Equal(ChatRole.Tool, conversation[1].Role);
         Assert.Contains("hi", conversation[1].Content);
+    }
+
+    [Fact]
+    public async Task ToolCall_ArgumentsBeforeStart_NotLost()
+    {
+        // Аудит 2026-12-23 (раунд 2) #1: сервер прислал фрагмент аргументов
+        // РАНЬШЕ ToolCallStart (id/name) — билдер создаётся и в ветке
+        // ToolCallArguments, тулза получает реальные аргументы, а не {}.
+        var client = new OutOfOrderToolCallClient("""{"text":"hi"}""", withStart: true);
+        var registry = new InMemoryToolRegistry();
+        registry.Register(new EchoTool());
+        var conversation = new List<ChatMessage>();
+
+        await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = conversation,
+            Llm = client,
+            ToolRegistry = registry,
+            Tools = [new ToolDefinition { Name = "echo", Description = "Echo" }],
+            Context = NewContext(),
+        });
+
+        Assert.Contains(conversation,
+            m => m.Role == ChatRole.Tool && m.Content.Contains("hi"));
+    }
+
+    [Fact]
+    public async Task ToolCall_ArgumentsWithoutStart_DegradesToUnknown_NotLost()
+    {
+        // Аудит 2026-12-23 (раунд 2) #1: если Start не пришёл вовсе, вызов
+        // деградирует в «unknown» (ToToolCall), а не пропадает целиком —
+        // разговор остаётся well-formed (tool-ответ на вызов есть).
+        var client = new OutOfOrderToolCallClient("""{"text":"hi"}""", withStart: false);
+        var registry = new InMemoryToolRegistry();
+        registry.Register(new EchoTool());
+        var conversation = new List<ChatMessage>();
+
+        await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = conversation,
+            Llm = client,
+            ToolRegistry = registry,
+            Tools = [new ToolDefinition { Name = "echo", Description = "Echo" }],
+            Context = NewContext(),
+        });
+
+        var assistant = Assert.Single(conversation,
+            m => m.Role == ChatRole.Assistant && m.ToolCalls.Count > 0);
+        Assert.Equal("unknown", assistant.ToolCalls[0].Name);
+        Assert.Contains(conversation,
+            m => m.Role == ChatRole.Tool && m.Content.Contains("unknown tool"));
     }
 
     [Fact]
@@ -575,6 +627,57 @@ public class AgentLoopTests
             ToolContext context,
             CancellationToken cancellationToken = default)
             => Task.FromResult($"echo: {argumentsJson}");
+    }
+
+    /// <summary>
+    /// Враждебный порядок чанков для парсера (аудит 2026-12-23 раунд 2 #1):
+    /// аргументы раньше id/name. Первый вызов — tool-вызов, второй — текст
+    /// (ход завершается).
+    /// </summary>
+    private sealed class OutOfOrderToolCallClient : ILlmClient
+    {
+        private readonly string _arguments;
+        private readonly bool _withStart;
+
+        public OutOfOrderToolCallClient(string arguments, bool withStart)
+        {
+            _arguments = arguments;
+            _withStart = withStart;
+        }
+
+        public async IAsyncEnumerable<LlmChunk> StreamAsync(
+            LlmRequest request,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            if (request.Messages.Any(m => m.Role == ChatRole.Tool))
+            {
+                yield return new LlmChunk { Kind = LlmChunkKind.ContentDelta, Text = "done" };
+                yield return new LlmChunk { Kind = LlmChunkKind.Final, FinishReason = "stop" };
+                await Task.CompletedTask;
+                yield break;
+            }
+
+            yield return new LlmChunk
+            {
+                Kind = LlmChunkKind.ToolCallArguments,
+                ToolCallIndex = 0,
+                ArgumentsDelta = _arguments,
+            };
+
+            if (_withStart)
+            {
+                yield return new LlmChunk
+                {
+                    Kind = LlmChunkKind.ToolCallStart,
+                    ToolCallIndex = 0,
+                    ToolCallId = "call_1",
+                    ToolCallName = "echo",
+                };
+            }
+
+            yield return new LlmChunk { Kind = LlmChunkKind.Final, FinishReason = "tool_calls" };
+            await Task.CompletedTask;
+        }
     }
 
     private static async Task<List<AgentEvent>> CollectAsync(AgentLoopRequest request)

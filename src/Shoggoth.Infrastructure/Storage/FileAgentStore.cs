@@ -74,9 +74,34 @@ public sealed class FileAgentStore : IAgentStore, ITurnTraceStore
             }
             if (version.GetInt32() != TurnsVersion)
                 throw new InvalidDataException("Неизвестная версия сводок ходов");
-            root = root.GetProperty("Turns");
+            // Аудит 2026-12-23 (раунд 2) #2: структурно битый файл (нет Turns
+            // или не массив) — GetProperty бросил бы KeyNotFoundException, а
+            // TurnJournal.Restore застрял бы с _restorePending навсегда
+            // (SaveTurns не вызывался бы никогда). Нечитаемый файл → пустой
+            // список (как при отсутствии файла), журнал возобновит запись.
+            if (!root.TryGetProperty("Turns", out var turns)
+                || turns.ValueKind != JsonValueKind.Array)
+            {
+                ReportCorrupt(Path.Combine(AgentDir(agentId), TurnsFileName),
+                    "нет массива Turns — сводки пропущены");
+                return [];
+            }
+
+            root = turns;
         }
-        return root.Deserialize<TurnTrace[]>(JsonFileStore.Options) ?? [];
+
+        try
+        {
+            return root.Deserialize<TurnTrace[]>(JsonFileStore.Options) ?? [];
+        }
+        catch (JsonException ex)
+        {
+            // Аудит 2026-12-23 (раунд 2) #2: битые элементы массива / чужие
+            // типы — тот же принцип: пустой список + предупреждение, не бросок.
+            ReportCorrupt(Path.Combine(AgentDir(agentId), TurnsFileName),
+                $"битый снимок сводок ({ex.Message}) — сводки пропущены");
+            return [];
+        }
     }
 
     public void SaveTurns(string agentId, IReadOnlyList<TurnTrace> turns)

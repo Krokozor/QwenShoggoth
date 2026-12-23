@@ -274,7 +274,7 @@ Func<string, byte[]?> ResolveAttachment = relative =>
         }
 
         var full = Path.GetFullPath(Path.Combine(root, normalized));
-        if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        if (!AttachmentSandbox.IsInsideRoot(full, root))
         {
             return null;
         }

@@ -158,6 +158,28 @@ public class WebFetchToolTests
     }
 
     [Fact]
+    public async Task Redirect_WithCredentials_NotFollowed()
+    {
+        // Аудит 2026-12-23 (раунд 2) #4: исходный URL отклоняет credentials
+        // в UserInfo — редирект на тот же хост с user:pass@ не должен обходить
+        // эту политику (второй запрос не делается).
+        var calls = 0;
+        var tool = NewTool(_ =>
+        {
+            calls++;
+            return new HttpResponseMessage(HttpStatusCode.Found)
+            {
+                Headers = { Location = new Uri("http://user:pass@example.com/other") },
+            };
+        }, out _);
+
+        var result = await tool.ExecuteAsync($$"""{"url":"{{BaseUrl}}"}""", TestContext());
+
+        Assert.Equal(1, calls);
+        Assert.Contains("credentials", result);
+    }
+
+    [Fact]
     public async Task Redirect_MaxExceeded_Error()
     {
         var tool = NewTool(_ => new HttpResponseMessage(HttpStatusCode.Found)

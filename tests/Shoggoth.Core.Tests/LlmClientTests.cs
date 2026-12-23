@@ -89,6 +89,36 @@ public class LlmClientTests
     }
 
     [Fact]
+    public async Task MalformedDeltaTypes_DoesNotKillStream()
+    {
+        // Аудит 2026-12-23 (раунд 2) #3: GetValue<T>() бросал
+        // InvalidOperationException на поле дельты неверного типа (index —
+        // строка) — весь стрим умирал. Теперь деградация до дефолтов:
+        // index → 0, content/finish_reason неверного типа → пропуск.
+        var sse = string.Join("\n",
+            """data: {"choices":[{"delta":{"tool_calls":[{"index":"0","id":"c1","function":{"name":"echo","arguments":"{}"}}]}}]}""",
+            """data: {"choices":[{"delta":{"content":123},"finish_reason":42}]}""",
+            "data: [DONE]");
+        var handler = new SseHandler(sse);
+        using var client = new OpenAiLlmClient("http://x/v1", handler);
+
+        var chunks = new List<LlmChunk>();
+        await foreach (var chunk in client.StreamAsync(new LlmRequest { Messages = [] }))
+        {
+            chunks.Add(chunk);
+        }
+
+        // index «0» → дефолт 0; id/name/arguments (верные типы) разобраны.
+        Assert.Contains(chunks, c => c.Kind == LlmChunkKind.ToolCallStart
+            && c.ToolCallIndex == 0 && c.ToolCallId == "c1" && c.ToolCallName == "echo");
+        Assert.Contains(chunks, c => c.Kind == LlmChunkKind.ToolCallArguments
+            && c.ArgumentsDelta == "{}");
+        // content — число, finish_reason — число: ни ContentDelta, ни Final.
+        Assert.DoesNotContain(chunks, c => c.Kind == LlmChunkKind.ContentDelta);
+        Assert.DoesNotContain(chunks, c => c.Kind == LlmChunkKind.Final);
+    }
+
+    [Fact]
     public async Task Sampler_FieldsSentOnlyWhenSet()
     {
         var handler = new SseHandler("data: [DONE]");

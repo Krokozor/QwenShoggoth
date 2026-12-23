@@ -185,6 +185,14 @@ public sealed class WebFetchTool : ITool
                     // а не исходному URL в начале цепочки.
                     var target = new Uri(new Uri(finalUrl), location);
 
+                    // Аудит 2026-12-23 (раунд 2) #4: исходный URL отклоняет
+                    // credentials в UserInfo — редирект не должен обходить эту
+                    // политику (тот же хост/порт/схема, но user:pass@ в Location).
+                    if (!string.IsNullOrEmpty(target.UserInfo))
+                    {
+                        return "Error: редирект с credentials в URL не разрешён.";
+                    }
+
                     if (target.Scheme != uri.Scheme
                         || !string.Equals(target.Host, uri.Host, StringComparison.OrdinalIgnoreCase)
                         || target.Port != uri.Port)

@@ -78,7 +78,12 @@ public sealed class RoslynToolTarget
         var comparison = OperatingSystem.IsWindows()
             ? StringComparison.OrdinalIgnoreCase
             : StringComparison.Ordinal;
+        // Аудит 2026-12-23 (раунд 2) #5: drive-root («V:\») после GetFullPath
+        // сохраняет трейлинг-сепаратор — снимаем его перед сборкой префикса
+        // (тот же дефект, что починен в AgentFileService.IsInsideRoot).
+        var prefix = home.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
         return string.Equals(root, home, comparison)
-            || root.StartsWith(home + Path.DirectorySeparatorChar, comparison);
+            || root.StartsWith(prefix, comparison);
     }
 }

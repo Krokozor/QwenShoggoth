@@ -162,10 +162,18 @@ public sealed class AgentLoop
                         break;
 
                     case LlmChunkKind.ToolCallArguments:
-                        if (builders.TryGetValue(chunk.ToolCallIndex, out var builder))
+                        // Аудит 2026-12-23 (раунд 2) #1: сервер, приславший
+                        // фрагмент аргументов РАНЬШЕ ToolCallStart (id/name),
+                        // не должен их терять — билдер создаём здесь же. Если
+                        // Start не придёт вовсе, вызов деградирует в «unknown»
+                        // (ToToolCall), а не пропадает целиком.
+                        if (!builders.TryGetValue(chunk.ToolCallIndex, out var builder))
                         {
-                            builder.Arguments.Append(chunk.ArgumentsDelta);
+                            builder = new ToolCallBuilder { Index = chunk.ToolCallIndex };
+                            builders[chunk.ToolCallIndex] = builder;
                         }
+
+                        builder.Arguments.Append(chunk.ArgumentsDelta);
                         break;
 
                     case LlmChunkKind.Final:

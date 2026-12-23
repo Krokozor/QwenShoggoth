@@ -19,7 +19,9 @@ internal static class ProcessSupport
 
     /// <summary>
     /// Дедлайн best-effort чтения в SafeAsync: процесс уже мёртв/убит, пайпы
-    /// могут висеть — ждём полсекунды и отдаём что есть (или пусто).
+    /// могут висеть — ждём полсекунды. ReadCappedAsync отдаёт результат только
+    /// по EOF (инкрементального буфера нет), поэтому при дедлайне вывод ПУСТ,
+    /// а не частичный (аудит 2026-12-23 раунд 2 #7).
     /// </summary>
     private static readonly TimeSpan BestEffortReadDeadline = TimeSpan.FromMilliseconds(500);
 
@@ -143,9 +145,11 @@ internal static class ProcessSupport
 
     /// <summary>
     /// Прочитать stdout/stderr после выхода процесса с grace-дедлайном (D-7).
-    /// PipesStuck=true — потомок держал пайпы: дерево убито, вывод прочитан
-    /// best-effort (возможно, частичный). OutputTruncated — вывод упёрся в кап
-    /// (W5-4): хвост отброшен, вызывающий добавляет пометку.
+    /// PipesStuck=true — потомок держал пайпы: дерево убито, вывод дочитывается
+    /// best-effort (до 500 мс на пайп; если потомок держит хендл дольше — вывод
+    /// пуст, частичного буфера не существует — аудит 2026-12-23 раунд 2 #7).
+    /// OutputTruncated — вывод упёрся в кап (W5-4): хвост отброшен, вызывающий
+    /// добавляет пометку.
     /// </summary>
     public static async Task<(string Stdout, string Stderr, bool PipesStuck, bool OutputTruncated)>
         ReadOutputAfterExitAsync(

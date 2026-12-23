@@ -734,7 +734,7 @@ public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IContex
             yield break;
         }
 
-        var finishReason = choice["finish_reason"]?.GetValue<string>();
+        var finishReason = ReadString(choice["finish_reason"]);
         if (choice["error"] is not null || string.Equals(finishReason, "error", StringComparison.OrdinalIgnoreCase))
         {
             throw StreamError(choice["error"], requestId);
@@ -747,10 +747,11 @@ public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IContex
             // несколько tool-вызовов (или id+аргументы одного) в один chunk.
             foreach (var item in toolCalls.OfType<JsonObject>())
             {
-                var index = item["index"]?.GetValue<int>() ?? 0;
-                var id = item["id"]?.GetValue<string>();
-                var name = item["function"]?["name"]?.GetValue<string>();
-                var arguments = item["function"]?["arguments"]?.GetValue<string>();
+                var index = ReadIndex(item["index"]);
+                var id = ReadString(item["id"]);
+                var function = item["function"] as JsonObject;
+                var name = ReadString(function?["name"]);
+                var arguments = ReadString(function?["arguments"]);
 
                 if (id is not null || name is not null)
                 {
@@ -775,7 +776,7 @@ public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IContex
             }
         }
 
-        var content = delta?["content"]?.GetValue<string>();
+        var content = ReadString(delta?["content"]);
         if (content is not null)
         {
             yield return new LlmChunk { Kind = LlmChunkKind.ContentDelta, Text = content };
@@ -783,8 +784,8 @@ public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IContex
 
         // Размышления: llama.cpp/vLLM шлют reasoning_content (OpenAI-совместимо);
         // некоторые серверы — reasoning. Нет поля — чанк просто отсутствует.
-        var reasoning = delta?["reasoning_content"]?.GetValue<string>()
-                        ?? delta?["reasoning"]?.GetValue<string>();
+        var reasoning = ReadString(delta?["reasoning_content"])
+                        ?? ReadString(delta?["reasoning"]);
         if (!string.IsNullOrEmpty(reasoning))
         {
             yield return new LlmChunk { Kind = LlmChunkKind.ReasoningDelta, Text = reasoning };
@@ -800,6 +801,16 @@ public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IContex
             };
         }
     }
+
+    // Аудит 2026-12-23 (раунд 2) #3: GetValue<T>() бросает InvalidOperationException,
+    // если поле дельты есть, но другого типа (например, index — строка) — весь стрим
+    // умирал вместо деградации до дефолта. TryGetValue + проверка типа (тот же
+    // паттерн, что в ParseUsage): неверный тип → дефолт (0 / null / пропуск).
+    private static string? ReadString(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    private static int ReadIndex(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<int>(out var index) ? index : 0;
 
     private static LlmUsage ParseUsage(JsonObject obj)
     {

@@ -131,6 +131,24 @@ public class BackgroundJobTests : IDisposable
     }
 
     [Fact]
+    public void MarkUnknown_WithCause_KeepsOriginalError()
+    {
+        // Аудит 2026-12-23 (раунд 2) #6: MarkUnknown терял исходную ошибку —
+        // LastError сводился к общему «исход отправки неизвестен», и юзер не
+        // видел, что именно упало. Причина дописывается в сообщение.
+        var queue = new BackgroundJobQueue(new JsonBackgroundJobStore(Store()));
+        var job = queue.Enqueue("test", "{}");
+        queue.TryDequeue();
+        queue.MarkDispatch(job.Id, 0, true);
+
+        queue.MarkUnknown(job.Id, "timeout при соединении с сервером");
+
+        var unknown = queue.Get(job.Id)!;
+        Assert.Equal(BackgroundJobStatus.Unknown, unknown.Status);
+        Assert.Contains("timeout при соединении с сервером", unknown.LastError);
+    }
+
+    [Fact]
     public void Queue_CounterRestored_NoIdCollisionAfterReload()
     {
         var store = new JsonBackgroundJobStore(Store());

@@ -364,6 +364,25 @@ public class FileAgentStoreTests : IDisposable
         Assert.Empty(store.LoadTurns("agent1"));
     }
 
+    [Theory]
+    [InlineData("""{"Version":1}""")]               // нет Turns → KeyNotFoundException
+    [InlineData("42")]                              // скалярный корень → JsonException
+    [InlineData("""{"Version":1,"Turns":"nope"}""")] // Turns не массив
+    [InlineData("[1,2,3]")]                         // битые элементы массива
+    public void LoadTurns_StructurallyCorrupt_ReturnsEmpty_NotThrow(string json)
+    {
+        // Аудит 2026-12-23 (раунд 2) #2: структурно битый turns.json (валидный
+        // JSON, чужая форма) — LoadTurns бросал, и TurnJournal.Restore застревал
+        // с _restorePending навсегда (SaveTurns не вызывался бы никогда).
+        // Нечитаемый файл → пустой список (как при отсутствии файла).
+        var store = CreateStore();
+        var dir = Path.Combine(_root, "agents", "agent1");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "turns.json"), json);
+
+        Assert.Empty(store.LoadTurns("agent1"));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, true); }

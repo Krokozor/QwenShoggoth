@@ -100,7 +100,12 @@ public sealed class BackgroundJobQueue
         return true;
     });
 
-    public void MarkUnknown(string jobId) => Mutate(jobId, job => Unknown(job));
+    /// <summary>
+    /// Перевод в Unknown. <paramref name="cause"/> — исходная ошибка (что именно
+    /// упало), чтобы LastError/JobFailed не сводились к общему «исход отправки
+    /// неизвестен» (аудит 2026-12-23 раунд 2 #6; та же причина, что у Requeue).
+    /// </summary>
+    public void MarkUnknown(string jobId, string? cause = null) => Mutate(jobId, job => Unknown(job, cause));
 
     /// <summary>
     /// Перевод в Unknown с пояснением. <paramref name="cause"/> — исходная ошибка

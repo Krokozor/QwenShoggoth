@@ -212,6 +212,28 @@ public sealed class TurnTraceTests : IDisposable
     }
 
     [Fact]
+    public async Task TurnsFileWithoutTurnsArray_ResumesSavingOnNextTurn()
+    {
+        // Аудит 2026-12-23 (раунд 2) #2 (end-to-end): turns.json с Version,
+        // но без массива Turns — LoadTurns бросал KeyNotFoundException, и
+        // SaveTurns блокировался навсегда (_restorePending не сбрасывался).
+        // Теперь нечитаемый файл считается пустым, и следующий ход
+        // перезаписывает его валидом.
+        var supervisor = Create();
+        var id = supervisor.Spawn("worker", "Test", persistent: true);
+        File.WriteAllText(FileFor(id), """{"Version":1}""");
+
+        var restored = Create();
+        Assert.Equal(1, restored.RestoreSessions());
+        _llm.EnqueueText("answer");
+        Assert.Equal("answer", (await restored.RunTurnAsync(id)).FinalText);
+
+        var root = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(FileFor(id)));
+        Assert.Equal(JsonValueKind.Number, root.GetProperty("Version").ValueKind);
+        Assert.Single(root.GetProperty("Turns").EnumerateArray());
+    }
+
+    [Fact]
     public async Task RejectedBeforeStart_DoesNotCreateTurns()
     {
         var supervisor = Create();
