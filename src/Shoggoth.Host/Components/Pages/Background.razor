@@ -1,0 +1,283 @@
+@page "/background"
+@implements IDisposable
+@inject ProjectRegistry Projects
+
+<h1>Фоновые задачи</h1>
+<p class="muted">
+    «Хвостовая» очередь низкоприоритетных операций на слотах (BACKGROUND_JOBS.md):
+    берут слот только когда агентам не нужно. Здесь весь UI подсистемы — очередь,
+    управление (пауза/отмена/ретрай) и ход исполнения. Настройки типов (серверы,
+    системные инструкции, кап попыток) — в «Настройках → Фоновые задачи».
+</p>
+
+@{
+    var allJobs = Jobs.List().OrderByDescending(j => j.CreatedAt).ToList();
+    var jobs = onlyNeedsCheck
+        ? allJobs.Where(j => j.Status == BackgroundJobStatus.Unknown).ToList()
+        : allJobs;
+    var trail = BuildTrail();
+}
+
+<div class="toolbar">
+    <button class="btn @(Jobs.IsPaused ? "btn-primary" : "")" @onclick="TogglePause"
+            title="Пауза: раннер перестаёт брать новые джобы (идущие доводятся до конца). Состояние в памяти — после рестарта хоста очередь активна.">
+        @(Jobs.IsPaused ? "▶ Возобновить" : "⏸ Пауза")
+    </button>
+    @if (Jobs.IsPaused)
+    {
+        <span class="muted">Очередь на паузе — новые джобы не берутся.</span>
+    }
+    <label title="Показывать только джобы, ожидающие ручной проверки (Unknown): исход отправки неизвестен и авто-сверка не помогла.">
+        <input type="checkbox" @bind="onlyNeedsCheck" @bind:after="() => StateHasChanged()" /> Только требующие проверки
+    </label>
+</div>
+
+@if (jobs.Count == 0)
+{
+    <p class="muted">
+        @(onlyNeedsCheck
+            ? "Нет джоб, требующих проверки."
+            : "Очередь пуста — хвостовых операций нет.")
+    </p>
+}
+else
+{
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>Id</th>
+                <th>Тип</th>
+                <th>Статус</th>
+                <th>Ход</th>
+                <th>Попытки</th>
+                <th>Ошибка</th>
+                <th>Действия</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var job in jobs.Take(50))
+            {
+                <tr>
+                    <td><code>@job.Id</code></td>
+                    <td>@job.Type</td>
+                    <td><span class="badge @StatusClass(job.Status)">@StatusLabel(job.Status)</span></td>
+                    <td class="muted">@ProgressOf(job, trail)</td>
+                    <td>@job.Attempts</td>
+                    <td class="muted">@(job.LastError ?? "—")</td>
+                    <td>
+                        @if (job.Status == BackgroundJobStatus.Queued)
+                        {
+                            <button class="btn btn-xs btn-danger" @onclick="() => Cancel(job.Id)"
+                                    title="Отменить джобу (queued → cancelled). Идущие джобы не отменяются.">✕ Отменить</button>
+                        }
+                        @if (job.Status == BackgroundJobStatus.Failed)
+                        {
+                            <button class="btn btn-xs" @onclick="() => Retry(job.Id)"
+                                    title="Повторить (failed → queued, попытки/ошибка сброшены)">↻ Повторить</button>
+                        }
+                        <button class="btn btn-xs" @onclick="() => ToggleDetails(job.Id)"
+                                title="Payload, шаги, лента хода">@(expandedJobs.Contains(job.Id) ? "▲" : "▼")</button>
+                    </td>
+                </tr>
+                @if (expandedJobs.Contains(job.Id))
+                {
+                    <tr>
+                        <td colspan="7" class="muted">
+                            <p><b>Payload:</b> <code>@job.PayloadJson</code></p>
+                            <p><b>Шаги:</b>
+                                @(job.Steps.Count == 0
+                                    ? "—"
+                                    : string.Join("; ", job.Steps.Select((s, i) => $"[{i}] {s.Instruction}")))
+                            </p>
+                            <p>Создана: @job.CreatedAt.LocalDateTime.ToString("dd.MM HH:mm:ss")
+                                @if (job.UpdatedAt is { } upd)
+                                {
+                                    <text> · Обновлена: @upd.LocalDateTime.ToString("dd.MM HH:mm:ss")</text>
+                                }
+                                @if (job.CooldownUntil is { } cd)
+                                {
+                                    <text> · Кулдаун до: @cd.LocalDateTime.ToString("HH:mm:ss")</text>
+                                }
+                            </p>
+                            @if (trail.TryGetValue(job.Id, out var jobEvents) && jobEvents.Count > 0)
+                            {
+                                <p><b>Ход исполнения:</b></p>
+                                <ul class="event-list">
+                                    @foreach (var ev in jobEvents)
+                                    {
+                                        <li>
+                                            <span class="muted">@ev.Timestamp.LocalDateTime.ToString("HH:mm:ss")</span>
+                                            <code>@ev.Type</code>
+                                            @if (DetailOf(ev) is { } detail)
+                                            {
+                                                <text> @detail</text>
+                                            }
+                                        </li>
+                                    }
+                                </ul>
+                            }
+                        </td>
+                    </tr>
+                }
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private ProjectContainer Proj => Projects.Active
+        ?? throw new InvalidOperationException("Проект не выбран");
+
+    private BackgroundJobs Jobs => Proj.Background;
+
+    private IEventLog Events => Proj.Events;
+
+    private bool onlyNeedsCheck;
+    private readonly HashSet<string> expandedJobs = new();
+    private BackgroundJobs? subscribedJobs;
+
+    protected override void OnInitialized()
+    {
+        subscribedJobs = Projects.Active?.Background;
+        subscribedJobs?.Changed += OnJobsChanged;
+    }
+
+    private void OnJobsChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        if (subscribedJobs is not null)
+        {
+            subscribedJobs.Changed -= OnJobsChanged;
+        }
+    }
+
+    private void TogglePause()
+    {
+        if (Jobs.IsPaused)
+        {
+            Jobs.Resume();
+        }
+        else
+        {
+            Jobs.Pause();
+        }
+
+        StateHasChanged();
+    }
+
+    private void Cancel(string jobId)
+    {
+        Jobs.Cancel(jobId);
+        StateHasChanged();
+    }
+
+    private void Retry(string jobId)
+    {
+        Jobs.Retry(jobId);
+        StateHasChanged();
+    }
+
+    private void ToggleDetails(string jobId)
+    {
+        if (!expandedJobs.Remove(jobId))
+        {
+            expandedJobs.Add(jobId);
+        }
+
+        StateHasChanged();
+    }
+
+    // ── Отображение статуса / хода ──────────────────────────────────────────
+
+    private static string StatusLabel(BackgroundJobStatus status) => status switch
+    {
+        BackgroundJobStatus.Queued => "В очереди",
+        BackgroundJobStatus.Running => "Исполняется",
+        BackgroundJobStatus.Done => "Готово",
+        BackgroundJobStatus.Failed => "Провалена",
+        BackgroundJobStatus.Cancelled => "Отменена",
+        BackgroundJobStatus.Unknown => "Нужна проверка",
+        _ => status.ToString(),
+    };
+
+    private static string StatusClass(BackgroundJobStatus status) => status switch
+    {
+        BackgroundJobStatus.Done => "badge-ok",
+        BackgroundJobStatus.Failed or BackgroundJobStatus.Unknown => "badge-down",
+        _ => "",
+    };
+
+    /// <summary>Живой ход джобы: последний detail из её событий (для running — текущий шаг).</summary>
+    private static string ProgressOf(BackgroundJob job, Dictionary<string, List<DomainEvent>> trail)
+    {
+        if (job.Status != BackgroundJobStatus.Running || !trail.TryGetValue(job.Id, out var events))
+        {
+            return "—";
+        }
+
+        var last = events[^1];
+        return DetailOf(last) ?? last.Type;
+    }
+
+    /// <summary>Лента событий джобы (job.*) из журнала, сгруппированная по id джобы.</summary>
+    private Dictionary<string, List<DomainEvent>> BuildTrail()
+    {
+        var result = new Dictionary<string, List<DomainEvent>>();
+        foreach (var ev in Events.Read())
+        {
+            if (!ev.Type.StartsWith("job.", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (JobIdOf(ev.PayloadJson) is not { } jobId)
+            {
+                continue;
+            }
+
+            if (!result.TryGetValue(jobId, out var list))
+            {
+                result[jobId] = list = [];
+            }
+
+            list.Add(ev);
+        }
+
+        return result;
+    }
+
+    private static string? JobIdOf(string payloadJson)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(payloadJson);
+            return doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("job", out var job)
+                && job.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? job.GetString()
+                    : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string? DetailOf(DomainEvent ev)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(ev.PayloadJson);
+            return doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("detail", out var detail)
+                && detail.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? detail.GetString()
+                    : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+}
