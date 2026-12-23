@@ -16,26 +16,31 @@
 > операции — в настройках.
 >
 > Реализация (живая часть): `Core/Background/` (BackgroundJob, очередь, раннер,
-> реестр типов, опции, `BeautifyPayload` — wire-контракт payload'а бьютифая) +
-> `SlotManager.TryResolveFromAllowed` + `JsonBackgroundJobStore` +
-> `BackgroundConfigStore` + `BackgroundJobRunnerService` (per-project: опрос смены
-> проекта 500 мс, при смене незавершённые джобы ре-энqueue'ятся). Типы:
-> `V2KanbanBeautifyJobType` (версии описания живут в `V2KanbanService`,
-> KANBAN_V2.md) и `ProjectNameJobType` (PROJECTS.md «Именование»). Постановка —
-> инпроцессно через `BackgroundJobRunner.Enqueue` (страницы KanbanV2/TaskDetailsV2,
-> `ProjectNameTrigger`); HTTP — только чтение очереди (`/api/background/jobs`).
-> UI: вкладка «Фоновые задачи» (Settings), очередь на Dashboard, статус джобы на
-> карточке (`V2KanbanBeautifyJobType.LatestForCard`). Тесты:
-> `BackgroundJobTests` (19) + `BeautifyPayloadContractTests` (10) +
-> `ProjectNamingTests` + `BoardV2Tests`.
+> реестр типов, опции, `BeautifyPayload`/`ProjectNamePayload` — wire-контракты
+> payload'ов, `BackgroundJobs` — фасад) + `SlotManager.TryResolveFromAllowed` +
+> `JsonBackgroundJobStore` + `BackgroundConfigStore` + `BackgroundJobRunnerService`
+> (per-project: опрос смены проекта 500 мс, при смене незавершённые джобы
+> ре-энqueue'ятся). Типы: `V2KanbanBeautifyJobType` (версии описания живут в
+> `V2KanbanService`, KANBAN_V2.md) и `ProjectNameJobType` (PROJECTS.md
+> «Именование»). Единая точка входа — фасад `BackgroundJobs` (постановка с
+> валидацией типа, чтение, отмена/ретрай/пауза); очередь/раннер/реестр —
+> внутренности подсистемы, наружу не отдаются. Постановка инпроцессно (страницы
+> KanbanV2/TaskDetailsV2, `ProjectNameTrigger`); HTTP — только чтение очереди
+> (`/api/background/jobs`). UI: вкладка «Фоновые задачи» (Settings), control-plane
+> на Dashboard (пауза/отмена/ретрай/детали джобы, live через `Changed`), статус
+> джобы на карточке (`V2KanbanBeautifyJobType.LatestForCard`). Тесты:
+> `BackgroundJobTests` (19) + `BackgroundJobsFacadeTests` (10) +
+> `BeautifyPayloadContractTests` (10) + `ProjectNamingTests` + `BoardV2Tests`.
 >
-> Консолидация (2026-12-23): payload-контракт бьютифая вынесен из анонимной
-> сериализации страниц в общий `BeautifyPayload` (имена полей закреплены
-> `[JsonPropertyName]`; формат camelCase не меняется — джобы лежат в
-> `data/background/`); дубль «последняя джоба карточки» из KanbanV2/TaskDetailsV2
-> свёрнут в `V2KanbanBeautifyJobType.LatestForCard` (попутный баг-фикс: payload
-> без `cardId` больше не матчится под любую карточку). Страховка —
-> `BeautifyPayloadContractTests` (форма producer'а + разбор consumer'а).
+> Консолидация (2026-12-23): подсистема сведена в самодостаточный кусок с чёткой
+> точкой входа — фасад `BackgroundJobs` (раньше вызывающие лазили в очередь/раннер/
+> реестр через `ProjectContainer.Background*`); контрольные операции (отмена/ретрай/
+> пауза) и UI на дашборде. Санитория: мёртвые поля `DescriptionRevision`/
+> `DescriptionSourceId` снесены; wire-контракты payload'ов вынесены в общие DTO
+> (`BeautifyPayload`, `ProjectNamePayload`) — producer и consumer делят тип;
+> дубль «последняя джоба карточки» свёрнут в `LatestForCard` (баг-фикс: payload
+> без `cardId` больше не матчится под любую карточку). Форматы wire не менялись.
+> Страховка — `BeautifyPayloadContractTests` + `BackgroundJobsFacadeTests`.
 >
 > Доработка карточки канбана (2026-12-11, UI_PLAN §1.6.1): развёрнутая карточка
 > на доске (`Kanban.razor`) — описание + навигатор версий (← N →, ↻ реролл от
