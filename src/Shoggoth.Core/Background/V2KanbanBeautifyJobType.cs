@@ -92,15 +92,43 @@ public sealed class V2KanbanBeautifyJobType : IBackgroundJobType
         }
     }
 
-    private sealed class BeautifyPayload
+    /// <summary>
+    /// Последняя джоба бьютифая карточки в очереди — статус-бейдж на карточке
+    /// (KanbanV2/TaskDetailsV2). Чужие типы и битые payload'ы пропускаются;
+    /// payload'ы старых и новых записей парсятся одним <see cref="BeautifyPayload"/>.
+    /// </summary>
+    public static BackgroundJob? LatestForCard(BackgroundJobQueue queue, int cardId)
     {
-        public int CardId { get; set; }
+        BackgroundJob? found = null;
+        foreach (var job in queue.List())
+        {
+            if (job.Type != TypeId)
+            {
+                continue;
+            }
 
-        public string Instruction { get; set; } = "";
+            BeautifyPayload payload;
+            try
+            {
+                payload = JsonSerializer.Deserialize<BeautifyPayload>(job.PayloadJson, DomainJson.Options)
+                          ?? new BeautifyPayload();
+            }
+            catch (JsonException)
+            {
+                continue;
+            }
 
-        /// <summary>Имя файла версии — база генерации (реролл «этого варианта»). Null — активная версия.</summary>
-        public string? BaseVersion { get; set; }
+            if (payload.CardId != cardId)
+            {
+                continue;
+            }
 
-        public bool Reroll { get; set; }
+            if (found is null || job.CreatedAt > found.CreatedAt)
+            {
+                found = job;
+            }
+        }
+
+        return found;
     }
 }

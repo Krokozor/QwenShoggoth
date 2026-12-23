@@ -418,53 +418,23 @@ else
             return;
         }
 
-        var payload = System.Text.Json.JsonSerializer.Serialize(new
-        {
-            cardId = Id,
-            instruction = beautifyInstruction,
-            reroll,
-            baseVersion = reroll ? viewed?.File : null,
-        });
         Proj.BackgroundRunner.Enqueue(
-            Shoggoth.Core.Background.V2KanbanBeautifyJobType.TypeId,
-            payload,
-            [new Shoggoth.Core.Background.BackgroundJobStep { Instruction = beautifyInstruction }]);
+            V2KanbanBeautifyJobType.TypeId,
+            JsonSerializer.Serialize(new BeautifyPayload
+            {
+                CardId = Id,
+                Instruction = beautifyInstruction,
+                Reroll = reroll,
+                BaseVersion = reroll ? viewed?.File : null,
+            }, DomainJson.Options),
+            [new BackgroundJobStep { Instruction = beautifyInstruction }]);
         beautifyMessage = reroll
             ? "Реролл в очереди — выполнится на свободном слоте."
             : "Бьютифай в очереди — выполнится на свободном слоте.";
     }
 
-    private Shoggoth.Core.Background.BackgroundJob? LatestBeautifyJob()
-    {
-        Shoggoth.Core.Background.BackgroundJob? found = null;
-        foreach (var job in Proj.BackgroundRunner.Queue.List())
-        {
-            if (job.Type != Shoggoth.Core.Background.V2KanbanBeautifyJobType.TypeId)
-            {
-                continue;
-            }
-
-            try
-            {
-                using var doc = System.Text.Json.JsonDocument.Parse(job.PayloadJson);
-                if (doc.RootElement.TryGetProperty("cardId", out var cardId) && cardId.GetInt32() != Id)
-                {
-                    continue;
-                }
-            }
-            catch (System.Text.Json.JsonException)
-            {
-                continue;
-            }
-
-            if (found is null || job.CreatedAt > found.CreatedAt)
-            {
-                found = job;
-            }
-        }
-
-        return found;
-    }
+    private BackgroundJob? LatestBeautifyJob()
+        => V2KanbanBeautifyJobType.LatestForCard(Proj.BackgroundRunner.Queue, Id);
 
     private void MoveTo(Shoggoth.Core.BoardV2.CardStatus status)
     {

@@ -7,21 +7,36 @@
 > (`BackgroundJobQueue`, раннер, `/api/background/jobs`, настройки) и
 > `V2KanbanBeautifyJobType` для V2-канбана.
 
-> Статус: **реализовано** (волны 1–3, 2026-12-10). Решения владельца: результат
+> Статус: **реализовано** (волны 1–3, 2026-12-10; V2-адаптация после сноса
+> V1-канбана; консолидация 2026-12-23). Решения владельца: результат
 > бьютифая = версии (оригинал + все варианты, append-only, оригинал не удаляется);
 > кнопка = явная постановка в очередь («я допечатал, разбери что я написал»);
 > параллельность — в настройках, не угадывать; отказ = ре-энqueue с кулдауном (~5с)
 > и капом попыток; системные инструкции операций — в настройках; endpoint'ы на тип
 > операции — в настройках.
 >
-> Реализация: `Core/Background/` (BackgroundJob, очередь, раннер, реестр типов,
-> опции) + `SlotManager.TryResolveFromAllowed` + `JsonBackgroundJobStore` +
-> `BackgroundConfigStore` + `BackgroundJobRunnerService`; волна 2 —
-> `TaskDescriptionVersion`/стор/сервис + `KanbanBeautifyJobType` + API
-> (`/api/board/{id}/beautify|versions|description`, `/api/background/jobs`);
-> волна 3 — Settings (вкладка «Фоновые задачи»), TaskDetails (навигатор версий,
-> бьютифай/реролл/скрытие/ручная правка версией), Dashboard (очередь). Тесты:
-> `BackgroundJobTests` (14) + `TaskDescriptionVersioningTests` (16).
+> Реализация (живая часть): `Core/Background/` (BackgroundJob, очередь, раннер,
+> реестр типов, опции, `BeautifyPayload` — wire-контракт payload'а бьютифая) +
+> `SlotManager.TryResolveFromAllowed` + `JsonBackgroundJobStore` +
+> `BackgroundConfigStore` + `BackgroundJobRunnerService` (per-project: опрос смены
+> проекта 500 мс, при смене незавершённые джобы ре-энqueue'ятся). Типы:
+> `V2KanbanBeautifyJobType` (версии описания живут в `V2KanbanService`,
+> KANBAN_V2.md) и `ProjectNameJobType` (PROJECTS.md «Именование»). Постановка —
+> инпроцессно через `BackgroundJobRunner.Enqueue` (страницы KanbanV2/TaskDetailsV2,
+> `ProjectNameTrigger`); HTTP — только чтение очереди (`/api/background/jobs`).
+> UI: вкладка «Фоновые задачи» (Settings), очередь на Dashboard, статус джобы на
+> карточке (`V2KanbanBeautifyJobType.LatestForCard`). Тесты:
+> `BackgroundJobTests` (19) + `BeautifyPayloadContractTests` (10) +
+> `ProjectNamingTests` + `BoardV2Tests`.
+>
+> Консолидация (2026-12-23): payload-контракт бьютифая вынесен из анонимной
+> сериализации страниц в общий `BeautifyPayload` (имена полей закреплены
+> `[JsonPropertyName]`; формат camelCase не меняется — джобы лежат в
+> `data/background/`); дубль «последняя джоба карточки» из KanbanV2/TaskDetailsV2
+> свёрнут в `V2KanbanBeautifyJobType.LatestForCard` (попутный баг-фикс: payload
+> без `cardId` больше не матчится под любую карточку). Страховка —
+> `BeautifyPayloadContractTests` (форма producer'а + разбор consumer'а).
+>
 > Доработка карточки канбана (2026-12-11, UI_PLAN §1.6.1): развёрнутая карточка
 > на доске (`Kanban.razor`) — описание + навигатор версий (← N →, ↻ реролл от
 > просмотренной версии через `payload.baseVersionId`, ✕ скрытие, ✏️ инлайн-правка,
@@ -127,16 +142,20 @@
 
 ## Тесты
 
-- Core (`BackgroundJobTests`, `BackgroundJobRunnerTests`, `TaskDescriptionStoreTests`):
+- Core (`BackgroundJobTests`, `BeautifyPayloadContractTests`, `ProjectNamingTests`,
+  `BoardV2Tests`):
   - очередь: персист → восстановление после рестарта; running → обратно в queued;
-    потокобезопасный enqueue/dequeue;
+    кулдаун; счётчик id без коллизий; in-flight-маркер шага → ручное решение;
   - раннер: кап параллельности; цепочка шагов (выход → вход); ре-энqueue с кулдауном;
-    кап попыток → failed; «нет endpoint'а» ≠ попытка; идемпотентность applier по jobId;
-  - `SlotManager.ResolveFromAllowed`: лучший доступный из списка; все лежат → ожидание;
-  - версии: append-only; оригинал не удаляется/не скрывается; hidden пропускается
-    навигатором; ручная правка добавляет версию; бьютифай ставит текущей.
-- Host: API (beautify enqueue, список версий, hide, правка описания); живой smoke —
-  навигатор/реролл/редактор на карточке, секция в настройках.
+    кап попыток → failed; «нет endpoint'а» ≠ попытка;
+  - `SlotManager.ResolveFromAllowed`: порядок списка важнее авто-порядка; все лежат →
+    null; пустой список → любой доступный;
+  - payload бьютифая: wire-контракт (camelCase producer ↔ consumer, битый payload →
+    дефолт, не крах); `LatestForCard` (фильтр по типу/карте, свежайшая по CreatedAt);
+  - версии описания (V2KanbanService): append-only; бьютифай/реролл делает версию
+    активной; автор — endpoint-генератора.
+- Host: живой smoke — навигатор/реролл/редактор на карточке, очередь на дашборде,
+  секция в настройках.
 
 ## Осознанно НЕ делаем (бэклог)
 

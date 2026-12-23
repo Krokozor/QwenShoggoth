@@ -22,8 +22,9 @@ public static partial class Api
 {
     private static void MapBackgroundApi(WebApplication app, ProjectRegistry projects)
     {
-        // Очередь фоновых джоб (дашборд/диагностика). Одиночный GET — цель
-        // Location-заголовка POST beautify.
+        // Очередь фоновых джоб: чтение (дашборд/диагностика). Постановка —
+        // инпроцессно через BackgroundJobRunner.Enqueue (страницы канбана,
+        // ProjectNameTrigger); HTTP-endpoint'а постановки нет.
         app.MapGet("/api/background/jobs", () =>
         {
             var p = projects.Active;
