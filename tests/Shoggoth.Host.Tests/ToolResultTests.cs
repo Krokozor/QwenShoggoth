@@ -84,7 +84,7 @@ public class ToolResultTests
     }
 
     [Theory]
-    [InlineData(ToolResultStatus.Ok, "")]
+    [InlineData(ToolResultStatus.Ok, "tool-ok")]
     [InlineData(ToolResultStatus.Error, "tool-error")]
     [InlineData(ToolResultStatus.Cancelled, "tool-cancelled")]
     [InlineData(ToolResultStatus.Timeout, "tool-timeout")]

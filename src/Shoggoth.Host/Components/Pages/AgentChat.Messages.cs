@@ -211,11 +211,20 @@ public partial class AgentChat
     /// </summary>
     private async Task RefreshAsync()
     {
+        var profiler = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             // Перерешаем сессию: если агента убили — страница покажет «не найден»,
             // а не мёртвый stale-образ.
-            session = FindSession();
+            var resolved = FindSession();
+            if (!ReferenceEquals(resolved, session))
+            {
+                // CHAT_VISUALS волна 1: при смене сессии базовая линия анимации —
+                // хвост НОВОГО разговора, иначе весь чат анимировался бы при смене.
+                _animateBaseline = MaxConversationId(resolved);
+            }
+
+            session = resolved;
             if (!TargetCurrent()) _target = null;
             if (session is not null)
             {
@@ -229,29 +238,23 @@ public partial class AgentChat
                 }
             }
 
-            // Детект нового сообщения: замок скроллит вниз ТОЛЬКО при росте
-            // числа сообщений в разговоре. Прочие Hub-события (тики стрима,
-            // inbox, смена состояния) чат не двигают — пользователь скроллит
-            // свободно между сообщениями.
-            var count = session?.ConversationSnapshot().Count ?? 0;
-            var isNewMessage = _lastMessageCount >= 0 && count > _lastMessageCount;
-            _lastMessageCount = count;
-
+            // CHAT_VISUALS волна 1: автоскролл ушёл на клиент (chatPin в
+            // scroll.js) — сервер больше не двигает чат на Hub-событиях.
             StateHasChanged();
-
-            if (chatLocked && isNewMessage)
-            {
-                await ScrollToBottom();
-            }
         }
         catch (ObjectDisposedException)
         {
             // Компонент уже disposed — событие пришло поздно (гонка с Dispose).
         }
+        finally
+        {
+            NoteRender(profiler);
+        }
     }
 
     private async Task RepaintAsync()
     {
+        var profiler = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             // Тики стрима чат не двигают: перемещение вниз — только на новое
@@ -262,10 +265,34 @@ public partial class AgentChat
         {
             // Компонент уже disposed — событие пришло поздно (гонка с Dispose).
         }
+        finally
+        {
+            NoteRender(profiler);
+        }
     }
 
     /// <summary>
-    /// Переместить чат вниз (замок на новом сообщении, отправка, первая загрузка).
+    /// CHAT_VISUALS волна 4: счётчики профайлера — число Hub-событий и время
+    /// серверного рендера (last/max). Браузерная сторона (DOM-узлы, longtasks)
+    /// приходит из chatProfiler.stats при открытии панели.
+    /// </summary>
+    private void NoteRender(System.Diagnostics.Stopwatch sw)
+    {
+        _hubEvents++;
+        _lastRenderMs = sw.ElapsedMilliseconds;
+        if (_lastRenderMs > _maxRenderMs)
+        {
+            _maxRenderMs = _lastRenderMs;
+        }
+
+        // CHAT_VISUALS волна 4: те же счётчики — в общий сервис, чтобы виджет
+        // «Чат» на релсе workspace видел рендеры открытых чатов.
+        Profiler.NoteRender(new AgentId(AgentId), _lastRenderMs);
+    }
+
+    /// <summary>
+    /// Переместить чат вниз (отправка сообщения, фолбэк первой загрузки T-13).
+    /// Автоскролл на новые сообщения — на клиенте (chatPin в scroll.js).
     /// </summary>
     private async Task ScrollToBottom()
     {

@@ -212,6 +212,53 @@
     gap: 8px;
 }
 
+/* ── CHAT_VISUALS волна 4: виджет релса «Чат» — строки per-agent + строка
+   браузерной стороны страницы (DOM-узлы логов, longtasks). ────────────────── */
+
+.chat-profiler-widget {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+}
+
+.cpw-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.cpw-name {
+    color: var(--accent);
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.cpw-name:hover { text-decoration: underline; }
+
+.cpw-state { font-size: 11px; }
+
+.cpw-msgs { margin-left: auto; color: var(--muted); }
+
+.cpw-render {
+    width: 100%;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.cpw-page {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border-top: 1px solid var(--border);
+    padding-top: 6px;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.cpw-page .btn-copy { margin-top: 0; margin-left: auto; }
+
 /* ── KANBAN_VISIBILITY волна 2: гаечный ключ + панель настроек виджета ───── */
 
 .rail-wrench {

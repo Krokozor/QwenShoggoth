@@ -37,6 +37,10 @@
             сообщения различаются цветами рамок. Мета-строка (время · токены)
             остаётся. Действует на /workspace и /agents/{id}/chat.
         </p>
+        <label class="checkbox-row" title="Результат тулзы живёт инлайн в строке вызова: чип статуса и разворачиваемое тело под строкой. Выкл — результат отдельным сообщением (прежний вид).">
+            <input type="checkbox" @bind="InlineToolResults" @bind:after="PersistUiPrefs" />
+            Результаты инструментов инлайн в строке вызова
+        </label>
         <label class="checkbox-row" title="Скрывать tool-вызовы, их результаты и живой статус исполняемых тулзов.">
             <input type="checkbox" @bind="HideToolMessages" @bind:after="PersistUiPrefs" />
             Скрывать сообщения с инструментами

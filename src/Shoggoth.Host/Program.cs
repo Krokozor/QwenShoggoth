@@ -416,6 +416,10 @@ builder.Services.AddSingleton(toolbarConfig);
 // (агенты, профили, фоновые джобы, глобальные приоритеты) — см. ServerReferenceService.
 builder.Services.AddSingleton<ServerReferenceService>();
 
+// CHAT_VISUALS волна 4: серверные счётчики профайлера чата — страницы чата
+// репортят рендеры, виджет «Чат» на релсе workspace читает снимок.
+builder.Services.AddSingleton<ChatProfilerService>();
+
 // MCP (волна 2): соединения глобальны на хост (config/mcp.json); тулзы
 // регистрируются per-project (фабрика + ServersChanged → RegisterMcpTools
 // в бутстрапе). ConfigProvider читает файл заново: reload подхватывает

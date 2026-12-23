@@ -1,21 +1,16 @@
-// ── Скролл чата к концу (управляется замком на странице чата) ────────────────
+// ── Скролл чата ──────────────────────────────────────────────────────────────
 //
-// Авто-скролл полностью на стороне сервера (AgentChat.razor):
-//   🔒 замок закрыт — сервер дёргает scrollToBottom на КАЖДОМ новом сообщении;
-//   🔓 замок открыт  — авто-скролла нет, пользователь скроллит свободно.
+// Две механики (CHAT_VISUALS волна 1):
 //
-// Старое «залипание» (MutationObserver + флаг stick на рост контента) убрано:
-// оно дёргало чат на любой патч DOM (тики стрима, resize, перерисовки) и
-// конфликтовало со скроллом пользователя. Теперь перемещение вниз — только
-// по факту нового сообщения, явным решением сервера.
+//   chatPin (ниже) — клиентский pin-скролл, основная механика автоскролла
+//     чата и лога ноды /workspace: 🔒 замок — чат следует за ЛЮБЫМ ростом
+//     контента, пока пользователь у низа; 🔓 — чат сам не двигается, вместо
+//     этого появляется пилюля «↓ N новых».
 //
-// Докручивание (фикс «не до конца»): сервер дёргает scrollToBottom ДО того,
-// как Blazor вставит новый DOM-узел, а высота растёт ещё и от картинок/
-// подсветки кода — одного присваивания scrollTop не хватает. Поэтому после
-// вызова container держится у низа короткой rAF-петлёй (до 500 мс): пока
-// высота контента ещё меняется, низ догоняется. Ручное движение пользователя
-// (колесо/тач/клавиши) сразу отменяет докручивание — как и договаривались:
-// автоскролл только по факту нового сообщения, не вопреки пользователю.
+//   scrollToBottom — разовый прыжок к концу: первая загрузка чата (фолбэк
+//     T-13) и отправка сообщения. rAF-петля (≤30 кадров, ~500 мс) докручивает
+//     низ, пока высота ещё растёт (картинки, подсветка кода); любое ручное
+//     движение (колесо/тач/клавиши) отменяет докручивание.
 
 window.scrollToBottom = function (id) {
     const el = document.getElementById(id);
@@ -56,6 +51,190 @@ window.scrollToBottom = function (id) {
         requestAnimationFrame(tick);
     };
     requestAnimationFrame(() => requestAnimationFrame(tick));
+};
+
+// ── CHAT_VISUALS волна 1: pin-скролл (замок 🔒/🔓) ───────────────────────────
+//
+// Скролл живёт на клиенте: сервер сообщает только состояние замка (follow),
+// остальное — в браузере. Смыслы:
+//   follow=true (🔒): пока пользователь у низа («stick»), чат следует за ЛЮБЫМ
+//     ростом контента (новые сообщения, тики стрима, дорисовавшиеся картинки) —
+//     без 500-мс потолков старой rAF-петли;
+//   follow=false (🔓): чат сам не двигается вовсе;
+//   в обоих случаях, если пользователь поднят вверх и пришёл новый контент,
+//     появляется пилюля «↓ N новых» (клик = прыжок вниз + сброс счётчика).
+// Детект роста: MutationObserver (DOM: новые сообщения, правки, раскрытия) +
+// capture-слушатель 'load' (дорисовавшиеся картинки). Счётчик «новых» — только
+// по добавленным узлам .chat-message (тики стрима его не пухнут).
+window.chatPin = {
+    _states: new Map(),
+
+    attach(id, follow) {
+        const el = document.getElementById(id);
+        const existing = this._states.get(id);
+        // Идемпотентность: тот же живой элемент — лишь обновить follow, не
+        // сбрасывая stick/unread и не пересоздавая наблюдателя. Иначе
+        // переприцеп на каждый рендер обнулял бы счётчик «новых» и дёргал
+        // позицию (нода перерисовывается на каждый hub-тик).
+        if (existing && el && existing.el === el) {
+            existing.follow = follow;
+            return;
+        }
+        this.detach(id);
+        // Свип мёртвых состояний: элементы, удалённые из DOM (уход со страницы,
+        // убийство ноды), — иначе MutationObserver'ы и ссылки на detached DOM
+        // накапливаются в карте до конца жизни вкладки.
+        for (const [key, st] of this._states) {
+            if (!st.el.isConnected) this.detach(key);
+        }
+        if (!el) return;
+        const st = {
+            el, follow, unread: 0, lastHeight: el.scrollHeight,
+            // stick — от фактической позиции: после реконнекта circuit'а
+            // пользователь мог быть поднят вверх, и первый же рост контента
+            // не должен дёргать его вниз.
+            stick: el.scrollHeight - el.scrollTop - el.clientHeight <= 24,
+            pill: null, mo: null, onLoad: null, onScroll: null,
+        };
+        st.mo = new MutationObserver((muts) => this._onMutations(st, muts));
+        st.mo.observe(el, { childList: true, subtree: true, characterData: true });
+        st.onLoad = () => this._check(st);
+        st.onScroll = () => this._onScroll(st);
+        el.addEventListener('load', st.onLoad, true);
+        el.addEventListener('scroll', st.onScroll, { passive: true });
+        this._states.set(id, st);
+        this._renderPill(st);
+    },
+
+    setFollow(id, follow) {
+        const st = this._states.get(id);
+        if (st) st.follow = follow;
+    },
+
+    detach(id) {
+        const st = this._states.get(id);
+        if (!st) return;
+        st.mo?.disconnect();
+        // Слушатели снимаем явно: иначе при повторном attach на тот же элемент
+        // (реконнект circuit'а) они накапливаются.
+        if (st.onLoad) st.el.removeEventListener('load', st.onLoad, true);
+        if (st.onScroll) st.el.removeEventListener('scroll', st.onScroll);
+        st.pill?.remove();
+        this._states.delete(id);
+    },
+
+    _onScroll(st) {
+        const el = st.el;
+        st.stick = el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
+        if (st.stick && st.unread > 0) {
+            st.unread = 0;
+            this._renderPill(st);
+        }
+    },
+
+    _onMutations(st, muts) {
+        // Счётчик новых сообщений: добавленные узлы .chat-message (или их
+        // потомки). Рост высоты без новых сообщений (тики стрима, картинки)
+        // не считается «новым», но всё равно докручивается при stick.
+        let added = 0;
+        for (const m of muts) {
+            for (const node of m.addedNodes) {
+                if (node.nodeType !== 1) continue;
+                if (node.classList?.contains('chat-message')) added++;
+                else added += node.querySelectorAll?.('.chat-message')?.length ?? 0;
+            }
+        }
+        if (added > 0 && !(st.follow && st.stick)) {
+            st.unread += added;
+            this._renderPill(st);
+        }
+        this._check(st);
+    },
+
+    _check(st) {
+        const el = st.el;
+        if (el.scrollHeight === st.lastHeight) return;
+        st.lastHeight = el.scrollHeight;
+        if (st.follow && st.stick) {
+            el.scrollTop = el.scrollHeight;
+        }
+    },
+
+    _renderPill(st) {
+        const host = st.el.parentElement || st.el;
+        if (st.unread <= 0) {
+            st.pill?.remove();
+            st.pill = null;
+            return;
+        }
+        if (!st.pill) {
+            st.pill = document.createElement('button');
+            st.pill.type = 'button';
+            st.pill.className = 'chat-pin-pill';
+            st.pill.title = 'Новые сообщения ниже — клик прокрутит вниз';
+            st.pill.addEventListener('click', () => {
+                st.el.scrollTop = st.el.scrollHeight;
+                st.stick = true;
+                st.unread = 0;
+                this._renderPill(st);
+            });
+            host.appendChild(st.pill);
+        }
+        st.pill.textContent = `↓ ${st.unread} новых`;
+    },
+};
+
+// ── CHAT_VISUALS волна 4: профайлер чата ─────────────────────────────────────
+//
+// Отвечает на «чат тормозит — что именно»: браузерная сторона (DOM-узлы
+// скроллера, longtasks > 50 мс) и серверная (время рендера, Hub-события —
+// считает C#-сторона). longtask-наблюдатель регистрируется один раз на окно.
+window.chatProfiler = {
+    _longtasks: 0,
+    _longtaskMs: 0,
+    _obs: null,
+
+    start() {
+        if (this._obs) return;
+        try {
+            this._obs = new PerformanceObserver((list) => {
+                for (const entry of list.getEntries()) {
+                    this._longtasks++;
+                    this._longtaskMs += Math.round(entry.duration);
+                }
+            });
+            this._obs.observe({ entryTypes: ['longtask'] });
+        } catch {
+            // Браузер без 'longtask' (Firefox/Safari) — профайлер работает без
+            // браузерной половины; наружу не бросаем (interop-вызов не должен
+            // ронять circuit страницы).
+            this._obs = null;
+        }
+    },
+
+    stats(elId) {
+        const el = document.getElementById(elId);
+        this.start();
+        return {
+            domNodes: el ? el.querySelectorAll('*').length : 0,
+            longtasks: this._longtasks,
+            longtaskMs: this._longtaskMs,
+        };
+    },
+
+    // Виджет «Чат» на релсе: DOM-узлы всех логов нод по селектору + longtasks.
+    domStats(selector) {
+        this.start();
+        let nodes = 0;
+        document.querySelectorAll(selector).forEach((el) => {
+            nodes += el.querySelectorAll('*').length;
+        });
+        return {
+            domNodes: nodes,
+            longtasks: this._longtasks,
+            longtaskMs: this._longtaskMs,
+        };
+    },
 };
 
 // ── localStorage-хелперы ─────────────────────────────────────────────────────

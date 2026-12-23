@@ -75,9 +75,12 @@ public static class ToolResult
         _ => "",
     };
 
-    /// <summary>CSS-класс статуса на карточку (пустой для Ok — без доп. стилей).</summary>
+    /// <summary>CSS-класс статуса на карточку. Ok — «tool-ok» (зелёный чип в
+    /// строке вызова); на пузыре результата класс инертен — правила
+    /// .tool-call.tool-ok нет.</summary>
     public static string CssClass(ToolResultStatus status) => status switch
     {
+        ToolResultStatus.Ok => "tool-ok",
         ToolResultStatus.Error => "tool-error",
         ToolResultStatus.Cancelled => "tool-cancelled",
         ToolResultStatus.Timeout => "tool-timeout",

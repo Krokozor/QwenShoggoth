@@ -1,0 +1,73 @@
+@*
+    CHAT_VISUALS волна 4: виджет релса «Чат» — профилирование чатов.
+    Тело: строки per-agent (сообщений в разговоре; hub-события и время
+    рендера — из ChatProfilerService, который репортят открытые страницы
+    чата) + браузерная сторона ЭТОЙ страницы (DOM-узлы логов нод, longtasks).
+    Свёрнутый саммари — суммарные сообщения (Workspace.BuildRailWidgets).
+*@
+@inject IJSRuntime JS
+@inject ChatProfilerService Profiler
+
+<div class="chat-profiler-widget">
+    @foreach (var agent in Agents)
+    {
+        var counters = Profiler.Snapshot().TryGetValue(agent.Id, out var c) ? c : null;
+        <div class="cpw-row">
+            <a class="cpw-name" href="@($"/agents/{agent.Id.Value}/chat")"
+               title="Открыть чат агента">@agent.Name</a>
+            <span class="muted cpw-state">@agent.State</span>
+            <span class="cpw-msgs" title="Сообщений в разговоре">@agent.Messages msg</span>
+            @if (counters is not null)
+            {
+                <span class="cpw-render"
+                      title="Hub-события и время рендера открытой страницы чата этого агента">
+                    ev @counters.Events · рендер @counters.LastMs/@counters.MaxMs мс
+                </span>
+            }
+        </div>
+    }
+    <div class="cpw-page">
+        <span title="DOM-узлов в логах нод на этой странице">DOM: @(_stats?.DomNodes.ToString() ?? "—")</span>
+        <span title="Долгие задачи (>50 мс) на этой странице">
+            longtasks: @(_stats?.Longtasks.ToString() ?? "—") (@(_stats?.LongtaskMs.ToString() ?? "—") мс)
+        </span>
+        <button class="btn btn-copy" title="Перемерить DOM и longtasks"
+                @onclick="RefreshAsync">⟳</button>
+    </div>
+</div>
+
+@code {
+    /// <summary>Строка одного чата агента (передаёт Workspace).</summary>
+    public sealed record AgentRow(AgentId Id, string Name, string State, int Messages);
+
+    [Parameter] public IReadOnlyList<AgentRow> Agents { get; set; } = [];
+
+    private BrowserStats? _stats;
+
+    private sealed record BrowserStats(int DomNodes, int Longtasks, long LongtaskMs);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await RefreshAsync();
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            _stats = await JS.InvokeAsync<BrowserStats>("chatProfiler.domStats", ".ws-node-body");
+        }
+        catch
+        {
+            // JS недоступен — браузерная половина остаётся «—»
+        }
+
+        // Первый замер приходит из OnAfterRenderAsync (после рендера) — без
+        // явной перерисовки тело виджета осталось бы с «—» до следующего
+        // hub-события. Кнопка ⟳ перерисовывается сама (event handler).
+        StateHasChanged();
+    }
+}

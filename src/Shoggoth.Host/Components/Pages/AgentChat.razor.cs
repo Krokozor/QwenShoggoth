@@ -168,29 +168,65 @@ public partial class AgentChat
     }
     private bool turnsOpen;
 
-    // Замок скролла чата (scroll.js): 🔒 — чат перемещается вниз на каждом
-    // НОВОМ сообщении; 🔓 — свободный скролл, авто-перемещений нет.
-    // Per-agent в localStorage (тот же паттерн, что у драфта ввода).
+    // Замок скролла чата (CHAT_VISUALS волна 1): 🔒 — клиентский pin-скролл
+    // (chatPin в scroll.js) тянет чат к концу на рост контента, пока
+    // пользователь у низа; 🔓 — чат сам не двигается. Состояние — per-agent
+    // в localStorage (тот же паттерн, что у драфта ввода).
     private bool chatLocked = true;
     private bool contextOpen;
+
+    /// <summary>Привязан ли pin-скролл (chatPin) к живому #chat-log. Элемент
+    /// существует только при найденной сессии: если агент появился позже
+    /// (ещё поднимался / убит и снова найден), pin переприцепляется.</summary>
+    private bool _pinAttached;
+
+    // CHAT_VISUALS волна 4: профайлер чата — «чат тормозит, что именно».
+    // Браузерная сторона (DOM-узлы скроллера, longtasks) — из chatProfiler.stats
+    // (scroll.js); серверная (Hub-события, время рендера) — NoteRender в
+    // RefreshAsync/RepaintAsync.
+    private bool profilerOpen;
+    private int _hubEvents;
+    private long _lastRenderMs;
+    private long _maxRenderMs;
+    private ProfilerStats? _profilerStats;
+
+    private sealed record ProfilerStats(int DomNodes, int Longtasks, long LongtaskMs);
+
+    private async Task ToggleProfiler()
+    {
+        profilerOpen = !profilerOpen;
+        if (!profilerOpen)
+        {
+            return;
+        }
+
+        try
+        {
+            _profilerStats = await JS.InvokeAsync<ProfilerStats>("chatProfiler.stats", "chat-log");
+        }
+        catch
+        {
+            // JS недоступен — панель покажет серверную половину счётчиков
+        }
+    }
 
     private string LockKey => WorkspaceStorageKeys.ChatLock(AgentId);
 
     /// <summary>
-    // Базовая линия для детекта нового сообщения: число сообщений последнего
-    // отрисованного разговора. Замок скроллит вниз только при росте этого
-    // числа — не на каждый Hub-событие (тики стрима, inbox, смена состояния
-    // чат двигать не должны). -1 — ещё не инициализирована (первый рендер).
+    /// CHAT_VISUALS волна 1: базовая линия анимации появления. Сообщения с
+    /// id &gt; базовой линии получают класс <c>msg-enter</c> (слайд-ин снизу);
+    /// класс НЕ снимается на ре-рендерах — анимация играет один раз на
+    /// вставку узла, Hub-тики её не обрывают. Линия = max id разговора на
+    /// момент инициализации/смены сессии: при открытии чата ничего не
+    /// анимируется, при смене агента анимируется только новое.
     /// </summary>
-    private int _lastMessageCount = -1;
+    private int _animateBaseline = -1;
 
-    /// <summary>
-    /// Id сообщений, уже отрисованных хотя бы раз (T-4): анимация появления
-    /// (<c>msg-enter</c>) вешается только на НОВЫЕ — иначе CSS-анимация
-    /// проигрывалась бы на каждом MessageView при каждой перерисовке (тики
-    /// стрима, Hub-события) и весь чат мигал при новом сообщении.
-    /// </summary>
-    private readonly HashSet<int> _seenMessageIds = [];
+    private static int MaxConversationId(AgentSession? session)
+    {
+        var conversation = session?.ConversationSnapshot();
+        return conversation is null || conversation.Count == 0 ? 0 : conversation.Max(m => m.Id);
+    }
 
     // Память агента (слои L1/L2/L3) и компакция контекста.
     private bool memoryOpen;
@@ -267,6 +303,7 @@ public partial class AgentChat
     protected override void OnInitialized()
     {
         session = FindSession();
+        _animateBaseline = MaxConversationId(session);
         if (session is not null)
         {
             recentEvents = Hub.RecentEvents(session.Agent.Id);
@@ -316,6 +353,26 @@ public partial class AgentChat
                 }
             }
 
+            // CHAT_VISUALS волна 1: #chat-log существует только при найденной
+            // сессии — если она появилась позже (агент ещё поднимался, убит и
+            // снова найден), переприцепляем pin-скролл. Attach идемпотентен.
+            if (session is null)
+            {
+                _pinAttached = false;
+            }
+            else if (!_pinAttached)
+            {
+                _pinAttached = true;
+                try
+                {
+                    await JS.InvokeVoidAsync("chatPin.attach", "chat-log", chatLocked);
+                }
+                catch (JSDisconnectedException)
+                {
+                    // circuit мёртв — скролл не критичен
+                }
+            }
+
             return;
         }
 
@@ -346,16 +403,31 @@ public partial class AgentChat
             // best-effort
         }
 
-        // Базовая линия детекта нового сообщения: текущее число сообщений.
-        // Первый рендер замок не двигает — стартовая позиция и так задаётся
-        // force-скроллом ниже.
-        _lastMessageCount = session?.ConversationSnapshot().Count ?? -1;
-
         StateHasChanged();
 
         // Открыть историю с конца (QP: полная пересборка → force, независимо
-        // от позиции пользователя).
-        if (!TargetCurrent()) await JS.InvokeVoidAsync("scrollToBottom", "chat-log");
+        // от позиции пользователя) + attach pin-скролла и longtask-наблюдателя.
+        // Всё best-effort: при разрыве circuit (закрытие вкладки посреди
+        // рендера) JS-вызовы бросают JSDisconnectedException — ронять circuit
+        // из-за косметики скролла нельзя.
+        try
+        {
+            if (!TargetCurrent()) await JS.InvokeVoidAsync("scrollToBottom", "chat-log");
+
+            // CHAT_VISUALS волна 1: pin-скролл на клиенте (chatPin в scroll.js) —
+            // сервер сообщает только состояние замка (follow). Элемент #chat-log
+            // существует только при найденной сессии — без неё attach no-op,
+            // флаг остаётся false и pin переприцепляется при появлении сессии.
+            await JS.InvokeVoidAsync("chatPin.attach", "chat-log", chatLocked);
+            _pinAttached = session is not null;
+
+            // CHAT_VISUALS волна 4: longtask-наблюдатель профайлера — один раз на окно.
+            await JS.InvokeVoidAsync("chatProfiler.start");
+        }
+        catch (JSDisconnectedException)
+        {
+            // circuit мёртв — скролл/наблюдатель не критичны
+        }
     }
 
 }

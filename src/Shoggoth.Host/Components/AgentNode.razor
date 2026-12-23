@@ -293,7 +293,7 @@
                                скролла (🔒/🔓) — паритет с .chat-log-wrap на
                                странице чата агента. *@
                             <div class="ws-node-log">
-                            <div class="ws-node-body" @onclick:stopPropagation="true">
+                            <div class="ws-node-body" id="@LogElementId" @onclick:stopPropagation="true">
                                 @if (Node.Session is { LastCompactedAt: { } compactedAt })
                                 {
                                     <div class="compaction-banner"
@@ -315,8 +315,11 @@
                                 {
                                     @* Скрытые в режиме «без инструментов» — не рендерим
                                        вовсе: пустой MessageView в flex-контейнере
-                                       .ws-node-body оставлял бы gap между соседними. *@
-                                    @if (!MessageView.IsHiddenInToolMode(msg, HideWorkspaceTools, UiState.EditMessageId == msg.Id))
+                                       .ws-node-body оставлял бы gap между соседними.
+                                       CHAT_VISUALS волна 2: в режиме инлайн-результатов
+                                       отдельный пузырь role=tool не рендерится. *@
+                                    var skipInlineTool = msg.Role == ChatRole.Tool && InlineToolResults;
+                                    @if (!skipInlineTool && !MessageView.IsHiddenInToolMode(msg, HideWorkspaceTools, UiState.EditMessageId == msg.Id))
                                     {
                                     <MessageView Message="msg"
                                                  Conversation="Node.Messages"
@@ -327,6 +330,7 @@
                                                  CanEditHistory="CanEditHistory()"
                                                  ShowSignatures="ShowSignatures"
                                                  HideToolMessages="HideWorkspaceTools"
+                                                 InlineToolResults="InlineToolResults"
                                                  OnEditReasoningInput="e => OnEditReasoningInput(e)"
                                                  OnEditContentInput="e => OnEditContentInput(e)"
                                                  OnSaveEdit="() => SaveEdit()"
@@ -550,6 +554,10 @@
     [Parameter, EditorRequired] public AgentNodeStore NodeStore { get; set; } = default!;
     [Parameter] public bool ShowSignatures { get; set; } = true;
     [Parameter] public bool HideWorkspaceTools { get; set; }
+
+    /// <summary>CHAT_VISUALS волна 2: результат тулзы инлайн в строке вызова
+    /// (UiPrefs.InlineToolResults); отдельный пузырь role=tool не рендерится.</summary>
+    [Parameter] public bool InlineToolResults { get; set; } = true;
     [Parameter] public bool ShowTaskChip { get; set; } = true;
     [Parameter] public string TodoStyle { get; set; } = "canvas";
     [Parameter] public EventCallback<WorkspaceNodeModel> OnKillRequest { get; set; }
@@ -568,7 +576,33 @@
             // для page-level JSInvokable-колбэков (paste / upload-state).
             _ = OnAgentNodeReady.InvokeAsync(this);
         }
+
+        // CHAT_VISUALS волна 1: pin-скролл лога ноды (chatPin в scroll.js) —
+        // раньше замок ноды был мёртвой кнопкой: состояние персистилось,
+        // но скролл-кода, который его читает, не было вовсе.
+        // Элемент лога живёт только в раскрытой ноде (@if (!UiState.Collapsed)):
+        // сворачивание его уничтожает, разворачивание — создаёт новый, поэтому
+        // привязка повторяется после каждой такой смены. Attach идемпотентен
+        // (тот же элемент — лишь обновить follow), detach чистит наблюдателя
+        // и пилюлю свёрнутой ноды.
+        if (UiState.Collapsed)
+        {
+            if (_pinAttached)
+            {
+                _pinAttached = false;
+                _ = JS.InvokeVoidAsync("chatPin.detach", LogElementId);
+            }
+        }
+        else if (!_pinAttached)
+        {
+            _pinAttached = true;
+            _ = JS.InvokeVoidAsync("chatPin.attach", LogElementId, IsChatLocked());
+        }
     }
+
+    /// <summary>Привязан ли pin-скролл к живому элементу лога: сбрасывается при
+    /// сворачивании ноды (элемент уничтожается), переприцеп при разворачивании.</summary>
+    private bool _pinAttached;
 
     private void ToggleCollapse() => UiState.Collapsed = !UiState.Collapsed;
 
@@ -1030,6 +1064,10 @@
     private bool IsChatLocked() =>
         !NodeStore.ChatLocks.TryGetValue(Node.Id, out var locked) || locked;
 
+    /// <summary>Id скроллера лога ноды (.ws-node-body): pin-скролл (chatPin)
+    /// цепляется к нему; хост пилюли «↓ N новых» — .ws-node-log (position:relative).</summary>
+    private string LogElementId => $"ws-node-log-{Node.Id}";
+
     /// <summary>
     /// Замок скролла ноды: 🔒 — нода тянется к концу на новые сообщения;
     /// 🔓 — свободный скролл. Состояние персистится per-agent (localStorage).
@@ -1041,6 +1079,7 @@
         try
         {
             await JS.InvokeVoidAsync("setItem", WorkspaceStorageKeys.ChatLock(Node.Id), next ? "1" : "0");
+            await JS.InvokeVoidAsync("chatPin.setFollow", LogElementId, next);
         }
         catch
         {

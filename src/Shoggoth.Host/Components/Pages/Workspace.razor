@@ -141,6 +141,7 @@
                        NodeStore="NodeStore"
                        ShowSignatures="ShowSignatures"
                        HideWorkspaceTools="HideWorkspaceTools"
+                       InlineToolResults="InlineToolResults"
                        ShowTaskChip="ShowTaskChip"
                        TodoStyle="TodoStyle"
                        OnKillRequest="KillAgentAsync"
@@ -274,6 +275,14 @@
                 </label>
             </div>;
 
+        // CHAT_VISUALS волна 4: виджет «Чат» — профилирование чатов (сообщения
+        // per-agent, рендеры открытых чатов из ChatProfilerService, браузерная
+        // сторона страницы). Свёрнут — суммарные сообщения.
+        RenderFragment chatSummary =
+            @<span class="rail-summary">@ChatProfilerSummary()</span>;
+        RenderFragment chatContent =
+            @<ChatProfilerWidget Agents="ChatProfilerRows()" />;
+
         return
         [
             new RailWidgetDescriptor("canvas", "Канва", "🖼",
@@ -282,6 +291,8 @@
                 agentsSummary, agentsContent, agentsActions, DefaultOpen: true),
             new RailWidgetDescriptor("kanban", "Канбан", "📋",
                 kanbanSummary, kanbanContent, Settings: kanbanSettings),
+            new RailWidgetDescriptor("chatprof", "Чат", "📊",
+                chatSummary, chatContent),
             new RailWidgetDescriptor("system", "Система", "🖥",
                 systemSummary, systemContent),
         ];

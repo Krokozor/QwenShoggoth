@@ -79,13 +79,24 @@ else
 {
     @* id="msg-{Id}" — якорь cross-link'ов вызов↔результат (волна 1). *@
     <div class="chat-message role-@RoleClass" id="msg-@Message.Id" style="@AccentStyle">
-        @if (ShowSignatures && Signature is { } signature)
-        {
-            <div class="chat-signature role-@RoleClass" title="@SignatureTitle">@signature</div>
+        @* CHAT_VISUALS волна 1: подпись и мета — ОДНОЙ строкой (.chat-head):
+           имя больше не тратит строку под статистику. *@
+        @{
+            var headSignature = ShowSignatures ? Signature : null;
+            var headMeta = MetaText;
         }
-        @if (MetaText is { } meta)
+        @if (headSignature is not null || headMeta is not null)
         {
-            <div class="chat-meta">@meta</div>
+            <div class="chat-head">
+                @if (headSignature is not null)
+                {
+                    <span class="chat-signature role-@RoleClass" title="@SignatureTitle">@headSignature</span>
+                }
+                @if (headMeta is not null)
+                {
+                    <span class="chat-meta">@headMeta</span>
+                }
+            </div>
         }
         @if (!string.IsNullOrWhiteSpace(Message.PromptSnapshot))
         {
@@ -157,23 +168,59 @@ else
             {
                 var call = Message.ToolCalls[index];
                 var pair = ToolMessagePair.ByCall(Conversation, Message, index);
-                @* TOOL_VISIBILITY волна 1: читаемый summary (ключевой аргумент
-                   вместо голого имени) + ссылка на результат, если он в разговоре. *@
-                <details class="tool-call tool-@call.Name">
-                    <summary>@CallSummaryText(call)</summary>
-                    <pre>@ToolCallText.UnescapeForDisplay(call.ArgumentsJson)</pre>
-                </details>
-                @if (pair?.Result is { } result)
+                @* CHAT_VISUALS волна 2: вызов и результат на ОДНОЙ строке —
+                   summary вызова, чип статуса результата (клик — развернуть/
+                   свернуть тело под строкой), ссылка воркера. В режиме
+                   InlineToolResults отдельный пузырь role=tool не рендерится
+                   (страница пропускает его), поэтому «↓ результат» здесь нет. *@
+                <div class="tool-row">
+                    <details class="tool-call tool-@call.Name">
+                        <summary>@CallSummaryText(call)</summary>
+                        @* CHAT_VISUALS волна 3: дифф файловых тулз из
+                           структурированных аргументов (FileToolDiff);
+                           прочие тулзы — сырой JSON аргументов. *@
+                        @if (FileToolDiff.TryRender(call.Name, call.ArgumentsJson, out var diffHtml))
+                        {
+                            @((MarkupString)diffHtml)
+                        }
+                        else
+                        {
+                            <pre>@ToolCallText.UnescapeForDisplay(call.ArgumentsJson)</pre>
+                        }
+                    </details>
+                    @if (InlineToolResults && pair?.Result is { } inlineResult)
+                    {
+                        var resultStatus = ToolResult.Classify(inlineResult.Content);
+                        <button class="tool-chip @ToolResult.CssClass(resultStatus)"
+                                title="@($"Результат: {ToolResult.Label(resultStatus)} — клик развернёт/свернёт тело под строкой")"
+                                @onclick="() => ToggleResult(inlineResult.Id)">
+                            ← @ToolResult.Label(resultStatus)
+                        </button>
+                    }
+                    else if (pair?.Result is { } result)
+                    {
+                        <button class="tool-link" @onclick="() => FlashAsync(result.Id)"
+                                title="Прокрутить к результату этого вызова">↓ результат</button>
+                    }
+                    @if (FindSpawnedChild(pair) is { } spawned)
+                    {
+                        <a class="spawn-link" href="@($"/agents/{spawned.Id.Value}/chat")"
+                           title="@($"Открыть чат воркера {spawned.Session.Agent.Name} (состояние: {spawned.Session.Agent.State})")">
+                            воркер @spawned.Session.Agent.Name (@spawned.Session.Agent.State) →
+                        </a>
+                    }
+                </div>
+                @if (InlineToolResults && pair?.Result is { } openResult && _openResults.Contains(openResult.Id))
                 {
-                    <button class="tool-link" @onclick="() => FlashAsync(result.Id)"
-                            title="Прокрутить к результату этого вызова">↓ результат</button>
-                }
-                @if (FindSpawnedChild(pair) is { } spawned)
-                {
-                    <a class="spawn-link" href="@($"/agents/{spawned.Id.Value}/chat")"
-                       title="@($"Открыть чат воркера {spawned.Session.Agent.Name} (состояние: {spawned.Session.Agent.State})")">
-                        воркер @spawned.Session.Agent.Name (@spawned.Session.Agent.State) →
-                    </a>
+                    <details class="tool-call-inline tool-@call.Name" open>
+                        <pre>@openResult.Content</pre>
+                    </details>
+                    <div class="tool-actions">
+                        <button class="btn btn-copy" title="Открыть полный результат в ридере"
+                                @onclick="() => _inlineReader = (openResult, call.Name)">в ридере</button>
+                        <button class="btn btn-copy" title="Скопировать результат в буфер обмена"
+                                @onclick="() => CopyAsync(openResult)">копировать</button>
+                    </div>
                 }
             }
         }
@@ -205,6 +252,14 @@ else
                     }
                 }
             </div>
+        }
+        @* CHAT_VISUALS волна 2: ридер инлайн-результата (кнопка «в ридере»
+           под развернутым телом). *@
+        @if (_inlineReader is { } inlineReader)
+        {
+            <ReaderOverlay View="@(new ReaderOverlay.ReaderView(
+                                Session?.Agent.Name ?? "чат", inlineReader.Tool, inlineReader.Message.Content))"
+                           OnClose="() => _inlineReader = null" />
         }
     </div>
 }
@@ -242,6 +297,14 @@ else
     /// рендерятся; assistant-сообщение из одних tool-вызовов скрыто целиком.
     /// </summary>
     [Parameter] public bool HideToolMessages { get; set; }
+
+    /// <summary>
+    /// CHAT_VISUALS волна 2: результат тулзы рендерится инлайн в строке вызова
+    /// (чип статуса + разворачиваемое тело под строкой); отдельный пузырь
+    /// role=tool не рендерится (страница пропускает его). Выкл — прежний вид:
+    /// результат отдельным сообщением со ссылкой «↑ вызов».
+    /// </summary>
+    [Parameter] public bool InlineToolResults { get; set; } = true;
 
     [Parameter] public EventCallback<ChangeEventArgs> OnEditReasoningInput { get; set; }
     [Parameter] public EventCallback<ChangeEventArgs> OnEditContentInput { get; set; }
@@ -393,6 +456,21 @@ else
 
     /// <summary>Развернутый вывод (кнопка «развернуть»): max-height снят.</summary>
     private bool _expanded;
+
+    /// <summary>CHAT_VISUALS волна 2: развернутые инлайн-тела результатов
+    /// (клик по чипу статуса в строке вызова).</summary>
+    private readonly HashSet<int> _openResults = [];
+
+    /// <summary>CHAT_VISUALS волна 2: ридер инлайн-результата.</summary>
+    private (ChatMessage Message, string Tool)? _inlineReader;
+
+    private void ToggleResult(int id)
+    {
+        if (!_openResults.Add(id))
+        {
+            _openResults.Remove(id);
+        }
+    }
 
     /// <summary>Ридер полного результата (кнопка «в ридере»).</summary>
     private bool readerOpen;

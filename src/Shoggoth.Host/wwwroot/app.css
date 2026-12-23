@@ -1051,6 +1051,69 @@ textarea { resize: vertical; min-height: 60px; }
     background: color-mix(in srgb, var(--accent) 16%, var(--panel-2));
 }
 
+/* CHAT_VISUALS волна 1: пилюля «↓ N новых» (chatPin в scroll.js) — когда
+   пользователь поднят вверх, а контент вырос. Хост — обёртка с
+   position:relative (.chat-log-wrap на странице чата, .ws-node-log в ноде). */
+.chat-pin-pill {
+    position: absolute;
+    bottom: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 5;
+    padding: 4px 12px;
+    border: 1px solid var(--accent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent) 18%, var(--panel-2));
+    color: var(--text);
+    font-size: 12px;
+    cursor: pointer;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.4);
+}
+.chat-pin-pill:hover {
+    background: color-mix(in srgb, var(--accent) 30%, var(--panel-2));
+}
+
+/* CHAT_VISUALS волна 4: профайлер чата — кнопка у нижнего ЛЕВОГО угла лога
+   (замок — справа) + строка статистики под логом. */
+.chat-profiler-toggle {
+    position: absolute;
+    left: 5px;
+    bottom: 5px;
+    z-index: 5;
+    width: 26px;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    font-size: 13px;
+    line-height: 1;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel-2);
+    color: var(--text);
+    cursor: pointer;
+    opacity: 0.6;
+}
+.chat-profiler-toggle:hover { opacity: 1; border-color: var(--accent); }
+.chat-profiler-toggle.locked {
+    opacity: 1;
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, var(--panel-2));
+}
+.chat-profiler {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    margin-top: 6px;
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel-2);
+    font-size: 12px;
+    color: var(--muted);
+}
+
 .chat-message {
     border-left: 3px solid var(--border);
     padding: 6px 10px;
@@ -1064,17 +1127,21 @@ textarea { resize: vertical; min-height: 60px; }
    (иначе чат мигал бы при каждой перерисовке). Семантика motion:
    .motion-override — всегда; иначе только без prefers-reduced-motion. */
 html.motion-override .msg-enter {
-    animation: msg-in 220ms ease-out;
+    animation: msg-in 260ms ease-out;
 }
 
 @media (prefers-reduced-motion: no-preference) {
     html:not(.motion-override) .msg-enter {
-        animation: msg-in 220ms ease-out;
+        animation: msg-in 260ms ease-out;
     }
 }
 
+/* CHAT_VISUALS волна 1: слайд-ин снизу («вылезает», сдвигая чат) — 260 мс
+   вместо 220: заметнее, но всё ещё коротко. Класс msg-enter вешается один
+   раз на вставку узла и НЕ снимается на ре-рендерах (иначе Hub-тики обрывали
+   анимацию на полёте — «сообщения появляются мгновенно»). */
 @keyframes msg-in {
-    from { opacity: 0; transform: translateY(8px); }
+    from { opacity: 0; transform: translateY(12px); }
     to { opacity: 1; transform: none; }
 }
 
@@ -1087,12 +1154,20 @@ html.motion-override .msg-enter {
    «user» / «от {имя}» / «{тип} · {модель}@{слот}». Отдельная строка (решение
    владельца 2026-12-10). Компакт (настройка «подписи в чатах» выкл) — строка
    не рендерится вовсе. Заменяет мёртвый .chat-role (не использовался). */
+/* CHAT_VISUALS волна 1: подпись и мета — ОДНОЙ строкой (.chat-head, flex с
+   переносом на узких нодах). Капслок убран: «WORKER · @ME» читался как
+   ошибка регистратора (владелец, 2026-12-23). */
+.chat-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+    margin-bottom: 4px;
+}
 .chat-signature {
     font-size: 11px;
-    text-transform: uppercase;
     letter-spacing: 0.5px;
     color: var(--muted);
-    margin-bottom: 4px;
     user-select: none;
 }
 .chat-signature.role-user { color: var(--accent); }

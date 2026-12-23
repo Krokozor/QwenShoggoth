@@ -69,6 +69,30 @@ public partial class Workspace
     private readonly Dictionary<string, ChatComposer?> _composers = [];
 
     private void OnAgentNodeReady(AgentNode node) => _composers[node.Node.Id] = node.Composer;
+
+    /// <summary>
+    /// CHAT_VISUALS волна 4: строки виджета «Чат» на релсе — агенты проекта
+    /// с сессией и число сообщений их разговоров.
+    /// </summary>
+    private IReadOnlyList<ChatProfilerWidget.AgentRow> ChatProfilerRows() =>
+        Nodes
+            .Where(n => n.Session is not null)
+            .Select(n => new ChatProfilerWidget.AgentRow(
+                n.Session!.Agent.Id,
+                n.Session.Agent.Name,
+                n.Session.Agent.State.ToString(),
+                n.Session.ConversationSnapshot().Count))
+            .ToList();
+
+    /// <summary>Саммари свёрнутого виджета «Чат»: суммарные сообщения чатов.</summary>
+    private string ChatProfilerSummary()
+    {
+        var total = Nodes
+            .Where(n => n.Session is not null)
+            .Sum(n => n.Session!.ConversationSnapshot().Count);
+        return $"{total} msg";
+    }
+
     private readonly Dictionary<string, WorkspaceNodeUi> _uis = [];
 
     /// <summary>
@@ -125,6 +149,13 @@ public partial class Workspace
     /// Раньше/workspace всегда показывал полный ход; теперь — по_prefs.
     /// </summary>
     private bool HideWorkspaceTools;
+
+    /// <summary>
+    /// CHAT_VISUALS волна 2: результат тулзы инлайн в строке вызова
+    /// (UiPrefs.InlineToolResults); отдельный пузырь role=tool в логе ноды
+    /// не рендерится.
+    /// </summary>
+    private bool InlineToolResults = true;
 
     /// <summary>
     /// Стиль отображения TODO (UiPrefs.TodoStyle): «canvas» — нода на канвасе
@@ -213,6 +244,7 @@ public partial class Workspace
                 ShowSignatures = prefs.ShowSignatures;
                 TodoStyle = prefs.TodoStyle == "panel" ? "panel" : "canvas";
                 HideWorkspaceTools = prefs.HideToolMessages; // вынос hide-tools и в workspace
+                InlineToolResults = prefs.InlineToolResults; // CHAT_VISUALS волна 2
                 ShowTaskChip = prefs.ShowTaskChip; // KANBAN_VISIBILITY волна 1
                 _boardStyle = prefs.BoardStyle is "aquarium" or "spores" or "abyss"
                     ? prefs.BoardStyle

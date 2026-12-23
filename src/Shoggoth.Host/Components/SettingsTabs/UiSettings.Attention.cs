@@ -22,6 +22,9 @@ public partial class UiSettings
     private bool ShowSignatures = true;
     private bool HideToolMessages;
     private bool IgnoreReducedMotion;
+    // CHAT_VISUALS волна 2: результаты тулз инлайн в строке вызова. Хранится в
+    // UiPrefs (тот же ключ); применяет MessageView через страницы чата/workspace.
+    private bool InlineToolResults = true;
     // Канбан-чип над нодой /workspace (KANBAN_VISIBILITY волна 1). Хранится в
     // UiPrefs (тот же ключ, что у подписей/анимаций); применяет Workspace.razor.
     private bool ShowTaskChip = true;

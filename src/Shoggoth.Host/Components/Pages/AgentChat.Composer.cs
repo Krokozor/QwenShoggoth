@@ -46,8 +46,9 @@ public partial class AgentChat
     private void CloseChatMenu() => chatMenuOpen = false;
 
     /// <summary>
-    /// Замок скролла чата: 🔒 — на каждом новом сообщении чат перемещается
-    /// вниз; 🔓 — свободный скролл. Состояние персистится per-agent.
+    /// Замок скролла чата: 🔒 — клиентский pin-скролл (chatPin) тянет чат к
+    /// концу на рост контента, пока пользователь у низа; 🔓 — свободный скролл.
+    /// Состояние персистится per-agent.
     /// </summary>
     private async Task ToggleChatLock()
     {
@@ -55,6 +56,7 @@ public partial class AgentChat
         try
         {
             await JS.InvokeVoidAsync("setItem", LockKey, chatLocked ? "1" : "0");
+            await JS.InvokeVoidAsync("chatPin.setFollow", "chat-log", chatLocked);
         }
         catch
         {

@@ -296,6 +296,7 @@ public partial class UiSettings
             ShowSignatures = prefs.ShowSignatures;
             HideToolMessages = prefs.HideToolMessages;
             IgnoreReducedMotion = prefs.IgnoreReducedMotion;
+            InlineToolResults = prefs.InlineToolResults;
             ShowTaskChip = prefs.ShowTaskChip;
             _boardStyle = BoardStyleOptions.Any(o => o.Value == prefs.BoardStyle)
                 ? prefs.BoardStyle
@@ -346,6 +347,7 @@ public partial class UiSettings
                     ShowSignatures = ShowSignatures,
                     HideToolMessages = HideToolMessages,
                     IgnoreReducedMotion = IgnoreReducedMotion,
+                    InlineToolResults = InlineToolResults,
                     ShowTaskChip = ShowTaskChip,
                     BoardStyle = _boardStyle,
                     AttentionStickerSize = _attentionStickerSize,
