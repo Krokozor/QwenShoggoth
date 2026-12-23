@@ -311,6 +311,45 @@ public sealed class RoslynRenameCoreTests
     }
 
     [Fact]
+    public async Task Rename_GenericType_UpdatesReferences()
+    {
+        // Регрессия #138: якорь пост-проверки привязок — ОПРЕДЕЛЕНИЕ generic-типа
+        // (Foo<T>), а ссылки резолвятся в КОНСТРУИРОВАННЫЕ типы (Foo<int>). SymbolEqualityComparer
+        // считает их разными — без сравнения OriginalDefinition rename generic-типа
+        // ложно отклонялся бы («меняет привязку»).
+        const string typeA = "public class Foo<T>\n{\n    public T Item { get; set; }\n}";
+        const string typeB = "public class Consumer\n{\n    public Foo<int> Make() { return new Foo<int>(); }\n}";
+        var (_, solution) = CreateWorkspace(typeA, typeB);
+
+        var outcome = await RoslynRenameCore.ApplyAsync(solution, "Foo", "Bar", null, null, TestRoot, CancellationToken.None);
+
+        Assert.Null(outcome.Error);
+        var textA = await DocumentTextAsync(outcome.Modified!, "A.cs");
+        var textB = await DocumentTextAsync(outcome.Modified!, "B.cs");
+        Assert.Contains("public class Bar<T>", textA);
+        Assert.Contains("Bar<int>", textB);
+    }
+
+    [Fact]
+    public async Task Rename_GenericMethod_UpdatesReferences()
+    {
+        // Регрессия #138 (generic-методы): якорь — определение M<T>, вызовы M(5)
+        // резолвятся в конструированный M<int>. Без сравнения OriginalDefinition
+        // rename ложно отклонялся бы.
+        const string a = "public class Foo\n{\n    public T M<T>(T x) { return x; }\n}";
+        const string b = "public class Consumer\n{\n    public int Use() { return new Foo().M(5); }\n}";
+        var (_, solution) = CreateWorkspace(a, b);
+
+        var outcome = await RoslynRenameCore.ApplyAsync(solution, "M", "N", null, null, TestRoot, CancellationToken.None);
+
+        Assert.Null(outcome.Error);
+        var textA = await DocumentTextAsync(outcome.Modified!, "A.cs");
+        var textB = await DocumentTextAsync(outcome.Modified!, "B.cs");
+        Assert.Contains("public T N<T>(T x)", textA);
+        Assert.Contains("new Foo().N(5)", textB);
+    }
+
+    [Fact]
     public async Task Rename_FieldToCollidingName_QualifiedReference_Allowed()
     {
         // Аудит #138 (страховка от ложных отказов): rename Cost → extra, когда в методе

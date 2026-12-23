@@ -311,7 +311,7 @@ internal static class RoslynMoveTypeCore
     /// <summary>
     /// Обновление ссылок в тексте документа: квалификаторы OldNs.Type → NewNs.Type
     /// (с проверкой границ) + using NewNs для неквалифицированных ссылок.
-    /// <paramref name="protectedSpans"/> —.span'ы литералов и комментариев (аудит
+    /// <paramref name="protectedSpans"/> — span'ы литералов и комментариев (аудит
     /// #139): замены и поиск using/namespace их не трогают.
     /// </summary>
     private static string UpdateReferences(
@@ -320,13 +320,19 @@ internal static class RoslynMoveTypeCore
         if (oldNamespace is not null && targetNamespace is not null && oldNamespace != targetNamespace)
         {
             text = ReplaceQualified(text, $"{oldNamespace}.{typeName}", $"{targetNamespace}.{typeName}", protectedSpans);
+            // ReplaceQualified меняет длину текста — span'ы не-кода пересчитываем,
+            // иначе последующие проверки (hasUsing / namespace / вставка using)
+            // смотрели бы в устаревшие позиции.
+            protectedSpans = GetNonCodeSpans(text);
         }
         if (targetNamespace is null)
         {
             return text;
         }
         var usingDirective = $"using {targetNamespace};";
-        var hasUsing = text.Contains(usingDirective, StringComparison.Ordinal);
+        // «using Ns;» внутри литерала/комментария — не директива (аудит #139):
+        // иначе ложный hasUsing пропустит вставку настоящего using.
+        var hasUsing = ContainsOutsideProtected(text, usingDirective, protectedSpans);
         var inNamespace = HasNamespaceDeclaration(text, targetNamespace, protectedSpans);
         if (hasUsing || inNamespace)
         {
@@ -491,6 +497,25 @@ internal static class RoslynMoveTypeCore
             {
                 return true;
             }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Есть ли в тексте вхождение <paramref name="value"/> ВНЕ защищённых span'ов
+    /// (литералы/комментарии). Вхождение только внутри не-кода — не считается
+    /// (аудит #139): «using Ns;» в комментарии — не директива.
+    /// </summary>
+    private static bool ContainsOutsideProtected(string text, string value, List<TextSpan> protectedSpans)
+    {
+        var index = 0;
+        while ((index = text.IndexOf(value, index, StringComparison.Ordinal)) >= 0)
+        {
+            if (!IsInsideAny(protectedSpans, index, value.Length))
+            {
+                return true;
+            }
+            index += value.Length;
         }
         return false;
     }

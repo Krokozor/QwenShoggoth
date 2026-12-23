@@ -320,4 +320,24 @@ public sealed class RoslynMoveTypeCoreTests
         var textMoved = await DocumentTextAsync(outcome.Modified!, "Moved.cs");
         Assert.Contains("Outer.Inner", textMoved);
     }
+
+    [Fact]
+    public async Task MoveType_UsingInComment_NotTreatedAsExistingUsing()
+    {
+        // Аудит #139 (дополнение): «using Ns2;» внутри комментария — не директива.
+        // Проверка hasUsing не должна принимать её за существующий using и пропускать
+        // вставку настоящего «using Ns2;» — иначе неквалифицированная ссылка не
+        // скомпилируется и move ложно отклонится.
+        const string a = "namespace Ns1\n{\n    public class Foo\n    {\n        public int Get() => 5;\n    }\n}";
+        const string b = "using Ns1;\n// using Ns2;\npublic class Consumer\n{\n    public Foo Make() { return new Foo(); }\n}";
+        var (_, solution) = CreateWorkspace(("Source.cs", a), ("Consumer.cs", b));
+
+        var outcome = await RoslynMoveTypeCore.ApplyAsync(solution, "Foo", null, "Moved.cs", "Ns2", TestRoot, CancellationToken.None);
+
+        Assert.Null(outcome.Error);
+        var textB = await DocumentTextAsync(outcome.Modified!, "Consumer.cs");
+        // Два вхождения: одно в комментарии, второе — настоящая директива.
+        // Простой Contains не годился бы: комментарий уже содержит подстроку.
+        Assert.Equal(2, textB.Split(["using Ns2;"], StringSplitOptions.None).Length - 1);
+    }
 }

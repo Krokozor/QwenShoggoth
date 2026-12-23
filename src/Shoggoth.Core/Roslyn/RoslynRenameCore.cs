@@ -424,6 +424,16 @@ internal static class RoslynRenameCore
         {
             return true;
         }
+        // Generic-типы/методы: якорь — ОПРЕДЕЛЕНИЕ (Foo<T>), а ссылка резолвится в
+        // КОНСТРУИРОВАННЫЙ тип (Foo<int>) — это тот же generic, просто с подставленными
+        // аргументами. SymbolEqualityComparer их считает разными, и без этой проверки
+        // rename generic-типа ложно отклонялся бы (#138). У не-generic символов
+        // OriginalDefinition == сам символ, так что детекция #138 (поле→параметр) не
+        // ослабляется: Cost и extra остаются разными OriginalDefinition.
+        if (SymbolEqualityComparer.Default.Equals(a.OriginalDefinition, b.OriginalDefinition))
+        {
+            return true;
+        }
         // Cross-compilation (разные проекты): kind + display-имя.
         var kindA = a.Kind;
         var kindB = b.Kind;
