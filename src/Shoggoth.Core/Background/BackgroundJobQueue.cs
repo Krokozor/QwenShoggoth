@@ -123,6 +123,10 @@ public sealed class BackgroundJobQueue
             ? baseMsg + " Проверьте результат вручную."
             : baseMsg + $" Последняя ошибка: {cause}. Проверьте результат вручную.";
         job.CooldownUntil = null;
+        // Аудит 2026-12-23: маркер устарел — исход отправки уже неизвестен,
+        // джоба не «ещё отправляется». Сбрасываем ПОСЛЕ вычисления текста
+        // ошибки (сообщение использует маркер для номера шага).
+        job.DispatchingStep = null;
         job.UpdatedAt = DateTimeOffset.UtcNow;
         return true;
     }

@@ -111,6 +111,26 @@ public class BackgroundJobTests : IDisposable
     }
 
     [Fact]
+    public void MarkUnknown_ClearsDispatchingMarker_KeepsStepNumberInError()
+    {
+        // Аудит 2026-12-23 #4: после MarkUnknown маркер «отправляется» устаревал
+        // (исход отправки уже неизвестен) — джоба выглядела «ещё отправляющейся».
+        // Теперь сбрасывается, но текст ошибки сохраняет номер шага (маркер
+        // используется до сброса).
+        var queue = new BackgroundJobQueue(new JsonBackgroundJobStore(Store()));
+        var job = queue.Enqueue("test", "{}");
+        queue.TryDequeue();
+        queue.MarkDispatch(job.Id, 2, true);
+
+        queue.MarkUnknown(job.Id);
+
+        var unknown = queue.Get(job.Id)!;
+        Assert.Equal(BackgroundJobStatus.Unknown, unknown.Status);
+        Assert.Null(unknown.DispatchingStep);
+        Assert.Contains("шага 3", unknown.LastError);
+    }
+
+    [Fact]
     public void Queue_CounterRestored_NoIdCollisionAfterReload()
     {
         var store = new JsonBackgroundJobStore(Store());

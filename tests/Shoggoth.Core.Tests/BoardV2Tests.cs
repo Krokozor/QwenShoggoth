@@ -100,6 +100,35 @@ public class BoardV2Tests : IDisposable
     }
 
     [Fact]
+    public void Assignments_CorruptedFile_QuarantinedAndReported()
+    {
+        // Аудит 2026-12-23 #2: битый assignments.json молча становился пустым
+        // списком — следующий Assign перезаписывал файл, и все назначения
+        // терялись безвозвратно. Теперь: карантин + предупреждение (D-2,
+        // как у JsonFileStore).
+        var card = _service.Create("Задача", Actors.Human);
+        _service.Assign(card.Id, "agent-7", Actors.Human);
+        File.WriteAllText(Path.Combine(_root, "board-v2", "assignments.json"), "{ битый json");
+
+        var warnings = new List<string>();
+        var store = new JsonV2CardStore(Path.Combine(_root, "board-v2"));
+        store.CorruptFile = warnings.Add;
+        var revived = new V2KanbanService(store); // ctor читает назначения → карантин
+
+        revived.Assign(card.Id, "agent-8", Actors.Human);
+
+        Assert.Single(warnings);
+        Assert.Contains("assignments.json", warnings[0]);
+        // Данные восстановимы: битый файл сохранён с суффиксом .corrupt-*
+        var quarantined = Directory.GetFiles(
+            Path.Combine(_root, "board-v2"), "assignments.json.corrupt-*");
+        Assert.Single(quarantined);
+        Assert.Contains("битый json", File.ReadAllText(quarantined[0]));
+        // Живой файл содержит только новое назначение
+        Assert.Equal("agent-8", revived.AssigneeOf(card.Id));
+    }
+
+    [Fact]
     public void List_ExcludesDeleted_ByDefault()
     {
         var card = _service.Create("Задача", Actors.Human);
@@ -282,6 +311,28 @@ public class BoardV2Tests : IDisposable
         Assert.Equal("Развёрнутая идея", _service.ReadActiveDescription(card.Id));
         Assert.True(File.Exists(Path.Combine(_root, "board-v2", "cards", card.Id.ToString(), "versions", "v1.md")));
         Assert.True(File.Exists(Path.Combine(_root, "board-v2", "cards", card.Id.ToString(), "versions", "v2.md")));
+    }
+
+    [Fact]
+    public void AddDescriptionVersion_GarbageIndexEntry_DoesNotThrow()
+    {
+        // Аудит 2026-12-23 #3: срез v.File[1..^3] предполагает формат «vN.md» —
+        // нестандартная запись в index.json (ручная правка) бросала
+        // ArgumentOutOfRangeException. Теперь: мусор → 0, нумерация продолжается
+        // от максимума валидных записей.
+        var card = _service.Create("Оригинал", Actors.Human);
+        var indexPath = Path.Combine(
+            _root, "board-v2", "cards", card.Id.ToString(), "versions", "index.json");
+        File.WriteAllText(indexPath, """
+            [
+              {"File":"x","Author":"a","Source":"manual","CreatedAt":"2026-12-23T00:00:00Z"},
+              {"File":"v3.md","Author":"a","Source":"manual","CreatedAt":"2026-12-23T00:00:00Z"}
+            ]
+            """);
+
+        var version = _service.AddDescriptionVersion(card.Id, "Вариант", Actors.Human, "manual");
+
+        Assert.Equal("v4.md", version.File);
     }
 
     [Fact]

@@ -337,6 +337,33 @@ public class FileAgentStoreTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(_root, "agents", "agent1")));
     }
 
+    [Fact]
+    public void LoadTurns_StringVersion_ReturnsEmpty_NotThrow()
+    {
+        // Аудит 2026-12-23 #5: нечисловой Version бросал InvalidOperationException
+        // из GetInt32() — TurnJournal.Restore застревал с _restorePending
+        // навсегда, и SaveTurns не вызывался. Нечитаемый файл → пустой список.
+        var store = CreateStore();
+        var dir = Path.Combine(_root, "agents", "agent1");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "turns.json"), """{"Version":"1","Turns":[]}""");
+
+        Assert.Empty(store.LoadTurns("agent1"));
+    }
+
+    [Fact]
+    public void LoadTurns_LegacyArray_StillReads()
+    {
+        // Ранние снимки (массив без Version) читаются как раньше — фикс
+        // не должен ломать легаси-путь.
+        var store = CreateStore();
+        var dir = Path.Combine(_root, "agents", "agent1");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "turns.json"), "[]");
+
+        Assert.Empty(store.LoadTurns("agent1"));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, true); }

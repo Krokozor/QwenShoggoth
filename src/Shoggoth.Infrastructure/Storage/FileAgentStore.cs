@@ -59,7 +59,20 @@ public sealed class FileAgentStore : IAgentStore, ITurnTraceStore
         // неизвестную версию файла при запуске более старого приложения.
         if (root.ValueKind == JsonValueKind.Object)
         {
-            if (!root.TryGetProperty("Version", out var version) || version.GetInt32() != TurnsVersion)
+            if (!root.TryGetProperty("Version", out var version))
+                throw new InvalidDataException("Неизвестная версия сводок ходов");
+            // Аудит 2026-12-23: нечисловой Version (ручная правка / сторонний
+            // инструмент) — GetInt32() бросил бы InvalidOperationException, а
+            // TurnJournal.Restore застрял бы с _restorePending навсегда:
+            // SaveTurns не вызывался бы никогда. Нечитаемый файл → пустой
+            // список (как при отсутствии файла), журнал возобновит запись.
+            if (version.ValueKind != JsonValueKind.Number)
+            {
+                ReportCorrupt(Path.Combine(AgentDir(agentId), TurnsFileName),
+                    $"нечисловой Version ({version.ValueKind}) — сводки пропущены");
+                return [];
+            }
+            if (version.GetInt32() != TurnsVersion)
                 throw new InvalidDataException("Неизвестная версия сводок ходов");
             root = root.GetProperty("Turns");
         }
@@ -407,16 +420,22 @@ public sealed class FileAgentStore : IAgentStore, ITurnTraceStore
         }
     }
 
-    private void ReportCorruptLine(string relativePath, JsonException ex)
+    private void ReportCorruptLine(string relativePath, JsonException ex) =>
+        ReportCorrupt(relativePath, $"битая JSONL-строка ({ex.Message})");
+
+    private void ReportCorrupt(string relativePath, string message)
     {
-        if (!_warnedCorrupt.Add(relativePath + "|" + ex.Message))
+        lock (_gate)
         {
-            return; // уже предупредили — не спамим лог на повторных чтениях
+            if (!_warnedCorrupt.Add(relativePath + "|" + message))
+            {
+                return; // уже предупредили — не спамим лог на повторных чтениях
+            }
         }
 
         try
         {
-            CorruptLine?.Invoke($"{relativePath}: битая JSONL-строка ({ex.Message})");
+            CorruptLine?.Invoke($"{relativePath}: {message}");
         }
         catch
         {

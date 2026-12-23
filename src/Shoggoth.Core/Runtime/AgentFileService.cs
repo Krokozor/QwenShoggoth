@@ -83,7 +83,7 @@ public sealed class AgentFileService
 
         var rootFull = Path.GetFullPath(root);
         var full = Path.GetFullPath(Path.Combine(rootFull, relativePath));
-        if (!full.StartsWith(rootFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        if (!IsInsideRoot(full, rootFull))
         {
             return (false, "", "Путь вне директории агента");
         }
@@ -139,7 +139,7 @@ public sealed class AgentFileService
         }
 
         var root = Path.GetFullPath(_store.ResolveAgentPath(agentId.Value, ""));
-        if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        if (!IsInsideRoot(full, root))
         {
             return (false, "", "Путь вне каталога данных агента");
         }
@@ -188,6 +188,19 @@ public sealed class AgentFileService
             return (false, "", $"Ошибка чтения: {ex.Message}");
         }
     }
+
+    /// <summary>
+    /// Путь обязан лежать строго внутри корня. Drive-root («V:\») после
+    /// GetFullPath сохраняет трейлинг-сепаратор — снимаем его перед сборкой
+    /// префикса, иначе «V:\» + «\» дало бы «V:\\» и отклонило бы все
+    /// относительные пути (аудит 2026-12-23; тот же дефект, что починен в
+    /// ToolPaths.InsideRoot, W5-12).
+    /// </summary>
+    internal static bool IsInsideRoot(string full, string rootFull) =>
+        full.StartsWith(
+            rootFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar,
+            StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Открыть файл на чтение, не мешая писателю (лог держит процесс).</summary>
     private static FileStream OpenShared(string path) =>

@@ -212,7 +212,7 @@ public sealed class V2KanbanService
         {
             var card = RequireAliveLocked(id);
             var index = _store.ReadVersionIndex(id).ToList();
-            var next = index.Select(v => int.TryParse(v.File[1..^3], out var n) ? n : 0).DefaultIfEmpty(0).Max() + 1;
+            var next = index.Select(v => VersionNumber(v.File)).DefaultIfEmpty(0).Max() + 1;
             var file = $"v{next}.md";
             _store.WriteVersion(id, file, text);
             version = new DescriptionVersion(file, author ?? actor, source, DateTimeOffset.UtcNow, JobId: jobId);
@@ -231,6 +231,19 @@ public sealed class V2KanbanService
         SafeEvents.Invoke(Changed); // D-8: вне лока
         return version;
     }
+
+    /// <summary>
+    /// Номер версии из имени «vN.md». Нестандартная запись в index.json
+    /// (ручная правка, сторонний инструмент) → 0, а не ArgumentOutOfRangeException
+    /// от среза [1..^3] (аудит 2026-12-23).
+    /// </summary>
+    private static int VersionNumber(string file) =>
+        file.Length >= 5
+        && file.StartsWith("v", StringComparison.Ordinal)
+        && file.EndsWith(".md", StringComparison.Ordinal)
+        && int.TryParse(file[1..^3], out var n)
+            ? n
+            : 0;
 
     /// <summary>Сделать существующую версию активной (переключить указатель, файл не создаётся).</summary>
     public void SelectDescriptionVersion(int id, string file, string actor)

@@ -31,10 +31,17 @@ public sealed class JsonV2CardStore : IV2CardStore
 
     private readonly string _root;
     private readonly List<int> _damagedIds = [];
+    private readonly HashSet<string> _warnedCorrupt = new(StringComparer.Ordinal);
 
     public JsonV2CardStore(string root) => _root = Path.GetFullPath(root);
 
     public IReadOnlyList<int> DamagedIds => _damagedIds.ToArray();
+
+    /// <summary>
+    /// Вызывается при обнаружении битого assignments.json (путь + описание).
+    /// Хост подключает к логированию; исключение из хука не должно ломать чтение.
+    /// </summary>
+    public Action<string>? CorruptFile { get; set; }
 
     private string CardDir(int id) => Path.Combine(_root, "cards", id.ToString(CultureInfo.InvariantCulture));
 
@@ -149,9 +156,46 @@ public sealed class JsonV2CardStore : IV2CardStore
         {
             return JsonSerializer.Deserialize<List<CardAssignment>>(File.ReadAllText(path), JsonOptions) ?? [];
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
+            // D-2 (аудит 2026-12-23): битый файл — не «пустой список», а карантин
+            // + предупреждение. Иначе следующий Assign/Unassign перечитает
+            // пустой список и перезапишет файл одной карточкой — остальные
+            // назначения потеряются безвозвратно.
+            ReportCorrupt(path, ex);
+            QuarantineCorrupt(path);
             return [];
+        }
+    }
+
+    private void ReportCorrupt(string path, JsonException ex)
+    {
+        if (!_warnedCorrupt.Add(path))
+        {
+            return; // уже предупредили — не спамим лог на повторных чтениях
+        }
+
+        try
+        {
+            CorruptFile?.Invoke($"{path}: битый JSON ({ex.Message})");
+        }
+        catch
+        {
+            // хук логирования не должен ломать чтение
+        }
+    }
+
+    private static void QuarantineCorrupt(string path)
+    {
+        try
+        {
+            var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture);
+            File.Move(path, path + ".corrupt-" + stamp);
+        }
+        catch (IOException)
+        {
+            // файл занят (антивирус, другой процесс) — оставляем на месте;
+            // следующее чтение повторит попытку.
         }
     }
 

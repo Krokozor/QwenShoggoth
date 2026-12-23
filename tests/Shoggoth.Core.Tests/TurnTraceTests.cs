@@ -191,6 +191,27 @@ public sealed class TurnTraceTests : IDisposable
     }
 
     [Fact]
+    public async Task MalformedTurnsVersion_ResumesSavingOnNextTurn()
+    {
+        // Аудит 2026-12-23 #5 (end-to-end): turns.json со строковым Version
+        // блокировал SaveTurns навсегда (_restorePending не сбрасывался —
+        // повторный Restore падал на той же ошибке). Теперь нечитаемый файл
+        // считается пустым, и следующий ход перезаписывает его валидом.
+        var supervisor = Create();
+        var id = supervisor.Spawn("worker", "Test", persistent: true);
+        File.WriteAllText(FileFor(id), """{"Version":"1","Turns":[]}""");
+
+        var restored = Create();
+        Assert.Equal(1, restored.RestoreSessions());
+        _llm.EnqueueText("answer");
+        Assert.Equal("answer", (await restored.RunTurnAsync(id)).FinalText);
+
+        var root = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(FileFor(id)));
+        Assert.Equal(JsonValueKind.Number, root.GetProperty("Version").ValueKind);
+        Assert.Single(root.GetProperty("Turns").EnumerateArray());
+    }
+
+    [Fact]
     public async Task RejectedBeforeStart_DoesNotCreateTurns()
     {
         var supervisor = Create();

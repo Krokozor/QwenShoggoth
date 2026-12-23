@@ -185,6 +185,50 @@ public class AgentFileServiceTests : IDisposable
     }
 
     [Fact]
+    public void Read_DriveRootWorkDir_FileAccessible()
+    {
+        // Аудит 2026-12-23 #1: GetFullPath("V:\") сохраняет трейлинг-сепаратор —
+        // префикс «V:\\» отклонял бы все относительные пути (тот же дефект,
+        // что починен в ToolPaths, W5-12).
+        var driveRoot = Path.GetPathRoot(Path.GetTempPath());
+        Assert.False(string.IsNullOrEmpty(driveRoot));
+        var probe = Path.Combine(driveRoot!, "shoggoth-files-probe-"
+            + Guid.NewGuid().ToString("N")[..8] + ".txt");
+        try
+        {
+            File.WriteAllText(probe, "корень диска");
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            return; // нет права записи в корень диска — логику покрывает IsInsideRoot-тест
+        }
+
+        try
+        {
+            _supervisor.GetSession(_agentId).WorkDir = driveRoot;
+            var (ok, content, error) = _files.Read(_agentId, Path.GetFileName(probe));
+            Assert.True(ok, error);
+            Assert.Equal("корень диска", content);
+        }
+        finally
+        {
+            File.Delete(probe);
+        }
+    }
+
+    [Fact]
+    public void IsInsideRoot_DriveRoot_NoDoubleSeparator()
+    {
+        // Аудит 2026-12-23 #1 (W5-12 в ToolPaths): префикс строится от корня
+        // без трейлинг-сепаратора — иначе «V:\» + «\» дало бы «V:\\», и все
+        // относительные пути отклонялись бы (включая легальные внутри диска).
+        Assert.True(AgentFileService.IsInsideRoot(@"V:\foo.txt", @"V:\"));
+        Assert.True(AgentFileService.IsInsideRoot(@"V:\work\a.txt", @"V:\work\"));
+        Assert.False(AgentFileService.IsInsideRoot(@"V:\other\a.txt", @"V:\work\"));
+        Assert.False(AgentFileService.IsInsideRoot(@"C:\foo.txt", @"V:\"));
+    }
+
+    [Fact]
     public void ResolveRoot_NoWorkDir_Null()
     {
         var id = _supervisor.Spawn("worker", "БезDir");

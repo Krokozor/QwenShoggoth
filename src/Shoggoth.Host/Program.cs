@@ -490,8 +490,12 @@ ProjectContainer Factory(
     // панель уведомлений (sink — host-синглтон, захвачен замыканием фабрики).
     attention.Notifications = notifications;
     // Канбан V2 (KANBAN_V2.md): данные в board-v2/, свои тулзы. V1 снесён.
-    var v2Kanban = new Shoggoth.Core.BoardV2.V2KanbanService(
-        new Shoggoth.Infrastructure.Storage.JsonV2CardStore(Path.Combine(projectDir, "board-v2")));
+    var v2Store = new Shoggoth.Infrastructure.Storage.JsonV2CardStore(
+        Path.Combine(projectDir, "board-v2"));
+    // D-2 культура (аудит 2026-12-23): битый assignments.json карантинится и
+    // виден в логе/UI, а не молча сбрасывает все назначения канбана.
+    v2Store.CorruptFile = message => Notice("board-v2", message);
+    var v2Kanban = new Shoggoth.Core.BoardV2.V2KanbanService(v2Store);
     var agents = new FileAgentStore(store);
     // D-2 культура: битые строки history/inbox видны в логе и UI, а не
     // исчезают молча (тихий пропуск = тихая потеря сообщений).
