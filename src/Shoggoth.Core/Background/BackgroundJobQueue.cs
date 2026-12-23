@@ -8,7 +8,9 @@ namespace Shoggoth.Core.Background;
 /// писатель — рантайм (§8.1).
 ///
 /// Восстановление после рестарта: джобы в статусе Running (процесс упал, не успел
-/// завершить) возвращаются в Queued — их никто не исполняет.
+/// завершить) возвращаются в Queued — но только до первой успешной генерации. При
+/// частичном прогрессе (CompletedSteps > 0 или идущая отправка) — уходят в Unknown
+/// (ручная проверка), чтобы повтор не регенерировал молча уже сделанную работу.
 /// </summary>
 public sealed class BackgroundJobQueue
 {
@@ -98,19 +100,28 @@ public sealed class BackgroundJobQueue
         return true;
     });
 
-    public void MarkUnknown(string jobId) => Mutate(jobId, Unknown);
+    public void MarkUnknown(string jobId) => Mutate(jobId, job => Unknown(job));
 
-    private static bool Unknown(BackgroundJob job)
+    /// <summary>
+    /// Перевод в Unknown с пояснением. <paramref name="cause"/> — исходная ошибка
+    /// (что именно упало), чтобы юзер видел не только «частичный прогресс», но и причину.
+    /// </summary>
+    private static bool Unknown(BackgroundJob job, string? cause = null)
     {
         job.Status = BackgroundJobStatus.Unknown;
         // DispatchingStep may be null (MarkUnknown without a started dispatch):
         // без гарда интерполяция `null + 1` дала бы пустое место вместо номера шага.
         var completed = job.CompletedSteps ?? 0;
-        job.LastError = job.DispatchingStep is { } started
-            ? $"Исход отправки шага {started + 1} неизвестен. Проверьте результат вручную."
+        // Контекст завершённых шагов — полезен, когда в полёте следующий шаг.
+        var stepsCtx = completed > 0 ? $" (выполнено {completed} из {job.Steps.Count})" : "";
+        var baseMsg = job.DispatchingStep is { } started
+            ? $"Исход отправки шага {started + 1} неизвестен{stepsCtx}."
             : completed > 0
-                ? $"Выполнено шагов {completed} из {job.Steps.Count}. Частичный прогресс — повтор недопустим (сгенерировал бы уже сделанную работу). Проверьте результат вручную."
-                : "Исход отправки неизвестен. Проверьте результат вручную.";
+                ? $"Выполнено шагов {completed} из {job.Steps.Count}. Частичный прогресс — повтор недопустим (сгенерировал бы уже сделанную работу)."
+                : "Исход отправки неизвестен.";
+        job.LastError = cause is null
+            ? baseMsg + " Проверьте результат вручную."
+            : baseMsg + $" Последняя ошибка: {cause}. Проверьте результат вручную.";
         job.CooldownUntil = null;
         job.UpdatedAt = DateTimeOffset.UtcNow;
         return true;
@@ -152,7 +163,7 @@ public sealed class BackgroundJobQueue
         {
             if (job.DispatchingStep is not null || (job.CompletedSteps ?? 0) > 0)
             {
-                Unknown(job);
+                Unknown(job, error); // сохраняем исходную ошибку в сообщении
                 return true;
             }
 
