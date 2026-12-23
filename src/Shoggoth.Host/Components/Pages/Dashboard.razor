@@ -19,9 +19,29 @@
     private Shoggoth.Core.Browser.IBrowserHub? BrowserHub
         => Services.GetService<Shoggoth.Core.Browser.IBrowserHub>();
 
-    protected override void OnInitialized() => Slots.EnabledChanged += OnEnabledChanged;
+    protected override void OnInitialized()
+    {
+        Slots.EnabledChanged += OnEnabledChanged;
+        // Живая очередь: статусы джоб меняются на ходу (раннер) — бейджи/кнопки
+        // должны перерисовываться. Подписка на конкретный экземпляр фасада
+        // (смена проекта между init/dispose не оставит висячей подписки).
+        subscribedJobs = Projects.Active?.Background;
+        subscribedJobs?.Changed += OnJobsChanged;
+    }
+
+    private BackgroundJobs? subscribedJobs;
+
     private void OnEnabledChanged() => InvokeAsync(StateHasChanged);
-    public void Dispose() => Slots.EnabledChanged -= OnEnabledChanged;
+    private void OnJobsChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Slots.EnabledChanged -= OnEnabledChanged;
+        if (subscribedJobs is not null)
+        {
+            subscribedJobs.Changed -= OnJobsChanged;
+        }
+    }
 }
 
 <h1>Дашборд</h1>
@@ -136,6 +156,16 @@
 <h2>Фоновые задачи</h2>
 <p class="muted">«Хвостовая» очередь низкоприоритетных операций на слотах
 (BACKGROUND_JOBS.md). Берут слот только когда агентам не нужно.</p>
+<div class="toolbar">
+    <button class="btn @(Jobs.IsPaused ? "btn-primary" : "")" @onclick="TogglePause"
+            title="Пауза: раннер перестаёт брать новые джобы (идущие доводятся до конца). Состояние в памяти — после рестарта хоста очередь активна.">
+        @(Jobs.IsPaused ? "▶ Возобновить" : "⏸ Пауза")
+    </button>
+    @if (Jobs.IsPaused)
+    {
+        <span class="muted">Очередь на паузе — новые джобы не берутся.</span>
+    }
+</div>
 @if (Jobs.List().Count == 0)
 {
     <p class="muted">Очередь пуста — хвостовых операций нет.</p>
@@ -150,6 +180,7 @@ else
                 <th>Статус</th>
                 <th>Попытки</th>
                 <th>Ошибка</th>
+                <th>Действия</th>
             </tr>
         </thead>
         <tbody>
@@ -161,7 +192,44 @@ else
                     <td><span class="badge">@job.Status</span></td>
                     <td>@job.Attempts</td>
                     <td class="muted">@(job.LastError ?? "—")</td>
+                    <td>
+                        @if (job.Status == BackgroundJobStatus.Queued)
+                        {
+                            <button class="btn btn-xs btn-danger" @onclick="() => Cancel(job.Id)"
+                                    title="Отменить джобу (queued → cancelled). Идущие джобы не отменяются.">✕ Отменить</button>
+                        }
+                        @if (job.Status == BackgroundJobStatus.Failed)
+                        {
+                            <button class="btn btn-xs" @onclick="() => Retry(job.Id)"
+                                    title="Повторить (failed → queued, попытки/ошибка сброшены)">↻ Повторить</button>
+                        }
+                        <button class="btn btn-xs" @onclick="() => ToggleDetails(job.Id)"
+                                title="Payload, шаги, кулдаун">@(expandedJobs.Contains(job.Id) ? "▲" : "▼")</button>
+                    </td>
                 </tr>
+                @if (expandedJobs.Contains(job.Id))
+                {
+                    <tr>
+                        <td colspan="6" class="muted">
+                            <p><b>Payload:</b> <code>@job.PayloadJson</code></p>
+                            <p><b>Шаги:</b>
+                                @(job.Steps.Count == 0
+                                    ? "—"
+                                    : string.Join("; ", job.Steps.Select((s, i) => $"[{i}] {s.Instruction}")))
+                            </p>
+                            <p>Создана: @job.CreatedAt.LocalDateTime.ToString("dd.MM HH:mm:ss")
+                                @if (job.UpdatedAt is { } upd)
+                                {
+                                    <text> · Обновлена: @upd.LocalDateTime.ToString("dd.MM HH:mm:ss")</text>
+                                }
+                                @if (job.CooldownUntil is { } cd)
+                                {
+                                    <text> · Кулдаун до: @cd.LocalDateTime.ToString("HH:mm:ss")</text>
+                                }
+                            </p>
+                        </td>
+                    </tr>
+                }
             }
         </tbody>
     </table>
@@ -191,6 +259,46 @@ else
     private string AgentName(string agentId) =>
         Supervisor.Sessions.FirstOrDefault(s => s.Agent.Id.Value == agentId)?.Agent.Name
         ?? agentId;
+
+    // ── Control-plane фоновых джоб (BACKGROUND_JOBS.md) ──────────────────────
+
+    private readonly HashSet<string> expandedJobs = new();
+
+    private void TogglePause()
+    {
+        if (Jobs.IsPaused)
+        {
+            Jobs.Resume();
+        }
+        else
+        {
+            Jobs.Pause();
+        }
+
+        StateHasChanged();
+    }
+
+    private void Cancel(string jobId)
+    {
+        Jobs.Cancel(jobId);
+        StateHasChanged();
+    }
+
+    private void Retry(string jobId)
+    {
+        Jobs.Retry(jobId);
+        StateHasChanged();
+    }
+
+    private void ToggleDetails(string jobId)
+    {
+        if (!expandedJobs.Remove(jobId))
+        {
+            expandedJobs.Add(jobId);
+        }
+
+        StateHasChanged();
+    }
 
     private static string Elapsed(DateTimeOffset since)
     {
