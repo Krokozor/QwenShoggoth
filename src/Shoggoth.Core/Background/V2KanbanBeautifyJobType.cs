@@ -31,8 +31,10 @@ public sealed class V2KanbanBeautifyJobType : IBackgroundJobType
         BackgroundJobTypeOptions options)
     {
         var payload = Parse(job.PayloadJson);
-        var card = _kanban.Find(payload.CardId)
-                   ?? throw new InvalidOperationException($"Карточка {payload.CardId} не найдена");
+        if (_kanban.Find(payload.CardId) is null)
+        {
+            throw new InvalidOperationException($"Карточка {payload.CardId} не найдена");
+        }
 
         var baseText = previousOutput;
         if (stepIndex == 0)
@@ -40,8 +42,6 @@ public sealed class V2KanbanBeautifyJobType : IBackgroundJobType
             baseText = payload.BaseVersion is { } baseFile
                 ? _kanban.ReadDescriptionVersion(payload.CardId, baseFile)
                 : _kanban.ReadActiveDescription(payload.CardId) ?? "";
-            job.DescriptionRevision = card.Revision;
-            job.DescriptionSourceId = payload.BaseVersion ?? card.ActiveDescription;
         }
 
         var sb = new StringBuilder();

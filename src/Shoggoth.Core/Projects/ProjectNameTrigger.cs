@@ -72,15 +72,9 @@ public sealed class ProjectNameTrigger : IDisposable
         _runner.Enqueue(
             ProjectNameJobType.TypeId,
             JsonSerializer.Serialize(
-                new NamePayload { ProjectId = _container.Project.Id, DirectorId = agentId.Value },
+                new ProjectNamePayload { ProjectId = _container.Project.Id, DirectorId = agentId.Value },
                 DomainJson.Options));
     }
 
     public void Dispose() => _container.Supervisor.OnAgentEvent -= OnAgentEvent;
-
-    private sealed class NamePayload
-    {
-        public string ProjectId { get; set; } = "";
-        public string DirectorId { get; set; } = "";
-    }
 }

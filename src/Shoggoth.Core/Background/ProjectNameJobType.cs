@@ -138,10 +138,4 @@ public sealed class ProjectNameJobType : IBackgroundJobType
 
     private static string Truncate(string text, int max) =>
         text.Length <= max ? text : text[..max] + "…";
-
-    private sealed class ProjectNamePayload
-    {
-        public string ProjectId { get; set; } = "";
-        public string DirectorId { get; set; } = "";
-    }
 }
