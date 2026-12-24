@@ -73,6 +73,15 @@ public sealed record LlmRequest
     /// endpoint.Vision.
     /// </summary>
     public bool AllowImages { get; init; }
+
+    /// <summary>
+    /// #109: не повторять connection-level сбой внутри клиента. Фоновые джобы
+    /// ретраят терпеливо на уровне очереди (растущий кулдаун); без этого флага
+    /// повторы накладываются — 3 (клиент) × MaxAttempts (очередь). Дефолт false:
+    /// агент сохраняет быстрый клиентский ретрай.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool NoNetworkRetry { get; init; }
 }
 
 /// <summary>Определение тулзы для запроса (формат OpenAI functions).</summary>

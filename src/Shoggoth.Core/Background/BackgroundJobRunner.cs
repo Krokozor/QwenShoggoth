@@ -19,9 +19,12 @@ namespace Shoggoth.Core.Background;
 /// поэтому джобы уступают агентам и подбирают только свободную ёмкость. Механика
 /// агентов не меняется (§5.2): «передача слота в бэклог» — через очередь приоритетов.
 ///
-/// Отказ: ре-энqueue с кулдауном (<see cref="BackgroundJobOptions.RetryCooldownSeconds"/>),
-/// кап попыток (<see cref="BackgroundJobOptions.MaxAttempts"/>) → Failed. «Нет доступного
-/// endpoint'а» — НЕ попытка (джоба ждёт). Отмена (shutdown) — ре-энqueue без учёта попытки.
+/// Отказ: ре-энqueue с растущим кулдауном (<see cref="BackgroundJobOptions.RetryCooldownSeconds"/>
+/// × номер попытки), кап попыток (<see cref="BackgroundJobOptions.MaxAttempts"/>) → Failed.
+/// Ретраим только временные сбои (#109 обрыв связи, повторяемый HTTP-статус по
+/// <see cref="TurnRetryPolicy"/>); подтверждённый отказ (#118 local_engine_failed, 4xx)
+/// и неизвестные ошибки не ретраим. «Нет доступного endpoint'а» — НЕ попытка (джоба ждёт).
+/// Отмена (shutdown) — джоба отменяется, не ре-энqueue'ится (#117).
 /// </summary>
 public sealed class BackgroundJobRunner
 {
@@ -210,6 +213,7 @@ public sealed class BackgroundJobRunner
         }
 
         var options = _options.GetOrAddType(job.Type);
+        ServerEndpoint? endpoint = null; // для политики ретрая в catch (#118)
         try
         {
             var resolved = _slots.TryResolveFromAllowed(
@@ -221,11 +225,13 @@ public sealed class BackgroundJobRunner
                     job.Id,
                     countAttempt: false,
                     TimeSpan.FromSeconds(_options.RetryCooldownSeconds),
-                    job.LastError);
+                    job.LastError,
+                    note: "ожидание свободного endpoint'а в разрешённом списке (попытка не тратится)");
                 return;
             }
 
-            var (endpoint, client) = resolved.Value;
+            var (resolvedEndpoint, client) = resolved.Value;
+            endpoint = resolvedEndpoint;
             Emit(DomainEventTypes.JobStarted, job, endpoint.Id);
 
             var previous = "";
@@ -250,33 +256,81 @@ public sealed class BackgroundJobRunner
         }
         catch (SlotRejectedException ex)
         {
-            _queue.Fail(job.Id, ex.Message, job.Attempts + 1);
+            // Подтверждённый отказ слота до отправки POST — повтор не требуется.
+            _queue.Fail(job.Id, ex.Message, job.Attempts + 1,
+                note: "подтверждённый отказ слота до отправки — повтор не требуется");
             Emit(DomainEventTypes.JobFailed, job, ex.Message);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            // Shutdown — вернуть в очередь, попытку не тратить.
-            _queue.Requeue(job.Id, countAttempt: false, cooldown: null, error: job.LastError);
+            // #117: shutdown — НЕ ре-энqueue'им: POST мог уже уйти, и перезапуск
+            // отправил бы его повторно. Намерение поднимет приёмщик на рестарте.
+            _queue.CancelRunning(job.Id);
         }
         catch (Exception ex)
         {
-            // Отказ → ре-энqueue с кулдауном и капом попыток. Бэклог рантаймовый:
-            // краш убивает джобу, незакрытые намерения ре-энqueue'ит приёмщик (§7).
-            var attempts = job.Attempts + 1;
-            if (attempts >= _options.MaxAttempts)
+            var (retry, reason) = ClassifyFailure(ex, endpoint);
+            if (retry)
             {
-                _queue.Fail(job.Id, ex.Message, attempts);
-                Emit(DomainEventTypes.JobFailed, job, ex.Message);
+                // Временный сбой (#109 обрыв связи либо повторяемый HTTP-статус по
+                // TurnRetryPolicy) → ре-энqueue с растущим кулдауном и капом попыток.
+                var attempts = job.Attempts + 1;
+                if (attempts >= _options.MaxAttempts)
+                {
+                    _queue.Fail(job.Id, ex.Message, attempts,
+                        note: $"исчерпан кап попыток ({attempts}/{_options.MaxAttempts}) — {reason}");
+                    Emit(DomainEventTypes.JobFailed, job,
+                        $"исчерпан кап попыток ({attempts}/{_options.MaxAttempts}): {ex.Message}");
+                }
+                else
+                {
+                    var cooldown = TimeSpan.FromSeconds(_options.RetryCooldownSeconds * attempts);
+                    _queue.Requeue(job.Id, countAttempt: true, cooldown, ex.Message,
+                        note: $"повтор через {cooldown.TotalSeconds:F0}с (попытка {attempts}/{_options.MaxAttempts}) — {reason}");
+                    Emit(DomainEventTypes.JobRequeued, job,
+                        $"попытка {attempts}/{_options.MaxAttempts} через {cooldown.TotalSeconds:F0}с: {reason}");
+                }
             }
             else
             {
-                _queue.Requeue(
-                    job.Id,
-                    countAttempt: true,
-                    TimeSpan.FromSeconds(_options.RetryCooldownSeconds),
-                    ex.Message);
+                // Подтверждённый отказ (#118 local_engine_failed, 4xx) или неизвестная
+                // ошибка — НЕ ретраим. Бэклог рантаймовый: краш убивает джобу,
+                // незакрытые намерения ре-энqueue'ит приёмщик (§7).
+                _queue.Fail(job.Id, ex.Message, job.Attempts + 1, note: $"не ретраим — {reason}");
+                Emit(DomainEventTypes.JobFailed, job, $"не ретраим ({reason}): {ex.Message}");
             }
         }
+    }
+
+    /// <summary>
+    /// Классификация отказа джобы: ретраить ли и почему — единый источник правды для
+    /// решения раннера и заметки в UI (#109/#118). Connection-level сбои ретраим
+    /// (запрос мог не дойти до сервера); HTTP-статусы — по политике хода агента
+    /// <see cref="TurnRetryPolicy"/> (all_slots_busy и 5xx повторяемы, local_engine_failed
+    /// и 4xx — нет). Всё прочее (баги, неизвестные ошибки) — не ретраим.
+    /// </summary>
+    private static (bool Retry, string Reason) ClassifyFailure(Exception ex, ServerEndpoint? endpoint)
+    {
+        // LlmStreamErrorException наследует HttpRequestException, но это явный отказ
+        // движка в уже открытом стриме — повтор означал бы вторую генерацию (#109).
+        if (ex is LlmStreamErrorException)
+        {
+            return (false, "явный отказ движка в стриме — повтор означал бы вторую генерацию");
+        }
+
+        if (ex is HttpRequestException or IOException or LlmStreamTimeoutException or LlmStreamTruncatedException)
+        {
+            return (true, "обрыв связи — запрос мог не дойти до сервера");
+        }
+
+        if (endpoint is not null && TurnRetryPolicy.IsRetryable(ex, endpoint))
+        {
+            return (true, "повторяемый ответ шлюза (all_slots_busy / 5xx)");
+        }
+
+        return ex is LlmHttpStatusException http
+            ? (false, $"отказ сервера HTTP {http.StatusCode} — политикой ретраев не предусмотрен")
+            : (false, "неизвестная ошибка — политикой ретраев не предусмотрен");
     }
 
     private static async Task<string> CompleteAsync(
@@ -300,6 +354,7 @@ public sealed class BackgroundJobRunner
             Model = string.IsNullOrWhiteSpace(model) ? null : model,
             Temperature = 0.4,
             MaxTokens = 4096,
+            NoNetworkRetry = true, // #109: ретраит очередь, не клиент.
         };
 
         var text = new StringBuilder();

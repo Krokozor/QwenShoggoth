@@ -33,7 +33,9 @@ public sealed class RetryingLlmClient : ILlmClient, ITokenCounter
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         // Единственное решение о повторном назначении принимает диспетчер физических слотов.
-        if (request.Assignment is not null)
+        // #109: фоновые джобы (NoNetworkRetry) ретраят на уровне очереди, а не здесь —
+        // иначе повторы накладываются (3 клиентских × MaxAttempts очерединных).
+        if (request.Assignment is not null || request.NoNetworkRetry)
         {
             await foreach (var chunk in _inner.StreamAsync(request, cancellationToken)) yield return chunk;
             yield break;

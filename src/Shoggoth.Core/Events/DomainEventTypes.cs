@@ -81,6 +81,7 @@ public static class DomainEventTypes
     // ── job.* (фоновые джобы, BACKGROUND_JOBS.md волна 1) ─────────────────────
     public const string JobQueued = "job.queued";
     public const string JobStarted = "job.started";
+    public const string JobRequeued = "job.requeued";
     public const string JobStepDone = "job.step_done";
     public const string JobDone = "job.done";
     public const string JobFailed = "job.failed";

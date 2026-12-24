@@ -10,6 +10,17 @@
     системные инструкции, кап попыток) — в «Настройках → Фоновые задачи».
 </p>
 
+<details class="muted" style="margin-bottom: 12px;">
+    <summary style="cursor: pointer;">Политика ретраев — что повторяется автоматически</summary>
+    <p>
+        <b>Повторяются</b> (кулдаун растёт с попыткой, кап — в настройках): обрыв связи — запрос мог не
+        дойти до сервера; повторяемые ответы шлюза — <code>all_slots_busy</code> и 5xx.
+        <b>Не повторяются</b> (повтор означал бы вторую генерацию): подтверждённые отказы движка
+        (<code>local_engine_failed</code>), 4xx и неизвестные ошибки. Решение всегда видно: под бейджем
+        статуса и в ленте хода джобы (кнопка ▼). Ручной «↻ Повторить» обходит политику — это явное решение.
+    </p>
+</details>
+
 @{
     var allJobs = Jobs.List().OrderByDescending(j => j.CreatedAt).ToList();
     var trail = BuildTrail();
@@ -68,7 +79,13 @@ else
                             <a class="card-link" href="/tasks/@cardId" title="Открыть карточку T-@cardId"> · T-@cardId</a>
                         }
                     </td>
-                    <td><span class="badge @StatusClass(job.Status)">@StatusLabel(job.Status)</span></td>
+                    <td>
+                        <span class="badge @StatusClass(job.Status)">@StatusLabel(job.Status)</span>
+                        @if (job.RetryNote is { } note)
+                        {
+                            <span class="bg-retry-note @RetryNoteClass(job.Status)" title="@note">@note</span>
+                        }
+                    </td>
                     <td class="muted">@ProgressOf(job, trail)</td>
                     <td>@job.Attempts</td>
                     <td class="muted">@(job.LastError ?? "—")</td>
@@ -213,6 +230,14 @@ else
         BackgroundJobStatus.Done => "badge-ok", // зелёный
         BackgroundJobStatus.Failed => "badge-down", // красный — ошибка
         _ => "", // Queued / Cancelled — нейтральные
+    };
+
+    /// <summary>Подсветка заметки ретрая: Queued — повтор/ожидание (accent), Failed — отказ (warn).</summary>
+    private static string RetryNoteClass(BackgroundJobStatus status) => status switch
+    {
+        BackgroundJobStatus.Queued => "retry",
+        BackgroundJobStatus.Failed => "noretry",
+        _ => "",
     };
 
     /// <summary>Ход running-джобы: последний detail событий из журнала или «—».</summary>

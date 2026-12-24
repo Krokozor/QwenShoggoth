@@ -818,6 +818,18 @@ textarea { resize: vertical; min-height: 60px; }
 .bg-summary .sum-chip.ok b { color: var(--ok); }
 .bg-summary .sum-chip.warn b { color: var(--warn); }
 
+/* Заметка решения ретрая под бейджем статуса: почему повтор / почему не ретраим. */
+.bg-retry-note {
+    display: block;
+    margin-top: 3px;
+    font-size: 11px;
+    line-height: 1.3;
+    color: var(--muted);
+    max-width: 280px;
+}
+.bg-retry-note.retry { color: var(--accent); }
+.bg-retry-note.noretry { color: var(--warn); }
+
 /* Точки прогресса шагов: done — залиты, current — пульсируют, остальные — контур. */
 .step-dots { display: inline-flex; gap: 4px; align-items: center; vertical-align: middle; margin-right: 6px; }
 

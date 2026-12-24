@@ -82,12 +82,16 @@ public sealed class BackgroundJobQueue
         return true;
     });
 
-    /// <summary>Джоба провалена окончательно (кап попыток) → failed.</summary>
-    public void Fail(string jobId, string error, int attempts) => Mutate(jobId, job =>
+    /// <summary>
+    /// Джоба провалена окончательно (кап попыток) → failed. <paramref name="note"/> —
+    /// человекочитаемое решение «почему не ретраим» (видимость в UI).
+    /// </summary>
+    public void Fail(string jobId, string error, int attempts, string? note = null) => Mutate(jobId, job =>
     {
         job.Status = BackgroundJobStatus.Failed;
         job.Attempts = attempts;
         job.LastError = error;
+        job.RetryNote = note;
         job.CooldownUntil = null;
         job.UpdatedAt = DateTimeOffset.UtcNow;
         return true;
@@ -96,8 +100,9 @@ public sealed class BackgroundJobQueue
     /// <summary>
     /// Вернуть джобу в очередь (queued). <paramref name="countAttempt"/> — учесть
     /// попытку (кулдаун после отказа); false — отмена/нет ёмкости (попытка не тратится).
+    /// <paramref name="note"/> — человекочитаемое решение «почему повтор» (видимость в UI).
     /// </summary>
-    public void Requeue(string jobId, bool countAttempt, TimeSpan? cooldown, string? error) =>
+    public void Requeue(string jobId, bool countAttempt, TimeSpan? cooldown, string? error, string? note = null) =>
         Mutate(jobId, job =>
         {
             job.Status = BackgroundJobStatus.Queued;
@@ -108,6 +113,7 @@ public sealed class BackgroundJobQueue
 
             job.CooldownUntil = cooldown is null ? null : DateTimeOffset.UtcNow + cooldown.Value;
             job.LastError = error;
+            job.RetryNote = note;
             job.UpdatedAt = DateTimeOffset.UtcNow;
             return true;
         });
@@ -130,8 +136,28 @@ public sealed class BackgroundJobQueue
     });
 
     /// <summary>
-    /// Ретрай проваленной джобы (failed → queued, попытки/ошибка/кулдаун сброшены).
-    /// Прочие статусы — false.
+    /// #117: shutdown — отменить ИДУЩУЮ джобу (running → cancelled), не ре-энqueue'ить.
+    /// В отличие от пользовательского <see cref="Cancel"/> (только queued), этот вызывается
+    /// раннером при отмене токена RunAsync: POST мог уже уйти, и ре-энqueue означал бы
+    /// повторную отправку при перезапуске. Намерение поднимет приёмщик на рестарте.
+    /// Прочие статусы — no-op.
+    /// </summary>
+    public void CancelRunning(string jobId) => Mutate(jobId, job =>
+    {
+        if (job.Status != BackgroundJobStatus.Running)
+        {
+            return false;
+        }
+
+        job.Status = BackgroundJobStatus.Cancelled;
+        job.CooldownUntil = null;
+        job.UpdatedAt = DateTimeOffset.UtcNow;
+        return true;
+    });
+
+    /// <summary>
+    /// Ретрай проваленной джобы (failed → queued, попытки/ошибка/кулдаун/заметка
+    /// сброшены). Прочие статусы — false.
     /// </summary>
     public bool Retry(string jobId) => Mutate(jobId, job =>
     {
@@ -143,6 +169,7 @@ public sealed class BackgroundJobQueue
         job.Status = BackgroundJobStatus.Queued;
         job.Attempts = 0;
         job.LastError = null;
+        job.RetryNote = null;
         job.CooldownUntil = null;
         job.UpdatedAt = DateTimeOffset.UtcNow;
         return true;

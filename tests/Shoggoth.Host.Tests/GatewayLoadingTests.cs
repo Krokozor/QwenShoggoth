@@ -38,12 +38,14 @@ public sealed class GatewayLoadingTests : IDisposable
 
     private ServerEndpoint Selected => _slots.RoutedEndpoints.Single(e => e.GatewayOwner == "alice");
 
-    private async Task Run(string agent, CancellationToken token)
+    private async Task Run(string agent, CancellationToken token) => await Run(agent, token, 1024);
+
+    private async Task Run(string agent, CancellationToken token, int maxTokens)
     {
         var client = _slots.ResolveFromPreference([Selected.Id], agentId: agent);
         var request = new LlmRequest
         {
-            Model = "m", MaxTokens = 1024,
+            Model = "m", MaxTokens = maxTokens,
             Messages = [new ChatMessage { Role = ChatRole.User, Content = "ping" }]
         };
         await foreach (var _ in client.StreamAsync(request, token)) { }
@@ -269,6 +271,46 @@ public sealed class GatewayLoadingTests : IDisposable
         Assert.Equal(0, _slots.GetGate(Selected.Id)!.Active);
     }
 
+    [Fact]
+    public async Task LoadOnOneDeviceDoesNotStealWaitForAnother()
+    {
+        // #119: устройство A грузится с лимитом вывода 512; устройство B того же
+        // владельца готово, но занято (available=false), лимит 4096. Запрос на 2048
+        // под A не подходит — он не должен привязываться к чужой загрузке и падать в
+        // ModelLoadException «изменился исполнитель», а должен ждать B. После
+        // освобождения B запрос уходит на него ровно один раз; вторая загрузка не
+        // начинается (POST к A остаётся единственным).
+        _gateway.SelectedOutput = 512;
+        _gateway.BusyPartner = true;
+        _gateway.PartnerAvailable = false;
+        await Refresh("loadable");
+        var selected = Selected;
+
+        using var firstTurn = new CancellationTokenSource();
+        var first = Run("first", firstTurn.Token, 128); // холодный старт A (POST удержан)
+        await _gateway.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await Refresh("loading"); // A теперь грузится
+
+        var second = Run("second", _turn.Token, 2048); // под A не подходит (512 < 2048)
+        await Task.Delay(300); // даём диспетчеру время: запрос должен остаться в очереди
+
+        Assert.False(second.IsCompleted); // не упал и не привязался к загрузке A — ждёт
+        Assert.Single(_gateway.Posts); // только холодный старт A, второго POST к A нет
+
+        // Освобождаем B — запрос на 2048 должен уйти на него.
+        _gateway.PartnerAvailable = true;
+        await Refresh("loading");
+        await second.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Single(_gateway.PartnerPosts); // ровно один POST к B
+        Assert.Single(_gateway.Posts); // загрузка A не перезапускалась
+
+        // Уборка: отменяем холодный старт A (его POST удержан).
+        firstTurn.Cancel();
+        try { await first; } catch (Exception) { /* отмена при уборке */ }
+        Assert.Equal(0, _slots.GetGate(selected.Id)!.Active);
+    }
+
     public void Dispose()
     {
         _turn.Cancel();
@@ -285,7 +327,14 @@ public sealed class GatewayLoadingTests : IDisposable
         public string? Change;
         public bool Busy;
         public bool SecondColdSlot;
+        // #119: лимит вывода выбранного устройства и второй исполнитель того же
+        // владельца (готовый, но по умолчанию занят — available=false).
+        public int SelectedOutput = 4096;
+        public bool BusyPartner;
+        public bool PartnerAvailable = true;
+        public const string PartnerId = "000000000004";
         public ConcurrentQueue<bool> Posts { get; } = new();
+        public ConcurrentQueue<bool> PartnerPosts { get; } = new();
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Headers { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -296,7 +345,7 @@ public sealed class GatewayLoadingTests : IDisposable
             var caps = new Dictionary<string, object>
             {
                 ["loadState"] = state,
-                ["maxOutputTokens"] = selected && Change == "output" ? 128 : 4096
+                ["maxOutputTokens"] = selected ? (Change == "output" ? 128 : SelectedOutput) : 4096
             };
             if (state == "loading") caps["loadProgress"] = Change == "badProgress" ? 101 : 42;
             return new
@@ -315,18 +364,36 @@ public sealed class GatewayLoadingTests : IDisposable
             {
                 var slots = new List<object> { Slot("000000000002", "bob", "ready") };
                 if (SecondColdSlot) slots.Add(Slot("000000000003", "alice", "loadable"));
+                if (BusyPartner) slots.Add(new
+                {
+                    id = PartnerId, model = "m", owner = "alice", available = PartnerAvailable,
+                    imageTransport = false, context = 8192, generation = new string('b', 32),
+                    capabilitiesByModel = new { m = new Dictionary<string, object> { ["loadState"] = "ready", ["maxOutputTokens"] = 4096 } }
+                });
                 if (Change != "disconnected") slots.Add(Slot(Device, Change == "owner" ? "charlie" : "alice", State));
+                // free_slots должен совпадать с числом доступных устройств модели (иначе
+                // GatewayDevices.Read отвергнет снимок): bob всегда доступен, A — по ready/Busy,
+                // partner — по PartnerAvailable.
+                var freeSlots = ((State == "ready" && !Busy || Change == "falseFree") && Change != "disconnected" ? 2 : 1)
+                    + (BusyPartner && PartnerAvailable ? 1 : 0);
                 var row = new
                 {
                     id = "m", n_ctx = 512, total_slots = slots.Count,
-                    free_slots = (State == "ready" && !Busy || Change == "falseFree") && Change != "disconnected" ? 2 : 1,
+                    free_slots = freeSlots,
                     phantom_slots = 0, free_phantom_slots = 0, queued = 0
                 };
                 return new HttpResponseMessage { Content = JsonContent.Create(new { slotRouting = 1, models = new[] { row }, slots }) };
             }
             Assert.Equal(HttpMethod.Post, request.Method);
-            Assert.Equal($"/p/bQ/v1/slots/{Device}/chat/completions", request.RequestUri!.AbsolutePath);
+            var path = request.RequestUri!.AbsolutePath;
+            var isPartner = path == $"/p/bQ/v1/slots/{PartnerId}/chat/completions";
+            Assert.True(path == $"/p/bQ/v1/slots/{Device}/chat/completions" || isPartner, $"Неожиданный POST: {path}");
             Assert.Equal(new string('b', 32), Assert.Single(request.Headers.GetValues("X-Shoggoth-Slot-Generation")));
+            if (isPartner)
+            {
+                PartnerPosts.Enqueue(true);
+                return new HttpResponseMessage { Content = new StringContent("data: [DONE]\n\n") };
+            }
             Posts.Enqueue(request.Headers.Contains("X-Shoggoth-Load-Model"));
             Started.TrySetResult();
             await Release.Task.WaitAsync(ct);

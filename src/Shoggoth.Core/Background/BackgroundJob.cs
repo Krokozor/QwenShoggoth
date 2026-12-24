@@ -56,6 +56,14 @@ public sealed class BackgroundJob
     /// <summary>Последняя ошибка (видимость в UI/журнале).</summary>
     public string? LastError { get; set; }
 
+    /// <summary>
+    /// Человекочитаемое решение последнего перехода отказа: почему джобу поставили
+    /// на повтор (и когда), а почему не ретронули (подтверждённый отказ / неизвестная
+    /// ошибка / исчерпан кап). Рантайм-видимость для UI — не персистится. Сбрасывается
+    /// ручным <see cref="BackgroundJobQueue.Retry"/>.
+    /// </summary>
+    public string? RetryNote { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     public DateTimeOffset? UpdatedAt { get; set; }

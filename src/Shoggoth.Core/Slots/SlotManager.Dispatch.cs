@@ -165,8 +165,20 @@ public sealed partial class SlotManager
         if (grant is not null) return Admit(wait, grant);
         if (_loads.TryGetValue(wait.Endpoint.Id, out var load))
         {
-            wait.Bound = load.Grant;
-            return TryGrantBoundDevice(wait, load.Grant);
+            // #119: до первой привязки проверяем, подходит ли устройство загрузки под
+            // текущий запрос. Иначе запрос с бóльшим требованием (напр. output 2048 при
+            // лимите устройства 512) привязывался к чужой загрузке и падал в
+            // ModelLoadException «изменился исполнитель» вместо ожидания своего.
+            // Уже привязанным (wait.Bound выше) проверка не меняется — там по-прежнему
+            // смену поколения/владельца ловит BoundDevice.
+            var loadDevice = _capacity!.Devices.FirstOrDefault(d => d.Id == load.Grant.Key.Id);
+            if (loadDevice is not null && needs.Fits(loadDevice, wait.Endpoint, wait.Substitute))
+            {
+                wait.Bound = load.Grant;
+                return TryGrantBoundDevice(wait, load.Grant);
+            }
+            // Устройство загрузки не подходит — не привязываемся, идём дальше
+            // (ищем другое подходящее устройство / остаёмся в очереди).
         }
         var compatible = devices.Where(d => needs.Fits(d, wait.Endpoint, wait.Substitute)).ToArray();
         var loading = compatible.FirstOrDefault(d =>
