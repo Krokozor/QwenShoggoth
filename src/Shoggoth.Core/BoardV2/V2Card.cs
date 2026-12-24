@@ -35,7 +35,7 @@ public sealed class V2Card
     /// <summary>Явный или сгенерированный заголовок; `null` — первая строка активной версии.</summary>
     public string? Title { get; set; }
 
-    /// <summary>Имя файла активной версии в `versions/`, например `"v2.md"`.</summary>
+    /// <summary>Имя файла активной версии в `versions/`, например `"v2.json"`.</summary>
     public required string ActiveDescription { get; set; }
 
     /// <summary>"human" | "director" | "agent:&lt;id&gt;" (канон — <see cref="Shoggoth.Core.Events.Actors"/>).</summary>
@@ -93,10 +93,22 @@ public sealed record TodoItem(
 public sealed record TodoList(List<TodoItem> Items);
 
 /// <summary>
-/// Метаданные версии описания (в `versions/index.json`). Файл версии — чистый Markdown.
+/// Метаданные версии описания для UI и тулз. Файл версии — один JSON на генерацию
+/// (`versions/vN.json`): контент и метаданные в одной атомарной записи, индекса нет.
 /// </summary>
 public sealed record DescriptionVersion(
     string File,
+    string Author,
+    string Source,
+    DateTimeOffset CreatedAt,
+    bool Hidden = false);
+
+/// <summary>
+/// Содержимое файла версии (`versions/vN.json`) — контент и метаданные одним
+/// объектом. <see cref="DescriptionVersion"/> — представление метаданных для списка.
+/// </summary>
+public sealed record VersionFile(
+    string Content,
     string Author,
     string Source,
     DateTimeOffset CreatedAt,

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Shoggoth.Core.Events;
 
 namespace Shoggoth.Core.BoardV2;
@@ -28,13 +27,6 @@ public sealed class V2KanbanService
     private readonly IV2CardStore _store;
     private readonly object _gate = new();
 
-    /// <summary>
-    /// Lock-free проекция «агент → карточка» — read-only зеркало assignments.json.
-    /// Обновляется под <see cref="_gate"/> при каждой смене назначения; чтение
-    /// (<see cref="CardIdForAgent"/>) лока не берёт. Источник правды — assignments.json.
-    /// </summary>
-    private readonly ConcurrentDictionary<string, int> _agentTask = new();
-
     /// <summary>Доска изменилась (создание/перемещение/назначение/удаление/описание/
     /// todo/вложения) — для live-UI (LiveHub подписывается и перерисовывает страницы).
     /// Событие поднимается ВНЕ лока мутации (паттерн D-8, как у V1-канбана).</summary>
@@ -51,7 +43,6 @@ public sealed class V2KanbanService
     public V2KanbanService(IV2CardStore store)
     {
         _store = store;
-        RebuildAgentTaskLocked(_store.LoadAssignments());
     }
 
     /// <summary>Создать карточку. Description обязательна; Title опциональна.</summary>
@@ -66,10 +57,9 @@ public sealed class V2KanbanService
         lock (_gate)
         {
             var id = _store.AllocateId();
-            var versionFile = "v1.md";
-            _store.WriteVersion(id, versionFile, description);
-            _store.SaveVersionIndex(id, [new DescriptionVersion(
-                versionFile, actor, "original", DateTimeOffset.UtcNow)]);
+            var versionFile = "v1.json";
+            _store.WriteVersion(id, versionFile, new VersionFile(
+                description, actor, "original", DateTimeOffset.UtcNow, false));
             card = new V2Card
             {
                 Id = id,
@@ -190,7 +180,15 @@ public sealed class V2KanbanService
         lock (_gate)
         {
             RequireCardLocked(id);
-            return _store.ReadVersionIndex(id);
+            return _store.ListVersionFiles(id)
+                .Select(file =>
+                {
+                    var vf = _store.ReadVersion(id, file);
+                    return new DescriptionVersion(
+                        file, vf?.Author ?? "", vf?.Source ?? "", vf?.CreatedAt ?? default, vf?.Hidden ?? false);
+                })
+                .OrderBy(v => VersionNumber(v.File))
+                .ToList();
         }
     }
 
@@ -209,13 +207,13 @@ public sealed class V2KanbanService
         lock (_gate)
         {
             var card = RequireAliveLocked(id);
-            var index = _store.ReadVersionIndex(id).ToList();
-            var next = index.Select(v => VersionNumber(v.File)).DefaultIfEmpty(0).Max() + 1;
-            var file = $"v{next}.md";
-            _store.WriteVersion(id, file, text);
-            version = new DescriptionVersion(file, author ?? actor, source, DateTimeOffset.UtcNow);
-            index.Add(version);
-            _store.SaveVersionIndex(id, index);
+            // Номер следующей версии — из скана папки, а не из индекса: индекс может
+            // отставать от диска, и аллокатор выбирал бы занятое имя (#115).
+            var next = _store.ListVersionFiles(id).Select(VersionNumber).DefaultIfEmpty(0).Max() + 1;
+            var file = $"v{next}.json";
+            var createdAt = DateTimeOffset.UtcNow;
+            _store.WriteVersion(id, file, new VersionFile(text, author ?? actor, source, createdAt, false));
+            version = new DescriptionVersion(file, author ?? actor, source, createdAt);
             AppendJournalLocked(id, "description_version_created", actor, version: file);
             if (makeActive)
             {
@@ -231,15 +229,14 @@ public sealed class V2KanbanService
     }
 
     /// <summary>
-    /// Номер версии из имени «vN.md». Нестандартная запись в index.json
-    /// (ручная правка, сторонний инструмент) → 0, а не ArgumentOutOfRangeException
-    /// от среза [1..^3] (аудит 2026-12-23).
+    /// Номер версии из имени «vN.json». Нестандартное имя файла → 0, а не
+    /// ArgumentOutOfRangeException от среза [1..^5].
     /// </summary>
     private static int VersionNumber(string file) =>
-        file.Length >= 5
+        file.Length >= 7
         && file.StartsWith("v", StringComparison.Ordinal)
-        && file.EndsWith(".md", StringComparison.Ordinal)
-        && int.TryParse(file[1..^3], out var n)
+        && file.EndsWith(".json", StringComparison.Ordinal)
+        && int.TryParse(file[1..^5], out var n)
             ? n
             : 0;
 
@@ -249,22 +246,25 @@ public sealed class V2KanbanService
         lock (_gate)
         {
             var card = RequireAliveLocked(id);
-            var version = _store.ReadVersionIndex(id).FirstOrDefault(v => v.File == file)
+            // Санитизируем один раз: указатель в скелете — базовое имя, как в
+            // ListDescriptionVersions, иначе «versions/v1.json» уехал бы в card.json.
+            var safe = Path.GetFileName(file);
+            var version = _store.ReadVersion(id, safe)
                 ?? throw new InvalidOperationException($"Версия {file} у карточки {id} не найдена.");
             if (version.Hidden)
             {
                 throw new InvalidOperationException($"Версия {file} скрыта.");
             }
 
-            if (card.ActiveDescription == file)
+            if (card.ActiveDescription == safe)
             {
                 return; // уже активна — ничего не изменилось, события нет
             }
 
-            card.ActiveDescription = file;
+            card.ActiveDescription = safe;
             TouchLocked(card);
             _store.Save(card);
-            AppendJournalLocked(id, "description_version_selected", actor, version: file);
+            AppendJournalLocked(id, "description_version_selected", actor, version: safe);
         }
 
         SafeEvents.Invoke(Changed); // D-8: вне лока
@@ -477,12 +477,20 @@ public sealed class V2KanbanService
     /// <summary>
     /// Карточка, назначенная агенту, или `null`. Для `my_task` и всех, кто
     /// спрашивает «какая задача у агента»: единственный источник правды «кому
-    /// какая карточка» (KANBAN_V2.md §3). Читает lock-free проекцию — лока не
-    /// берёт. Считаем, что у агента одна карточка; если вдруг несколько —
-    /// возвращается первая.
+    /// какая карточка» (KANBAN_V2.md §3). Читает assignments.json через стор
+    /// без кэша — назначения не устаревают и нет гонок перестроения (#124).
+    /// Под тем же <see cref="_gate"/>, что и <see cref="AssigneeOf"/>: стор не
+    /// синхронизируется сам (контракт IV2CardStore), а карантин битого файла
+    /// трогает общее состояние. Считаем, что у агента одна карточка; если вдруг
+    /// несколько — возвращается первая в порядке файла.
     /// </summary>
-    public int? CardIdForAgent(string agentId) =>
-        _agentTask.TryGetValue(agentId, out var cardId) ? cardId : null;
+    public int? CardIdForAgent(string agentId)
+    {
+        lock (_gate)
+        {
+            return _store.LoadAssignments().FirstOrDefault(a => a.AgentId == agentId)?.CardId;
+        }
+    }
 
     /// <summary>Абсолютный путь к папке карточки — агенту нужна ссылка на вложения.</summary>
     public string CardFolderPath(int id) => _store.GetCardDir(id);
@@ -501,15 +509,10 @@ public sealed class V2KanbanService
         lock (_gate)
         {
             RequireAliveLocked(id);
-            var index = _store.ReadVersionIndex(id).ToList();
-            var position = index.FindIndex(v => v.File == file);
-            if (position < 0)
-            {
-                throw new InvalidOperationException($"Версия {file} у карточки {id} не найдена.");
-            }
-
-            index[position] = index[position] with { Hidden = hidden };
-            _store.SaveVersionIndex(id, index);
+            var safe = Path.GetFileName(file);
+            var version = _store.ReadVersion(id, safe)
+                ?? throw new InvalidOperationException($"Версия {file} у карточки {id} не найдена.");
+            _store.UpdateVersion(id, safe, version with { Hidden = hidden });
         }
 
         SafeEvents.Invoke(Changed); // D-8: вне лока
@@ -564,7 +567,6 @@ public sealed class V2KanbanService
             }
 
             _store.SaveAssignments(assignments);
-            RebuildAgentTaskLocked(assignments);
             TouchLocked(card);
             _store.Save(card);
             AppendJournalLocked(id, string.IsNullOrWhiteSpace(agentId) ? "unassigned" : "assigned",
@@ -624,7 +626,6 @@ public sealed class V2KanbanService
 
             assignments.RemoveAll(a => a.AgentId == agentId);
             _store.SaveAssignments(assignments);
-            RebuildAgentTaskLocked(assignments);
 
             foreach (var cardId in affected)
             {
@@ -664,7 +665,6 @@ public sealed class V2KanbanService
             assignee = assignments.FirstOrDefault(a => a.CardId == id)?.AgentId;
             assignments.RemoveAll(a => a.CardId == id);
             _store.SaveAssignments(assignments);
-            RebuildAgentTaskLocked(assignments);
             card.DeletedAt = DateTimeOffset.UtcNow;
             card.DeletedBy = actor;
             TouchLocked(card);
@@ -683,15 +683,6 @@ public sealed class V2KanbanService
         }
 
         return card.Snapshot();
-    }
-
-    private void RebuildAgentTaskLocked(IEnumerable<CardAssignment> assignments)
-    {
-        _agentTask.Clear();
-        foreach (var a in assignments)
-        {
-            _agentTask.TryAdd(a.AgentId, a.CardId); // первый выигрывает — семантика CardIdForAgent
-        }
     }
 
     private V2Card RequireAliveLocked(int id)

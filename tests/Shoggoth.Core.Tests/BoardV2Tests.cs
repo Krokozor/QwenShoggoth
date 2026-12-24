@@ -35,7 +35,7 @@ public class BoardV2Tests : IDisposable
         Assert.Equal(2, second.Id);
         Assert.Equal(CardStatus.Backlog, first.Status);
         Assert.True(File.Exists(Path.Combine(_root, "board-v2", "cards", "1", "card.json")));
-        Assert.True(File.Exists(Path.Combine(_root, "board-v2", "cards", "1", "versions", "v1.md")));
+        Assert.True(File.Exists(Path.Combine(_root, "board-v2", "cards", "1", "versions", "v1.json")));
         Assert.Equal("Починить логин", _service.ReadActiveDescription(first.Id));
         Assert.Equal(V2CardLookup.Found, _service.Lookup(first.Id));
     }
@@ -55,7 +55,7 @@ public class BoardV2Tests : IDisposable
     }
 
     [Fact]
-    public void CardIdForAgent_Projection_TracksAssignUnassign()
+    public void CardIdForAgent_TracksAssignUnassign()
     {
         var card = _service.Create("Задача", Actors.Human);
         Assert.Null(_service.CardIdForAgent("agent-7"));
@@ -68,7 +68,7 @@ public class BoardV2Tests : IDisposable
     }
 
     [Fact]
-    public void CardIdForAgent_Projection_ClearedOnUnassignAgent()
+    public void CardIdForAgent_ClearedOnUnassignAgent()
     {
         var card = _service.Create("Задача", Actors.Human);
         _service.Assign(card.Id, "agent-7", Actors.Human);
@@ -79,7 +79,7 @@ public class BoardV2Tests : IDisposable
     }
 
     [Fact]
-    public void CardIdForAgent_Projection_ClearedOnDelete()
+    public void CardIdForAgent_ClearedOnDelete()
     {
         var card = _service.Create("Задача", Actors.Human);
         _service.Assign(card.Id, "agent-7", Actors.Human);
@@ -89,12 +89,12 @@ public class BoardV2Tests : IDisposable
     }
 
     [Fact]
-    public void CardIdForAgent_Projection_RestoredFromStore()
+    public void CardIdForAgent_RestoredFromStore()
     {
         var card = _service.Create("Задача", Actors.Human);
         _service.Assign(card.Id, "agent-7", Actors.Human);
 
-        // Новый сервис на том же сторе — проекция поднимается из assignments.json.
+        // Новый сервис на том же сторе — читает assignments.json напрямую, кэш не нужен.
         var revived = new V2KanbanService(new JsonV2CardStore(Path.Combine(_root, "board-v2")));
         Assert.Equal(card.Id, revived.CardIdForAgent("agent-7"));
     }
@@ -126,6 +126,23 @@ public class BoardV2Tests : IDisposable
         Assert.Contains("битый json", File.ReadAllText(quarantined[0]));
         // Живой файл содержит только новое назначение
         Assert.Equal("agent-8", revived.AssigneeOf(card.Id));
+    }
+
+    [Fact]
+    public void CardIdForAgent_CorruptedAssignments_ConsistentWithAssigneeMap()
+    {
+        // #124/#125: CardIdForAgent читает через стор, а не кэш — после карантина
+        // битого assignments.json обе выдачи согласованы (пусты), рассинхрона нет.
+        var card = _service.Create("Задача", Actors.Human);
+        _service.Assign(card.Id, "agent-7", Actors.Human);
+        Assert.Equal(card.Id, _service.CardIdForAgent("agent-7"));
+
+        // Внешняя порча файла (не сервисом): AssigneeMap читает → карантин → [].
+        File.WriteAllText(Path.Combine(_root, "board-v2", "assignments.json"), "{ битый json");
+        Assert.Empty(_service.AssigneeMap());
+
+        // CardIdForAgent идёт через тот же стор → тоже пусто, старой карточки нет.
+        Assert.Null(_service.CardIdForAgent("agent-7"));
     }
 
     [Fact]
@@ -296,7 +313,7 @@ public class BoardV2Tests : IDisposable
         _service.SetTitle(card.Id, "Title", Actors.Human); // без изменений
         Assert.Equal(0, fired);
 
-        _service.SelectDescriptionVersion(card.Id, "v1.md", Actors.Human); // уже активна
+        _service.SelectDescriptionVersion(card.Id, "v1.json", Actors.Human); // уже активна
         Assert.Equal(0, fired);
     }
 
@@ -307,32 +324,29 @@ public class BoardV2Tests : IDisposable
 
         var version = _service.AddDescriptionVersion(card.Id, "Развёрнутая идея", Actors.Human, "beautify");
 
-        Assert.Equal("v2.md", version.File);
+        Assert.Equal("v2.json", version.File);
         Assert.Equal("Развёрнутая идея", _service.ReadActiveDescription(card.Id));
-        Assert.True(File.Exists(Path.Combine(_root, "board-v2", "cards", card.Id.ToString(), "versions", "v1.md")));
-        Assert.True(File.Exists(Path.Combine(_root, "board-v2", "cards", card.Id.ToString(), "versions", "v2.md")));
+        Assert.True(File.Exists(Path.Combine(_root, "board-v2", "cards", card.Id.ToString(), "versions", "v1.json")));
+        Assert.True(File.Exists(Path.Combine(_root, "board-v2", "cards", card.Id.ToString(), "versions", "v2.json")));
     }
 
     [Fact]
-    public void AddDescriptionVersion_GarbageIndexEntry_DoesNotThrow()
+    public void AddDescriptionVersion_GarbageVersionFile_DoesNotThrow()
     {
-        // Аудит 2026-12-23 #3: срез v.File[1..^3] предполагает формат «vN.md» —
-        // нестандартная запись в index.json (ручная правка) бросала
-        // ArgumentOutOfRangeException. Теперь: мусор → 0, нумерация продолжается
-        // от максимума валидных записей.
+        // Аудит 2026-12-23 #3 (адаптация под файловую схему #115): нестандартное имя
+        // файла версии не должно ронять нумерацию. Мусор → 0, номер продолжается
+        // от максимума валидных vN.json (индекса больше нет — источник правды папка).
         var card = _service.Create("Оригинал", Actors.Human);
-        var indexPath = Path.Combine(
-            _root, "board-v2", "cards", card.Id.ToString(), "versions", "index.json");
-        File.WriteAllText(indexPath, """
-            [
-              {"File":"x","Author":"a","Source":"manual","CreatedAt":"2026-12-23T00:00:00Z"},
-              {"File":"v3.md","Author":"a","Source":"manual","CreatedAt":"2026-12-23T00:00:00Z"}
-            ]
-            """);
+        var versionsDir = Path.Combine(
+            _root, "board-v2", "cards", card.Id.ToString(), "versions");
+        // Валидный «пропуск» v3 + мусор vfoo.json — как после ручной правки / стороннего инструмента.
+        File.WriteAllText(Path.Combine(versionsDir, "v3.json"),
+            """{"Content":"x","Author":"a","Source":"manual","CreatedAt":"2026-12-23T00:00:00Z"}""");
+        File.WriteAllText(Path.Combine(versionsDir, "vfoo.json"), "мусор");
 
         var version = _service.AddDescriptionVersion(card.Id, "Вариант", Actors.Human, "manual");
 
-        Assert.Equal("v4.md", version.File);
+        Assert.Equal("v4.json", version.File);
     }
 
     [Fact]
@@ -341,7 +355,7 @@ public class BoardV2Tests : IDisposable
         var card = _service.Create("Оригинал", Actors.Human);
         _service.AddDescriptionVersion(card.Id, "Вариант", Actors.Human, "manual", makeActive: true);
 
-        _service.SelectDescriptionVersion(card.Id, "v1.md", Actors.Human);
+        _service.SelectDescriptionVersion(card.Id, "v1.json", Actors.Human);
 
         Assert.Equal("Оригинал", _service.ReadActiveDescription(card.Id));
         Assert.Equal(2, _service.ListDescriptionVersions(card.Id).Count);
@@ -352,10 +366,10 @@ public class BoardV2Tests : IDisposable
     {
         var card = _service.Create("Оригинал", Actors.Human);
         _service.AddDescriptionVersion(card.Id, "Вариант", Actors.Human, "manual", makeActive: false);
-        _service.HideDescriptionVersion(card.Id, "v2.md", true, Actors.Human);
+        _service.HideDescriptionVersion(card.Id, "v2.json", true, Actors.Human);
 
         Assert.Throws<InvalidOperationException>(
-            () => _service.SelectDescriptionVersion(card.Id, "v2.md", Actors.Human));
+            () => _service.SelectDescriptionVersion(card.Id, "v2.json", Actors.Human));
     }
 
     [Fact]
@@ -479,7 +493,7 @@ public class BoardV2Tests : IDisposable
 
         // traversal не проходит: читается только базовое имя внутри versions/.
         Assert.Null(_service.ReadDescriptionVersion(card.Id, @"..\..\card.json"));
-        Assert.Equal("Вариант", _service.ReadDescriptionVersion(card.Id, "v2.md"));
+        Assert.Equal("Вариант", _service.ReadDescriptionVersion(card.Id, "v2.json"));
     }
 
     [Fact]

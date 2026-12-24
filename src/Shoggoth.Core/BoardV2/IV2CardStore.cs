@@ -38,13 +38,16 @@ public interface IV2CardStore
     string? ReadDescription(int id, string file);
 
     /// <summary>Создать файл версии описания. Если файл уже есть — исключение (версии не перезаписываются).</summary>
-    void WriteVersion(int id, string file, string text);
+    void WriteVersion(int id, string file, VersionFile version);
 
-    /// <summary>Индекс версий описания (`versions/index.json`).</summary>
-    IReadOnlyList<DescriptionVersion> ReadVersionIndex(int id);
+    /// <summary>Перезаписать метаданные существующей версии (контент не меняется) — для флага Hidden.</summary>
+    void UpdateVersion(int id, string file, VersionFile version);
 
-    /// <summary>Атомарно записать индекс версий.</summary>
-    void SaveVersionIndex(int id, IReadOnlyList<DescriptionVersion> versions);
+    /// <summary>Версия описания по имени файла или `null` (нет файла / битый JSON).</summary>
+    VersionFile? ReadVersion(int id, string file);
+
+    /// <summary>Имена файлов версий (`vN.json`) — источник правды о существовании версий.</summary>
+    IReadOnlyList<string> ListVersionFiles(int id);
 
     /// <summary>Записать файл вложения (`attachments/&lt;fileName&gt;`).</summary>
     void WriteAttachment(int id, string fileName, byte[] bytes);

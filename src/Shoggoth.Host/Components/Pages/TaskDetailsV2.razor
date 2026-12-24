@@ -41,7 +41,7 @@ else
                     <span class="muted">@(viewIndex + 1)/@versions.Count</span>
                     <button class="btn btn-xs" disabled="@(viewIndex >= versions.Count - 1)" title="Следующая версия" @onclick="NextVersion">→</button>
                     <button class="btn btn-xs" title="Реролл: перегенерировать этот вариант" @onclick="() => Beautify(true)">↻</button>
-                    @if (viewed is { } v && v.File != "v1.md")
+                    @if (viewed is { } v && v.File != "v1.json")
                     {
                         <button class="btn btn-xs btn-danger" title="Скрыть версию (первая версия не удаляется)" @onclick="HideViewed">✕</button>
                     }

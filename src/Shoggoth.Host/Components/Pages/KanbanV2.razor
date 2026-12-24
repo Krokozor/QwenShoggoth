@@ -364,7 +364,7 @@ else
         st.Viewed is { } viewed ? Board?.ReadDescriptionVersion(card.Id, viewed.File) ?? "" : Board?.ReadActiveDescription(card.Id) ?? "";
 
     private static bool CanHide(CardState st) =>
-        st.Viewed is { } v && v.File != "v1.md";
+        st.Viewed is { } v && v.File != "v1.json";
 
     private bool IsViewingCurrent(int id) =>
         expanded.TryGetValue(id, out var st)

@@ -68,7 +68,7 @@ public class BeautifyPayloadContractTests : IDisposable
     {
         var card = _service.Create("Версия один", Actors.Human);
         _service.AddDescriptionVersion(card.Id, "Версия два", Actors.Human, "beautify"); // v2 — активна
-        var job = Job(UiPayload(card.Id, "Иначе", reroll: true, baseVersion: "v1.md"));
+        var job = Job(UiPayload(card.Id, "Иначе", reroll: true, baseVersion: "v1.json"));
 
         var prompt = new V2KanbanBeautifyJobType(_service)
             .BuildPrompt(job, 0, job.Steps[0], "", new BackgroundJobTypeOptions());
@@ -86,8 +86,8 @@ public class BeautifyPayloadContractTests : IDisposable
         await new V2KanbanBeautifyJobType(_service)
             .ApplyAsync(job, "  Отредактированный текст  ", endpointId: "slot-1");
 
-        var active = Assert.Single(_service.ListDescriptionVersions(card.Id), v => v.File == "v2.md");
-        Assert.Equal("v2.md", _service.Find(card.Id)!.ActiveDescription);
+        var active = Assert.Single(_service.ListDescriptionVersions(card.Id), v => v.File == "v2.json");
+        Assert.Equal("v2.json", _service.Find(card.Id)!.ActiveDescription);
         Assert.Equal("Отредактированный текст", _service.ReadActiveDescription(card.Id));
         Assert.Equal("beautify", active.Source);
         Assert.Equal("slot-1", active.Author);
@@ -97,12 +97,12 @@ public class BeautifyPayloadContractTests : IDisposable
     public async Task UiCamelCasePayload_ApplyAsync_RerollSource()
     {
         var card = _service.Create("Оригинал", Actors.Human);
-        var job = Job(UiPayload(card.Id, "Иначе", reroll: true, baseVersion: "v1.md"));
+        var job = Job(UiPayload(card.Id, "Иначе", reroll: true, baseVersion: "v1.json"));
 
         await new V2KanbanBeautifyJobType(_service)
             .ApplyAsync(job, "Другой вариант", endpointId: "slot-2");
 
-        var version = Assert.Single(_service.ListDescriptionVersions(card.Id), v => v.File == "v2.md");
+        var version = Assert.Single(_service.ListDescriptionVersions(card.Id), v => v.File == "v2.json");
         Assert.Equal("reroll", version.Source);
     }
 
@@ -117,13 +117,13 @@ public class BeautifyPayloadContractTests : IDisposable
         var card = _service.Create("Короткая идея", Actors.Human);
         Assert.Empty(_service.ListBeautifyRequested());
 
-        _service.RequestBeautify(card.Id, new BeautifyRequest("Разверни", Reroll: true, "v1.md"));
+        _service.RequestBeautify(card.Id, new BeautifyRequest("Разверни", Reroll: true, "v1.json"));
 
         var requested = Assert.Single(_service.ListBeautifyRequested());
         Assert.Equal(card.Id, requested.Id);
         Assert.Equal("Разверни", requested.Beautify!.Instruction);
         Assert.True(requested.Beautify.Reroll);
-        Assert.Equal("v1.md", requested.Beautify.BaseVersion);
+        Assert.Equal("v1.json", requested.Beautify.BaseVersion);
     }
 
     [Fact]
@@ -190,14 +190,14 @@ public class BeautifyPayloadContractTests : IDisposable
             CardId = 3,
             Instruction = "Разверни",
             Reroll = true,
-            BaseVersion = "v2.md",
+            BaseVersion = "v2.json",
         }, DomainJson.Options);
 
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(3, doc.RootElement.GetProperty("cardId").GetInt32());
         Assert.Equal("Разверни", doc.RootElement.GetProperty("instruction").GetString());
         Assert.True(doc.RootElement.GetProperty("reroll").GetBoolean());
-        Assert.Equal("v2.md", doc.RootElement.GetProperty("baseVersion").GetString());
+        Assert.Equal("v2.json", doc.RootElement.GetProperty("baseVersion").GetString());
     }
 
     private BackgroundJobQueue Queue() => new();

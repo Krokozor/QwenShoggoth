@@ -348,7 +348,7 @@ UI — web (Blazor), многопользовательский доступ и�
   "Id": 42,
   "Status": "backlog",
   "Title": "Починить логин",
-  "ActiveDescription": "v2.md",
+  "ActiveDescription": "v2.json",
   "CreatedBy": "human",
   "CreatedAt": "...",
   "UpdatedAt": null,

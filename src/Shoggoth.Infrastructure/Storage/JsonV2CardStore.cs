@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Shoggoth.Core.BoardV2;
@@ -27,6 +28,15 @@ public sealed class JsonV2CardStore : IV2CardStore
         PropertyNameCaseInsensitive = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
+    };
+
+    /// <summary>Файлы версий: один JSON на генерацию. Кириллица не экранируется —
+    /// файл остаётся читаемым (UnsafeRelaxedJsonEscaping).</summary>
+    private static readonly JsonSerializerOptions VersionOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
     private readonly string _root;
@@ -249,46 +259,62 @@ public sealed class JsonV2CardStore : IV2CardStore
         return result;
     }
 
-    public string? ReadDescription(int id, string file) =>
-        File.Exists(Path.Combine(CardDir(id), "versions", file))
-            ? File.ReadAllText(Path.Combine(CardDir(id), "versions", file))
-            : null;
+    public string? ReadDescription(int id, string file) => ReadVersion(id, file)?.Content;
 
-    public void WriteVersion(int id, string file, string text)
+    public VersionFile? ReadVersion(int id, string file)
     {
-        var path = Path.Combine(CardDir(id), "versions", file);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        // CreateNew: версии не перезаписываются (KANBAN_V2.md §5).
-        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
-        using var writer = new StreamWriter(stream);
-        writer.Write(text);
-    }
-
-    public IReadOnlyList<DescriptionVersion> ReadVersionIndex(int id)
-    {
-        var path = Path.Combine(CardDir(id), "versions", "index.json");
+        var path = VersionPath(id, file);
         if (!File.Exists(path))
         {
-            return [];
+            return null;
         }
 
         try
         {
-            return JsonSerializer.Deserialize<List<DescriptionVersion>>(File.ReadAllText(path), JsonOptions) ?? [];
+            return JsonSerializer.Deserialize<VersionFile>(File.ReadAllText(path), VersionOptions);
         }
         catch (JsonException)
         {
-            return [];
+            return null; // Битый файл версии — не роняем чтение, отдаём null.
         }
     }
 
-    public void SaveVersionIndex(int id, IReadOnlyList<DescriptionVersion> versions)
+    public void WriteVersion(int id, string file, VersionFile version)
+    {
+        var path = VersionPath(id, file);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        // CreateNew: версии не перезаписываются (KANBAN_V2.md §5).
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+        using var writer = new StreamWriter(stream);
+        writer.Write(JsonSerializer.Serialize(version, VersionOptions));
+    }
+
+    public void UpdateVersion(int id, string file, VersionFile version)
+    {
+        var path = VersionPath(id, file);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        // Перезапись метаданных (флаг Hidden): контент тот же, это не новая версия.
+        AtomicFile.WriteAllText(path, JsonSerializer.Serialize(version, VersionOptions));
+    }
+
+    public IReadOnlyList<string> ListVersionFiles(int id)
     {
         var dir = Path.Combine(CardDir(id), "versions");
-        Directory.CreateDirectory(dir);
-        AtomicFile.WriteAllText(Path.Combine(dir, "index.json"),
-            JsonSerializer.Serialize(versions.ToList(), JsonOptions));
+        if (!Directory.Exists(dir))
+        {
+            return [];
+        }
+
+        return Directory.EnumerateFiles(dir, "v*.json")
+            .Select(Path.GetFileName)
+            .Where(name => name is not null)
+            .Select(name => name!)
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToList();
     }
+
+    private string VersionPath(int id, string file) =>
+        Path.Combine(CardDir(id), "versions", Path.GetFileName(file));
 
     private string AttachmentsDir(int id) => Path.Combine(CardDir(id), "attachments");
 
