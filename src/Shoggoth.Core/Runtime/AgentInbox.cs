@@ -35,6 +35,10 @@ public sealed class AgentInbox
     /// </summary>
     private readonly PinnedFilesService? _pinned;
 
+    /// <summary>#123: живой провайдер корня проекта — относительные пути пинов
+    /// резолвятся от него (per-agent WorkDir убрана). Null — папка не задана.</summary>
+    private readonly Func<string?>? _projectWorkDir;
+
     public AgentInbox(
         ConcurrentDictionary<AgentId, AgentSession> sessions,
         IAgentStore? store,
@@ -42,7 +46,8 @@ public sealed class AgentInbox
         AgentLinkTracker links,
         Action<AgentId> wake,
         Action raiseSessionsChanged,
-        PinnedFilesService? pinned = null)
+        PinnedFilesService? pinned = null,
+        Func<string?>? projectWorkDir = null)
     {
         _sessions = sessions;
         _store = store;
@@ -51,6 +56,7 @@ public sealed class AgentInbox
         _wake = wake;
         _raiseSessionsChanged = raiseSessionsChanged;
         _pinned = pinned;
+        _projectWorkDir = projectWorkDir;
     }
 
     /// <summary>Сессия по id или исключение (гонка «убили между проверкой и Send»).</summary>
@@ -196,7 +202,8 @@ public sealed class AgentInbox
 
     /// <summary>
     /// Путь пина для списка: абсолютный — как есть; относительный (пин_file
-    /// директора) — через WorkDir владельца пина, если сессия жива.
+    /// директора) — от корня проекта (#123: per-agent WorkDir убрана, у проекта
+    /// один корень).
     /// </summary>
     private string ResolvePinPath(PinnedFile pin)
     {
@@ -205,9 +212,8 @@ public sealed class AgentInbox
             return pin.Path;
         }
 
-        if (pin.AgentId is { } ownerId
-            && _sessions.TryGetValue(new AgentId(ownerId), out var owner)
-            && owner.WorkDir is { } workDir)
+        var workDir = _projectWorkDir?.Invoke();
+        if (workDir is not null)
         {
             try
             {

@@ -83,7 +83,13 @@ public sealed class LoadImageTool : ITool
                 "Загрузите частями.");
         }
 
-        var staged = new List<string>();
+        // #123: снимок корня на старте вызова. Сначала резолвим и валидируем
+        // ВСЕ пути (проход 1), потом сверяем корень, потом стейджим (проход 2)
+        // — иначе корень может уехать посреди цикла и стейджились бы картинки
+        // из двух разных папок, а агент бы этого не заметил.
+        var root = context.CaptureRoot();
+
+        var toStage = new List<(string OriginalPath, string FullPath, string Name)>();
         var errors = new List<string>();
 
         foreach (var path in args.Paths)
@@ -121,14 +127,28 @@ public sealed class LoadImageTool : ITool
                 continue;
             }
 
+            toStage.Add((path, fullPath, Path.GetFileName(fullPath)));
+        }
+
+        // #123: корень уехал во время резолва/валидации — ничего не стейджим,
+        // честный отказ (агент повторит от нового корня).
+        var mismatch = context.RootMismatch(root);
+        if (mismatch is not null)
+        {
+            return Task.FromResult(context.Fail(mismatch));
+        }
+
+        var staged = new List<string>();
+        foreach (var (originalPath, fullPath, name) in toStage)
+        {
             var attachment = context.StageImage(fullPath);
             if (attachment is null)
             {
-                errors.Add($"{path}: не удалось стейджить (копия в uploads/)");
+                errors.Add($"{originalPath}: не удалось стейджить (копия в uploads/)");
                 continue;
             }
 
-            staged.Add(Path.GetFileName(fullPath));
+            staged.Add(name);
         }
 
         if (staged.Count == 0)

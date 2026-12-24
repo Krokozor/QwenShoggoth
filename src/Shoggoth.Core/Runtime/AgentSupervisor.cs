@@ -117,10 +117,6 @@ public sealed class AgentSession
         }
     }
 
-    /// <summary>Рабочая директория агента (set_workdir или явный путь из задания);
-    /// null — не задана. харнесс не создаёт её автоматически.</summary>
-    public string? WorkDir { get; set; }
-
     /// <summary>
     /// Оверрайд усилия размышления для этой сессии (QP: комбо у ввода).
     /// Null — берётся из профиля. Персистится в state.json.
@@ -368,6 +364,14 @@ public sealed class AgentSupervisor
     private readonly Func<string?>? _projectWorkDir;
 
     /// <summary>
+    /// #123: текущий корень проекта — единственная рабочая папка для всех
+    /// агентов. Null — папка не задана. Используется AgentFileService (обзор
+    /// файлов в UI) и AgentInbox (резолв пинов) вместо убранной per-agent
+    /// WorkDir. Живой провайдер — смена корня видна сразу.
+    /// </summary>
+    public string? GetProjectWorkDir() => _projectWorkDir?.Invoke();
+
+    /// <summary>
     /// Цель Roslyn-диагностики (ROSLYN.md волна 4): per-agent трек C#-проекта
     /// либо домашний солюшен. AgentLoop резолвит её на батч .cs-правок. Null —
     /// диагностика только по домашнему солюшену (прежнее поведение).
@@ -485,7 +489,7 @@ public sealed class AgentSupervisor
         _inbox = new AgentInbox(
             _sessions, store, events, Links, Wake,
             () => SafeEvents.Invoke(SessionsChanged, OnEventError),
-            pinnedFiles);
+            pinnedFiles, _projectWorkDir);
 
         // Финальный текст хода: сессии и пробуждение — через делегаты,
         // Attention читается через провайдер (хост ставит его позже).
@@ -1504,6 +1508,10 @@ public sealed class AgentSupervisor
             // Снимок полок на момент сборки промпта: если за время аренды слота они
             // изменились (смена сервера сняла staged-полки), части пересобираются ниже.
             var shelvesAtPrompt = session.ActiveShelves.ToArray();
+            // #121: снимок корня проекта на момент сборки промпта — если за время
+            // аренды слота корень сменился (директор/юзер вызвал set_project_workdir),
+            // промпт пересобирается ниже (тот же паттерн, что у полок).
+            var workDirAtPrompt = _projectWorkDir?.Invoke();
             var limits = session.Profile.Limits;
             var advertised = McpToolSearch.ForTurn(session.Profile, _tools, tools)?.Tools ?? tools;
             var imageEstimate = _multimodal?.ImageTokenEstimate ?? MultimodalOptions.DefaultImageTokenEstimate;
@@ -1529,12 +1537,14 @@ public sealed class AgentSupervisor
             turnLease = await _leases.AcquireWithRetryAsync(
                 session, requirements, strategy, skipBusy, retryPolicy, linkedCts.Token);
 
-            // TOOL_SHELVES (issue #133): смена сервера при аренде снимает staged-
-            // полки (TurnLeaseAcquirer.RecordServerFallback → FlushPending). Части
-            // промпта собраны ДО аренды — если полки изменились, пересобираем
-            // tools/каталог/промпт из актуальной сессии, иначе первый запрос на
-            // новый сервер нёс бы схемы снятой полки (гейт исполнения отклонил бы).
-            if (!session.ActiveShelves.SequenceEqual(shelvesAtPrompt))
+            // TOOL_SHELVES (issue #133) + #121: смена сервера при аренде снимает
+            // staged-полки, а директор/юзер мог сменить корень проекта. Части промпта
+            // собраны ДО аренды — если полки или корень изменились, пересобираем
+            // tools/каталог/промпт из актуального состояния, иначе первый запрос нёс бы
+            // устаревшие схемы полок или устаревший «Корень проекта».
+            var workDirNow = _projectWorkDir?.Invoke();
+            if (!session.ActiveShelves.SequenceEqual(shelvesAtPrompt)
+                || !string.Equals(workDirNow, workDirAtPrompt, StringComparison.Ordinal))
             {
                 (tools, gatewayCatalog, systemPrompt) = BuildTurnPrompt();
             }
@@ -2398,11 +2408,6 @@ public sealed class AgentSupervisor
                     _store.SaveInbox(record.Id, session.Inbox.ToList());
             }
 
-            // Рабочая директория восстанавливается из record (set_workdir или
-            // явный путь). харнесс не создаёт её автоматически — git не автоматизируется.
-            var directory = record.WorkDir;
-            session.WorkDir = Directory.Exists(directory) ? directory : null;
-
             // Порядок спавна восстанавливается из record (W3-5): иначе после
             // рестарта у всех сессий SpawnOrder == 0 и переизбрание директора
             // (ReelectDirector) становится недетерминированным.
@@ -2698,48 +2703,6 @@ public sealed class AgentSupervisor
     }
 
     /// <summary>
-    /// Смена рабочей директории агента (cwd для shell/git-тулз). Пин директора:
-    /// перекрывает worktree задачи и дефолтную папку хоста. Путь должен существовать
-    /// (иначе тулзы всё равно упадут). Write-through в state.json + домен-событие.
-    /// Возвращает false, если агент не найден.
-    /// </summary>
-    public bool SetWorkDir(AgentId id, string workDir)
-    {
-        if (!_sessions.TryGetValue(id, out var session))
-        {
-            return false;
-        }
-
-        if (string.IsNullOrWhiteSpace(workDir))
-        {
-            throw new InvalidOperationException("workDir не может быть пустым");
-        }
-
-        var full = Path.GetFullPath(workDir);
-        if (!Directory.Exists(full))
-        {
-            throw new InvalidOperationException(
-                $"Рабочая директория не существует: {full}");
-        }
-
-        lock (session)
-        {
-            session.WorkDir = full;
-            _store?.SaveState(ToRecord(session));
-        }
-        SafeEvents.Invoke(SessionsChanged, OnEventError);
-        _events.Append(new DomainEvent
-        {
-            Type = DomainEventTypes.AgentWorkDirSet,
-            PayloadJson = JsonSerializer.Serialize(
-                new { agent = id.Value, workDir = full },
-                DomainJson.Options),
-            Actor = Actors.System,
-        });
-        return true;
-    }
-
-    /// <summary>
     /// Тогл «кому уходит конечный ответ» (DIRECTOR_PROTOCOL, волна 2): true —
     /// на юзер-ходах финальный текст остаётся в чате (юзер принимает роль
     /// принимающего), false (default) — уходит спавнеру. Влияет только на
@@ -2822,7 +2785,7 @@ public sealed class AgentSupervisor
             ? $"## Корень проекта\n{projectWorkDir}\n\n" +
               "Папка проекта вот тут — это корень проекта, здесь мы херачим. " +
               "Относительные пути файловых тулз резолвятся от этого корня, shell " +
-              "работает из него. Своя директория на этот ход — set_workdir."
+              "работает из него. Нужна другая папка — укажи абсолютный путь."
             : string.Empty;
         var parts = new List<string>();
         if (!string.IsNullOrWhiteSpace(basePrompt))
@@ -2971,12 +2934,13 @@ public sealed class AgentSupervisor
             // Профиль агента — для фильтрации описаний тулз по политике доступа
             // (activate_shelf/индекс полок, issue #135).
             Profile = session.Profile,
-            // WorkDir агента: явный set_workdir (worktree задачи либо пин
-            // директора) важнее; иначе — папка проекта по умолчанию (PROJECTS.md
-            // «Рабочая папка»: «работаем тут»). Ни того, ни другого нет → null:
+            // WorkDir агента = корень проекта (PROJECTS.md «Рабочая папка»:
+            // «работаем тут»). Индивидуальная папка агента убрана (#123): у
+            // проекта один корень. Живой резолвер (#123): смена корня посреди
+            // хода действует немедленно, без снапшота на ход. Нет корня → null:
             // тулзы отвечают «нет рабочей директории». Фолбэка в корень харнесса
             // нет: молчаливая подстановка чужой папки запрещена (урок KANBAN_V2 §471).
-            WorkDir = session.WorkDir ?? _projectWorkDir?.Invoke(),
+            WorkDirResolver = _projectWorkDir,
             // Артефакты и пути данных агента (автокаппинг вывода, detach-логи).
             // Null без стора — тесты/прямой запуск цикла.
             SaveAttachment = _store is null
@@ -3207,6 +3171,28 @@ public sealed class AgentSupervisor
             {
                 // Не роняем shutdown из-за одного агента.
                 Console.Error.WriteLine($"[supervisor] flush history failed for {session.Agent.Id}: {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Принудительное сохранение состояния (state.json) всех агентов — страховка
+    /// «на всякий случай» на выключение: всё, что менялось с последнего SaveState
+    /// (семплер-оверрайд, полки, пины сервера и т.п.), ложится на диск. Вызывается
+    /// из ApplicationStopping вместе с <see cref="FlushAllHistory"/>.
+    /// </summary>
+    public void FlushAllState()
+    {
+        foreach (var session in _sessions.Values)
+        {
+            try
+            {
+                _store?.SaveState(ToRecord(session));
+            }
+            catch (Exception ex)
+            {
+                // Не роняем shutdown из-за одного агента.
+                Console.Error.WriteLine($"[supervisor] flush state failed for {session.Agent.Id}: {ex.Message}");
             }
         }
     }

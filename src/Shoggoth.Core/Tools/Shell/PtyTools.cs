@@ -77,7 +77,11 @@ public sealed class PtyStartTool : ITool
             return "Error: command обязателен";
         }
 
-        if (context.WorkDir is null)
+        // #123: снимок корня на старте вызова — null-проверка, сверка перед
+        // стартом и cwd pty идут от него (корень не может уехать между проверкой
+        // и стартом: pty не ушёл бы в чужую папку или в null).
+        var root = context.CaptureRoot();
+        if (root is null)
         {
             return "Error: у агента нет рабочей директории (назначь задачу)";
         }
@@ -101,11 +105,18 @@ public sealed class PtyStartTool : ITool
         var logPath = context.ResolveAgentPath(
             $"detach/pty_{DateTime.UtcNow:yyyyMMdd-HHmmss}_{Guid.NewGuid().ToString("N")[..8]}.log");
 
+        // #123: корень уехал до старта — pty не запускаем, честный отказ.
+        var mismatch = context.RootMismatch(root);
+        if (mismatch is not null)
+        {
+            return context.Fail(mismatch);
+        }
+
         int pid;
         try
         {
             (pid, logPath) = await _pty.StartAsync(
-                commandLine, context.WorkDir, logPath, context.AgentId, cancellationToken);
+                commandLine, root, logPath, context.AgentId, cancellationToken);
         }
         catch (Exception ex)
         {

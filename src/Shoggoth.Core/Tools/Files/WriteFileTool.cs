@@ -26,6 +26,9 @@ public sealed class WriteFileTool : ITool
         ToolContext context,
         CancellationToken cancellationToken = default)
     {
+        // #123: ловля гонки — корень на старте вызова; перед записью сверяем.
+        // Сменился → ничего не пишем, честный отказ (агент повторит от нового корня).
+        var root = context.CaptureRoot();
         using var document = ToolArguments.Parse(argumentsJson);
         var path = ToolArguments.GetString(document, "path");
         var (fullPath, error) = ToolPaths.Resolve(context, path);
@@ -45,6 +48,14 @@ public sealed class WriteFileTool : ITool
         }
 
         var content = contentValue.GetString() ?? string.Empty;
+
+        // #123: корень ушёл во время вызова — не делаем ничего (даже директорию
+        // не создаём), честный отказ. Агент повторит операцию от нового корня.
+        var mismatch = context.RootMismatch(root);
+        if (mismatch is not null)
+        {
+            return context.Fail(mismatch);
+        }
 
         var directory = Path.GetDirectoryName(fullPath);
         if (!string.IsNullOrEmpty(directory))

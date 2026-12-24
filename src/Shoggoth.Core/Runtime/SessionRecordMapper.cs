@@ -18,7 +18,6 @@ internal static class SessionRecordMapper
         Persistent = session.Agent.Persistent,
         ServerPreference = session.Agent.ServerPreference,
         SoftServerPreference = session.Agent.SoftServerPreference,
-        WorkDir = session.WorkDir,
         SlotPriority = session.Agent.SlotPriority,
         ReasoningEffortOverride = session.ReasoningEffortOverride,
         SamplingOverride = session.SamplingOverride,

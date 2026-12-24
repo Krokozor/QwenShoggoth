@@ -87,33 +87,11 @@ public class AgentSupervisorTests : IDisposable
     }
 
     [Fact]
-    public void CreateToolContext_ExplicitWorkDir_BeatsProjectDefault()
+    public void CreateToolContext_NoProjectWorkDir_Null()
     {
-        // Явный set_workdir важнее папки проекта (своя директория на ход).
-        var projectDir = Path.Combine(_root, "project");
-        Directory.CreateDirectory(projectDir);
-        var explicitDir = Path.Combine(_root, "explicit");
-        Directory.CreateDirectory(explicitDir);
-        var slots = new SlotManager(
-            [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
-            _ => _llm);
-        var supervisor = new AgentSupervisor(_tools, _events, slots,
-            projectWorkDir: () => projectDir);
-        supervisor.RegisterProfile(new AgentProfile { Id = "worker", Name = "Worker" });
-
-        var agentId = supervisor.Spawn("worker", "W");
-        Assert.True(supervisor.SetWorkDir(agentId, explicitDir));
-        var session = supervisor.GetSession(agentId);
-        var context = supervisor.CreateToolContext(session);
-
-        Assert.Equal(Path.GetFullPath(explicitDir), context.WorkDir);
-    }
-
-    [Fact]
-    public void CreateToolContext_NoProjectWorkDir_NoExplicitWorkDir_Null()
-    {
-        // Ни папки проекта, ни явного set_workdir → null: тулзы отвечают «нет
-        // рабочей директории» (молчаливого фолбэка в корень харнесса нет).
+        // Корня проекта нет → null: тулзы отвечают «нет рабочей директории»
+        // (молчаливого фолбэка в корень харнесса нет). #123: per-agent WorkDir
+        // убрана, единственный источник — корень проекта.
         var slots = new SlotManager(
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => _llm);
@@ -125,6 +103,39 @@ public class AgentSupervisorTests : IDisposable
         var context = supervisor.CreateToolContext(session);
 
         Assert.Null(context.WorkDir);
+    }
+
+    [Fact]
+    public async Task RunTurn_ProjectRootChangedDuringLease_PromptRebuiltWithNewRoot()
+    {
+        // #121: корень проекта сменился во время аренды слота (после сборки
+        // промпта, при создании LLM-клиента для аренды — воспроизведение issue
+        // #121). Промпт пересобирается после аренды, поэтому первый запрос к
+        // модели несёт НОВЫЙ корень, а не старый: иначе модель получила бы
+        // «корень = A», тогда как тулзы резолвят от B (промпт врал бы о мире).
+        var dirA = Path.Combine(_root, "root-a");
+        var dirB = Path.Combine(_root, "root-b");
+        Directory.CreateDirectory(dirA);
+        Directory.CreateDirectory(dirB);
+        var current = dirA;
+
+        var slots = new SlotManager(
+            [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
+            // Фабрика клиента аренды вызывается внутри AcquireWithRetryAsync —
+            // здесь корень «уезжает» с A на B.
+            _ => { current = dirB; return _llm; });
+        var supervisor = new AgentSupervisor(_tools, _events, slots,
+            projectWorkDir: () => current);
+        supervisor.RegisterProfile(new AgentProfile { Id = "worker", Name = "Worker", SystemPrompt = "x" });
+        var id = supervisor.Spawn("worker", "W");
+        _llm.EnqueueText("ok");
+
+        await supervisor.RunTurnAsync(id);
+
+        var systemPrompt = Assert.Single(_llm.Requests).Messages[0].Content;
+        Assert.Contains("Корень проекта", systemPrompt);
+        Assert.Contains(dirB, systemPrompt);       // новый корень в промпте
+        Assert.DoesNotContain(dirA, systemPrompt); // старого корня нет
     }
 
     [Fact]

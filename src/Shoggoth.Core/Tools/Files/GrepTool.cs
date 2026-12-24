@@ -45,7 +45,10 @@ public sealed class GrepTool : ITool
             return context.Fail("Error: обязателен pattern");
         }
 
-        if (context.WorkDir is null)
+        // #123: снимок корня на старте вызова — и null-проверка, и обход идут
+        // от него (иначе корень может уехать между проверкой и Enumerate).
+        var root = context.CaptureRoot();
+        if (root is null)
         {
             return context.Fail(ToolPaths.NoWorkDir);
         }
@@ -68,7 +71,7 @@ public sealed class GrepTool : ITool
         var previewCount = 0;
         var truncated = false;
 
-        foreach (var path in ProjectFiles.Enumerate(context.WorkDir, include))
+        foreach (var path in ProjectFiles.Enumerate(root, include))
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -117,15 +120,15 @@ public sealed class GrepTool : ITool
                 }
 
                 matchCount++;
-                var relative = ToolPaths.Display(context, path);
+                var display = ToolPaths.Display(context, path);
 
                 // Полный список — в артефакт, но с капом памяти (W5-5): паттерн
                 // вида «e» по большому дереву — это сотни МБ в StringBuilder.
                 if (!fullTruncated)
                 {
-                    if (fullResults.Length + relative.Length + lines[i].Length + 8 <= MaxFullResultsChars)
+                    if (fullResults.Length + display.Length + lines[i].Length + 8 <= MaxFullResultsChars)
                     {
-                        fullResults.Append(relative).Append(':').Append(i + 1).Append(": ")
+                        fullResults.Append(display).Append(':').Append(i + 1).Append(": ")
                             .Append(lines[i].Trim()).Append('\n');
                     }
                     else
@@ -144,7 +147,7 @@ public sealed class GrepTool : ITool
                         builder.Append('\n');
                     }
 
-                    builder.Append(relative).Append(':').Append(i + 1).Append(": ")
+                    builder.Append(display).Append(':').Append(i + 1).Append(": ")
                         .Append(TrimLine(lines[i], limits.MaxLineChars));
                 }
                 else
@@ -152,6 +155,13 @@ public sealed class GrepTool : ITool
                     truncated = true;
                 }
             }
+        }
+
+        // #123: корень ушёл во время обхода — не отдаём результаты от старого корня.
+        var mismatch = context.RootMismatch(root);
+        if (mismatch is not null)
+        {
+            return context.Fail(mismatch);
         }
 
         if (matchCount == 0)

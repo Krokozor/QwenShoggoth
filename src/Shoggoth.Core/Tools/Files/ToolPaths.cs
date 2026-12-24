@@ -31,12 +31,15 @@ public static class ToolPaths
             return (Path.GetFullPath(argumentPath), null);
         }
 
-        if (context.WorkDir is null)
+        // #123: WorkDir живой — читаем один раз, чтобы null-проверка и корень
+        // не разъехались, если смена корня попадёт внутрь вызова.
+        var workDir = context.WorkDir;
+        if (workDir is null)
         {
             return (null, NoWorkDir);
         }
 
-        var root = NormalizeRoot(Path.GetFullPath(context.WorkDir));
+        var root = NormalizeRoot(Path.GetFullPath(workDir));
         var full = Path.GetFullPath(Path.Combine(root, argumentPath));
         if (!InsideRoot(full, root))
         {
@@ -46,26 +49,14 @@ public static class ToolPaths
         return (full, null);
     }
 
-    /// <summary>Путь для вывода: относительный от WorkDir, если внутри; иначе абсолютный.</summary>
-    public static string Display(ToolContext context, string fullPath)
-    {
-        if (context.WorkDir is not null)
-        {
-            var root = NormalizeRoot(Path.GetFullPath(context.WorkDir));
-            var full = Path.GetFullPath(fullPath);
-            if (InsideRoot(full, root))
-            {
-                // Drive-root («C:») — не валидная база для GetRelativePath
-                // (это «текущая директория диска C»), восстанавливаем сепаратор.
-                var baseDir = root.Length == 2 && root[1] == ':'
-                    ? root + Path.DirectorySeparatorChar
-                    : root;
-                return Path.GetRelativePath(baseDir, full);
-            }
-        }
-
-        return fullPath;
-    }
+    /// <summary>
+    /// Путь для вывода: всегда абсолютный (#121). Агент сам валидирует «туда ли
+    /// я написал» — относительный путь от WorkDir прятал смену корня проекта
+    /// посреди хода (промпт говорит A, файл лёг в B, агент видит «file.txt» и
+    /// не замечает подмены). Полный путь делает расхождение видимым.
+    /// </summary>
+    public static string Display(ToolContext context, string fullPath) =>
+        Path.GetFullPath(fullPath);
 
     /// <summary>Путь внутри корня (корень включительно), с учётом разделителей.</summary>
     private static bool InsideRoot(string full, string root)

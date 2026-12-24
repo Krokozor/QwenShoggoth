@@ -45,14 +45,6 @@ public sealed class AgentStateRecord
     public List<string>? EffectiveServerPreference =>
         ServerPreference ?? (ServerId is { } legacy ? [legacy] : null);
 
-    /// <summary>
-    /// Рабочая директория агента (cwd для shell/файловых тулз). Задаётся явно
-    /// (set_workdir) или путём из задания. Null — рабочей директории нет, и
-    /// тулзы ответят «нет рабочей директории» (харнесс не создаёт её сам).
-    /// Write-through в state.json.
-    /// </summary>
-    public string? WorkDir { get; set; }
-
     /// <summary>Приоритет внутри слота (восстанавливается при рестарте, §5.2).</summary>
     public int SlotPriority { get; set; }
 

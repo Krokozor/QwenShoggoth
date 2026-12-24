@@ -47,6 +47,9 @@ public sealed class EditFileTool : ITool
         ToolContext context,
         CancellationToken cancellationToken = default)
     {
+        // #123: ловля гонки — корень на старте вызова; сверяем после чтения
+        // файла (до любой записи). Сменился → ничего не пишем, честный отказ.
+        var root = context.CaptureRoot();
         using var document = ToolArguments.Parse(argumentsJson);
         var path = ToolArguments.GetString(document, "path");
         var (fullPath, error) = ToolPaths.Resolve(context, path);
@@ -89,6 +92,13 @@ public sealed class EditFileTool : ITool
         var (encoding, headerLength) = DetectEncoding(bytes);
         var content = encoding.GetString(bytes, headerLength, bytes.Length - headerLength);
         var display = ToolPaths.Display(context, fullPath);
+
+        // #123: корень ушёл во время вызова — не пишем в старую папку.
+        var mismatch = context.RootMismatch(root);
+        if (mismatch is not null)
+        {
+            return context.Fail(mismatch);
+        }
 
         var matches = CountOccurrences(content, oldString);
         if (matches == 1)

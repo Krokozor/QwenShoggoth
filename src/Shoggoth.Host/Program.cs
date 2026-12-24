@@ -793,7 +793,11 @@ builder.Services.AddSingleton<ProjectRegistry>(sp =>
         projectStore,
         project => Factory(
             project, slots, shellService, ptyService, detachedManager, rebuildService,
-            mcpManager));
+            mcpManager))
+    {
+        // #122: сбой записи project.json → красное сообщение на доске.
+        Notifications = sp.GetRequiredService<NotificationService>(),
+    };
 });
 
 // LiveHub следует за активным проектом (PROJECTS.md волна 2).
@@ -977,23 +981,11 @@ var projects = app.Services.GetRequiredService<ProjectRegistry>();
 projectsRef = projects;
 projectsHolder = projects;
 
-// T-12: сохранение истории агентов перед graceful shutdown (rebuild/рестарт).
-// Без этого последние сообщения теряются, так как finally-блоки RunTurnAsync
-// не успевают выполниться при принудительной остановке.
-app.Lifetime.ApplicationStopping.Register(() =>
-{
-    foreach (var container in projects.Containers)
-    {
-        try
-        {
-            container.Supervisor.FlushAllHistory();
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"[supervisor] сбой сохранения истории: {ex.Message}");
-        }
-    }
-});
+// Унифицированный персист на выключение (T-12 + #122): метаданные проектов +
+// состояние и история агентов. Без этого последние данные теряются, так как
+// finally-блоки RunTurnAsync не успевают выполниться при принудительной
+// остановке. FlushAll — best-effort (сбой логируется, не бросается).
+app.Lifetime.ApplicationStopping.Register(() => projects.FlushAll());
 
 // BROWSER.md §4.4: резолв «помойки» агента (downloads/) для перехвата
 // скачиваний — через реестр (паттерн detachedManager.ResolveRecordsPath ниже).

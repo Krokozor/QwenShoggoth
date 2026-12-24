@@ -104,7 +104,7 @@ public class AgentFileServiceTests : IDisposable
 {
     private readonly string _root =
         Path.Combine(Path.GetTempPath(), $"shoggoth-files-{Guid.NewGuid():N}");
-    private readonly string _workDir;
+    private string _workDir; // #123: корень проекта (мутабельно — drive-root тест)
     private readonly string _dataRoot;
     private readonly AgentSupervisor _supervisor;
     private readonly AgentFileService _files;
@@ -127,7 +127,8 @@ public class AgentFileServiceTests : IDisposable
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => new ScriptedLlmClient());
         _supervisor = new AgentSupervisor(
-            new InMemoryToolRegistry(), events, slots, new FileAgentStore(store));
+            new InMemoryToolRegistry(), events, slots, new FileAgentStore(store),
+            projectWorkDir: () => _workDir);
         _supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",
@@ -135,7 +136,6 @@ public class AgentFileServiceTests : IDisposable
             SystemPrompt = "x",
         });
         _agentId = _supervisor.Spawn("worker", "W");
-        _supervisor.GetSession(_agentId).WorkDir = _workDir;
         _files = new AgentFileService(_supervisor, new FileAgentStore(store));
         _dataRoot = Path.Combine(_root, "data", "agents", _agentId.Value);
     }
@@ -205,7 +205,7 @@ public class AgentFileServiceTests : IDisposable
 
         try
         {
-            _supervisor.GetSession(_agentId).WorkDir = driveRoot;
+            _workDir = driveRoot;
             var (ok, content, error) = _files.Read(_agentId, Path.GetFileName(probe));
             Assert.True(ok, error);
             Assert.Equal("корень диска", content);
@@ -229,11 +229,23 @@ public class AgentFileServiceTests : IDisposable
     }
 
     [Fact]
-    public void ResolveRoot_NoWorkDir_Null()
+    public void ResolveRoot_NoProjectRoot_Null()
     {
-        var id = _supervisor.Spawn("worker", "БезDir");
-        Assert.Null(_files.ResolveRoot(id));
-        Assert.Empty(_files.List(id));
+        // #123: per-agent WorkDir убрана, единственный источник корня — папка
+        // проекта. У проекта нет папки → ResolveRoot null, список файлов пуст
+        // (молчаливого фолбэка в корень харнесса нет — урок KANBAN_V2 §471).
+        var jsonStore = new JsonFileStore(Path.Combine(_root, "data-noroot"));
+        var agentStore = new FileAgentStore(jsonStore);
+        var slots = new SlotManager(
+            [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
+            _ => new ScriptedLlmClient());
+        var supervisor = new AgentSupervisor(
+            new InMemoryToolRegistry(), new FileEventLog(jsonStore), slots, agentStore);
+        supervisor.RegisterProfile(new AgentProfile { Id = "worker", Name = "Worker", SystemPrompt = "x" });
+        var id = supervisor.Spawn("worker", "БезКорня");
+        var files = new AgentFileService(supervisor, agentStore);
+        Assert.Null(files.ResolveRoot(id));
+        Assert.Empty(files.List(id));
     }
 
     // — ReadDataFile: логи detach-процессов (страница «Процессы») —

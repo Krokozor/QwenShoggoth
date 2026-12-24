@@ -657,18 +657,19 @@ public sealed class TaskTodoV2Tool(V2KanbanService kanban) : ITool
 
 /// <summary>
 /// Задать корень проекта (PROJECTS.md «Рабочая папка»): папка, где команда
-/// «херачит». Директор указывает её один раз — все агенты проекта видят её в
-/// системном промпте и работают вокруг неё по умолчанию (явный set_workdir
-/// агента важнее). Путь должен существовать (тулза папки не создаёт). Пустая
-/// строка снимает папку. Резолвит проект агента через late-bound реестр,
-/// единственный писатель — ProjectRegistry.SetWorkDir.
+/// «херачит». Директор указывает её один раз — все агенты проекта используют её
+/// как рабочую директорию (#123: per-agent WorkDir убрана, смена действует
+/// немедленно). Путь должен существовать (тулза папки не создаёт). Пустая строка
+/// снимает папку. Резолвит проект агента через late-bound реестр, единственный
+/// писатель — ProjectRegistry.SetWorkDir. Только директор.
 /// </summary>
 [Tool(ToolNames.SetProjectWorkDir,
     "Set the project's root folder — where the team works. The folder must already " +
-    "exist (this tool does not create it). Every agent of the project sees it in its " +
-    "system prompt and uses it as its working directory by default (an agent's own " +
-    "set_workdir takes precedence). Pass an empty string to clear the project folder. " +
-    "Use when the project's code lives in a specific folder and the team should work there.")]
+    "exist (this tool does not create it). Every agent of the project uses it as its " +
+    "working directory: relative paths and shell resolve from it, and the change takes " +
+    "effect immediately (no wait for the next turn). Pass an empty string to clear the " +
+    "project folder. Director-only. Use when the project's code lives in a specific " +
+    "folder and the team should work there.")]
 public sealed class SetProjectWorkDirTool(Func<AgentId, string, bool>? setProjectWorkDir) : ITool
 {
     public sealed class Args
@@ -681,6 +682,12 @@ public sealed class SetProjectWorkDirTool(Func<AgentId, string, bool>? setProjec
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
     {
+        // #123: движение корнем проекта — стратегическая операция, только директор.
+        if (context.Profile?.EffectiveRole != AgentRole.Director)
+        {
+            return Task.FromResult("Error: only the director can change the project root.");
+        }
+
         if (setProjectWorkDir is null)
         {
             return Task.FromResult("Error: project folder is not available in this context.");
@@ -692,15 +699,34 @@ public sealed class SetProjectWorkDirTool(Func<AgentId, string, bool>? setProjec
             var args = ToolBinding.Bind<Args>(document);
             var path = args.Path ?? string.Empty;
 
+            // No-op: корень уже этот — ничего не меняем и честно говорим модели
+            // «мы уже тут». Директор мог залупиться и поставить ту же папку —
+            // модель не должна думать, что что-то сдвинулось. Сравнение от
+            // нормализованных путей (как в ProjectRegistry.SetWorkDir).
+            var comparison = OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            var normalized = string.IsNullOrWhiteSpace(path) ? null : Path.GetFullPath(path.Trim());
+            var currentRoot = context.WorkDir;
+            var normalizedCurrent = string.IsNullOrWhiteSpace(currentRoot) ? null : Path.GetFullPath(currentRoot);
+            if (string.Equals(normalized, normalizedCurrent, comparison))
+            {
+                return Task.FromResult(normalized is null
+                    ? "Project folder is already cleared — nothing to do."
+                    : $"Project root is already set to: {normalized} — nothing changed, we're already here.");
+            }
+
             if (!setProjectWorkDir(context.AgentId, path))
             {
                 return Task.FromResult("Error: project not found for this agent.");
             }
 
             return Task.FromResult(string.IsNullOrWhiteSpace(path)
-                ? "Project folder cleared — agents no longer have a default working directory."
-                : $"Project root folder set to: {path}. All project agents see it in their " +
-                  "prompt and work around it by default (relative paths and shell resolve from it).");
+                ? "Project folder cleared — agents no longer have a working directory; " +
+                  "relative paths will fail until a new root is set."
+                : $"Project root folder set to: {path}. All project agents use it as their " +
+                  "working directory immediately — relative paths and shell resolve from it " +
+                  "(no wait for the next turn).");
         }
         catch (InvalidOperationException ex)
         {

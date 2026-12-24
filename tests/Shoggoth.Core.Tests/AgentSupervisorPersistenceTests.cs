@@ -225,6 +225,28 @@ public class AgentSupervisorPersistenceTests : IDisposable
     }
 
     [Fact]
+    public void FlushAllState_PersistsUnsavedSessionState()
+    {
+        // #122 / shutdown: state.json обычно пишется на каждое изменение, но
+        // FlushAllState — страховка «на всякий случай» на выключение: персистит
+        // состояние в памяти, ещё не легшее на диск (оверрайд, выставленный
+        // прямо перед остановкой).
+        var supervisor = CreateSupervisor();
+        var id = supervisor.Spawn("worker", "Worker-1");
+        var session = supervisor.GetSession(id);
+
+        // Меняем состояние напрямую (в обход авто-SaveState) — на диске пока null.
+        session.ReasoningEffortOverride = "high";
+
+        supervisor.FlushAllState();
+
+        // «рестарт»: новый супервайзер на том же сторе читает слитое состояние.
+        var restarted = CreateSupervisor();
+        restarted.RestoreSessions();
+        Assert.Equal("high", restarted.GetSession(id).ReasoningEffortOverride);
+    }
+
+    [Fact]
     public void RestoreSessions_RepairUnclosedToolCalls_AppendsSyntheticResponses()
     {
         // #144: история, прерванная внутри инструмента (FlushAllHistory во время

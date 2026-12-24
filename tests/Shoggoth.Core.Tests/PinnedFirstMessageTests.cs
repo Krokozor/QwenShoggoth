@@ -25,6 +25,9 @@ public class PinnedFirstMessageTests : IDisposable
     private readonly PinnedFilesService _pinned;
     private readonly ScriptedLlmClient _llm = new();
     private readonly AgentSupervisor _supervisor;
+    /// <summary>#123: корень проекта (живой провайдер для AgentInbox — относительные
+    /// пути пинов резвятся от него). Null — папка не задана.</summary>
+    private string? _projectWorkDir;
 
     public PinnedFirstMessageTests()
     {
@@ -36,7 +39,7 @@ public class PinnedFirstMessageTests : IDisposable
             _ => _llm);
         _supervisor = new AgentSupervisor(
             new InMemoryToolRegistry(), _events, slots,
-            pinnedFiles: _pinned);
+            pinnedFiles: _pinned, projectWorkDir: () => _projectWorkDir);
         _supervisor.RegisterProfile(new AgentProfile
         {
             Id = "worker",
@@ -110,15 +113,15 @@ public class PinnedFirstMessageTests : IDisposable
     }
 
     [Fact]
-    public void RelativePin_ResolvesViaOwnerWorkDir()
+    public void RelativePin_ResolvesViaProjectRoot()
     {
         // Агентный пин (pin_file директора): относительный путь резолвится
-        // через WorkDir владельца пина.
+        // от корня проекта (#123: per-agent WorkDir убрана, у проекта один корень).
         var owner = Spawn("worker", "Owner");
         var recipient = Spawn("worker", "Recipient");
         var workDir = Path.Combine(_root, "workdir");
         Directory.CreateDirectory(workDir);
-        _supervisor.GetSession(owner).WorkDir = workDir;
+        _projectWorkDir = workDir;
         _pinned.Pin(owner.Value, "report.md", "director");
 
         _supervisor.Send(recipient, "Задание");

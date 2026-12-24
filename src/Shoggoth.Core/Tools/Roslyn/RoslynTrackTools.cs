@@ -46,6 +46,10 @@ public sealed class RoslynTrackTool : ITool
         using var document = ToolArguments.Parse(argumentsJson);
         var args = ToolBinding.Bind<Args>(document);
 
+        // #123: снимок корня на старте вызова; сверяем после резолва пути —
+        // корень уехал → не треекаем проект, разрешённый от устаревшего корня.
+        var root = context.CaptureRoot();
+
         var trackPath = context.ResolveAgentPath?.Invoke(CSharpTrack.FileName);
         if (trackPath is null)
         {
@@ -56,6 +60,12 @@ public sealed class RoslynTrackTool : ITool
         if (file is null)
         {
             return error!;
+        }
+
+        var mismatch = context.RootMismatch(root);
+        if (mismatch is not null)
+        {
+            return context.Fail(mismatch);
         }
 
         var stopwatch = Stopwatch.StartNew();

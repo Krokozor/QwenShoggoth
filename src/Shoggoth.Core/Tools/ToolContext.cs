@@ -31,7 +31,47 @@ public sealed class ToolContext
     /// </summary>
     public AgentProfile? Profile { get; init; }
 
-    public string? WorkDir { get; init; }
+    /// <summary>
+    /// #123: живой резолвер корня проекта. Если задан, <see cref="WorkDir"/>
+    /// читает текущий корень при каждом обращении — смена корня посреди хода
+    /// действует немедленно у всех агентов (без снапшота на ход). Не задан —
+    /// WorkDir отдаёт значение, переданное через init (тесты/прямой запуск).
+    /// </summary>
+    public Func<string?>? WorkDirResolver { get; init; }
+
+    private string? _workDir;
+
+    /// <summary>
+    /// Рабочая директория агента = корень проекта. Живая, если задан
+    /// <see cref="WorkDirResolver"/> (#123), иначе снапшот из init.
+    /// </summary>
+    public string? WorkDir
+    {
+        get => WorkDirResolver is not null ? WorkDirResolver() : _workDir;
+        init => _workDir = value;
+    }
+
+    /// <summary>
+    /// #123: снимок корня проекта на старте вызова тулзы. ФС-тулзы берут снимок
+    /// в начале вызова, работают от него и сверяются через <see cref="RootMismatch"/>
+    /// перед побочным эффектом (запись/старт команды) либо перед возвратом
+    /// результата: корень уехал — честный отказ «корень сменился, повтори».
+    /// Агент всегда работает от актуальной правды, а не от устаревшего кеша.
+    /// (Против «снапшота на весь ход»: тот прячет смену от агента, и он «молча
+    /// молодец» дописывает не туда — сломанная модель мира вместо самокоррекции.)
+    /// </summary>
+    public string? CaptureRoot() => WorkDir;
+
+    /// <summary>
+    /// #123: проверка «корень не уехал ли за время вызова». null — корень не
+    /// менялся (или не задан и не задан); иначе — текст честного отказа для
+    /// модели. Сравнение ординальное: пути нормализованы резолвером.
+    /// </summary>
+    public string? RootMismatch(string? capturedRoot) =>
+        string.Equals(WorkDir, capturedRoot, StringComparison.Ordinal)
+            ? null
+            : $"Error: ничего не сделано — корень проекта сменился с {capturedRoot ?? "(нет)"} " +
+              $"на {WorkDir ?? "(нет)"} во время вызова. Повтори операцию от нового корня.";
 
     // Как и ReportOutput, состояние относится к одному последовательному вызову.
     internal ToolFailure Failure { get; set; }

@@ -75,7 +75,11 @@ public sealed class ShellTool : ITool
             return context.Fail("Error: 'command' обязателен для action=run");
         }
 
-        if (context.WorkDir is null)
+        // #123: снимок корня на старте вызова — null-проверка, сверка перед
+        // стартом и cwd команды идут от него (иначе корень может уехать между
+        // проверкой и стартом: команда ушла бы в чужую папку или в null).
+        var root = context.CaptureRoot();
+        if (root is null)
         {
             return context.Fail("Error: у агента нет рабочей директории (назначь задачу)");
         }
@@ -95,9 +99,16 @@ public sealed class ShellTool : ITool
 
         var timeout = ResolveTimeoutSeconds(document, isBuild);
 
+        // #123: корень уехал до старта — команду не запускаем, честный отказ.
+        var mismatch = context.RootMismatch(root);
+        if (mismatch is not null)
+        {
+            return context.Fail(mismatch);
+        }
+
         return detach
-            ? await RunDetachedAsync(context, command, interpreter, cancellationToken)
-            : await RunSyncAsync(context, command, interpreter, timeout, isBuild,
+            ? await RunDetachedAsync(context, root, command, interpreter, cancellationToken)
+            : await RunSyncAsync(context, root, command, interpreter, timeout, isBuild,
                 ToolArguments.TryGetInt(document, "success_exit_code", out var code) ? code : 0,
                 cancellationToken);
     }
@@ -134,13 +145,13 @@ public sealed class ShellTool : ITool
     }
 
     private async Task<string> RunSyncAsync(
-        ToolContext context, string command, ShellInterpreter interpreter, int timeout,
+        ToolContext context, string workDir, string command, ShellInterpreter interpreter, int timeout,
         bool isBuild, int successExitCode, CancellationToken cancellationToken)
     {
         // Живая консоль (TOOL_VISIBILITY волна 3): ReportOutput привязан
         // AgentLoop'ом к callId вызова — стримим вывод в UI по мере чтения.
         var result = await _shell.RunAsync(
-            context.WorkDir!, command, interpreter, timeout, cancellationToken,
+            workDir, command, interpreter, timeout, cancellationToken,
             context.ReportOutput, isBuild);
 
         if (result.TimedOut)
@@ -159,7 +170,7 @@ public sealed class ShellTool : ITool
     }
 
     private async Task<string> RunDetachedAsync(
-        ToolContext context, string command, ShellInterpreter interpreter,
+        ToolContext context, string workDir, string command, ShellInterpreter interpreter,
         CancellationToken cancellationToken)
     {
         if (context.ResolveAgentPath is null)
@@ -174,7 +185,7 @@ public sealed class ShellTool : ITool
         try
         {
             (process, logPath) = await _shell.StartDetachedAsync(
-                context.WorkDir!, command, interpreter, logPath, cancellationToken);
+                workDir, command, interpreter, logPath, cancellationToken);
         }
         catch (Exception ex)
         {

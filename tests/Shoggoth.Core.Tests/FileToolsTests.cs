@@ -145,6 +145,124 @@ public class FileToolsTests : IDisposable
         Assert.Equal("", await File.ReadAllTextAsync(Path.Combine(_root, "trunc.txt")));
     }
 
+    [Fact]
+    public async Task WriteFile_RootChangedDuringCall_FailsNothingWritten()
+    {
+        // #123: корень проекта сменился во время вызова — не пишем в старую
+        // папку, не создаём директории, честный отказ (агент повторит от нового
+        // корня). Резолвер: первое чтение (корень на старте вызова) — root,
+        // последующие (середина вызова) — other.
+        var root = Path.Combine(_root, "race-root");
+        var other = Path.Combine(_root, "race-other");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(other);
+        var calls = 0;
+        var context = new ToolContext
+        {
+            AgentId = AgentId.New(),
+            WorkDirResolver = () => ++calls == 1 ? root : other,
+        };
+
+        var result = await new WriteFileTool().ExecuteAsync(
+            """{"path":"x.txt","content":"hi"}""", context);
+
+        Assert.Contains("корень проекта сменился", result);
+        Assert.False(File.Exists(Path.Combine(root, "x.txt")));
+        Assert.False(File.Exists(Path.Combine(other, "x.txt")));
+    }
+
+    // ── #123: смена корня посреди вызова (инвалидация) ──────────────────────
+
+    [Fact]
+    public void CaptureRoot_ReturnsCurrentWorkDir()
+    {
+        var context = new ToolContext { AgentId = AgentId.New(), WorkDir = "/some/root" };
+        Assert.Equal("/some/root", context.CaptureRoot());
+    }
+
+    [Fact]
+    public void RootMismatch_NoChange_ReturnsNull()
+    {
+        var context = new ToolContext { AgentId = AgentId.New(), WorkDir = "/root" };
+        var captured = context.CaptureRoot();
+        Assert.Null(context.RootMismatch(captured));
+    }
+
+    [Fact]
+    public void RootMismatch_RootChanged_ReturnsError()
+    {
+        var current = "/root";
+        var context = new ToolContext
+        {
+            AgentId = AgentId.New(),
+            WorkDirResolver = () => current,
+        };
+        var captured = context.CaptureRoot(); // /root
+        current = "/new-root";               // корень уехал
+        var mismatch = context.RootMismatch(captured);
+        Assert.NotNull(mismatch);
+        Assert.Contains("корень проекта сменился", mismatch);
+        Assert.Contains("/root", mismatch);
+        Assert.Contains("/new-root", mismatch);
+    }
+
+    [Fact]
+    public void RootMismatch_BothNull_ReturnsNull()
+    {
+        // Корня нет и на старте, и сейчас — это не «смена», а отсутствие корня.
+        var context = new ToolContext { AgentId = AgentId.New() };
+        var captured = context.CaptureRoot(); // null
+        Assert.Null(context.RootMismatch(captured));
+    }
+
+    [Fact]
+    public async Task ReadFile_RootChangedDuringCall_FailsNoContent()
+    {
+        // #123: корень сменился во время вызова — не отдаём контент от старого
+        // корня. Файл лежит в other (корень, который использует Resolve), чтобы
+        // read_file дошёл до сверки корня, а не упёрся в «файл не найден».
+        var root = Path.Combine(_root, "read-race-root");
+        var other = Path.Combine(_root, "read-race-other");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(other);
+        await File.WriteAllTextAsync(Path.Combine(other, "secret.txt"), "секретный контент");
+        var calls = 0;
+        var context = new ToolContext
+        {
+            AgentId = AgentId.New(),
+            WorkDirResolver = () => ++calls == 1 ? root : other,
+        };
+
+        var result = await new ReadFileTool(_limits).ExecuteAsync(
+            """{"path":"secret.txt"}""", context);
+
+        Assert.Contains("корень проекта сменился", result);
+        Assert.DoesNotContain("секретный контент", result);
+    }
+
+    [Fact]
+    public async Task Grep_RootChangedDuringCall_Fails()
+    {
+        // #123: корень сменился во время обхода — не отдаём результаты от
+        // старого корня. Обход идёт от снапшота (root), сверка — с живым (other).
+        var root = Path.Combine(_root, "grep-race-root");
+        var other = Path.Combine(_root, "grep-race-other");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(other);
+        await File.WriteAllTextAsync(Path.Combine(root, "a.txt"), "hello world");
+        var calls = 0;
+        var context = new ToolContext
+        {
+            AgentId = AgentId.New(),
+            WorkDirResolver = () => ++calls == 1 ? root : other,
+        };
+
+        var result = await new GrepTool(_limits).ExecuteAsync(
+            """{"pattern":"hello"}""", context);
+
+        Assert.Contains("корень проекта сменился", result);
+    }
+
     // ── edit_file ────────────────────────────────────────────────────────
 
     [Fact]
@@ -222,7 +340,7 @@ public class FileToolsTests : IDisposable
             """{"pattern":"hello"}""", _context);
 
         Assert.Contains("a.txt:1:", result);
-        Assert.Contains("b.cs:1:", result); // путь относительно WorkDir (разделитель — OS-зависимый)
+        Assert.Contains("b.cs:1:", result); // #121: путь абсолютный — подстрока «b.cs:1:» всё равно присутствует
     }
 
     [Fact]
@@ -266,6 +384,10 @@ public class FileToolsTests : IDisposable
     public async Task Grep_Truncated_FullListGoesToAttachment()
     {
         // 150 совпадений при капе MaxMatches=100 → превью + attachment.
+        // #121: пути в превью абсолютные и длиннее, дефолтный MaxOutputChars (8К)
+        // срабатывает раньше MaxMatches — снимаем его, чтобы тест по-прежнему
+        // проверял кап по числу совпадений, а не по символам.
+        _limits.Grep.MaxOutputChars = -1;
         var lines = string.Join("\n", Enumerable.Range(0, 150).Select(i => $"match line {i}"));
         await File.WriteAllTextAsync(Path.Combine(_root, "many.txt"), lines);
 
@@ -477,14 +599,17 @@ public class FileToolsTests : IDisposable
     }
 
     [Fact]
-    public void ToolPaths_DriveRootWorkDir_Display_Relative()
+    public void ToolPaths_DriveRootWorkDir_Display_Absolute()
     {
+        // #121: Display всегда абсолютный — drive-root WorkDir больше не даёт
+        // относительный путь (раньше здесь проверялся относительный вариант).
         var driveRoot = Path.GetPathRoot(Path.GetTempPath())!;
         var context = new ToolContext { AgentId = AgentId.New(), WorkDir = driveRoot };
+        var fullPath = Path.Combine(driveRoot, "dir", "foo.txt");
 
-        var display = ToolPaths.Display(context, Path.Combine(driveRoot, "dir", "foo.txt"));
+        var display = ToolPaths.Display(context, fullPath);
 
-        Assert.Equal(Path.Combine("dir", "foo.txt"), display);
+        Assert.Equal(Path.GetFullPath(fullPath), display);
     }
 
     [Fact]

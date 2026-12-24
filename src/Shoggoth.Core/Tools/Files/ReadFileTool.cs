@@ -42,6 +42,9 @@ public sealed class ReadFileTool : ITool
     {
         using var document = ToolArguments.Parse(argumentsJson);
         var path = ToolArguments.GetString(document, "path");
+        // #123: снимок корня на старте вызова; сверяем после чтения файла —
+        // корень уехал → не отдаём контент от старого корня, честный отказ.
+        var root = context.CaptureRoot();
         var (fullPath, error) = ToolPaths.Resolve(context, path);
         if (fullPath is null)
         {
@@ -88,6 +91,13 @@ public sealed class ReadFileTool : ITool
         catch (IOException ex)
         {
             return context.Fail($"Error: не удалось прочитать файл: {ex.Message}");
+        }
+
+        // #123: корень ушёл во время вызова — не отдаём контент от старого корня.
+        var mismatch = context.RootMismatch(root);
+        if (mismatch is not null)
+        {
+            return context.Fail(mismatch);
         }
 
         if (lines.Length == 0)

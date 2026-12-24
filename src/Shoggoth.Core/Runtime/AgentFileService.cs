@@ -25,12 +25,9 @@ public sealed class AgentFileService
         _store = store;
     }
 
-    /// <summary>Корень файлов агента (null — рабочей директории нет).</summary>
-    public string? ResolveRoot(AgentId agentId)
-    {
-        var session = _supervisor.Sessions.FirstOrDefault(s => s.Agent.Id == agentId);
-        return session?.WorkDir;
-    }
+    /// <summary>Корень файлов агента = корень проекта (#123: per-agent WorkDir
+    /// убрана, у проекта один корень). Null — папка проекта не задана.</summary>
+    public string? ResolveRoot(AgentId agentId) => _supervisor.GetProjectWorkDir();
 
     /// <summary>Относительные пути файлов (без мусорных каталогов, кап 200).</summary>
     public IReadOnlyList<string> List(AgentId agentId)

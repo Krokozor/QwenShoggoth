@@ -30,7 +30,6 @@ public static class ManagementTools
         registry.Register(new ListAgentsTool(supervisor));
         registry.Register(new SetSlotPriorityTool(supervisor));
         registry.Register(new SetSamplingTool(supervisor));
-        registry.Register(new SetWorkDirTool(supervisor));
         registry.Register(new AgentStatusTool(supervisor));
         registry.Register(new ReadAgentTool(supervisor));
         registry.Register(new PinFileTool(pinnedFiles, supervisor));
@@ -544,58 +543,6 @@ public sealed class SetSamplingTool : ITool
         return document.RootElement.ValueKind == JsonValueKind.Object
             && document.RootElement.TryGetProperty(property, out value)
             && value.ValueKind != JsonValueKind.Null;
-    }
-}
-
-/// <summary>
-/// Смена рабочей директории агента (cwd для shell/git-тулз). Директор может
-/// перенаправить агента в нужную папку (проект, репозиторий), чтобы shell
-/// работал там, а не в дефолтной папке хоста.
-/// </summary>
-public sealed class SetWorkDirTool : ITool
-{
-    private readonly AgentSupervisor _supervisor;
-
-    public SetWorkDirTool(AgentSupervisor supervisor) => _supervisor = supervisor;
-
-    public ToolDefinition Definition { get; } = new()
-    {
-        Name = ToolNames.SetWorkDir,
-        Description =
-            "Set the agent's working directory (cwd for shell/git tools). " +
-            "Use when the agent should work in a specific project folder " +
-            "instead of the default. The path must exist.",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"},"work_dir":{"type":"string","description":"Absolute path to an existing directory"}},"required":["agent","work_dir"]}""",
-    };
-
-    public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
-    {
-        using var document = ToolArguments.Parse(argumentsJson);
-        var agentRef = ToolArguments.GetString(document, "agent");
-        if (string.IsNullOrWhiteSpace(agentRef))
-        {
-            return Task.FromResult("Error: обязателен agent");
-        }
-
-        var session = _supervisor.FindAgent(agentRef);
-        if (session is null)
-        {
-            return Task.FromResult($"Error: агент '{agentRef}' не найден");
-        }
-
-        var workDir = ToolArguments.GetString(document, "work_dir");
-        try
-        {
-            _supervisor.SetWorkDir(session.Agent.Id, workDir ?? "");
-        }
-        catch (InvalidOperationException ex)
-        {
-            return Task.FromResult($"Error: {ex.Message}");
-        }
-
-        return Task.FromResult(
-            $"Рабочая директория агента {session.Agent.Name} → {session.WorkDir}");
     }
 }
 

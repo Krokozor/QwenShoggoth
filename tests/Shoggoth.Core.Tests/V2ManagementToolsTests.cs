@@ -40,6 +40,13 @@ public class V2ManagementToolsTests : IDisposable
 
     private static ToolContext Ctx() => new() { AgentId = AgentId.New() };
 
+    /// <summary>#123: контекст директора — set_project_workdir доступен только ему.</summary>
+    private static ToolContext CtxDirector() => new()
+    {
+        AgentId = AgentId.New(),
+        Profile = new AgentProfile { Id = "director", Role = AgentRole.Director },
+    };
+
     [Fact]
     public async Task CreateTaskV2_CreatesWithDescriptionOnly()
     {
@@ -331,9 +338,11 @@ public class V2ManagementToolsTests : IDisposable
             return true;
         });
 
-        var result = await tool.ExecuteAsync("{\"path\":\"V:/Projects/Game\"}", Ctx());
+        var result = await tool.ExecuteAsync("{\"path\":\"V:/Projects/Game\"}", CtxDirector());
 
         Assert.Contains("Project root folder set to", result);
+        Assert.Contains("immediately", result);        // #123: смена действует сразу
+        Assert.DoesNotContain("by default", result);   // #123: «дефолтной» папки больше нет — корень единственный
         Assert.Equal("V:/Projects/Game", capturedPath);
     }
 
@@ -346,10 +355,19 @@ public class V2ManagementToolsTests : IDisposable
             capturedPath = path;
             return true;
         });
+        // Папка была задана → очистка реальное изменение (а не no-op «уже
+        // очищено»): тулза зовёт реестр и отвечает про следующий относительный вызов.
+        var ctx = new ToolContext
+        {
+            AgentId = AgentId.New(),
+            Profile = new AgentProfile { Id = "director", Role = AgentRole.Director },
+            WorkDir = "V:/Projects/Game",
+        };
 
-        var result = await tool.ExecuteAsync("{\"path\":\"\"}", Ctx());
+        var result = await tool.ExecuteAsync("{\"path\":\"\"}", ctx);
 
         Assert.Contains("cleared", result);
+        Assert.Contains("relative paths will fail", result); // #123: ответ описывает следующий относительный вызов
         Assert.Equal("", capturedPath);
     }
 
@@ -358,7 +376,7 @@ public class V2ManagementToolsTests : IDisposable
     {
         var tool = new SetProjectWorkDirTool((id, path) => false);
 
-        var result = await tool.ExecuteAsync("{\"path\":\"V:/x\"}", Ctx());
+        var result = await tool.ExecuteAsync("{\"path\":\"V:/x\"}", CtxDirector());
 
         Assert.StartsWith("Error", result);
     }
@@ -369,7 +387,7 @@ public class V2ManagementToolsTests : IDisposable
         var tool = new SetProjectWorkDirTool((id, path) =>
             throw new InvalidOperationException("Папка проекта не существует: " + path));
 
-        var result = await tool.ExecuteAsync("{\"path\":\"V:/nope\"}", Ctx());
+        var result = await tool.ExecuteAsync("{\"path\":\"V:/nope\"}", CtxDirector());
 
         Assert.StartsWith("Error", result);
         Assert.Contains("не существует", result);
@@ -380,8 +398,47 @@ public class V2ManagementToolsTests : IDisposable
     {
         var tool = new SetProjectWorkDirTool(null);
 
-        var result = await tool.ExecuteAsync("{\"path\":\"V:/x\"}", Ctx());
+        var result = await tool.ExecuteAsync("{\"path\":\"V:/x\"}", CtxDirector());
 
         Assert.StartsWith("Error", result);
+    }
+
+    [Fact]
+    public async Task SetProjectWorkDir_AlreadySet_NoOp()
+    {
+        // No-op: директор поставил ту же папку, что уже стоит — тулза не зовёт
+        // реестр и честно говорит модели «мы уже тут» (мало ли залупился).
+        var called = false;
+        var tool = new SetProjectWorkDirTool((id, path) => { called = true; return true; });
+        var ctx = new ToolContext
+        {
+            AgentId = AgentId.New(),
+            Profile = new AgentProfile { Id = "director", Role = AgentRole.Director },
+            WorkDir = "V:/Projects/Game",
+        };
+
+        var result = await tool.ExecuteAsync("{\"path\":\"V:/Projects/Game\"}", ctx);
+
+        Assert.Contains("already set", result);
+        Assert.False(called); // no-op: реестр не дёргали
+    }
+
+    [Fact]
+    public async Task SetProjectWorkDir_AlreadyCleared_NoOp()
+    {
+        // No-op: папка уже снята (WorkDir null), директор просит снять снова —
+        // тулза не зовёт реестр.
+        var called = false;
+        var tool = new SetProjectWorkDirTool((id, path) => { called = true; return true; });
+        var ctx = new ToolContext
+        {
+            AgentId = AgentId.New(),
+            Profile = new AgentProfile { Id = "director", Role = AgentRole.Director },
+        };
+
+        var result = await tool.ExecuteAsync("{\"path\":\"\"}", ctx);
+
+        Assert.Contains("already cleared", result);
+        Assert.False(called);
     }
 }

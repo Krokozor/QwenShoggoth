@@ -359,7 +359,6 @@ public sealed class FileAgentStore : IAgentStore, ITurnTraceStore
             Version = record.Version,
             ServerPreference = record.ServerPreference,
             SoftServerPreference = record.SoftServerPreference,
-            WorkDir = record.WorkDir,
             SlotPriority = record.SlotPriority,
             ReasoningEffortOverride = record.ReasoningEffortOverride,
             SamplingOverride = record.SamplingOverride,

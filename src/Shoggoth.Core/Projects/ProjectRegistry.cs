@@ -1,4 +1,5 @@
 using Shoggoth.Core.Agents;
+using Shoggoth.Core.Notifications;
 
 namespace Shoggoth.Core.Projects;
 
@@ -29,12 +30,44 @@ public sealed class ProjectRegistry
     /// <summary>Состав проектов изменился (создание/удаление/переименование).</summary>
     public event Action? ContainersChanged;
 
+    /// <summary>
+    /// #122: доска сообщений. Если запись project.json не удалась — сюда
+    /// падает красное уведомление (память остаётся основным стейтом, отката
+    /// нет, но юзер должен знать, что персист не прошёл). Null — тесты/дефолты.
+    /// </summary>
+    public NotificationService? Notifications { get; set; }
+
     public ProjectRegistry(
         IProjectStore store,
         Func<Project, ProjectContainer> factory)
     {
         _store = store;
         _factory = factory;
+    }
+
+    /// <summary>
+    /// #122: сохранить метаданные проекта. Память — основной стейт, диск — лишь
+    /// сериализация для восстановления после рестарта. При сбое записи ничего не
+    /// откатываем и НЕ влияем на результат вызывающего: тулза отражает состояние
+    /// рантайма, а не диска (сбой персиста — забота уведомления и ретрая, а не
+    /// результата операции). Честно сигналём юзеру красным на доске, логируем для
+    /// диагностики, а запись повторится при следующей мутации или в FlushAll на
+    /// выключении.
+    /// </summary>
+    private void SaveProject(Project project)
+    {
+        try
+        {
+            _store.Save(project);
+        }
+        catch (Exception ex)
+        {
+            Notifications?.Post(
+                "Projects",
+                NotificationSeverity.Error,
+                $"Не удалось сохранить проект «{project.Name}» — запись на диск не удалась: {ex.Message}");
+            Console.Error.WriteLine($"[registry] сбой сохранения проекта {project.Id}: {ex.Message}");
+        }
     }
 
     public ProjectContainer? Active
@@ -165,7 +198,7 @@ public sealed class ProjectRegistry
 
             var container = _factory(project);
             _containers[project.Id] = container;
-            _store.Save(project);
+            SaveProject(project);
 
             EnsureDirector(container);
             SetActive(project.Id);
@@ -192,7 +225,7 @@ public sealed class ProjectRegistry
 
             container.Project.Name = name;
             container.Project.NameSource = ProjectNameSource.Auto;
-            _store.Save(container.Project);
+            SaveProject(container.Project);
             ContainersChanged?.Invoke();
             return true;
         }
@@ -213,7 +246,7 @@ public sealed class ProjectRegistry
 
             container.Project.Name = name;
             container.Project.NameSource = ProjectNameSource.User;
-            _store.Save(container.Project);
+            SaveProject(container.Project);
             ContainersChanged?.Invoke();
             return true;
         }
@@ -222,8 +255,8 @@ public sealed class ProjectRegistry
     /// <summary>
     /// Задать папку проекта (PROJECTS.md «Рабочая папка»): где проект «херачит».
     /// Путь должен существовать (тулза/UI не создают папки — осознанный выбор).
-    /// Пустая строка снимает папку (null). Папка — контекст всех агентов проекта
-    /// (блок в промпте) и их WorkDir по умолчанию (явный set_workdir важнее).
+    /// Пустая строка снимает папку (null). Папка — единственная рабочая директория
+    /// всех агентов проекта (#123) и их контекст (блок в промпте).
     /// </summary>
     public bool SetWorkDir(string projectId, string? workDir)
     {
@@ -246,7 +279,7 @@ public sealed class ProjectRegistry
             }
 
             container.Project.WorkDir = full;
-            _store.Save(container.Project);
+            SaveProject(container.Project);
             ContainersChanged?.Invoke();
             return true;
         }
@@ -354,6 +387,51 @@ public sealed class ProjectRegistry
     }
 
     /// <summary>
+    /// Унифицированный персист на выключение (ApplicationStopping): метаданные
+    /// проектов + состояние и история агентов всех контейнеров. Best-effort —
+    /// сбой одного проекта/агента не останавливает остальные. Это «попытка на
+    /// всякий случай», чтобы последние данные не потерялись при рестарте (например,
+    /// если рантайм-запись project.json не удалась — #122 — здесь ретрай).
+    /// </summary>
+    public void FlushAll()
+    {
+        foreach (var container in _containers.Values)
+        {
+            if (container.IsDeleted)
+            {
+                continue; // персистентность закрыта (DeleteAsync) — записи были бы no-op
+            }
+
+            try
+            {
+                SaveProject(container.Project);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[registry] сбой сохранения проекта {container.Project.Id}: {ex.Message}");
+            }
+
+            try
+            {
+                container.Supervisor.FlushAllState();
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[registry] сбой сохранения состояния агентов {container.Project.Id}: {ex.Message}");
+            }
+
+            try
+            {
+                container.Supervisor.FlushAllHistory();
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[registry] сбой сохранения истории агентов {container.Project.Id}: {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>
     /// Резолв «агент → проект» (тулзы, detach-уведомления, резолв вложений):
     /// сессия ищется по живым сессиям контейнеров. Null — агент не найден.
     /// </summary>
@@ -426,7 +504,7 @@ public sealed class ProjectRegistry
             if (container.Project.Status != status)
             {
                 container.Project.Status = status;
-                _store.Save(container.Project);
+                SaveProject(container.Project);
             }
         }
     }

@@ -3,6 +3,7 @@ using Shoggoth.Core.Agents;
 using Shoggoth.Core.Background;
 using Shoggoth.Core.Events;
 using Shoggoth.Core.Llm;
+using Shoggoth.Core.Notifications;
 using Shoggoth.Core.Projects;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
@@ -404,6 +405,60 @@ public class ProjectRegistryTests : IDisposable
     public void SetWorkDir_UnknownProject_ReturnsFalse()
     {
         Assert.False(_registry.SetWorkDir("нет-такого", _root));
+    }
+
+    [Fact]
+    public void SetWorkDir_SaveFails_PostsErrorNotification_MemoryStaysChanged()
+    {
+        // #122: сбой записи project.json → красное сообщение на доске. Память —
+        // основной стейт, диск — лишь сериализация: отката нет (WorkDir уже
+        // изменён в живом объекте), и результат тулзы от сбоя диска НЕ зависит —
+        // SetWorkDir возвращает true (рантайм — источник истины), юзер честно
+        // оповещён о провале персиста, запись повторится при следующей мутации
+        // или в FlushAll на выключении.
+        var store = new ThrowingProjectStore(_projectStore);
+        var registry = new ProjectRegistry(store, NewContainer);
+        var created = registry.Create("");
+        var dir = Path.Combine(_root, "folder-122");
+        Directory.CreateDirectory(dir);
+
+        var notifications = new NotificationService();
+        registry.Notifications = notifications;
+
+        store.FailNextSave = true;
+        // Сбой диска не влияет на результат: изменение применено в памяти.
+        Assert.True(registry.SetWorkDir(created.Project.Id, dir));
+
+        // Отката нет: память (основной стейт) держит новый путь.
+        Assert.Equal(Path.GetFullPath(dir), created.Project.WorkDir);
+        // Красное сообщение на доске.
+        var error = Assert.Single(notifications.Items,
+            i => i.Severity == NotificationSeverity.Error);
+        Assert.Contains("Не удалось сохранить", error.Text);
+    }
+
+    /// <summary>
+    /// #122: обёртка стора, бросающая IOException при следующем Save (эмуляция
+    /// отказа диска). Остальные методы делегирует внутреннему хранилищу.
+    /// </summary>
+    private sealed class ThrowingProjectStore : IProjectStore
+    {
+        private readonly IProjectStore _inner;
+        public bool FailNextSave { get; set; }
+        public ThrowingProjectStore(IProjectStore inner) => _inner = inner;
+        public IReadOnlyList<Project> LoadAll() => _inner.LoadAll();
+        public Project? Find(string projectId) => _inner.Find(projectId);
+        public bool Delete(string projectId) => _inner.Delete(projectId);
+        public void Save(Project project)
+        {
+            if (FailNextSave)
+            {
+                FailNextSave = false;
+                throw new IOException("диск кончился");
+            }
+
+            _inner.Save(project);
+        }
     }
 
     [Fact]
