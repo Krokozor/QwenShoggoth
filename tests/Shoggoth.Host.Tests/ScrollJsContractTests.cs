@@ -4,9 +4,10 @@ namespace Shoggoth.Host.Tests;
 
 /// <summary>
 /// Guard-тест контракта композера с scroll.js (CONSOLIDATION, Фаза 0):
-/// автоподгон высоты, сохранение драфта и paste-вложения опираются на
-/// атрибуты textarea, которые рендерят Razor, а читает JS. Переименование
-/// на одной стороне молча ломает автоподгон/драфт/paste.
+/// автоподгон высоты и paste-вложения опираются на атрибуты textarea,
+/// которые рендерят Razor, а читает JS. Переименование на одной стороне
+/// молча ломает автоподгон/paste. Драфт больше не на атрибутах — его
+/// персистит C#-сторона (AgentDraftStore), scroll.js к нему не прикасается.
 /// </summary>
 public class ScrollJsContractTests
 {
@@ -36,7 +37,6 @@ public class ScrollJsContractTests
     [Theory]
     // Атрибут, рендерившийся Razor, — форма чтения в scroll.js.
     [InlineData("data-autogrow", "data-autogrow")]
-    [InlineData("data-draft-key", "dataset.draftKey")]
     [InlineData("data-paste-agent", "dataset.pasteAgent")]
     public void ComposerAttribute_IsRenderedAndRead(string attribute, string jsForm)
     {

@@ -629,8 +629,9 @@ document.addEventListener('input', (e) => {
     const el = e.target;
     if (el instanceof HTMLTextAreaElement && el.hasAttribute('data-autogrow')) {
         autoGrow(el);
-        // Сохраняем последнюю правку каждой ноды до перезагрузки, без ожидания Blazor.
-        if (el.dataset.draftKey) window.setItem(el.dataset.draftKey, el.value);
+        // Драфт персистит C#-сторона (AgentDraftStore) — единственный писатель.
+        // JS здесь только про высоту поля; раньше он дублировал запись в
+        // localStorage и гонялся с interop-сейвом ChatComposer (#129).
     }
 });
 

@@ -159,7 +159,12 @@ public sealed class QueueStatusTests
             positions.Add(p);
             if (p.HasValue) cancel.Cancel();
         }};
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Drain(client, cancel.Token, request));
+        // #120: POST уже отправлен (обработчик принял тело и ждёт), поэтому
+        // отмена — неопределённый исход: UnknownGenerationException (паритет с
+        // адресным маршрутом), а не сырой OCE. Позиция очереди гасится как прежде.
+        var failure = await Assert.ThrowsAsync<UnknownGenerationException>(
+            () => Drain(client, cancel.Token, request));
+        Assert.IsAssignableFrom<OperationCanceledException>(failure.InnerException);
         Assert.Equal(new int?[] { 1, null }, positions);
     }
 

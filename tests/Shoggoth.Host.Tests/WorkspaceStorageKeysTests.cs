@@ -17,12 +17,6 @@ public class WorkspaceStorageKeysTests
         => Assert.Equal(expected, WorkspaceStorageKeys.ChatLock(agentId));
 
     [Theory]
-    [InlineData("agent-1", "shoggoth.chat.draft.agent-1")]
-    [InlineData("", "shoggoth.chat.draft.")]
-    public void Draft_FormatIsStable(string agentId, string expected)
-        => Assert.Equal(expected, WorkspaceStorageKeys.Draft(agentId));
-
-    [Theory]
     [InlineData("shoggoth.rail.kanban-mode-v1", nameof(WorkspaceStorageKeys.KanbanMode))]
     [InlineData("shoggoth.workspace-layout-v1", nameof(WorkspaceStorageKeys.Layout))]
     [InlineData("shoggoth.workspace-layout-prev-v1", nameof(WorkspaceStorageKeys.LayoutPrev))]

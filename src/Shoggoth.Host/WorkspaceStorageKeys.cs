@@ -6,9 +6,10 @@ namespace Shoggoth.Host;
 /// DraftKey/ChatLockKey в Workspace.razor, AgentChat.razor и
 /// Agents.razor, константы в workspace.js и зеркало UI_PREFS_KEY.
 /// Переименование в одном месте молча ломало другую сторону (JS читает
-/// замок и драфты, C# пишет). Теперь C#-сторона берёт ключи только
+/// замок, C# пишет). Теперь C#-сторона берёт ключи только
 /// отсюда; JS-сторона — из workspace.js, а значения зафиксированы
-/// тестами WorkspaceStorageKeysTests.
+/// тестами WorkspaceStorageKeysTests. Драфт композера больше здесь не живёт:
+/// он переехал в сервер-файл (AgentDraftStore), единственный писатель — C#.
 ///
 /// Ключи, которыми владеет JS (пишет workspace.js, C# трогает только
 /// через window.workspace.*), продублированы здесь как документация —
@@ -18,9 +19,6 @@ public static class WorkspaceStorageKeys
 {
     // ── Общий C# ↔ JS: замок скролла чата ноды (общий с AgentChat) ───────
     public static string ChatLock(string agentId) => "shoggoth.chat.lock." + agentId;
-
-    // ── Общий C# ↔ JS: черновик композера ноды/чата ──────────────────────
-    public static string Draft(string agentId) => "shoggoth.chat.draft." + agentId;
 
     // ── Только C#: режим виджета «Канбан» в рельсе (compact/detailed) ────
     public const string KanbanMode = "shoggoth.rail.kanban-mode-v1";

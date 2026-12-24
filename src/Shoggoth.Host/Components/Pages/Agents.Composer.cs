@@ -49,7 +49,7 @@ public partial class Agents
         Supervisor.Send(session.Agent.Id, message, "human", attachments: images.Count > 0 ? images : null);
         if (_composers.TryGetValue(key, out var composer) && composer is not null)
         {
-            _ = composer.ClearAfterSend();
+            composer.ClearAfterSend();
         }
     }
 

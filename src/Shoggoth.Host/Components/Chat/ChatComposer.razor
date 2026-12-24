@@ -1,7 +1,8 @@
 @* Общий композер чата (Фаза 2 WORKSPACE_DECOMPOSE): чипы вложений,
    textarea и 📎-кнопка. Состояние (драфт, вложения, счётчик uploads,
-   sendInFlight) живёт в компоненте; драфт персистится в localStorage
-   по WorkspaceStorageKeys.Draft (троттл 2 с, как на /agents).
+   sendInFlight) живёт в компоненте; драфт персистится сервер-файлом
+   через AgentDraftStore (единый механизм с полным чатом), дебаунс 2 с:
+   запись — только отсюда, C# владеет всем жизненным циклом драфта.
 
    Хост отвечает за отправку (PrepareSend + Supervisor.Send + проверка
    FindSession) через OnSend и обязан вызвать ClearAfterSend() после
@@ -67,7 +68,14 @@
     private bool _sendInFlight;
     private bool _autoGrowPending;
     private bool _draftTouched;
-    private DateTime _lastDraftSave;
+    private CancellationTokenSource? _draftSaveTimer;
+
+    /// <summary>Серверное хранилище драфта — тот же механизм, что у полного
+    /// чата (AgentDraftStore: agents/&lt;id&gt;/draft/draft.txt). Единственный
+    /// владелец драфта: чтение при первом рендере, запись по дебаунсу, очистка
+    /// при отправке. Логика ленивая, как в AgentChat.</summary>
+    private AgentDraftStore? _drafts;
+    private AgentDraftStore Drafts => _drafts ??= new AgentDraftStore(Store);
 
     public IReadOnlyList<ChatAttachment> Pending => _pending;
     public int Uploads => _uploads;
@@ -92,36 +100,36 @@
     {
         __builder.OpenElement(0, "textarea");
         __builder.AddAttribute(1, "data-autogrow", true);
-        __builder.AddAttribute(2, "data-draft-key", WorkspaceStorageKeys.Draft(AgentId));
-        __builder.AddAttribute(3, "data-paste-agent", AgentId);
-        __builder.AddAttribute(4, "value", _draft);
-        __builder.AddAttribute(5, "oninput", EventCallback.Factory.Create<ChangeEventArgs>(this, OnDraftInput));
+        __builder.AddAttribute(2, "data-paste-agent", AgentId);
+        __builder.AddAttribute(3, "value", _draft);
+        __builder.AddAttribute(4, "oninput", EventCallback.Factory.Create<ChangeEventArgs>(this, OnDraftInput));
         // Как @bind:event="oninput": Blazor не должен возвращать в DOM устаревшее значение.
         __builder.SetUpdatesAttributeName("value");
-        __builder.AddAttribute(6, "onkeydown", EventCallback.Factory.Create<KeyboardEventArgs>(this, OnKeyDown));
-        __builder.AddAttribute(7, "rows", "1");
-        __builder.AddAttribute(8, "placeholder", "Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)");
+        __builder.AddAttribute(5, "onkeydown", EventCallback.Factory.Create<KeyboardEventArgs>(this, OnKeyDown));
+        __builder.AddAttribute(6, "rows", "1");
+        __builder.AddAttribute(7, "placeholder", "Сообщение агенту (Enter — отправить, Shift+Enter — перенос строки)");
         __builder.CloseElement();
     };
 
     // ── Состояние, которое хост трогает снаружи (JS-callbacks, очистка) ──
 
     /// <summary>Очистка после успешной отправки: драфт и вложения уходят,
-    /// ключ localStorage снимается, высота поля пересчитывается.</summary>
-    public async Task ClearAfterSend()
+    /// сервер-файл драфта снимается, высота поля пересчитывается. Отложенный
+    /// дебаунс-сейв гасим, чтобы он не пересохранил старый текст.</summary>
+    public void ClearAfterSend()
     {
         _draftTouched = true;
         _draft = "";
+        // cancel + dispose + null: в отличие от OnDraftInput (там сразу
+        // создаётся новый CTS), здесь не воссоздаём — обнуление поля обязательно,
+        // иначе следующий OnDraftInput вызовет Cancel() по диспозионутому CTS
+        // (ObjectDisposedException) на сценарии «отправил и допечатал».
+        _draftSaveTimer?.Cancel();
+        _draftSaveTimer?.Dispose();
+        _draftSaveTimer = null;
         _pending.Clear();
         _autoGrowPending = true;
-        try
-        {
-            await JS.InvokeVoidAsync("removeItem", WorkspaceStorageKeys.Draft(AgentId));
-        }
-        catch
-        {
-            // best-effort
-        }
+        Drafts.ClearDraft(AgentId);
     }
 
     /// <summary>Paste (Ctrl+V): байты уже сохранены сервером, сюда приходят
@@ -163,19 +171,15 @@
             // (paste / upload-state) по agentId.
             _ = OnReady.InvokeAsync(this);
 
-            try
+            // Драфт читается сервер-файлом (синхронно, без interop-гонки):
+            // LoadDraft сам best-effort (при сбое — null). _draftTouched страхует
+            // от поздней подмены, если юзер успел начать ввод до этого рендера.
+            var saved = Drafts.LoadDraft(AgentId);
+            if (!_draftTouched && !string.IsNullOrEmpty(saved))
             {
-                var saved = await JS.InvokeAsync<string?>("getItem", WorkspaceStorageKeys.Draft(AgentId));
-                if (!_draftTouched && !string.IsNullOrEmpty(saved))
-                {
-                    _draft = saved;
-                    _autoGrowPending = true;
-                    StateHasChanged();
-                }
-            }
-            catch
-            {
-                // localStorage недоступен — драфт не критичен.
+                _draft = saved;
+                _autoGrowPending = true;
+                StateHasChanged();
             }
         }
 
@@ -201,25 +205,31 @@
     {
         _draftTouched = true;
         _draft = e.Value?.ToString() ?? "";
-        var now = DateTime.UtcNow;
-        if (now - _lastDraftSave < DraftSaveInterval)
-        {
-            return;
-        }
-
-        _lastDraftSave = now;
-        _ = SaveDraftAsync(_draft);
+        // Дебаунс: сохраняем ПОСЛЕДНЕЕ значение через 2 с тишины (не первое в
+        // окне — иначе быстрый ввод терял бы всё до первого символа). Каждое
+        // новое input гасит предыдущий таймер (cancel + dispose — стандартный
+        // паттерн: отложенная Task.Delay уже зарегистрировала колбэк, после
+        // Cancel() диспозиция безопасна).
+        _draftSaveTimer?.Cancel();
+        _draftSaveTimer?.Dispose();
+        var timer = _draftSaveTimer = new CancellationTokenSource();
+        _ = SaveDraftDebouncedAsync(timer.Token);
     }
 
-    private async Task SaveDraftAsync(string value)
+    private async Task SaveDraftDebouncedAsync(CancellationToken token)
     {
         try
         {
-            await JS.InvokeVoidAsync("setItem", WorkspaceStorageKeys.Draft(AgentId), value);
+            await Task.Delay(DraftSaveInterval, token);
+            Drafts.SaveDraft(AgentId, _draft);
+        }
+        catch (OperationCanceledException)
+        {
+            // Новое input сбросило таймер — сохранит следующее значение.
         }
         catch
         {
-            // сейв драфта — best-effort
+            // Сейв драфта — best-effort.
         }
     }
 

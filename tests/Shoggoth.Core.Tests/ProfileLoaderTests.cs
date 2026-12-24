@@ -57,6 +57,39 @@ public class ProfileLoaderTests : IDisposable
     }
 
     [Fact]
+    public void Load_StaleToolNames_WarnsWithMapping()
+    {
+        // Старый профиль (создан до переименования _v2, 3526003): мёртвые имена
+        // тулз в промпте и deniedTools. Load файл НЕ перезаписывает — уведомляет
+        // маппингом старое→новое (#128); мигрирует директор-агент или кнопка
+        // «восстановить дефолт».
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(
+            Path.Combine(_root, "director.json"),
+            """{"id":"director","name":"Директор","systemPrompt":"use create_task_v2 and my_task_v2","deniedTools":["create_task_v2"]}""");
+
+        var warnings = new List<string>();
+        var profiles = ProfileLoader.Load(_root, warnings.Add);
+
+        Assert.Single(profiles);
+        Assert.Single(warnings);
+        Assert.Contains("create_task_v2 → create_task", warnings[0]);
+        Assert.Contains("my_task_v2 → my_task", warnings[0]);
+    }
+
+    [Fact]
+    public void Load_CurrentToolNames_NoWarning()
+    {
+        // Дефолтные профили используют актуальные имена — предупреждений нет.
+        ProfileLoader.EnsureDefaults(_root);
+
+        var warnings = new List<string>();
+        ProfileLoader.Load(_root, warnings.Add);
+
+        Assert.Empty(warnings);
+    }
+
+    [Fact]
     public void EnsureDefaults_DoesNotOverwrite()
     {
         Directory.CreateDirectory(_root);

@@ -95,7 +95,13 @@ public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IContex
         LlmRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        await using var stream = StreamCoreAsync(request, cancellationToken).GetAsyncEnumerator();
+        // Маркер «POST отправлен» (#120): ставится в StreamCoreAsync ПЕРЕД
+        // SendAsync. После этой точки обрыв или отмена пользователя —
+        // неопределённый исход (задание могло создаться), поэтому ход отменяется
+        // С предупреждением, а не молча. До отправки маркера нет — отмена чистая.
+        var dispatched = false;
+        await using var stream = StreamCoreAsync(request, cancellationToken, () => dispatched = true)
+            .GetAsyncEnumerator();
         while (true)
         {
             bool moved;
@@ -103,20 +109,23 @@ public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IContex
             {
                 moved = await stream.MoveNextAsync();
             }
-            catch (Exception ex) when (IsUnknownGatewayOutcome(ex, cancellationToken))
+            catch (Exception ex) when (IsUnknownGatewayOutcome(ex, cancellationToken, dispatched))
             {
-                throw new UnknownGenerationException(ex);
+                throw new UnknownGenerationException(ex, cancellationToken);
             }
             if (!moved) yield break;
             yield return stream.Current;
         }
     }
 
-    private static bool IsUnknownGatewayOutcome(Exception error, CancellationToken token) =>
+    private static bool IsUnknownGatewayOutcome(Exception error, CancellationToken token, bool dispatched) =>
         error switch
         {
             LlmStreamErrorException => false, // Явная ошибка движка уже содержит диагностику.
-            OperationCanceledException => !token.IsCancellationRequested,
+            // Отмена пользователя — неопределённый исход ТОЛЬКО если POST уже отправлен
+            // (иначе запрос не ушёл и предупреждение было бы ложным). Таймаут (токен не
+            // отменён) — неопределённый исход всегда.
+            OperationCanceledException => dispatched || !token.IsCancellationRequested,
             LlmHttpStatusException status => status.StatusCode is 408 or >= 500,
             HttpRequestException or IOException or LlmStreamTruncatedException or LlmStreamTimeoutException => true,
             _ => false,
@@ -124,7 +133,8 @@ public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IContex
 
     private async IAsyncEnumerable<LlmChunk> StreamCoreAsync(
         LlmRequest request,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+        [EnumeratorCancellation] CancellationToken cancellationToken,
+        Action? onDispatch = null)
     {
         var assignment = request.Assignment;
         if (assignment is not null && !_gateway)
@@ -143,6 +153,15 @@ public sealed partial class OpenAiLlmClient : ILlmClient, ITokenCounter, IContex
             httpRequest.Headers.Add("X-Shoggoth-Slot-Generation", assignment.Generation);
             if (assignment.LoadModel) httpRequest.Headers.Add("X-Shoggoth-Load-Model", "1");
             assignment.Begin(cancellationToken);
+        }
+        if (onDispatch is not null)
+        {
+            // Маркер отправки ставится ДО SendAsync (семантика ExactSlot.Started):
+            // после этой точки POST мог дойти до шлюза, и обрыв/отмена —
+            // неопределённый исход. ThrowIfCancellationRequested — чтобы отмена
+            // ДО отправки не давала ложного предупреждения (зеркалит ExactSlot.Begin).
+            cancellationToken.ThrowIfCancellationRequested();
+            onDispatch();
         }
         using var response = assignment is null
             ? await SendForStreamAsync(httpRequest, request.ReportGatewayPosition, cancellationToken)

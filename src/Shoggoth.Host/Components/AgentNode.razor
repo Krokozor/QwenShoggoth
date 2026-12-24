@@ -645,7 +645,7 @@
             attachments: images.Count > 0 ? images : null);
         if (Composer is not null)
         {
-            await Composer.ClearAfterSend();
+            Composer.ClearAfterSend();
         }
 
         try

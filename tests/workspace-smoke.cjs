@@ -125,16 +125,15 @@ async function check() {
   await run('window.workspace.setNodeSep(false)')
   assert.equal(await run("window.workspace.getNodeSepSaved()"), '0')
 
-  // Композер ноды: атрибуты контракта scroll.js + сохранение драфта.
+  // Композер ноды: атрибуты контракта scroll.js (pasteAgent). Драфт персистит
+  // C#-сторона (AgentDraftStore) — его выживание после F5 проверяет ниже, в
+  // цикле маршрутов; здесь достаточно контракта атрибутов и ввода для аплоада.
   const nodeId = await run("document.querySelector('.ws-node[data-agent-id]:not(.ws-node-files)').dataset.agentId")
   const composer = `document.querySelector('.ws-node[data-agent-id="${nodeId}"] textarea[data-autogrow]')`
   await until(() => run(`!!${composer}`), 'node composer')
   assert.equal(await run(`${composer}.dataset.pasteAgent`), nodeId)
-  assert.equal(await run(`${composer}.dataset.draftKey`), 'shoggoth.chat.draft.' + nodeId)
   await run(`${composer}.focus()`)
   await send('Input.insertText', {text: 'привет'})
-  await delay(2600) // троттл драфта ChatComposer — 2 с
-  assert.equal(await run(`localStorage.getItem('shoggoth.chat.draft.${nodeId}')`), 'привет')
 
   // Пока HTTP-ответ задержан, Enter не должен отправить текст отдельно.
   // После сворачивания и раскрытия ноды файл остаётся у того же агента.
@@ -179,37 +178,62 @@ async function check() {
   const worker = await api('/api/agents', {name: 'Smoke worker', profileId: 'worker', persistent: true})
   await until(() => run(`!!document.querySelector('.ws-node[data-agent-id="${worker.id}"]')`), 'spawned node')
 
-  // Серия input до первого ответа Blazor не должна сдвигать курсор.
-  // В карточках дополнительно задерживаем восстановление из localStorage.
-  await send('Page.enable')
-  await send('Page.addScriptToEvaluateOnNewDocument', {source:`addEventListener('DOMContentLoaded', () => {
-    const read = window.getItem
-    window.getItem = key => key === 'shoggoth.chat.draft.${worker.id}'
-      ? new Promise(resolve => window.finishDraft = resolve) : read(key)
-  })`})
+  // Серия input до первого ответа Blazor не должна сдвигать курсор (#102);
+  // затем F5 — черновик должен выжить целиком (#129: дебаунс сохраняет
+  // ПОСЛЕДНЕЕ значение, а не первое в окне, и единственных писателем стал C#).
   for (const route of ['/agents', '/agents/' + worker.id + '/chat', '/workspace']) {
     await send('Page.navigate', {url: origin + route})
     const fullChat = route.endsWith('/chat')
     const field = `document.querySelector('textarea[data-paste-agent="${worker.id}"]')`
-    await until(() => run(fullChat ? `!!${field}?.__chatPasteRef` : '!!window.finishDraft'), 'composer ' + route)
+    await until(() => run(`!!${field}`), 'composer ' + route)
+    // После загрузки страницы композер перерисовывается пару раз (подгрузка
+    // пинов / hub-события) и textarea ЗАМЕНЯЕТСЯ новым элементом. Ждём, пока
+    // элемент перестанет заменяться — иначе ввод уйдёт в старый элемент и
+    // потеряется, и курсор-проверка (#102) упадёт не по своей причине.
+    // Элемент может и вовсе исчезнуть на перерисовке — ?. и guard, чтобы
+    // ждать, а не падать с «Cannot read properties of null».
+    await run(`{ const el = ${field}; if (el) el.dataset.stable = '1'; }`)
+    for (let stable = 0, i = 0; i < 40 && stable < 2; i++) {
+      await delay(200)
+      if (await run(`${field}?.dataset.stable === '1'`)) stable++
+      else { stable = 0; await run(`{ const el = ${field}; if (el) el.dataset.stable = '1'; }`) }
+    }
     await run(`{
       const el = ${field}
       el.focus()
       for (el.value of ['dt', 'drt', 'drat', 'draft']) el.dispatchEvent(new Event('input', {bubbles:true}))
       el.setSelectionRange(4, 4)
-      document.querySelector('.project-switcher > button').click()
     }`)
-    await until(() => run("!!document.querySelector('.project-menu')"), 'project menu')
+    // Circuit может быть не готов к первому клику (клик теряется — Blazor Server
+    // ещё не принял обработчики). Кликаем и ждём меню; не открылось — кликаем
+    // снова. Пауза внутри попытки больше round-trip, поэтому не схемим двойной toggle.
+    let menuOpen = false
+    for (let i = 0; i < 10 && !menuOpen; i++) {
+      await run("document.querySelector('.project-switcher > button').click()")
+      for (let j = 0; j < 10 && !menuOpen; j++) {
+        await delay(120)
+        menuOpen = await run("!!document.querySelector('.project-menu')")
+      }
+    }
+    assert.ok(menuOpen, 'project menu ' + route)
     assert.equal(await run(`${field}.selectionStart`), 4, 'Caret moved ' + route)
+    await run("document.querySelector('.project-switcher > button').click()")
+    await until(() => run("!document.querySelector('.project-menu')"), 'menu closed ' + route)
+    // Полный чат: только курсор (там leading-edge троттл и сервер-драфт, F5 вне
+    // рамок #129). Карточки — проверка выживания драфта после перезагрузки.
     if (fullChat) continue
+    await delay(3000) // дебаунс 2 с + запас на circuit
+    await send('Page.navigate', {url: origin + route})
+    await until(() => run(`${field}?.value === 'draft'`), 'draft after F5 ' + route)
     if (route === '/workspace') {
+      // Отправленный черновик остаётся пустым: отправка → очистка → F5 → пусто.
       await run(`${field}.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}))`)
       await until(() => run(`${field}.value === ''`), 'sent draft')
+      await delay(3000)
+      await send('Page.navigate', {url: origin + route})
+      await until(() => run(`!!${field}`), 'composer after send F5')
+      assert.equal(await run(`${field}.value`), '', 'Sent draft restored ' + route)
     }
-    await run("window.finishDraft('old draft')")
-    await run("document.querySelector('.project-switcher > button').click()")
-    await until(() => run("!document.querySelector('.project-menu')"), 'menu closed')
-    assert.equal(await run(`${field}.value`), route === '/workspace' ? '' : 'draft', 'Late restore ' + route)
   }
 }
 

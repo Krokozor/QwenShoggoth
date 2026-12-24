@@ -2,6 +2,7 @@ using System.Text.Json;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.IO;
 using Shoggoth.Core.Serialization;
+using Shoggoth.Core.Tools;
 using Shoggoth.Infrastructure.Storage;
 
 namespace Shoggoth.Infrastructure.Profiles;
@@ -44,6 +45,19 @@ public static class ProfileLoader
                     profile.ServerId = null;
                 }
 
+                // Мёртвые имена тулз (#128): профили на диске, созданные до
+                // переименования _v2 (3526003), хранят в промптах и allowed/denied
+                // списках имена, которых нет в схемах. Файл НЕ перезаписываем —
+                // уведомляем маппингом старое→новое; мигрирует профиль директор-агент
+                // (сам правит JSON) или кнопка «восстановить дефолт».
+                var stale = DetectRenamedTools(profile);
+                if (stale is not null)
+                {
+                    var pairs = string.Join(", ", stale.Select(p => $"{p.Key} → {p.Value}"));
+                    warning?.Invoke($"{Path.GetFileName(file)}: устаревшие имена тулз ({pairs}). " +
+                        "Попросите директора обновить профиль или восстановите дефолт.");
+                }
+
                 result.Add(profile);
             }
             catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
@@ -55,6 +69,53 @@ public static class ProfileLoader
         }
 
         return result;
+    }
+
+    // Старые имена канбан-тулз (переименованы в 3526003: суффикс _v2 убран).
+    // Новые — из ToolNames (единый источник строк).
+    private static readonly Dictionary<string, string> RenamedTools = new(StringComparer.Ordinal)
+    {
+        ["create_task_v2"] = ToolNames.CreateTask,
+        ["list_tasks_v2"] = ToolNames.ListTasks,
+        ["move_task_v2"] = ToolNames.MoveTask,
+        ["assign_task_v2"] = ToolNames.AssignTask,
+        ["task_history_v2"] = ToolNames.TaskHistory,
+        ["my_task_v2"] = ToolNames.MyTask,
+        ["task_todo_v2"] = ToolNames.TaskTodo,
+    };
+
+    /// <summary>Мёртвые имена тулз, найденные в профиле (текст промптов +
+    /// allowed/denied списки) → актуальные имена. null — устаревших имён нет
+    /// (чистый профиль).</summary>
+    private static IReadOnlyDictionary<string, string>? DetectRenamedTools(AgentProfile profile)
+    {
+        var found = new Dictionary<string, string>(StringComparer.Ordinal);
+        void CheckText(string? text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            foreach (var pair in RenamedTools)
+            {
+                if (text.Contains(pair.Key, StringComparison.Ordinal))
+                {
+                    found[pair.Key] = pair.Value;
+                }
+            }
+        }
+
+        CheckText(profile.SystemPrompt);
+        CheckText(profile.ResultContract);
+        // `?? []` — null-safe к ручному JSON («allowedTools»: null не должен
+        // ронять загрузку, политика файла как у пин-миграции выше).
+        foreach (var name in profile.AllowedTools ?? [])
+        {
+            if (RenamedTools.TryGetValue(name, out var renamed)) found[name] = renamed;
+        }
+        foreach (var name in profile.DeniedTools ?? [])
+        {
+            if (RenamedTools.TryGetValue(name, out var renamed)) found[name] = renamed;
+        }
+
+        return found.Count == 0 ? null : found;
     }
 
     public static void EnsureDefaults(string profilesDir)

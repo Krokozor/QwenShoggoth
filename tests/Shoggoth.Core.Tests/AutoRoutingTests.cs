@@ -56,6 +56,36 @@ public sealed class AutoRoutingTests
         }
     }
 
+    // Минимальный приёмщик для ОБЩЕГО ПУЛА (#120): в отличие от адресного
+    // Receiver, путовый POST не несёт маркер X-Shoggoth-Slot-Generation, а через
+    // супервайзер — ещё и queue-тикет (наблюдатель очереди). Пишем только POST'ы
+    // (их считаем в ассертах), на не-POST (GET /queue) отвечаем безвредно.
+    private sealed class PooledReceiver : HttpMessageHandler
+    {
+        public List<string> Paths { get; } = [];
+        public Action<int>? OnRequest;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.Content is not null)
+            {
+                await request.Content.ReadAsStringAsync(ct);
+            }
+
+            if (request.Method != HttpMethod.Post)
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") };
+            }
+
+            lock (Paths)
+            {
+                Paths.Add(request.RequestUri!.AbsolutePath);
+            }
+
+            OnRequest?.Invoke(Paths.Count);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("data: [DONE]\n\n") };
+        }
+    }
+
     private static SlotManager Setup(Receiver receiver, int count = 1,
         TimeSpan? headersTimeout = null, TimeSpan? idleTimeout = null)
     {
@@ -209,6 +239,71 @@ public sealed class AutoRoutingTests
             Assert.Equal((1, 1), slots.GatewayAvailability());
         }
         finally { root.Delete(true); }
+    }
+
+    // #120: общий пул (gateway endpoint WITHOUT ExactRouting) — ход идёт через
+    // StreamPooledGatewayAsync без маркера ExactSlot. После отправки отмена —
+    // неопределённый исход: ход отменяется С предупреждением в LastError, без
+    // второго POST. Зеркало адресного теста выше, но для пулового маршрута.
+    [Fact]
+    public async Task SupervisorPooledCancellationAfterDispatchLeavesWarning()
+    {
+        using var turn = new CancellationTokenSource();
+        var receiver = new PooledReceiver { OnRequest = _ =>
+        {
+            turn.Cancel();
+            throw new OperationCanceledException(turn.Token);
+        } };
+        var slots = new SlotManager([], ep => new RetryingLlmClient(
+            new OpenAiLlmClient(ep.BaseUrl, receiver, gateway: true), baseDelay: TimeSpan.Zero));
+        slots.SyncGateway([(new ServerEndpoint {
+            Id = "a", Model = "a", BaseUrl = "https://gateway.invalid/p/a/v1",
+            GatewayManaged = true, ExactRouting = false, MaxParallel = 1, ContextLimit = 16384
+        }, 1)]);
+        var root = Directory.CreateTempSubdirectory("shoggoth-supervisor");
+        try
+        {
+            var supervisor = Supervisor(root.FullName, slots);
+            var agent = supervisor.Spawn("worker", "Worker");
+            supervisor.Send(agent, "ping", wake: false);
+            var outcome = await supervisor.RunTurnAsync(agent, turn.Token);
+            Assert.True(outcome.Canceled);
+            Assert.Null(outcome.Error);
+            Assert.Contains("отмен", supervisor.GetSession(agent).LastError);
+            Assert.Single(receiver.Paths);
+            Assert.Equal(0, slots.GetGate("a")!.Active);
+        }
+        finally { root.Delete(true); }
+    }
+
+    // Клиентский уровень обёртки пула (#120): отмена ПОСЛЕ отправки POST —
+    // неопределённый исход (UnknownGenerationException с пометкой об отмене).
+    [Fact]
+    public async Task PooledGatewayCancellationAfterDispatchIsUnknownGeneration()
+    {
+        using var turn = new CancellationTokenSource();
+        var receiver = new PooledReceiver { OnRequest = _ =>
+        {
+            turn.Cancel();
+            throw new OperationCanceledException(turn.Token);
+        } };
+        var client = new OpenAiLlmClient("https://gateway.invalid/p/a/v1", receiver, gateway: true);
+        var failure = await Assert.ThrowsAsync<UnknownGenerationException>(() => Drain(client, turn.Token));
+        Assert.Contains("отмен", failure.Message);
+        Assert.Single(receiver.Paths);
+    }
+
+    // Критерий приёмки #120: до отправки POST предупреждение о возможном
+    // выполнении НЕ появляется — отмена чистая (сырой OCE, ни одного POST).
+    [Fact]
+    public async Task PooledGatewayCancellationBeforeDispatchStaysClean()
+    {
+        using var turn = new CancellationTokenSource();
+        turn.Cancel();
+        var receiver = new PooledReceiver();
+        var client = new OpenAiLlmClient("https://gateway.invalid/p/a/v1", receiver, gateway: true);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => Drain(client, turn.Token));
+        Assert.Empty(receiver.Paths);
     }
 
     [Fact]
