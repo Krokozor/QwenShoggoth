@@ -42,8 +42,7 @@
     // Плавание по стилю. Параметры — из paramsFor (стабильны от id), стиль
     // только перевешивает амплитуды/частоты и форму движения.
     function motionFor(style, p, time) {
-        let ox = p.ampX * Math.sin(time * p.freqX + p.phaseX);
-        let oy = p.ampY * Math.sin(time * p.freqY + p.phaseY);
+        let ox, oy;
         let scale = '';
         switch (style) {
             case 'aquarium':
@@ -53,21 +52,22 @@
                 oy = (p.ampY * 1.3 + 1) * Math.sin(time * p.freqY * 0.7 + p.phaseY)
                     + 1.2 * Math.sin(time * 0.23 + p.phaseX);
                 break;
-            case 'spores':
-                // Squash & stretch: масштаб по X и Y в противофазе (эллипс
-                // «дышит»), медленный дрейф.
-                ox *= 0.8; oy *= 0.8;
-                scale = ' scale(' + (1 + 0.13 * Math.sin(time * 1.15 + p.phaseY)).toFixed(3)
-                    + ',' + (1 + 0.13 * Math.sin(time * 1.15 + p.phaseY + Math.PI)).toFixed(3) + ')';
-                break;
             case 'abyss':
                 // Медленный подъём планктона: низкие частоты, дрейф вверх-вниз.
                 ox = p.ampX * 0.7 * Math.sin(time * 0.3 + p.phaseX);
                 oy = p.ampY * 0.8 * Math.sin(time * 0.4 + p.phaseY)
                     + 2 * Math.sin(time * 0.22 + p.phaseX);
                 break;
-            default: // classic — исходный лиссажу
-                break;
+            default:
+                ox = p.ampX * Math.sin(time * p.freqX + p.phaseX);
+                oy = p.ampY * Math.sin(time * p.freqY + p.phaseY);
+                if (style === 'spores') {
+                    // Дыхание споры растягивает одну ось и сжимает другую.
+                    ox *= 0.8;
+                    oy *= 0.8;
+                    const stretch = 0.13 * Math.sin(time * 1.15 + p.phaseY);
+                    scale = ' scale(' + (1 + stretch).toFixed(3) + ',' + (1 - stretch).toFixed(3) + ')';
+                }
         }
         return 'translate(' + ox.toFixed(2) + 'px,' + oy.toFixed(2) + 'px)' + scale;
     }
@@ -85,16 +85,23 @@
             let lastDraw = 0;
             const tick = now => {
                 this.frame = requestAnimationFrame(tick);
-                const style = board.dataset.boardStyle;
-                // В «Бездне» точка смещается менее чем на пиксель за 64 мс.
-                // Фаза от времени, поэтому пропуск кадров не замедляет движение.
-                if (style === 'abyss' && now - lastDraw < 64) return;
+                // Между обновлениями точка проходит доли пикселя. Фаза от
+                // времени сохраняет скорость на экранах с разной частотой.
+                if (now - lastDraw < 64) return;
                 lastDraw = now;
+                const style = board.dataset.boardStyle;
                 const time = now / 1000;
-                for (const { el, params, phase } of peas) {
+                for (const { el, params, phase, blobPhase, blobDuration } of peas) {
                     el.style.transform = motionFor(style, params, time);
                     if (style === 'abyss') {
                         el.style.opacity = (0.8 - 0.2 * Math.cos((time + phase) * Math.PI / 2)).toFixed(3);
+                    } else if (style === 'spores') {
+                        // Контур меняется вместе с позицией. Отдельная CSS-анимация
+                        // пересчитывала радиусы всех спор на каждом кадре экрана.
+                        const wave = Math.cos((time + blobPhase) * 2 * Math.PI / blobDuration);
+                        const radius = 50 + Math.round(12 * wave);
+                        const opposite = 100 - radius;
+                        el.style.borderRadius = `${radius}% ${opposite}% / ${opposite}% ${radius}%`;
                     }
                 }
             };
@@ -107,15 +114,17 @@
                     peas = Array.from(this.querySelectorAll('.board-pea[data-task-id]'), el => ({
                         el, params: paramsFor(el.dataset.taskId),
                         phase: -parseFloat(el.style.getPropertyValue('--pulse-delay')) || 0,
+                        blobPhase: -parseFloat(el.style.getPropertyValue('--blob-delay')) || 0,
+                        blobDuration: parseFloat(el.style.getPropertyValue('--blob-duration')) || 5,
                     }));
                 }
-                // За экраном достаточно остановить цикл. Настройка «выкл»
-                // возвращает точки в домашние слоты, смена стиля убирает пульс.
-                if (disabled || board.dataset.boardStyle !== 'abyss') {
-                    for (const { el } of peas) {
-                        if (disabled) el.style.transform = '';
-                        el.style.opacity = '';
-                    }
+                // За экраном достаточно остановить цикл. При смене пресета
+                // та же ссылка не должна сохранить старый пульс или контур.
+                const style = board.dataset.boardStyle;
+                for (const { el } of peas) {
+                    if (disabled) el.style.transform = '';
+                    if (disabled || style !== 'abyss') el.style.opacity = '';
+                    if (disabled || style !== 'spores') el.style.borderRadius = '';
                 }
                 if (visible && !disabled && peas.length) this.frame = requestAnimationFrame(tick);
             };

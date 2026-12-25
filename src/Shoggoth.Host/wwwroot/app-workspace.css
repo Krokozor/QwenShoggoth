@@ -2425,15 +2425,16 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     height: 12px;
     border-radius: 50%;
     background-color: var(--muted);
-    background-image: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.5), transparent 45%);
-    box-shadow: inset -1px -2px 3px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.4);
+    /* Блик и затемнение края одним градиентом без отдельной внутренней тени. */
+    background-image: radial-gradient(circle at 35% 30%, #fff8, transparent 45%, #0004 80%);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
     transition: left 0.7s cubic-bezier(0.35, 0, 0.25, 1),
                 top 0.7s cubic-bezier(0.35, 0, 0.25, 1),
                 background-color 0.7s ease,
                 filter 0.15s ease;
     pointer-events: auto;
     cursor: pointer;
-    /* transform ставит board.js (плавание) — каждый кадр, без перехода. */
+    /* transform ставит board.js (плавание) без перехода. */
 }
 
 /* Hover-фидбек: горошина — ссылка на карточку (волна 4). brightness не
@@ -2469,8 +2470,7 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
 
 /* Классика: «В работе» чуть светится, остальные остаются плоскими. */
 .style-classic .pea-InProgress {
-    box-shadow: 0 0 6px color-mix(in srgb, var(--pea-glow) 45%, transparent),
-                inset -1px -2px 3px rgba(0, 0, 0, 0.35);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--pea-glow) 45%, transparent);
 }
 
 .pea-Backlog { background-color: var(--muted); --pea-glow: var(--muted); }
@@ -2596,8 +2596,7 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
 }
 
 .style-aquarium .board-pea {
-    box-shadow: 0 0 7px color-mix(in srgb, var(--pea-glow) 65%, transparent),
-                inset -1px -2px 3px rgba(0, 0, 0, 0.3);
+    box-shadow: 0 0 7px color-mix(in srgb, var(--pea-glow) 65%, transparent);
 }
 
 /* — Споры: органическая мембрана + дышащие блобы — */
@@ -2614,34 +2613,12 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.5);
 }
 
-/* Блоб: морфинг border-radius (форма) + свечение. Дыхание squash&stretch
-   — board.js. --blob-delay / --blob-duration из BoardNode (хэш id):
-   блобы морфятся не в такт и с разной скоростью. */
+/* Ядро и подсветка внутри споры. Размытие внешней тени пришлось бы
+   повторять при каждом изменении контура в board.js. */
 .style-spores .board-pea {
-    animation: board-blob var(--blob-duration, 5s) ease-in-out var(--blob-delay, 0s) infinite;
-    box-shadow: 0 0 8px color-mix(in srgb, var(--pea-glow) 55%, transparent),
-                inset -1px -2px 3px rgba(0, 0, 0, 0.35);
-}
-
-/* Ядро споры (::before — ::after занят пульсом Review/Blocked). */
-.style-spores .board-pea::before {
-    content: '';
-    position: absolute;
-    left: 34%;
-    top: 32%;
-    width: 30%;
-    height: 30%;
-    border-radius: 50%;
-    background: color-mix(in srgb, var(--pea-glow) 85%, #fff);
-    box-shadow: 0 0 4px color-mix(in srgb, var(--pea-glow) 80%, transparent);
-    opacity: 0.85;
-    pointer-events: none;
-}
-
-@keyframes board-blob {
-    0%, 100% { border-radius: 62% 38% 58% 42% / 42% 62% 38% 58%; }
-    33% { border-radius: 38% 62% 42% 58% / 58% 42% 62% 38%; }
-    66% { border-radius: 55% 45% 52% 48% / 48% 55% 45% 52%; }
+    box-shadow: none;
+    background-image: radial-gradient(circle closest-side at 48% 46%,
+        #fffa, #fff6 30%, #fff3 32%, transparent 75%, #0004 115%);
 }
 
 /* — Бездна: тёмные жёлоба + биолюминесценция — */
@@ -2695,6 +2672,7 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
 /* На плотной доске широкие тени соседей многократно перекрываются.
    Ореол компактный, пульсацию прозрачности ведёт board.js по --pulse-delay. */
 .style-abyss .board-pea {
+    background-image: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.5), transparent 45%);
     box-shadow: 0 0 6px 2px var(--pea-glow);
 }
 
@@ -2714,7 +2692,6 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     html:not(.motion-override) .style-aquarium .board-bubble,
     html:not(.motion-override) .style-abyss .board-vessel::after,
     html:not(.motion-override) .style-abyss .board-pea,
-    html:not(.motion-override) .style-spores .board-pea,
     html:not(.motion-override) .pea-Review::after,
     html:not(.motion-override) .ws-task-chip-dot {
         animation: none;

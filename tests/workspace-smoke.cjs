@@ -315,6 +315,39 @@ async function check() {
         getComputedStyle(pea, '::after').animationName === 'none'`), 'still board')
       await run('workspace.setAnimEnabled(true)')
       await until(() => run('!!pea.style.opacity && !!pea.style.transform'), 'resume board')
+      // Меняем пресет на той же ссылке. Измеряем интервал записей в DOM
+      // по часам кадра, независимо от частоты экрана и скорости CI.
+      for (const style of ['spores', 'classic', 'aquarium']) {
+        await run(`{
+          const tank = pea.closest('.board-aquarium')
+          tank.classList.replace('style-' + tank.dataset.boardStyle, 'style-${style}')
+          tank.dataset.boardStyle = '${style}'
+          window.draws = []
+          let previous = pea.style.transform
+          window.watchPea = new MutationObserver(() => {
+            if (previous === pea.style.transform) return
+            previous = pea.style.transform
+            draws.push(document.timeline.currentTime)
+          })
+          watchPea.observe(pea, {attributeFilter: ['style']})
+        }`)
+        await until(() => run('draws.length >= 4'), style + ' movement')
+        await run('watchPea.disconnect()')
+        assert.ok(await run('draws.every((t, i) => !i || t - draws[i - 1] >= 63)'), style + ' draw interval')
+        assert.equal(await run('pea.style.opacity'), '')
+        if (style === 'spores') {
+          assert.ok(await run("pea.style.transform.includes('scale(')"), 'spore breathing')
+          await run('window.shape = getComputedStyle(pea).borderRadius')
+          await until(() => run('getComputedStyle(pea).borderRadius !== shape'), 'spore morph')
+          await run('workspace.setAnimEnabled(false)')
+          await until(() => run('!pea.style.borderRadius && !pea.style.transform'), 'still spores')
+          await run('workspace.setAnimEnabled(true)')
+          await until(() => run('!!pea.style.borderRadius && !!pea.style.transform'), 'resume spores')
+        } else {
+          assert.equal(await run('pea.style.borderRadius'), '')
+          assert.ok(await run("!pea.style.transform.includes('scale(')"), style + ' without spore breathing')
+        }
+      }
       assert.equal(await run('pea.pathname'), '/tasks/1')
       await run('logEl.scrollTop = 0')
       await until(() => run('historyEl.dataset.start === "0"'), 'first page before pan')
