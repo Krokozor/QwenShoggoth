@@ -27,6 +27,18 @@ public sealed class V2KanbanService
     private readonly IV2CardStore _store;
     private readonly object _gate = new();
 
+    // Кэш List() (производительность KANBAN_V2): JsonV2CardStore.List читает все
+    // card.json с диска, и на плотной доске это ~95% CPU рендера Blazor (замеры
+    // PR #150). Кэш живёт до Changed (любая мутация гасит его). Внешние правки
+    // файлов (ручное редактирование) не отслеживаются — для них InvalidateCache()
+    // (кнопка «Обновить»). Гонка «мутация → Changed» (пара ns вне лока): List()
+    // может отдать устаревшее на один рендер, самолечется следующим вызовом — та
+    // же семантика, что у Hub.BoardVersion в PR #150.
+    private List<V2Card> _listCache = [];    // includeDeleted: false
+    private List<V2Card> _listCacheAll = []; // includeDeleted: true
+    private IReadOnlyList<int> _damagedCache = Array.Empty<int>();
+    private volatile bool _cacheValid;
+
     /// <summary>Доска изменилась (создание/перемещение/назначение/удаление/описание/
     /// todo/вложения) — для live-UI (LiveHub подписывается и перерисовывает страницы).
     /// Событие поднимается ВНЕ лока мутации (паттерн D-8, как у V1-канбана).</summary>
@@ -43,6 +55,10 @@ public sealed class V2KanbanService
     public V2KanbanService(IV2CardStore store)
     {
         _store = store;
+        // Внутренняя инвалидация кэша: любая мутация поднимает Changed → забываем
+        // List()-кэш. Срабатывает ВНЕ лока (D-8); _cacheValid volatile — запись
+        // атомарна и видна другим потокам.
+        Changed += () => _cacheValid = false;
     }
 
     /// <summary>Создать карточку. Description обязательна; Title опциональна.</summary>
@@ -81,19 +97,38 @@ public sealed class V2KanbanService
     {
         lock (_gate)
         {
-            return _store.List(includeDeleted).Select(card => card.Snapshot()).ToList();
+            if (!_cacheValid)
+            {
+                // Одно чтение полного списка (с tombstone) — из него выводим оба
+                // варианта и DamagedIds. _store.List попутно наполняет _damagedIds
+                // (повреждённые карточки в результат не попадают, но в счётчик — да).
+                var all = _store.List(includeDeleted: true);
+                _listCacheAll = all.Select(card => card.Snapshot()).ToList();
+                _listCache = all.Where(card => !card.IsDeleted).Select(card => card.Snapshot()).ToList();
+                _damagedCache = _store.DamagedIds;
+                _cacheValid = true;
+            }
+
+            return includeDeleted ? _listCacheAll : _listCache;
         }
     }
 
-    /// <summary>ID повреждённых карточек при последнем <see cref="List"/>
-    /// (счётчик их не наполняет: <c>AllocateId</c> внутри делает List и сбрасывает список).</summary>
+    /// <summary>
+    /// Принудительно забыть кэш <see cref="List"/>: для кнопки «Обновить» и
+    /// внешних правок файлов (сервис их не видит — события Changed нет). Следующий
+    /// List() перечитает доску с диска.
+    /// </summary>
+    public void InvalidateCache() => _cacheValid = false;
+
+    /// <summary>ID повреждённых карточек при последнем чтении доски (кэш <see cref="List"/>).
+    /// Наполняется вместе со списком при промахе кэша; до первого List() — пуст.</summary>
     public IReadOnlyList<int> DamagedIds
     {
         get
         {
             lock (_gate)
             {
-                return _store.DamagedIds;
+                return _damagedCache;
             }
         }
     }
