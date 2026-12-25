@@ -535,6 +535,11 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     --ws-bg-vignette: rgba(70, 90, 120, 0.14);
 }
 
+/* Масштаб и сдвиг нужны только фону. Не инвалидируем стили всех нод при зуме. */
+@property --ws-bg-ox   { syntax: "*"; inherits: false; }
+@property --ws-bg-oy   { syntax: "*"; inherits: false; }
+@property --ws-bg-size { syntax: "*"; inherits: false; }
+
 /* Точки — классический паттерн (бывший дефолт .ws-canvas). */
 .ws-canvas[data-ws-bg="dots"] {
     background-image: radial-gradient(circle, var(--border) 1px, transparent 1px);
@@ -2428,7 +2433,7 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
                 filter 0.15s ease;
     pointer-events: auto;
     cursor: pointer;
-    /* transform ставит board.js (попавание) — каждый кадр, без перехода. */
+    /* transform ставит board.js (плавание) — каждый кадр, без перехода. */
 }
 
 /* Hover-фидбек: горошина — ссылка на карточку (волна 4). brightness не
@@ -2687,23 +2692,20 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     to { background-position: 0 59px, 21px 88px; }
 }
 
-/* Биолюминесценция: пульс свечения у всех горошин, не только Review/Blocked.
-   Фаза — --pulse-delay из BoardNode. */
+/* Пульсацию прозрачности ведёт board.js по --pulse-delay из BoardNode. Радиус
+   размытия постоянный, иначе браузер перерисовывает обе тени каждый кадр. */
 .style-abyss .board-pea {
-    animation: board-abyss-glow 4s ease-in-out var(--pulse-delay, 0s) infinite;
+    box-shadow: 0 0 15px color-mix(in srgb, var(--pea-glow) 90%, transparent),
+                0 0 32px color-mix(in srgb, var(--pea-glow) 50%, transparent),
+                inset -1px -2px 3px rgba(0, 0, 0, 0.4);
 }
 
-@keyframes board-abyss-glow {
-    0%, 100% {
-        box-shadow: 0 0 10px color-mix(in srgb, var(--pea-glow) 55%, transparent),
-                    0 0 20px color-mix(in srgb, var(--pea-glow) 25%, transparent),
-                    inset -1px -2px 3px rgba(0, 0, 0, 0.4);
-    }
-    50% {
-        box-shadow: 0 0 16px color-mix(in srgb, var(--pea-glow) 90%, transparent),
-                    0 0 34px color-mix(in srgb, var(--pea-glow) 50%, transparent),
-                    inset -1px -2px 3px rgba(0, 0, 0, 0.4);
-    }
+.board-aquarium[data-still] .board-vessel::after,
+.board-aquarium[data-still] .board-bubble,
+.board-aquarium[data-still] .board-pea,
+.board-aquarium[data-still] .pea-Review::after {
+    animation: none;
+    transition: none;
 }
 
 /* prefers-reduced-motion (паритет с остальной канвой): каустика, морфинг

@@ -49,7 +49,7 @@
                     </div>
                 }
             </div>
-            <div class="board-pea-layer">
+            <board-pea-layer class="board-pea-layer">
                 @* Горошина = ссылка на карточку (волна 4: интерактив). data-task-id
                    читает board.js (индивидуальные параметры плавания). Позиция —
                    left/top (дрейф через CSS-переход), плавание — transform из JS. *@
@@ -62,7 +62,7 @@
                        style="left:@(pea.X)px; top:@(pea.Y)px; width:@(pea.Size)px; height:@(pea.Size)px; --blob-delay:@pea.BlobDelay; --blob-duration:@pea.BlobDuration; --pulse-delay:@pea.PulseDelay"
                        title="@pea.Title"></a>
                 }
-            </div>
+            </board-pea-layer>
         </div>
     </Body>
 </WorkspaceNode>

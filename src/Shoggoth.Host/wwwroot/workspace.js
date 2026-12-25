@@ -257,7 +257,7 @@
         loadSquirmEco();
         loadBg();
         loadSep();
-        applyMotionOverride();
+        applyMotionSettings();
         applyBg();
         applySaved();
         // Реестр «уже видимых» нод: детект спавна (detectSpawns) срабатывает
@@ -454,7 +454,7 @@
         // драге/ресайзе обновляем только якоря, SVG не пересоздаём.
         // prefers-reduced-motion: статичные сужающиеся щупальца.
         if (style.live) {
-            if (prefersReducedMotion()) {
+            if (container.hasAttribute('data-motion-off')) {
                 stopSquirm();
                 renderStaticSquirm(style);
             } else {
@@ -546,8 +546,8 @@
         }
     }
 
-    function prefersReducedMotion() {
-        if (ignoreReducedMotion()) return false;
+    function prefersReducedMotion(override = ignoreReducedMotion()) {
+        if (override) return false;
         return !!(window.matchMedia &&
             window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     }
@@ -555,10 +555,11 @@
     // CSS тоже уважает prefers-reduced-motion (app.css: .ws-node--moving /
     // .ws-node--spawn). Класс на <html> включает оверрайд там
     // (html:not(.motion-override)) — ставим при init, опция читается
-    // из localStorage, навигация на страницу = свежий init.
-    function applyMotionOverride() {
-        document.documentElement.classList.toggle(
-            'motion-override', ignoreReducedMotion());
+    // из localStorage. Доска и щупальца используют общий флаг на канве.
+    function applyMotionSettings() {
+        const override = ignoreReducedMotion();
+        document.documentElement.classList.toggle('motion-override', override);
+        container.toggleAttribute('data-motion-off', !state.animEnabled || prefersReducedMotion(override));
     }
 
     // Дифф: желаемые рёбра (тот же обход, что в статичном drawEdges:
@@ -584,13 +585,14 @@
         }
         const byId = {};
         const rects = {};
-        nodes().forEach(n => {
+        const currentNodes = nodes();
+        currentNodes.forEach(n => {
             byId[n.dataset.agentId] = n;
             rects[n.dataset.agentId] = rectOf(n);
         });
         const now = Date.now();
         const desired = new Map();
-        nodes().forEach(n => {
+        currentNodes.forEach(n => {
             const parentId = n.dataset.parent;
             if (parentId && byId[parentId]) {
                 const e = edgeBetween(rects[parentId], rects[n.dataset.agentId]);
@@ -617,6 +619,7 @@
         });
         for (const [key, sim] of state.liveEdges) {
             if (!desired.has(key)) {
+                sim.visibility.disconnect();
                 sim.path.remove();
                 if (sim.comet) sim.comet.remove();
                 state.liveEdges.delete(key);
@@ -647,9 +650,20 @@
                         p.px = d.from.x; p.py = d.from.y;
                     }
                 }
+                // Наблюдаем сам путь: оба конца могут быть за экраном,
+                // хотя щупальце проходит через видимую часть канвы.
+                sim.moved = true; // Первый кадр задаёт геометрию пустого SVG-пути.
+                sim.visibility = new IntersectionObserver(entries => {
+                    sim.offscreen = !entries.at(-1).isIntersecting;
+                }, { root: container, rootMargin: '32px' });
+                sim.visibility.observe(sim.path);
                 state.liveEdges.set(key, sim);
             } else {
                 sim.path.setAttribute('class', d.cls);
+                // После перемещения нужен кадр даже скрытому пути, иначе
+                // наблюдатель увидит старую геометрию и не разбудит ребро.
+                if (sim.ax !== d.from.x || sim.ay !== d.from.y ||
+                    sim.bx !== d.to.x || sim.by !== d.to.y) sim.moved = true;
                 sim.ax = d.from.x;
                 sim.ay = d.from.y;
                 if (sim.birth) {
@@ -662,6 +676,8 @@
                     sim.by = d.to.y;
                 }
             }
+            sim.parent = byId[d.parentId];
+            sim.child = byId[d.childId];
         }
         ensureSquirmLoop();
     }
@@ -717,6 +733,8 @@
         const t = now * 0.001;
         const dt2 = dt * dt;
         state.liveEdges.forEach(sim => {
+            if (sim.offscreen && !sim.moved && !sim.birth) return;
+            sim.moved = false;
             // Рождение: якорь ребёнка плавно выдвигается от родителя к цели
             // (ease-out). Концы цепочки прибиты к якорям ниже — щупальце
             // «выползает» из родителя, физика тянет средние звенья за ними.
@@ -933,15 +951,11 @@
 
     function updatePulses() {
         const now = Date.now();
-        const byId = {};
-        nodes().forEach(n => { byId[n.dataset.agentId] = n; });
         state.liveEdges.forEach(sim => {
             if (!sim.filled || !sim.parentId) return;
-            const child = byId[sim.childId];
-            const parent = byId[sim.parentId];
-            if (!child || !parent) return;
-            const downTs = latestTsCached(child, sim.parentId);
-            const upTs = latestTsCached(parent, sim.childId);
+            // Ссылки обновляет syncSquirm, data-flow-in читаем живым.
+            const downTs = latestTsCached(sim.child, sim.parentId);
+            const upTs = latestTsCached(sim.parent, sim.childId);
             let newPulse = null;
             if (downTs > sim.seenDown) {
                 sim.seenDown = downTs;
@@ -963,7 +977,7 @@
                     if (sim.comet) sim.comet.style.display = 'none';
                 } else {
                     sim.energy = 1 - p;
-                    renderComet(sim, p);
+                    if (!sim.offscreen) renderComet(sim, p);
                 }
             }
         });
@@ -1065,6 +1079,7 @@
             cancelAnimationFrame(state.liveRaf);
             state.liveRaf = null;
         }
+        state.liveEdges.forEach(sim => sim.visibility.disconnect());
         state.liveEdges.clear();
     }
 
@@ -1119,6 +1134,7 @@
         const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
         const onChange = () => {
             if (container && container.isConnected) {
+                applyMotionSettings();
                 drawEdges();
                 // Фон-сцена: «уменьшение движения» включили/выключили —
                 // статичный кадр ↔ живая анимация (startBgLoop сам решает).
@@ -1126,6 +1142,11 @@
                 if (bg && bg.kind === 'canvas') startBgLoop();
             }
         };
+        window.addEventListener('storage', event => {
+            if (event.key !== ANIM_KEY && event.key !== UI_PREFS_KEY && event.key !== null) return;
+            loadAnim();
+            onChange();
+        });
         if (mq.addEventListener) mq.addEventListener('change', onChange);
         else if (mq.addListener) mq.addListener(onChange);
     }
@@ -3124,6 +3145,10 @@
         // смерти (текущие анимации не прерываем).
         setAnimEnabled(enabled) {
             state.animEnabled = !!enabled;
+            if (container?.isConnected) {
+                applyMotionSettings();
+                drawEdges();
+            }
             try {
                 localStorage.setItem(ANIM_KEY, state.animEnabled ? '1' : '0');
             } catch {
@@ -3322,11 +3347,26 @@
 // Blazor время прислать тело до появления ноды в окне.
 window.observeWorkspaceNode = function (node, owner) {
     if (!node?.isConnected) return { disconnect() {} };
-    const observer = new IntersectionObserver(([entry]) => {
-        if (!node.isConnected) return;
-        owner.invokeMethodAsync('SetVisible', entry.isIntersecting)
+    let timer;
+    let visible = false;
+    function setVisible(next) {
+        if (!node.isConnected || visible === next) return;
+        visible = next;
+        owner.invokeMethodAsync('SetVisible', next)
             .catch(error => { if (node.isConnected) console.warn(error); });
+    }
+    const observer = new IntersectionObserver(entries => {
+        // При зуме граница может пересечь ноду несколько раз за один жест.
+        // Монтируем сразу, откладываем только выгрузку уже видимого тела.
+        clearTimeout(timer);
+        if (entries.at(-1).isIntersecting) setVisible(true);
+        else if (visible) timer = setTimeout(() => setVisible(false), 400);
     }, { root: node.closest('.ws-canvas'), rootMargin: '160px' });
     observer.observe(node);
-    return observer;
+    return {
+        disconnect() {
+            clearTimeout(timer);
+            observer.disconnect();
+        }
+    };
 };

@@ -240,7 +240,7 @@ async function check() {
     }
   }
 
-  // Длинная история в изолированном каталоге. Вариант без обращения к модели.
+  // Длинная история и одна карточка в изолированном каталоге.
   await send('Page.navigate', {url: 'about:blank'})
   const stopped = new Promise(resolve => host.once('exit', resolve))
   host.kill()
@@ -252,9 +252,23 @@ async function check() {
   }))
   const file = path.join(dataDir, 'projects', 'default', 'agents', worker.id, 'history.jsonl')
   fs.writeFileSync(file, lines.join('\n') + '\n')
+  const card = path.join(dataDir, 'projects', 'default', 'board-v2', 'cards', '1')
+  fs.mkdirSync(path.join(card, 'versions'), {recursive:true})
+  const created = new Date().toISOString()
+  fs.writeFileSync(path.join(card, 'card.json'), JSON.stringify({
+    Id: 1, Title: 'Smoke', CreatedAt: created, CreatedBy: 'human', Revision: 1,
+    ActiveDescription: 'v1.json', Status: 'review'
+  }))
+  fs.writeFileSync(path.join(card, 'versions', 'v1.json'), JSON.stringify({
+    Content: 'Smoke', CreatedAt: created, Source: 'original', Author: 'human'
+  }))
   origin = null
   host = startHost()
   await until(() => origin, 'restart with history')
+  // После перезапуска порт другой, задаём настройки на новом origin до загрузки канвы.
+  await send('Page.enable')
+  await send('Page.addScriptToEvaluateOnNewDocument', {source:
+    `localStorage.setItem('shoggoth.ui-prefs-v1', JSON.stringify({BoardStyle: 'abyss', IgnoreReducedMotion: true}))`})
   for (const route of ['/workspace', '/agents/' + worker.id + '/chat']) {
     await send('Page.navigate', {url: origin + route})
     const canvas = route === '/workspace'
@@ -285,6 +299,23 @@ async function check() {
     await run('logEl.scrollTop = logEl.scrollHeight')
     await until(() => run('historyEl.lastElementChild.dataset.message === "60"'), 'back to tail')
     if (canvas) {
+      // Краткий уход за экран останавливает движение, но сохраняет DOM.
+      // При возврате до истечения задержки выгрузка должна отмениться.
+      await until(() => run("!!document.querySelector('.style-abyss .board-pea')?.style.opacity"), 'abyss pulse')
+      await run(`window.pea = document.querySelector('.board-pea')
+        window.board = pea.closest('.ws-node-board')
+        window.boardLeft = board.style.left
+        board.style.left = '50000px'`)
+      await until(() => run("!!pea.closest('[data-still]')"), 'pause outside canvas')
+      await run('board.style.left = boardLeft')
+      await delay(550)
+      assert.ok(await run("pea.isConnected && !pea.closest('[data-still]')"), 'same card after short pan')
+      await run('workspace.setAnimEnabled(false)')
+      await until(() => run(`!pea.style.opacity && !pea.style.transform &&
+        getComputedStyle(pea, '::after').animationName === 'none'`), 'still board')
+      await run('workspace.setAnimEnabled(true)')
+      await until(() => run('!!pea.style.opacity && !!pea.style.transform'), 'resume board')
+      assert.equal(await run('pea.pathname'), '/tasks/1')
       await run('logEl.scrollTop = 0')
       await until(() => run('historyEl.dataset.start === "0"'), 'first page before pan')
       await run(`window.composer = ${node}.querySelector('textarea'); ${node}.style.left = '50000px'`)
