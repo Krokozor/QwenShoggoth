@@ -1,0 +1,139 @@
+@implements IDisposable
+@inject LiveHub Hub
+@inject SlotManager Slots
+
+@* Живой стрим текущего хода: размышления + печатающийся ответ. *@
+@{
+    var live = Hub.GetStream(Session.Agent.Id);
+    var liveTool = Hub.GetCurrentTool(Session.Agent.Id);
+}
+@if (live is { } stream && (stream.Content.Length > 0 || stream.Reasoning.Length > 0))
+{
+    <div class="chat-message role-assistant streaming" style="@AccentStyle">
+        @if (ShowSignatures && LiveSignature is { } liveSig)
+        {
+            <div class="chat-signature role-assistant"
+                 title="Профиль, модель и слот, которые генерируют ответ прямо сейчас">
+                @liveSig
+            </div>
+        }
+        @if (stream.Reasoning.Length > 0)
+        {
+            <details class="reasoning" open="@(stream.Content.Length == 0)">
+                <summary>Думает…</summary>
+                <pre>@stream.Reasoning</pre>
+            </details>
+        }
+        <div class="chat-content markdown">
+            @((MarkupString)AgentMarkdown.Render(stream.Content))
+            @* Курсор — только пока текст реально печатается: если
+               исполняется тулз, модель уже не генерирует (QP: фазы
+               хода — пузыри разделены). *@
+            @if (liveTool is null)
+            {
+                <span class="cursor">▍</span>
+            }
+        </div>
+    </div>
+}
+@* HIDE_TOOLS: живой статус тулза скрыт вместе с tool-сообщениями —
+   режим «без инструментов» показывает только диалог. *@
+@if (liveTool is { } tool && !HideTools)
+{
+    @* Живой статус тулза (паттерн QP TurnViewViewModel.OnToolStarted +
+       TOOL_VISIBILITY волна 3): терминальный пузырёк — команда, живой
+       вывод (чанки ToolOutputEvent), таймер от старта. На завершении
+       результат приходит в историю разговора, статус снимается. *@
+    <div class="chat-message role-tool streaming-tool"
+         title="Тулз исполняется прямо сейчас — по завершении результат появится в разговоре">
+        <div class="tool-live-head">
+            <span class="tool-running">→ @tool.Name</span>
+            <span class="muted tool-live-timer">@FormatElapsed(tool.StartedAt)</span>
+            <span class="muted">выполняется…</span>
+        </div>
+        @if (!string.IsNullOrWhiteSpace(tool.ArgumentsJson))
+        {
+            <pre class="tool-live-args">@ToolCallText.UnescapeForDisplay(tool.ArgumentsJson)</pre>
+        }
+        @if (tool.Output.Length > 0)
+        {
+            <pre class="tool-live-output">@tool.Output</pre>
+        }
+    </div>
+}
+@if (ShowEmpty && live is null && liveTool is null)
+{
+    <p class="muted ws-empty">Пусто.</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public AgentSession Session { get; set; } = default!;
+    [Parameter] public string? AccentStyle { get; set; }
+    [Parameter] public bool ShowSignatures { get; set; }
+    [Parameter] public bool HideTools { get; set; }
+    [Parameter] public bool ShowEmpty { get; set; }
+    [Parameter] public bool InNode { get; set; }
+    [Parameter] public Action<System.Diagnostics.Stopwatch>? OnRender { get; set; }
+
+    // В чате достаточно троттлинга LiveHub (100 мс), на канве — 4 кадра/с.
+    private CanvasRefresh? _refresh;
+    private bool _disposed;
+
+    protected override void OnInitialized()
+    {
+        if (InNode) _refresh = new CanvasRefresh(TimeSpan.FromMilliseconds(250), Repaint);
+        Hub.StreamChanged += OnStream;
+    }
+
+    private void OnStream(AgentId id)
+    {
+        if (id != Session.Agent.Id) return;
+        if (_refresh is null) Repaint();
+        else _refresh.Request();
+    }
+
+    private void Repaint() => InvokeAsync(() =>
+    {
+        if (_disposed) return;
+        var timer = OnRender is null ? null : System.Diagnostics.Stopwatch.StartNew();
+        StateHasChanged();
+        if (timer is not null) OnRender?.Invoke(timer);
+    });
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Hub.StreamChanged -= OnStream;
+        _refresh?.Dispose();
+    }
+
+    /// <summary>
+    /// Подпись живого стрима: профиль + слот/модель текущего хода
+    /// (LastServerId — реально использованный endpoint; модель — из
+    /// конфигурации серверов; в самом сообщении их ещё нет — оно генерируется).
+    /// </summary>
+    private string? LiveSignature
+    {
+        get
+        {
+            if (Session.LastServerId is not { } serverId)
+            {
+                return null;
+            }
+
+            var model = Slots.Endpoints.FirstOrDefault(e => e.Id == serverId)?.Model;
+            return ChatStyle.AssistantSignature(Session.Agent.ProfileId, model, serverId);
+        }
+    }
+
+    /// <summary>
+    /// Таймер живого тулза (TOOL_VISIBILITY волна 3): секунды от старта.
+    /// Обновляется на перерисовках стрима (StreamChanged ~100 мс) — для
+    /// молчаливых тулз тикает по другим событиям хода.
+    /// </summary>
+    private static string FormatElapsed(DateTimeOffset startedAt)
+    {
+        var seconds = (DateTimeOffset.UtcNow - startedAt).TotalSeconds;
+        return $"{Math.Max(0, seconds):0.0}s";
+    }
+}

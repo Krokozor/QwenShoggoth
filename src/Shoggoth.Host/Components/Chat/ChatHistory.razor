@@ -1,0 +1,122 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<div @ref="_root" class="chat-history" data-start="@_start" data-count="@_messages.Count"
+     data-tail="@_messages.LastOrDefault()?.Id"
+     style="padding-top:@(_start * Estimate)px; padding-bottom:@(Math.Max(0, _messages.Count - _start - Limit) * Estimate)px">
+    <CascadingValue Value="this" IsFixed="true">
+        @foreach (var message in _messages.Skip(_start).Take(Limit))
+        {
+            <div @key="message.Id" data-message="@message.Id">
+                @ChildContent(message)
+            </div>
+        }
+    </CascadingValue>
+</div>
+
+@code {
+    // Оценка нужна только для полосы прокрутки вне окна. Внутри окна
+    // scroll.js удерживает видимую строку по её реальному смещению.
+    private const int Limit = 20;
+    private const int Estimate = 96;
+    [Parameter, EditorRequired] public IReadOnlyList<ChatMessage> Conversation { get; set; } = [];
+    [Parameter, EditorRequired] public RenderFragment<ChatMessage> ChildContent { get; set; } = default!;
+    [Parameter] public bool HideTools { get; set; }
+    [Parameter] public bool InlineTools { get; set; }
+    [Parameter] public int? EditingId { get; set; }
+    [Parameter] public int? TargetId { get; set; }
+    [Parameter] public int? AssistantId { get; set; }
+
+    private IReadOnlyList<ChatMessage> _messages = [];
+    private int _start;
+    private int? _firstId;
+    private int? _target;
+    private int? _flash;
+    private ElementReference _root;
+    private DotNetObjectReference<ChatHistory>? _self;
+    private IJSObjectReference? _scroll;
+    private int Tail => Math.Max(0, _messages.Count - Limit);
+
+    private bool Visible(ChatMessage message)
+    {
+        if (message.Id == TargetId || message.Id == AssistantId) return true;
+        if (InlineTools && message.Role == ChatRole.Tool) return false;
+        return !MessageView.IsHiddenInToolMode(message, HideTools, message.Id == EditingId);
+    }
+
+    protected override void OnParametersSet()
+    {
+        _messages = HideTools || InlineTools ? Conversation.Where(Visible).ToArray() : Conversation;
+        if (TargetId is int target && _target != TargetId) Center(target);
+        else if (_firstId is int id && (_start >= _messages.Count || _messages[_start].Id != id))
+            SetWindow(IndexOf(id));
+        else if (_firstId is not null) SetWindow(_start);
+        else _start = Tail;
+        _target = TargetId;
+    }
+
+    private int IndexOf(int id)
+    {
+        for (var i = 0; i < _messages.Count; i++)
+            if (_messages[i].Id == id) return i;
+        return -1;
+    }
+
+    private void Center(int id)
+    {
+        var index = IndexOf(id);
+        SetWindow(index < 0 ? Tail : Math.Max(0, index - Limit / 2));
+    }
+
+    private void SetWindow(int start)
+    {
+        _start = start < 0 ? Tail : Math.Min(start, Tail);
+        _firstId = _start < Tail ? _messages[_start].Id : null;
+    }
+
+    [JSInvokable]
+    public void ShowWindow(int start)
+    {
+        SetWindow(start);
+        StateHasChanged();
+    }
+
+    public void Flash(int id)
+    {
+        Center(id);
+        _flash = id;
+        StateHasChanged();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (firstRender)
+            {
+                _self = DotNetObjectReference.Create(this);
+                _scroll = await JS.InvokeAsync<IJSObjectReference>("observeHistory", _root, _self, Estimate);
+                if (_self is null) await DisposeAsync();
+            }
+            if (_flash is int id)
+            {
+                _flash = null;
+                await JS.InvokeVoidAsync("flashMessage", $"msg-{id}", _root);
+            }
+        }
+        catch (JSDisconnectedException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _self?.Dispose();
+        _self = null;
+        if (_scroll is null) return;
+        try
+        {
+            await _scroll.InvokeVoidAsync("disconnect");
+            await _scroll.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { }
+    }
+}

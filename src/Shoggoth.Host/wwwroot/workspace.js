@@ -3318,3 +3318,15 @@
         },
     };
 })();
+// Координаты после pan/zoom учитывает браузер. Небольшой запас даёт
+// Blazor время прислать тело до появления ноды в окне.
+window.observeWorkspaceNode = function (node, owner) {
+    if (!node?.isConnected) return { disconnect() {} };
+    const observer = new IntersectionObserver(([entry]) => {
+        if (!node.isConnected) return;
+        owner.invokeMethodAsync('SetVisible', entry.isIntersecting)
+            .catch(error => { if (node.isConnected) console.warn(error); });
+    }, { root: node.closest('.ws-canvas'), rootMargin: '160px' });
+    observer.observe(node);
+    return observer;
+};

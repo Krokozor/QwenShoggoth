@@ -229,17 +229,10 @@ else
         @{
             var conversation = session.ConversationSnapshot();
         }
-        @* CHAT_STYLE_EDGES (волна 1): рендер сообщений — общий компонент
-           MessageView (тот же, что в /workspace: подписи, цвет профиля,
-           хирургия истории — в одном месте). *@
-        @foreach (var message in conversation)
-        {
-            @* Цель диагностики и её assistant-ответ не скрываем в режиме
-               «без инструментов»; одно значение для гарда и MessageView
-               (расхождение вернуло бы gap от пустой обёртки в логе). *@
-            var hideForMessage = hideToolMessages
-                && _target?.Id != message.Id
-                && _target?.AssistantId != message.Id;
+        <ChatHistory @key="session" Conversation="conversation" Context="message"
+                     HideTools="hideToolMessages" InlineTools="_prefs.InlineToolResults"
+                     EditingId="editingId" TargetId="_target?.Id" AssistantId="_target?.AssistantId">
+            @{ var hideForMessage = hideToolMessages && _target?.Id != message.Id && _target?.AssistantId != message.Id; }
             @if (_target?.Id == message.Id)
             {
                 <div class="efficiency-target" id="efficiency-source" role="status">
@@ -250,15 +243,6 @@ else
                     }
                 </div>
             }
-            @* CHAT_VISUALS волна 2: результат тулзы живёт инлайн в строке вызова
-               (чип статуса + разворачиваемое тело под строкой) — отдельный
-               пузырь role=tool не рендерится. *@
-            var skipInlineTool = message.Role == ChatRole.Tool && _prefs.InlineToolResults;
-            @* Анимация появления — ТОЛЬКО на новых сообщениях (CHAT_VISUALS
-               волна 1): класс вешается на id выше базовой линии и НЕ снимается
-               на ре-рендерах (Hub-тики обрывали бы анимацию на полёте). *@
-            @if (!skipInlineTool && !MessageView.IsHiddenInToolMode(message, hideForMessage, editingId == message.Id))
-            {
             <div class="@(message.Id > _animateBaseline ? "msg-enter" : "")">
                 <MessageView Message="message"
                              Conversation="conversation"
@@ -278,68 +262,10 @@ else
                              OnRollback="Rollback"
                              OnReroll="Reroll" />
             </div>
-            }
-        }
+        </ChatHistory>
 
-        @* Живой стрим текущего хода: размышления + печатающийся ответ. *@
-        @{
-            var live = Hub.GetStream(session.Agent.Id);
-            var liveTool = Hub.GetCurrentTool(session.Agent.Id);
-        }
-        @if (live is { } stream && (stream.Content.Length > 0 || stream.Reasoning.Length > 0))
-        {
-            <div class="chat-message role-assistant streaming" style="@LiveAccentStyle">
-                @if (ShowSignatures && LiveSignature is { } liveSig)
-                {
-                    <div class="chat-signature role-assistant"
-                         title="Профиль, модель и слот, которые генерируют ответ прямо сейчас">
-                        @liveSig
-                    </div>
-                }
-                @if (stream.Reasoning.Length > 0)
-                {
-                    <details class="reasoning" open="@(stream.Content.Length == 0)">
-                        <summary>Думает…</summary>
-                        <pre>@stream.Reasoning</pre>
-                    </details>
-                }
-                <div class="chat-content markdown">
-                    @((MarkupString)AgentMarkdown.Render(stream.Content))
-                    @* Курсор — только пока текст реально печатается: если
-                       исполняется тулз, модель уже не генерирует (QP: фазы
-                       хода — пузыри разделены). *@
-                    @if (liveTool is null)
-                    {
-                        <span class="cursor">▍</span>
-                    }
-                </div>
-            </div>
-        }
-        @* HIDE_TOOLS: живой статус тулза скрыт вместе с tool-сообщениями —
-           режим «без инструментов» показывает только диалог. *@
-        @if (liveTool is { } tool && !hideToolMessages)
-        {
-            @* Живой статус тулза (паттерн QP TurnViewViewModel.OnToolStarted +
-               TOOL_VISIBILITY волна 3): терминальный пузырёк — команда, живой
-               вывод (чанки ToolOutputEvent), таймер от старта. На завершении
-               результат приходит в историю разговора, статус снимается. *@
-            <div class="chat-message role-tool streaming-tool"
-                 title="Тулз исполняется прямо сейчас — по завершении результат появится в разговоре">
-                <div class="tool-live-head">
-                    <span class="tool-running">→ @tool.Name</span>
-                    <span class="muted tool-live-timer">@FormatElapsed(tool.StartedAt)</span>
-                    <span class="muted">выполняется…</span>
-                </div>
-                @if (!string.IsNullOrWhiteSpace(tool.ArgumentsJson))
-                {
-                    <pre class="tool-live-args">@ToolCallText.UnescapeForDisplay(tool.ArgumentsJson)</pre>
-                }
-                @if (tool.Output.Length > 0)
-                {
-                    <pre class="tool-live-output">@tool.Output</pre>
-                }
-            </div>
-        }
+        <AgentStream @key="session.Agent.Id" Session="session" AccentStyle="@LiveAccentStyle"
+                     ShowSignatures="ShowSignatures" HideTools="hideToolMessages" OnRender="NoteRender" />
         </div>
 
         @* Замок скролла: 🔒 — чат перемещается вниз на каждом новом сообщении;

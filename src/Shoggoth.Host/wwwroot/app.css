@@ -988,6 +988,17 @@ textarea { resize: vertical; min-height: 60px; }
     min-height: 240px;
 }
 
+.ws-node-body, .chat-log { position: relative; }
+.chat-history {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: inherit;
+    position: relative;
+    overflow-anchor: none;
+}
+.chat-history:empty { display: none; }
+
 .chat-log {
     height: 62vh;
     overflow-y: auto;
@@ -1015,6 +1026,9 @@ textarea { resize: vertical; min-height: 60px; }
 }
 
 .content:has(.chat-log) {
+    /* При ширине до 900px shell становится колонкой. Не даём истории
+       растянуть flex-элемент и перенести прокрутку с лога на страницу. */
+    min-height: 0;
     display: flex;
     flex-direction: column;
 }
