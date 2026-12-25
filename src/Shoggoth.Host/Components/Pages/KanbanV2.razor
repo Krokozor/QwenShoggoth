@@ -4,14 +4,7 @@
 
 <h1>Канбан V2</h1>
 
-@{
-    var allCards = Board?.List(includeDeleted) ?? [];
-    var byStatus = allCards.GroupBy(card => card.Status)
-        .ToDictionary(g => g.Key, g => g.ToList());
-    var damaged = Board?.DamagedIds ?? [];
-    // Одно чтение assignments.json на весь рендер вместо AssigneeOf на карточку.
-    var assigneeMap = Board?.AssigneeMap() ?? new Dictionary<int, string>();
-}
+@using Shoggoth.Core.BoardV2
 
 @if (Board is null)
 {
@@ -21,8 +14,8 @@ else
 {
     <div class="toolbar">
         <button class="btn" @onclick="() => OpenEditor(null)" title="Создать новую задачу">+ Новая задача</button>
-        <label title="Показывать карточки с tombstone (удалены человеком)"><input type="checkbox" @bind="includeDeleted" @bind:after="() => StateHasChanged()" /> Показывать удалённые</label>
-        <button class="btn" @onclick="() => StateHasChanged()" title="Перечитать доску с диска">↻ Обновить</button>
+        <label title="Показывать карточки с tombstone (удалены человеком)"><input type="checkbox" @bind="includeDeleted" @bind:after="Reload" /> Показывать удалённые</label>
+        <button class="btn" @onclick="Reload" title="Перечитать доску с диска">↻ Обновить</button>
     </div>
 
     @if (damaged.Count > 0)
@@ -33,7 +26,7 @@ else
     {
         <div class="drop-error">⚠ @dropError</div>
     }
-    @if (allCards.Count == 0)
+    @if (byStatus.Count == 0)
     {
         <div class="board-empty">
             <p class="muted">Задач нет. Создайте первую — она появится в «Бэклоге».</p>
@@ -59,12 +52,12 @@ else
                     @foreach (var card in columnCards)
                     {
                         var isExpanded = expanded.ContainsKey(card.Id);
-                        var attachCount = Board.ListAttachments(card.Id).Count;
-                        <div class="card @(isExpanded ? "card-expanded" : "")" draggable="true"
+                        var (title, attachCount) = summaries[card.Id];
+                        <div @key="card.Id" class="card @(isExpanded ? "card-expanded" : "")" draggable="true"
                              @ondragstart="() => dragging = card"
                              @ondragend="EndDrag">
                             <div class="card-title">
-                                <a href="@($"/tasks/{card.Id}")" title="Открыть карточку">@(card.Title ?? FirstLine(card))</a>
+                                <a href="@($"/tasks/{card.Id}")" title="Открыть карточку">@title</a>
                                 <button class="card-toggle"
                                         aria-label="Развернуть карточку: описание, версии и журнал"
                                         title="Развернуть: описание, версии и журнал"
@@ -92,19 +85,20 @@ else
                             </div>
                             @if (isExpanded && expanded.TryGetValue(card.Id, out var st))
                             {
+                                var description = DisplayedText(st, card);
                                 <div class="card-detail">
                                     <div class="card-version-head">
                                         <span class="card-author" title="Автор версии">@(st.Viewed?.Author ?? "—")</span>
                                         <span class="badge">@(st.Viewed?.Source ?? "")</span>
                                         <span class="muted card-time">@(st.Viewed?.CreatedAt.LocalDateTime.ToString("dd.MM HH:mm") ?? "")</span>
                                     </div>
-                                    @if (string.IsNullOrWhiteSpace(DisplayedText(st, card)))
+                                    @if (string.IsNullOrWhiteSpace(description))
                                     {
                                         <div class="muted card-desc">— нет описания —</div>
                                     }
                                     else
                                     {
-                                        <div class="card-desc markdown">@((MarkupString)AgentMarkdown.Render(DisplayedText(st, card)))</div>
+                                        <div class="card-desc markdown">@((MarkupString)AgentMarkdown.Render(description))</div>
                                     }
                                     <div class="card-detail-actions">
                                         @if (st.Visible.Count > 0)
@@ -222,11 +216,49 @@ else
 
     private readonly Dictionary<int, CardState> expanded = new();
 
+    private Dictionary<CardStatus, List<V2Card>> byStatus = [];
+    private Dictionary<int, (string Title, int Attachments)> summaries = [];
+    private IReadOnlyDictionary<int, string> assigneeMap = new Dictionary<int, string>();
+    private IReadOnlyList<int> damaged = [];
+    private bool disposed;
+
+    // Снимок живёт только на странице. «Обновить» подхватывает и правки на диске.
+    private void Reload()
+    {
+        if (Board is null || disposed) return;
+
+        var cards = Board.List(includeDeleted);
+        byStatus = cards.GroupBy(card => card.Status).ToDictionary(g => g.Key, g => g.ToList());
+        damaged = Board.DamagedIds;
+        assigneeMap = Board.AssigneeMap();
+        summaries = cards.ToDictionary(card => card.Id,
+            card => (card.Title ?? FirstLine(card), Board.ListAttachments(card.Id).Count));
+
+        foreach (var (id, state) in expanded)
+        {
+            if (!summaries.ContainsKey(id)) continue;
+            var viewed = state.Viewed?.File;
+            LoadVersions(id);
+            if (state.Visible.FindIndex(v => v.File == viewed) is var index && index >= 0)
+                state.ViewIndex = index;
+            LoadJournal(id);
+        }
+    }
+
+    private void OnBoardChanged() => InvokeAsync(() =>
+    {
+        if (disposed) return;
+        Reload();
+        StateHasChanged();
+    });
+
     protected override void OnInitialized()
     {
         if (Board is not null)
         {
+            Board.Changed += OnBoardChanged;
             Proj.Background.Changed += OnBackgroundChanged;
+            Reload();
         }
     }
 
@@ -234,6 +266,8 @@ else
     {
         if (Board is not null)
         {
+            disposed = true;
+            Board.Changed -= OnBoardChanged;
             Proj.Background.Changed -= OnBackgroundChanged;
         }
     }

@@ -145,7 +145,7 @@ public sealed class LiveHub : IDisposable
         supervisor.HistoryChanged += OnHistoryChanged;
         // Канбан V2 (KANBAN_V2.md): действия директора/агентов через тулзы должны
         // быть видны человеку без ручного «Обновить» — подписка на Changed доски.
-        kanbanV2?.Changed += RaiseChanged;
+        kanbanV2?.Changed += OnBoardChanged;
         // TODO-план агента изменился (тулза или правка человека) — страницы
         // перерисовываются и перечитывают план (AGENT_TODO.md).
         todos.Changed += OnTodoChanged;
@@ -165,13 +165,23 @@ public sealed class LiveHub : IDisposable
 
         if (_kanbanV2 is not null)
         {
-            _kanbanV2.Changed -= RaiseChanged;
+            _kanbanV2.Changed -= OnBoardChanged;
         }
 
         if (_todos is not null)
         {
             _todos.Changed -= OnTodoChanged;
         }
+    }
+
+    // Вложения тоже меняют доску, даже если версия самой карточки не изменилась.
+    private long _boardVersion;
+    public long BoardVersion => Interlocked.Read(ref _boardVersion);
+
+    private void OnBoardChanged()
+    {
+        Interlocked.Increment(ref _boardVersion);
+        RaiseChanged();
     }
 
     private void OnTodoChanged(AgentId agentId) => RaiseChanged();

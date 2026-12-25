@@ -57,6 +57,8 @@ public partial class Workspace
     // KANBAN_VISIBILITY волна 1: доска нужна, чтобы чип над нодой показывал не
     // только id задачи, но и её статус (цвет чипа). V2: источник правды —
     // KanbanV2 (опционален в контейнере — на всякий случай nullable).
+    private long _boardVersion = -1;
+    private IReadOnlyList<V2Card> _cards = [];
     private V2KanbanService? Board => Proj.KanbanV2;
 
     /// <summary>Сколько последних сообщений рендерить в ноде (страховка от длинных историй).</summary>

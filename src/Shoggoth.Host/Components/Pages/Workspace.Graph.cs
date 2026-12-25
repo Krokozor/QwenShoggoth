@@ -41,6 +41,13 @@ public partial class Workspace
 {
     private void Rebuild()
     {
+        var version = Hub.BoardVersion;
+        if (_boardVersion != version)
+        {
+            _cards = Board?.List() ?? [];
+            _boardVersion = version;
+        }
+
         var nodes = new List<WorkspaceNodeModel>();
 
         // CHAT_STYLE_EDGES (волна 4): рёбра-потоки — кто писал в каждую ноду.

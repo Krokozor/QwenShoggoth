@@ -47,7 +47,7 @@ public partial class Workspace
     /// </summary>
     private string KanbanWidgetSummary()
     {
-        var cards = Board?.List() ?? [];
+        var cards = _cards;
         var attention = cards.Count(c => c.Status is CardStatus.Review);
         return attention > 0 ? $"⚠ {attention} ждут внимания" : "чисто";
     }
