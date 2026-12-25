@@ -200,6 +200,33 @@ public class ManagementToolsTests : IDisposable
     }
 
     [Fact]
+    public async Task ClearAgentHistory_Tool_ClearsSubordinateContext()
+    {
+        // Юзкейс: директор выдаёт настроенному агенту свежую задачу — старый
+        // контекст и inbox протечки. Тулза срезает разговор до system-промпта.
+        var worker = _supervisor.Spawn("worker", "Worker-1");
+        _supervisor.Send(worker, "старая задача", wake: false);
+        _supervisor.GetSession(worker).Conversation.Add(
+            new ChatMessage { Id = 2, Role = ChatRole.User, Content = "старая задача" });
+
+        var tool = new ClearAgentHistoryTool(_supervisor);
+        var result = await tool.ExecuteAsync("""{"agent":"Worker-1"}""", NewContext());
+
+        Assert.DoesNotContain("Error", result);
+        var session = _supervisor.GetSession(worker);
+        Assert.Equal([1], session.ConversationSnapshot().Select(m => m.Id));
+        Assert.Empty(session.Inbox);
+    }
+
+    [Fact]
+    public async Task ClearAgentHistory_Tool_UnknownAgent_Error()
+    {
+        var tool = new ClearAgentHistoryTool(_supervisor);
+        var result = await tool.ExecuteAsync("""{"agent":"никто"}""", NewContext());
+        Assert.StartsWith("Error", result);
+    }
+
+    [Fact]
     public async Task SendToAgent_WithAttachment_ValidPath_EnqueuesAttachments()
     {
         // MULTIMODAL (волна 3): агент→агент с вложением — путь внутри каталога

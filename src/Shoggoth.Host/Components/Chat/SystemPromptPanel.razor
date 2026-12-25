@@ -1,0 +1,134 @@
+@* Инспекция системного промпта (SHELF_PROMPT): собранный на ход промпт,
+   разложенный по слоям — ручная часть (оверрайд ноды или профиль) и
+   процедурная (корень проекта, индекс полок, домейн-API, слои памяти) — плюс
+   список рекламируемых тулз. Единый источник — AgentSupervisor.
+   PreviewSystemPrompt (тот же BuildPromptParts, что и ход): инспекция и
+   запрос совпадают по построению. Разворачиваемый «system» в истории чата
+   показывает только запечённую базу — эта панель показывает то, что реально
+   видит модель (включая индекс полок и активные полки).
+
+   Compact — обёртка .ws-panel для нод /workspace (вид как у панели памяти). *@
+
+<div class="@(Compact ? "ws-panel" : "panel agent-system-prompt")">
+    @if (Compact)
+    {
+        <div class="ws-panel-title">
+            Системный промпт <small class="muted">собирается на ход</small>
+        </div>
+    }
+    else
+    {
+        <h2>
+            Системный промпт
+            <small class="muted">собирается на ход · снимок @captured.ToString("HH:mm:ss")</small>
+        </h2>
+    }
+
+    @if (_preview is null)
+    {
+        <p class="muted">Сессия агента ещё не создана — промпт появится после спавна.</p>
+    }
+    else
+    {
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;">
+            <button class="btn btn-xs" @onclick="Refresh"
+                    title="Перечитать промпт из текущего состояния сессии (полки, слои, корень проекта)">
+                ↻ Обновить
+            </button>
+            @if (Close.HasDelegate)
+            {
+                <button class="btn btn-xs" @onclick="CloseClicked">Закрыть</button>
+            }
+        </div>
+
+        <h3 style="margin:8px 0 4px;">Ручная часть <span class="muted">(@SourceLabel)</span></h3>
+        @if (string.IsNullOrWhiteSpace(_preview.BasePrompt))
+        {
+            <p class="muted">Базовый промпт пуст — не задан ни оверрайд ноды, ни промпт профиля.</p>
+        }
+        else
+        {
+            <pre style="white-space:pre-wrap;margin:0;">@_preview.BasePrompt</pre>
+        }
+
+        <h3 style="margin:10px 0 4px;">Процедурная часть</h3>
+        <details>
+            <summary>Корень проекта · @Chars(_preview.ProjectBlock)</summary>
+            <pre style="white-space:pre-wrap;margin:0;">@_preview.ProjectBlock</pre>
+        </details>
+        <details open>
+            <summary>Индекс полок · @Chars(_preview.ShelfIndex) · активны: @ActiveShelvesText</summary>
+            <pre style="white-space:pre-wrap;margin:0;">@_preview.ShelfIndex</pre>
+        </details>
+        <details>
+            <summary>Домейн-API · @Chars(_preview.DomainApi)</summary>
+            <pre style="white-space:pre-wrap;margin:0;">@_preview.DomainApi</pre>
+        </details>
+        <details>
+            <summary>Слои памяти L1–L3 · @Chars(_preview.LayersBlock)</summary>
+            <pre style="white-space:pre-wrap;margin:0;">@_preview.LayersBlock</pre>
+        </details>
+
+        <h3 style="margin:10px 0 4px;">Тулзы в промпте · @_preview.Tools.Count</h3>
+        @foreach (var group in ToolGroups)
+        {
+            <div style="margin:2px 0;">
+                <strong>@(group.Key == "core" ? "core" : $"полка {group.Key}")</strong>
+                <span class="muted">(@group.Count())</span>:
+                <span>@string.Join(", ", group.Select(t => t.Name))</span>
+            </div>
+        }
+
+        <details style="margin-top:10px;">
+            <summary>Собранный промпт целиком · @Chars(_preview.Assembled)</summary>
+            <pre style="white-space:pre-wrap;margin:0;">@_preview.Assembled</pre>
+        </details>
+    }
+</div>
+
+@code {
+    /// <summary>Сессия агента — источник состояния для инспекции.</summary>
+    [Parameter, EditorRequired] public AgentSession Session { get; set; } = default!;
+
+    /// <summary>Супервайзер — собирает промпт (тот же код, что и ход).</summary>
+    [Parameter, EditorRequired] public AgentSupervisor Supervisor { get; set; } = default!;
+
+    /// <summary>Обёртка .ws-panel для нод /workspace вместо .panel/h2.</summary>
+    [Parameter] public bool Compact { get; set; }
+
+    /// <summary>Кнопка «Закрыть» (пустая — кнопка не рендерится).</summary>
+    [Parameter] public EventCallback Close { get; set; }
+
+    private SystemPromptPreview? _preview;
+    private DateTimeOffset captured = DateTimeOffset.Now;
+
+    protected override void OnInitialized() => Refresh();
+
+    private void Refresh()
+    {
+        captured = DateTimeOffset.Now;
+        _preview = Session is null ? null : Supervisor.PreviewSystemPrompt(Session);
+    }
+
+    private Task CloseClicked() => Close.InvokeAsync();
+
+    private string SourceLabel => _preview?.BasePromptSource switch
+    {
+        "override" => "оверрайд ноды",
+        "profile" => $"профиль «{Session.Profile.Name}»",
+        _ => "пусто",
+    };
+
+    private string ActiveShelvesText =>
+        Session is { ActiveShelves.Count: > 0 }
+            ? string.Join(", ", Session.ActiveShelves.Select(s => s.ToLowerInvariant()))
+            : "нет";
+
+    private static string Chars(string s) => s.Length == 0 ? "пусто" : $"{s.Length} симв.";
+
+    private IEnumerable<IGrouping<string, AdvertisedTool>> ToolGroups =>
+        (_preview?.Tools ?? [])
+            .GroupBy(t => t.Shelf)
+            .OrderBy(g => g.Key == "core" ? 0 : 1)
+            .ThenBy(g => g.Key, StringComparer.Ordinal);
+}

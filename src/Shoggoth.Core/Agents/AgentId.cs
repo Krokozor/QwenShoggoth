@@ -9,4 +9,11 @@ public readonly record struct AgentId(string Value)
     public static AgentId New() => new(Guid.NewGuid().ToString("N")[..8]);
 
     public override string ToString() => Value;
+
+    // Сахар скриптов (фидбек agents_api): сравнение с id-строкой без .Value/ToString.
+    // Явного приведения string → AgentId нет намеренно: имя, молча ставшее id, —
+    // ловушка; операторы не расширяют типизацию, только сравнивают.
+    public static bool operator ==(AgentId left, string right) => left.Value == right;
+
+    public static bool operator !=(AgentId left, string right) => left.Value != right;
 }

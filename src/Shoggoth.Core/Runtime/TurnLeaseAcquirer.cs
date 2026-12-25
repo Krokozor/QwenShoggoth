@@ -47,18 +47,20 @@ public sealed class TurnLeaseAcquirer
     /// Аренда хода с ретраем на «список исчерпан» (SERVER_PREFERENCE): если в
     /// явном списке приоритетов нет доступных серверов, агент ЖДЁТ с бэкоффом
     /// (политика ретраев, issue #48), а не падает на авто-выбор — юзер знает,
-    /// какая модель нужна задаче.
+    /// какая модель нужна задаче. Занятые серверы списка пропускаются (агент
+    /// идёт к следующему свободному); ждать на занятом можно, оставив в списке
+    /// один endpoint — тогда «список исчерпан» и ретраи держают ход до него.
     /// </summary>
     public async Task<SlotManager.TurnSlotLease> AcquireWithRetryAsync(
         AgentSession session, TurnRequirements requirements, SlotManager.CompactionStrategy strategy,
-        bool skipBusy, RetryPolicySnapshot retryPolicy, CancellationToken cancellationToken)
+        RetryPolicySnapshot retryPolicy, CancellationToken cancellationToken)
     {
         var budget = new TurnRetryBudget { Policy = retryPolicy };
         while (true)
         {
             try
             {
-                return AcquireOrReuse(session, requirements, strategy, skipBusy);
+                return AcquireOrReuse(session, requirements, strategy);
             }
             catch (ServerListUnavailableException) when (
                 budget.CanRetry && !cancellationToken.IsCancellationRequested)
@@ -86,7 +88,7 @@ public sealed class TurnLeaseAcquirer
     /// слот держится между итерациями хода и освобождается явно по интенту финального ответа.
     /// </summary>
     private SlotManager.TurnSlotLease AcquireOrReuse(
-        AgentSession session, TurnRequirements requirements, SlotManager.CompactionStrategy strategy, bool skipBusy)
+        AgentSession session, TurnRequirements requirements, SlotManager.CompactionStrategy strategy)
     {
         var preference = _effectivePreference(session);
         var soft = _isSoft(session);
@@ -94,12 +96,12 @@ public sealed class TurnLeaseAcquirer
         var held = session.TakeHeldSlot();
         if (held is { IsHeld: true })
         {
-            if (held.CanReuseForTurn(preference, requirements, strategy, skipBusy, soft)) return held;
+            if (held.CanReuseForTurn(preference, requirements, strategy, soft)) return held;
             held.Release();
         }
 
         var lease = _slots.AcquireTurnLeaseFromPreference(
-            preference, session.Agent.SlotPriority, session.Agent.Id.Value, requirements, strategy, skipBusy, soft);
+            preference, session.Agent.SlotPriority, session.Agent.Id.Value, requirements, strategy, soft);
         try
         {
             RecordServerFallback(session, preference, lease.ServerId);

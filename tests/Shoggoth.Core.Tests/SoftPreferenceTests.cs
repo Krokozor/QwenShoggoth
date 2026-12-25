@@ -167,7 +167,7 @@ public class SoftPreferenceTests
         {
             Assert.Equal("b", slots.TryResolveFromPreference(
                 ["a"], strategy: SlotManager.CompactionStrategy.FirstWithoutCompaction,
-                skipBusy: true, soft: true)!.Id);
+                soft: true)!.Id);
         }
         finally
         {

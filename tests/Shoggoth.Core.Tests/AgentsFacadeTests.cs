@@ -141,6 +141,83 @@ public class AgentsFacadeTests : IDisposable
     }
 
     [Fact]
+    public async Task Find_By_Id_And_Name_CaseInsensitive()
+    {
+        var caller = Caller("director");
+        var facade = Facade(caller);
+        var handle = await facade.Spawn(new SpawnSpec { ProfileId = "worker", Name = "W1" });
+
+        Assert.Equal(handle.Id, facade.Find(handle.Id.Value)!.Id);
+        Assert.Equal(handle.Id, facade.Find("w1")!.Id);
+        Assert.Null(facade.Find("nobody"));
+    }
+
+    [Fact]
+    public async Task SetTodo_ByStringId_DirectorAllowed_ParityWithHandle()
+    {
+        var caller = Caller("director");
+        var other = Caller("worker");
+        var facade = Facade(caller);
+
+        facade.SetTodo(other.Id.Value, ["план по id"]);
+        Assert.Equal("план по id", _todos.Get(other.Id)!.Items[0].Content);
+
+        // имя (профиль worker спавнится как «worker-caller») — та же семантика, что у V1 send_agent
+        facade.SetTodo("WORKER-CALLER", ["план по имени"]);
+        Assert.Equal("план по имени", _todos.Get(other.Id)!.Items[0].Content);
+    }
+
+    [Fact]
+    public void Send_ByStringId_ReachesInbox()
+    {
+        var caller = Caller("director");
+        var target = Caller("worker");
+
+        Facade(caller).Send(target.Id.Value, "hello");
+
+        var session = _supervisor.Sessions.First(s => s.Agent.Id == target.Id);
+        Assert.Contains(session.Inbox, m => m.Text == "hello");
+    }
+
+    [Fact]
+    public async Task Get_ByStringId_ReturnsInfo_AndNullWhenNotFound()
+    {
+        var caller = Caller("director");
+        var facade = Facade(caller);
+        var handle = await facade.Spawn(new SpawnSpec { ProfileId = "worker", Name = "W1" });
+
+        Assert.Equal("W1", facade.Get(handle.Id.Value)!.Name);
+        Assert.Null(facade.Get("nobody"));
+    }
+
+    [Fact]
+    public async Task Kill_ByStringId_Kills()
+    {
+        var caller = Caller("director");
+        var target = Caller("worker");
+
+        Assert.True(await Facade(caller).Kill(target.Id.Value));
+        Assert.False(_supervisor.IsAgentAlive(target.Id));
+    }
+
+    [Fact]
+    public void StringOverloads_NotFound_ThrowClearError()
+    {
+        var caller = Caller("director");
+        var facade = Facade(caller);
+
+        var ex = Assert.Throws<InvalidOperationException>(() => facade.Send("nobody", "hi"));
+        Assert.Contains("nobody", ex.Message);
+    }
+
+    [Fact]
+    public void AgentHandle_ImplicitConversion_FromAgentId()
+    {
+        AgentHandle handle = new AgentId("1d60c680");
+        Assert.Equal("1d60c680", handle.Id.Value);
+    }
+
+    [Fact]
     public async Task ListAndGet_SnapshotAgents()
     {
         var caller = Caller("director");

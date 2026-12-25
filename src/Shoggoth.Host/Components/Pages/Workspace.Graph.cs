@@ -71,10 +71,16 @@ public partial class Workspace
             };
 
             var conversation = session.ConversationSnapshot();
-            if (conversation.Count > MaxMessages)
+            // Хвост = MaxMessages + то, что юзер подгрузил кнопкой «показать
+            // старше» (LoadedOlder). Старое НЕ рендерится по умолчанию — DOM
+            // лога пропорционален числу сообщений, а это главный усилитель
+            // тормозов (см. MaxMessages в Workspace.razor.cs).
+            var extra = _uis.TryGetValue(agent.Id.Value, out var uiState) ? uiState.LoadedOlder : 0;
+            var cap = MaxMessages + extra;
+            if (conversation.Count > cap)
             {
                 model.Truncated = true;
-                model.Messages = conversation.TakeLast(MaxMessages).ToList();
+                model.Messages = conversation.TakeLast(cap).ToList();
             }
             else
             {

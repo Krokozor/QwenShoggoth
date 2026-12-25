@@ -62,7 +62,7 @@
     // Описания полей живут в SamplerHelp.Descriptions (единый источник тултипов).
     private sealed record RowDef(string Key, string Label, RowKind Kind, string Step, bool AgentOk);
 
-    private static readonly string[] Efforts = ["none", "minimal", "low", "medium", "high", "xhigh"];
+    private static readonly string[] Efforts = ReasoningEffortLevels.All;
 
     private static readonly RowDef[] Rows =
     [

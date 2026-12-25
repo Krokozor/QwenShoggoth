@@ -56,7 +56,7 @@ public sealed record LlmRequest
 
     public int? Seed { get; init; }
 
-    /// <summary>Усилие размышления (low/medium/high) — если сервер поддерживает.</summary>
+    /// <summary>Усилие размышления (см. <see cref="ReasoningEffortLevels"/>) — если сервер поддерживает.</summary>
     public string? ReasoningEffort { get; init; }
 
     /// <summary>

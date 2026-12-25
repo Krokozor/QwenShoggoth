@@ -1466,7 +1466,6 @@ public sealed class AgentSupervisor
             == CompactionStrategies.FirstWithoutCompaction
                 ? SlotManager.CompactionStrategy.FirstWithoutCompaction
                 : SlotManager.CompactionStrategy.CompressOnFirstMatch;
-        var skipBusy = _hostOptions?.SkipBusyServers ?? false;
 
         session.Turns.Publish(_store as ITurnTraceStore, trace.Start);
         try
@@ -1504,6 +1503,26 @@ public sealed class AgentSupervisor
                 return (t, gc, AssembleSystemPrompt(session));
             }
 
+            // TOOL_SHELVES: mid-turn refresh (AgentLoop.RefreshPrompt) — активация
+            // полки действует НЕМЕДЛЕННО (§3.6 «активация немедленная»): цикл зовёт
+            // это на границе итераций, передавая снапшот полок, который сейчас
+            // использует; если полки изменились (activate_shelf/deactivate_shelf/
+            // тумблер в UI), следующие итерации получают новые тулзы/индекс/гейт —
+            // модель продолжает работу в том же ходе, не дожидаясь следующего.
+            // Детект изменения — по снапшоту цикла (а не по захваченному полю):
+            // retry хода переиспользует request со старым снапшотом.
+            AgentLoopPromptRefresh? RefreshPromptParts(IReadOnlyCollection<string> current)
+            {
+                if (session.ActiveShelves.SequenceEqual(current, StringComparer.OrdinalIgnoreCase))
+                {
+                    return null;
+                }
+
+                var (refreshedTools, refreshedCatalog, refreshedPrompt) = BuildTurnPrompt();
+                return new AgentLoopPromptRefresh(
+                    refreshedTools, refreshedCatalog, refreshedPrompt, [.. session.ActiveShelves]);
+            }
+
             var (tools, gatewayCatalog, systemPrompt) = BuildTurnPrompt();
             // Снимок полок на момент сборки промпта: если за время аренды слота они
             // изменились (смена сервера сняла staged-полки), части пересобираются ниже.
@@ -1532,10 +1551,12 @@ public sealed class AgentSupervisor
                 _compaction?.ReserveTokens ?? 0, gatewayCatalog, imageEstimate)
                 with { SessionEffort = session.ReasoningEffortOverride, CompactedPrompt = compactedPrompt };
             // «Список исчерпан» (SERVER_PREFERENCE) — ретраится политикой: агент ЖДЁТ
-            // восстановления сервера, а не падает на авто-выбор. requirements уходят
-            // в аренду — без них device-routing (#73) для хода мёртв.
+            // восстановления сервера, а не падает на авто-выбор. Занятые серверы
+            // списка пропускаются (идём к следующему свободному); ждать на занятом —
+            // оставь в списке один endpoint. requirements уходят в аренду — без них
+            // device-routing (#73) для хода мёртв.
             turnLease = await _leases.AcquireWithRetryAsync(
-                session, requirements, strategy, skipBusy, retryPolicy, linkedCts.Token);
+                session, requirements, strategy, retryPolicy, linkedCts.Token);
 
             // TOOL_SHELVES (issue #133) + #121: смена сервера при аренде снимает
             // staged-полки, а директор/юзер мог сменить корень проекта. Части промпта
@@ -1570,7 +1591,8 @@ public sealed class AgentSupervisor
                 migrator,
                 string.IsNullOrWhiteSpace(turnLease.Endpoint.Model) ? null : turnLease.Endpoint.Model,
                 turnLease.ServerId,
-                turnLease.Endpoint.Vision, tools, gatewayCatalog, systemPrompt);
+                turnLease.Endpoint.Vision, tools, gatewayCatalog, systemPrompt,
+                RefreshPromptParts);
 
             // После миграции — обновить атрибуцию хода (модель/слот подписей
             // сообщений) и записать фолбэк/LastServerId (та же анти-спам-логика,
@@ -1593,7 +1615,8 @@ public sealed class AgentSupervisor
                     migrator,
                     string.IsNullOrWhiteSpace(turnLease.Endpoint.Model) ? null : turnLease.Endpoint.Model,
                     turnLease.ServerId,
-                    turnLease.Endpoint.Vision, tools, gatewayCatalog, systemPrompt);
+                    turnLease.Endpoint.Vision, tools, gatewayCatalog, systemPrompt,
+                    RefreshPromptParts);
                 request.OnEmptyRetry = trace.EmptyRetried;
                 request.OnToolMeasured = trace.ToolFinished;
             }
@@ -2752,17 +2775,23 @@ public sealed class AgentSupervisor
         hostOptions?.MaxTurns ?? new HostRuntimeOptions().MaxTurns;
 
     /// <summary>
-    /// Системный промпт на ход (SHELF_PROMPT, порт SystemPromptAssembler из
-    /// QwenPlayground): редактируемая база (оверрайд ноды ?? профиль) +
-    /// процедурный индекс полок (<see cref="ShelfIndex"/> — статичный контент,
-    /// меняется только при смене активных полок). Собирается заново на каждый
-    /// ход, поэтому активация полки анонсируется на следующем ходе без
-    /// переписывания истории; цикл заменяет ведущие system-сообщения копии
-    /// запроса. Пусто — null (старое поведение цикла).
+    /// Слои промпта (SHELF_PROMPT, порт SystemPromptAssembler из QwenPlayground):
+    /// ручная часть (оверрайд ноды ?? профиль) + процедурная (корень проекта,
+    /// индекс полок <see cref="ShelfIndex"/>, домейн-API, слои памяти L1–L3).
+    /// Единственный источник для <see cref="AssembleSystemPrompt"/> (запрос
+    /// хода) и <see cref="PreviewSystemPrompt"/> (инспекция UI) — инспекция и
+    /// запрос совпадают по построению.
     /// </summary>
-    private string? AssembleSystemPrompt(AgentSession session)
+    private PromptParts BuildPromptParts(AgentSession session)
     {
         var basePrompt = session.Agent.SystemPromptOverride ?? session.Profile.SystemPrompt;
+        // Источник ручной части — для инспекции («что написано руками, что
+        // сгенерировано»): оверрайд ноды > профиль > пусто.
+        var baseSource = !string.IsNullOrWhiteSpace(session.Agent.SystemPromptOverride)
+            ? "override"
+            : !string.IsNullOrWhiteSpace(session.Profile.SystemPrompt)
+                ? "profile"
+                : "empty";
         // Индекс полок перечисляет только тулзы, доступные профилю (issue #135):
         // обещание в промпте не должно расходиться с фактическим доступом.
         var index = ShelfIndex.Render(session.ActiveShelves, _tools.Definitions, session.Profile);
@@ -2787,29 +2816,91 @@ public sealed class AgentSupervisor
               "Относительные пути файловых тулз резолвятся от этого корня, shell " +
               "работает из него. Нужна другая папка — укажи абсолютный путь."
             : string.Empty;
+        return new PromptParts(basePrompt, baseSource, projectBlock, index, domainApi, layersBlock);
+    }
+
+    /// <summary>
+    /// Системный промпт на ход (SHELF_PROMPT): редактируемая база + процедурный
+    /// индекс полок. Собирается заново на каждый ход, поэтому активация полки
+    /// анонсируется на следующем ходе без переписывания истории; цикл заменяет
+    /// ведущие system-сообщения копии запроса. Пусто — null (старое поведение
+    /// цикла).
+    /// </summary>
+    private string? AssembleSystemPrompt(AgentSession session) =>
+        AssembleSystemPrompt(BuildPromptParts(session));
+
+    /// <summary>Склейка слоёв промпта в системный промпт (общая для хода и
+    /// инспекции): ручная часть + процедурная. Пусто — null (старое поведение
+    /// цикла). Отдельный перегрузок по <see cref="PromptParts"/>, чтобы
+    /// <see cref="PreviewSystemPrompt"/> не пересобирал слои второй раз.</summary>
+    private static string? AssembleSystemPrompt(PromptParts p)
+    {
         var parts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(basePrompt))
+        if (!string.IsNullOrWhiteSpace(p.BasePrompt))
         {
-            parts.Add(basePrompt);
+            parts.Add(p.BasePrompt);
         }
-        if (projectBlock.Length > 0)
+        if (p.ProjectBlock.Length > 0)
         {
-            parts.Add(projectBlock);
+            parts.Add(p.ProjectBlock);
         }
-        if (index.Length > 0)
+        if (p.ShelfIndex.Length > 0)
         {
-            parts.Add(index);
+            parts.Add(p.ShelfIndex);
         }
-        if (domainApi.Length > 0)
+        if (p.DomainApi.Length > 0)
         {
-            parts.Add(domainApi);
+            parts.Add(p.DomainApi);
         }
-        if (layersBlock.Length > 0)
+        if (p.LayersBlock.Length > 0)
         {
-            parts.Add(layersBlock);
+            parts.Add(p.LayersBlock);
         }
         return parts.Count > 0 ? string.Join("\n\n", parts) : null;
     }
+
+    /// <summary>
+    /// Инспекция промпта для отладки (панель UI «Системный промпт»): собранный
+    /// промпт, разложенный по слоям — ручная часть (оверрайд ноды или профиль)
+    /// и процедурная (корень проекта, индекс полок, домейн-API, слои памяти) —
+    /// плюс список рекламируемых тулз. Собирается через тот же
+    /// <see cref="BuildPromptParts"/>, что и ход: инспекция и запрос совпадают
+    /// по построению. Запечённое system-сообщение в истории показывает только
+    /// базу — этот метод показывает то, что реально видит модель.
+    /// </summary>
+    public SystemPromptPreview PreviewSystemPrompt(AgentSession session)
+    {
+        var p = BuildPromptParts(session);
+        // Рекламируемые тулзы — тот же гейт (профиль + активные полки), что и в
+        // запросе хода (BuildToolDefinitions). Сортировка: Core первыми, затем
+        // полки по алфавиту, внутри — по имени (детерминированный список).
+        var tools = BuildToolDefinitions(session, out _)
+            .Select(d => new AdvertisedTool(d.Name, d.Group))
+            .OrderBy(t => t.Group is null ? 0 : 1)
+            .ThenBy(t => t.Group?.ToString() ?? string.Empty, StringComparer.Ordinal)
+            .ThenBy(t => t.Name, StringComparer.Ordinal)
+            .ToList();
+        return new SystemPromptPreview
+        {
+            BasePrompt = p.BasePrompt,
+            BasePromptSource = p.BasePromptSource,
+            ProjectBlock = p.ProjectBlock,
+            ShelfIndex = p.ShelfIndex,
+            DomainApi = p.DomainApi,
+            LayersBlock = p.LayersBlock,
+            Assembled = AssembleSystemPrompt(p) ?? "",
+            Tools = tools,
+        };
+    }
+
+    /// <summary>Слои промпта до склейки (<see cref="BuildPromptParts"/>).</summary>
+    private sealed record PromptParts(
+        string BasePrompt,
+        string BasePromptSource,
+        string ProjectBlock,
+        string ShelfIndex,
+        string DomainApi,
+        string LayersBlock);
 
     /// <summary>
     /// Копия разговора с собранным промптом вместо запечённых system-сообщений
@@ -2851,7 +2942,8 @@ public sealed class AgentSupervisor
         bool llmVision,
         IReadOnlyList<ToolDefinition> tools,
         string? gatewayCatalog,
-        string? systemPrompt)
+        string? systemPrompt,
+        Func<IReadOnlyCollection<string>, AgentLoopPromptRefresh?>? refreshPrompt = null)
     {
         var agentId = session.Agent.Id;
         return new AgentLoopRequest
@@ -2870,9 +2962,10 @@ public sealed class AgentSupervisor
             AllowImages = llmVision,
             Tools = tools,
             ToolRegistry = _tools,
-            // TOOL_SHELVES: снапшот полок на старте хода — как Profile/Tools
-            // (мутации в середине хода подействуют со следующего).
+            // TOOL_SHELVES: снапшот полок на старте хода; мутации в середине хода
+            // (activate_shelf) подхватываются через RefreshPrompt — действуют сразу.
             ActiveShelves = [.. session.ActiveShelves],
+            RefreshPrompt = refreshPrompt,
             // Политика профиля применяется при исполнении тулз (H-1), а не
             // только при их рекламировании в промпте.
             Profile = session.Profile,
@@ -2906,10 +2999,16 @@ public sealed class AgentSupervisor
             PreserveThinking = session.Profile.Limits.PreserveThinking,
 
             // Волна 3 (QP-паттерны): снапшот промпта — только при включённой
-            // настройке (дефолт выкл, промпт жжёт память). Mid-turn инъекции
-            // убраны (DIRECTOR_PROTOCOL, волна 1): сообщение во время хода
-            // ждёт следующего — inbox сливается на входе хода (DrainInbox).
+            // настройке (дефолт выкл, промпт жжёт память).
             SavePrompts = _hostOptions?.SavePrompts ?? false,
+
+            // Mid-turn инъекция (QP QueuedMessageProvider, «отправить при
+            // следующей возможности»): цикл зовёт её на границе итераций —
+            // отложенные inbox-сообщения сливаются в разговор, и модель видит
+            // их следующим вызовом, не дожидаясь конца хода. DrainInbox: вся
+            // очередь под InboxGate → ConversationGate, история персистится
+            // (крах между записями сообщение не теряет).
+            QueuedMessageProvider = () => _inbox.DrainInbox(session, PersistHistory),
 
             // Живая консоль (TOOL_VISIBILITY волна 3): чанки вывода тулз —
             // тем же путём, что события генератора (SafeEvents.Invoke →
@@ -3153,6 +3252,30 @@ public sealed class AgentSupervisor
     /// <summary>Реролл последнего assistant-сообщения — см. <see cref="AgentHistorySurgery"/>.</summary>
     public Task<(bool Ok, string Message)> RerollLastAsync(AgentId agentId) =>
         _history.RerollLastAsync(agentId);
+
+    /// <summary>
+    /// Очистка контекста агента (тулза clear_agent_history): разговор до
+    /// system-промпта + inbox (старые задания не должны течь в новый). В ходе
+    /// отказывает — мутация разговора параллельна циклу.
+    /// </summary>
+    public (bool Ok, string Message) ClearHistory(AgentId agentId)
+    {
+        var (failure, removed) = _history.ClearToSystem(agentId);
+        if (failure != TruncateFailure.None)
+        {
+            return (false, failure switch
+            {
+                TruncateFailure.AgentNotFound => "Агент не найден",
+                TruncateFailure.AgentBusy => "Агент занят: очистка контекста возможна в простое",
+                _ => "Очистка не выполнена",
+            });
+        }
+
+        var inboxRemoved = _inbox.ClearInbox(agentId);
+        return (true,
+            $"Контекст очищен: срезано {removed} сообщений (system-промпт сохранён), " +
+            $"inbox очищен ({inboxRemoved} сообщ.).");
+    }
 
     /// <summary>
     /// Принудительное сохранение истории всех активных агентов (T-12).

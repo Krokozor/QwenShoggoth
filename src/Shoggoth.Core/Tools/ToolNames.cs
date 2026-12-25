@@ -24,6 +24,7 @@ public static class ToolNames
     // ── Менеджмент (директор) ────────────────────────────────────────────────
     public const string SpawnAgent = "spawn_agent";
     public const string KillAgent = "kill_agent";
+    public const string ClearAgentHistory = "clear_agent_history";
     public const string SendToAgent = "send_to_agent";
     public const string ListAgents = "list_agents";
     public const string SetSlotPriority = "set_slot_priority";

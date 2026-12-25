@@ -149,7 +149,8 @@
                        OnOpenNodeSettings="OpenNodeSettings"
                        OnOpenProcessLog="OnProcessLog"
                        OnToggleTodoNode="ToggleTodoNode"
-                       OnTogglePriorities="() => TogglePriorities(node.Id)" />
+                       OnTogglePriorities="() => TogglePriorities(node.Id)"
+                       OnLoadOlder="() => LoadOlder(node.Id)" />
             }
         }
         @* Панели «приоритеты» — НАД нодой, вне неё (компонент PrioritiesPanel). *@

@@ -26,6 +26,7 @@ public static class ManagementTools
     {
         registry.Register(new SpawnAgentTool(supervisor, kanbanV2));
         registry.Register(new KillAgentTool(supervisor));
+        registry.Register(new ClearAgentHistoryTool(supervisor));
         registry.Register(new SendToAgentTool(supervisor));
         registry.Register(new ListAgentsTool(supervisor));
         registry.Register(new SetSlotPriorityTool(supervisor));
@@ -193,6 +194,51 @@ public sealed class KillAgentTool : ITool
         return killed
             ? $"Агент {session.Agent.Name} ({session.Agent.Id.Value}) убит"
             : $"Error: не удалось убить агента";
+    }
+}
+
+/// <summary>
+/// Очистка контекста подчинённого (тулза clear_agent_history): юзкейс — юзер
+/// настроил агента (промпт/роль/модель), директор выдаёт ему свежую задачу, где
+/// старый контекст протечка и вредит. Разговор срезается до system-промпта,
+/// inbox — полностью. В ходе агента отказывает (та же честность, что у хирургии
+/// истории): директор может дождаться простоя или убить агента.
+/// </summary>
+public sealed class ClearAgentHistoryTool : ITool
+{
+    private readonly AgentSupervisor _supervisor;
+
+    public ClearAgentHistoryTool(AgentSupervisor supervisor) => _supervisor = supervisor;
+
+    public ToolDefinition Definition { get; } = new()
+    {
+        Name = ToolNames.ClearAgentHistory,
+        Description =
+            "Clear an agent's conversation context: history is reduced to the system prompt and " +
+            "the inbox is emptied (old tasks do not leak into the new one). Use when assigning a " +
+            "fresh task to an already-configured agent whose old context is irrelevant or harmful. " +
+            "Refuses while the agent is mid-turn.",
+        ParametersJsonSchema =
+            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"}},"required":["agent"]}""",
+    };
+
+    public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var agentRef = ToolArguments.GetString(document, "agent");
+        if (string.IsNullOrWhiteSpace(agentRef))
+        {
+            return "Error: обязателен agent";
+        }
+
+        var session = _supervisor.FindAgent(agentRef);
+        if (session is null)
+        {
+            return $"Error: агент '{agentRef}' не найден";
+        }
+
+        var (ok, message) = _supervisor.ClearHistory(session.Agent.Id);
+        return ok ? message : $"Error: {message}";
     }
 }
 

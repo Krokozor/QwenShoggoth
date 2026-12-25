@@ -126,13 +126,13 @@ public static class ShelfCatalog
 /// </summary>
 public enum ShelfResult
 {
-    /// <summary>Полка активирована: тулзы группы попадут в промпт со следующего хода.</summary>
+    /// <summary>Полка активирована: тулзы группы сразу в промпте (mid-turn refresh цикла).</summary>
     Activated,
 
     /// <summary>Полка уже активна — ничего не изменилось.</summary>
     AlreadyActive,
 
-    /// <summary>Полка деактивирована: тулзы выйдут из промпта со следующего хода.</summary>
+    /// <summary>Полка деактивирована (staged): тулзы выйдут из промпта при ближайшей естественной смене промпта.</summary>
     Deactivated,
 
     /// <summary>Полка не активна — деактивировать нечего.</summary>

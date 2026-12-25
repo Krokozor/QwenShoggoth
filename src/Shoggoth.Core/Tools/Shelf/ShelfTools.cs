@@ -5,12 +5,13 @@ namespace Shoggoth.Core.Tools.Shelf;
 
 /// <summary>
 /// Управление полками инструментов (TOOL_SHELVES §3.5, порт QP ShelfTools):
-/// активация добавляет тулзы группы в промпт (со следующего хода — список тулз
-/// снапшотится на старте хода), деактивация staged (тулзы уходят при ближайшей
-/// естественной смене промпта: компакция/смена сервера/рестарт). Состояние —
-/// AgentSession.ActiveShelves/PendingShelves (state.json, write-through). Ответ
-/// содержит список тулз группы (QP-паттерн: агент не знает, что изменилось в
-/// промпте, иначе).
+/// активация добавляет тулзы группы в промпт НЕМЕДЛЕННО (mid-turn refresh —
+/// цикл подменяет части промпта на следующей итерации, §3.6 «активация
+/// немедленная»; модель продолжает работу в том же ходе), деактивация staged
+/// (тулзы уходят при ближайшей естественной смене промпта: компакция/смена
+/// сервера/рестарт). Состояние — AgentSession.ActiveShelves/PendingShelves
+/// (state.json, write-through). Ответ содержит список тулз группы (QP-паттерн:
+/// агент не знает, что изменилось в промпте, иначе).
 /// </summary>
 public static class ShelfTools
 {
@@ -22,7 +23,8 @@ public static class ShelfTools
 }
 
 [Tool(ToolNames.ActivateShelf,
-    "Activate a tool shelf (group): its tools join your prompt from the next turn. " +
+    "Activate a tool shelf (group): its tools join your prompt immediately and are " +
+    "callable right away — keep working, do not wait for another turn. " +
     "Shelves are ability sets kept hidden until needed; deactivate with deactivate_shelf " +
     "when the ability is no longer needed.")]
 public sealed class ActivateShelfTool : ITool
@@ -82,7 +84,7 @@ public sealed class ActivateShelfTool : ITool
                 $"Полка '{shelf}' пере-активирована — отложенная деактивация отменена. " +
                 $"Тулзы остаются в промпте: {tools}. Изменений промпта нет.",
             _ =>
-                $"Полка '{shelf}' активирована — тулзы попадут в промпт со следующего хода: {tools}.",
+                $"Полка '{shelf}' активирована — тулзы сразу в промпте, доступны с текущего хода: {tools}.",
         });
     }
 

@@ -306,6 +306,46 @@ public sealed class AgentInbox
     }
 
     /// <summary>
+    /// Очистить inbox агента (очистка контекста, тулза clear_agent_history):
+    /// старые задания прошлых прогонов не должны течь в новый контекст. Под
+    /// InboxGate (гонка с Send/dequeue), с персистентностью (иначе сообщения
+    /// восстанут при рестарте). Waiting с пустой очередью — ложь: сброс в Idle
+    /// (тот же переход, что по концу хода).
+    /// </summary>
+    /// <returns>Число выброшенных сообщений.</returns>
+    public int ClearInbox(AgentId id)
+    {
+        if (!_sessions.TryGetValue(id, out var session))
+        {
+            return 0;
+        }
+
+        int removed;
+        lock (session.InboxGate)
+        {
+            removed = session.Inbox.Count;
+            if (removed == 0)
+            {
+                return 0;
+            }
+
+            session.Inbox.Clear();
+            PersistInbox(session);
+        }
+
+        lock (session)
+        {
+            if (session.Agent.State == AgentState.Waiting)
+            {
+                session.Agent.State = AgentState.Idle;
+            }
+        }
+
+        _raiseSessionsChanged();
+        return removed;
+    }
+
+    /// <summary>
     /// Поиск агента по id (точному или префиксу) либо по имени. Принимает и
     /// канонный формат актора «agent:{id}» (SEND_ADDRESSING): префикс
     /// используется повсеместно («[сообщение от agent:{id}]», события, промпты

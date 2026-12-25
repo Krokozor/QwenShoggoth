@@ -61,7 +61,7 @@ public sealed class GatewayLoadingTests : IDisposable
         Assert.Equal(Device, cold.DeviceId);
         Assert.Equal(ModelLoadState.Loadable, cold.Model.LoadState);
         Assert.Equal("Загрузка по запросу", cold.Model.LoadLabel);
-        Assert.Same(selected, _slots.TryResolveFromPreference([selected.Id], skipBusy: true));
+        Assert.Same(selected, _slots.TryResolveFromPreference([selected.Id]));
         var first = Run("first", _turn.Token);
         await _gateway.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
         var second = Run("second", _turn.Token);
@@ -217,7 +217,7 @@ public sealed class GatewayLoadingTests : IDisposable
         Assert.False(_slots.Endpoints.Single(e => e.Id == id).Enabled);
         var restored = new ServerStateService(_slots, Path.Combine(_root.FullName, "server-states.json"));
         Assert.False(restored.IsEnabled(id));
-        Assert.Null(_slots.TryResolveFromPreference([id], skipBusy: true));
+        Assert.Null(_slots.TryResolveFromPreference([id]));
         Assert.Single(_gateway.Posts);
         Assert.Equal(0, _slots.GetGate(id)!.Active);
     }

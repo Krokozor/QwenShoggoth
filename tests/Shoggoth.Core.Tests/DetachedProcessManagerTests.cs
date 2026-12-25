@@ -424,6 +424,79 @@ public class DetachedProcessManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task KillAgent_KillsAllAgentProcesses_NoExitNotification()
+    {
+        // Удаление проекта: пакетный kill всех процессов агента (хендл + PTY-like
+        // без хендла), чужой агент не тронут, OnExit НЕ стреляет (проект удаляется,
+        // уведомление агенту бессмысленно — иначе поллинг слал бы нотификации
+        // о процессах несуществующего проекта).
+        var agent = AgentId.New();
+        var other = AgentId.New();
+        var manager = NewManager();
+        var notified = false;
+        manager.OnExit = _ => notified = true;
+
+        var p1 = Start("ping -n 60 127.0.0.1");
+        var p2 = Start("ping -n 60 127.0.0.1");
+        var p3 = Start("ping -n 60 127.0.0.1");
+        var p4 = Start("ping -n 60 127.0.0.1");
+        // pid — ДО kill: KillAgent диспозит Process-объекты, которые мы держим.
+        var pid1 = p1.Id;
+        var pid2 = p2.Id;
+        var pid3 = p3.Id;
+        var pid4 = p4.Id;
+        manager.Track(agent, pid1, "cmd1", "log1", p1);
+        manager.Track(agent, pid2, "cmd2", "log2", p2);
+        manager.Track(agent, pid3, "pty-like", "log3", process: null);
+        manager.Track(other, pid4, "foreign", "log4", p4);
+
+        Assert.Equal(3, manager.KillAgent(agent));
+
+        await WaitForExitAsync(pid1);
+        await WaitForExitAsync(pid2);
+        await WaitForExitAsync(pid3);
+
+        Assert.Empty(manager.List(agent));
+        Assert.Single(manager.List(other)); // чужой агент цел
+        Assert.All(ReadRecords(agent), r => Assert.False(r.Alive));
+
+        manager.PollExits();
+        Assert.False(notified);
+    }
+
+    [Fact]
+    public void KillAgent_NoProcesses_ReturnsZero()
+    {
+        var manager = NewManager();
+        Assert.Equal(0, manager.KillAgent(AgentId.New()));
+    }
+
+    /// <summary>Ждать смерти процесса по pid (менеджер диспозит свой Process-объект).</summary>
+    private static async Task WaitForExitAsync(int pid)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (DateTime.UtcNow < deadline)
+        {
+            try
+            {
+                using var probe = System.Diagnostics.Process.GetProcessById(pid);
+                if (probe.HasExited)
+                {
+                    return;
+                }
+            }
+            catch (ArgumentException)
+            {
+                return; // процесса нет — мёртв
+            }
+
+            await Task.Delay(100);
+        }
+
+        throw new TimeoutException($"pid {pid} не завершился");
+    }
+
+    [Fact]
     public void Kill_TrackedWithoutHandle_KillsByPid()
     {
         // PTY/re-track: хендла Process нет — Kill пилотируется по pid

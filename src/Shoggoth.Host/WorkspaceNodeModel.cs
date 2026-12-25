@@ -83,8 +83,15 @@ public sealed class WorkspaceNodeUi
     public bool FilesOpen;
     public bool ProcessesOpen;
     public bool EventsOpen;
+
+    /// <summary>Панель инспекции системного промпта (SHELF_PROMPT): ручная +
+    /// процедурная части и список тулз — что реально видит модель на ходе.</summary>
+    public bool PromptOpen;
     public string StatusText = "";
     public int Uploads; // #101: идущие загрузки вложений — >0 блокирует отправку
+    /// <summary>Сколько старых сообщений дополнительно подгружено в лог ноды
+    /// кнопкой «показать старше» (к MaxMessages). Переживает Rebuild().</summary>
+    public int LoadedOlder;
     public int? EditMessageId;
     public string EditContent = "";
     public string EditReasoning = "";

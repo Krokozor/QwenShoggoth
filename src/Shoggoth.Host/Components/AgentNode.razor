@@ -100,6 +100,10 @@
                                                             title="Показать/скрыть слои памяти агента (L1/L2/L3) — сводки сжатых сегментов разговора">
                                                         Память агента
                                                     </button>
+                                                    <button @onclick="() => TogglePrompt()"
+                                                            title="Инспекция системного промпта: ручная часть (оверрайд/профиль) + процедурная (полки, домейн-API, слои) + список тулз — что реально видит модель на ходе">
+                                                        Системный промпт
+                                                    </button>
                                                     <button @onclick="() => ToggleTodo()"
                                                             title="Показать/скрыть TODO-план агента (todo.json): рабочие цели, которые агент ведёт тулзой todo_write. Правки видит агент на ближайшем ходе.">
                                                         TODO-план агента@(TodoBadge())
@@ -121,8 +125,8 @@
                                                                     title="@(description + (isActive
                                                                         ? (isPending
                                                                             ? " — помечена на деактивацию (тулзы выйдут при ближайшей естественной смене промпта); клик вернёт"
-                                                                            : " — активна; клик активирует (тулзы войдут в промпт со следующего хода)")
-                                                                        : " — неактивна; клик активирует (тулзы войдут в промпт со следующего хода)"))">
+                                                                            : " — активна; клик деактивирует (staged: тулзы выйдут при ближайшей естественной смене промпта)")
+                                                                        : " — неактивна; клик активирует (тулзы сразу войдут в промпт)"))">
                                                                 @(isActive ? "✓" : "✗") @name.ToLowerInvariant()@(isPending ? " (→off)" : "")
                                                             </button>
                                                         }
@@ -304,9 +308,16 @@
                                 }
                                 @if (Node.Truncated)
                                 {
-                                    <p class="muted ws-empty">
-                                        …показаны последние @Node.Messages.Count сообщений
-                                    </p>
+                                    @* Хвост истории рендерится укороченно (MaxMessages):
+                                       DOM лога пропорционален числу сообщений — главный
+                                       усилитель тормозов при стриме+драге. Старое
+                                       грузится по требованию, позиция скролла
+                                       сохраняется (LoadOlderAsync). *@
+                                    <button type="button" class="btn btn-copy ws-load-older"
+                                            @onclick="LoadOlderAsync"
+                                            title="Подгрузить ещё сообщений старше в этот лог. Хвост держим коротким: DOM лога пропорционален числу сообщений — это усилитель тормозов при стриме и драге.">
+                                        ↑ Показать старше
+                                    </button>
                                 }
                                 @* CHAT_STYLE_EDGES (волна 1): рендер сообщений —
                                    общий компонент MessageView (подписи, цвет
@@ -321,7 +332,11 @@
                                     var skipInlineTool = msg.Role == ChatRole.Tool && InlineToolResults;
                                     @if (!skipInlineTool && !MessageView.IsHiddenInToolMode(msg, HideWorkspaceTools, UiState.EditMessageId == msg.Id))
                                     {
-                                    <MessageView Message="msg"
+                                    @* @key по id сообщения: при «показать старше»
+                                       старые вставляются СВЕРХУ — без ключа Blazor
+                                       сопоставляет список по индексам и перерисовывает
+                                       весь лог (и ломает scroll-anchoring). *@
+                                    <MessageView @key="msg.Id" Message="msg"
                                                  Conversation="Node.Messages"
                                                  Session="Node.Session"
                                                  Editing="@(UiState.EditMessageId == msg.Id)"
@@ -425,7 +440,7 @@
                             </button>
                             </div>
 
-                            @if (UiState.TodoOpen || UiState.MemoryOpen || UiState.FilesOpen || UiState.ProcessesOpen || UiState.EventsOpen)
+                            @if (UiState.TodoOpen || UiState.MemoryOpen || UiState.FilesOpen || UiState.ProcessesOpen || UiState.EventsOpen || UiState.PromptOpen)
                             {
                                 <div class="ws-node-panels" @onclick:stopPropagation="true">
                                     @if (UiState.TodoOpen)
@@ -437,6 +452,14 @@
                                     @if (UiState.MemoryOpen)
                                     {
                                         <AgentMemoryPanel Layers="UiState.Layers" Compact="true" />
+                                    }
+                                    @if (UiState.PromptOpen && Node.Session is { } promptSession)
+                                    {
+                                        @* Инспекция системного промпта (SHELF_PROMPT): ручная +
+                                           процедурная части и список тулз — что реально видит
+                                           модель на ходе (паритет с полной страницей чата). *@
+                                        <SystemPromptPanel Session="promptSession" Supervisor="Supervisor"
+                                                           Compact="true" Close="() => TogglePrompt()" />
                                     }
                                     @if (UiState.FilesOpen)
                                     {
@@ -483,9 +506,10 @@
                                                 @onchange="e => OnEffortChanged(e)"
                                                 title="Усилие размышления для ходов этого агента: оверрайд значения профиля, действует со следующего хода. «профиль» — без оверрайда.">
                                             <option value="">профиль@(nodeSession.Profile.Limits.ReasoningEffort is { } profileEffort ? $" ({profileEffort})" : "")</option>
-                                            <option value="low">low</option>
-                                            <option value="medium">medium</option>
-                                            <option value="high">high</option>
+                                            @foreach (var effort in ReasoningEffortLevels.All)
+                                            {
+                                                <option value="@effort">@effort</option>
+                                            }
                                         </select>
                                         <select class="effort-select" value="@(nodeSession.FinalAnswerToUser ? "user" : "spawner")"
                                                 @onchange="e => OnFinalAnswerToUserChanged(e)"
@@ -567,6 +591,9 @@
     [Parameter] public EventCallback<string> OnToggleTodoNode { get; set; }
     [Parameter] public EventCallback OnTogglePriorities { get; set; }
     [Parameter] public EventCallback<AgentNode> OnAgentNodeReady { get; set; }
+    /// <summary>Кнопка «↑ показать старше»: страница подгружает ещё старых
+    /// сообщений в лог этой ноды (Workspace.LoadOlder).</summary>
+    [Parameter] public EventCallback OnLoadOlder { get; set; }
 
     protected override void OnAfterRender(bool firstRender)
     {
@@ -598,6 +625,48 @@
             _pinAttached = true;
             _ = JS.InvokeVoidAsync("chatPin.attach", LogElementId, IsChatLocked());
         }
+
+        // Восстановление позиции скролла после «↑ показать старше»: старые
+        // сообщения вставились СВЕРХУ, докручиваем на разницу высот — иначе вид
+        // прыгает на свежие сообщения. Снимок снят в LoadOlderAsync до
+        // перерисовки; здесь DOM уже содержит подгруженный хвост.
+        if (_restoreScrollAfterLoad)
+        {
+            _restoreScrollAfterLoad = false;
+            if (_pendingScroll is { } snap && !UiState.Collapsed)
+            {
+                _ = JS.InvokeVoidAsync("restoreScrollAfterPrepend", LogElementId, snap.Top, snap.Height);
+            }
+
+            _pendingScroll = null;
+        }
+    }
+
+    // Состояние сохранения скролла для «показать старше» (см. OnAfterRender).
+    private bool _restoreScrollAfterLoad;
+    private ScrollSnapshot? _pendingScroll;
+
+    private readonly record struct ScrollSnapshot(double Top, double Height);
+
+    /// <summary>
+    /// «↑ показать старше»: снимаем позицию скролла ДО перерисовки (иначе
+    /// после вставки старых сообщений сверху не поймём, что удерживать),
+    /// просим страницу подгрузить хвост, а в OnAfterRender докручиваем на
+    /// разницу высот — вид остаётся на своих сообщениях.
+    /// </summary>
+    private async Task LoadOlderAsync()
+    {
+        try
+        {
+            _pendingScroll = await JS.InvokeAsync<ScrollSnapshot?>("captureScrollPos", LogElementId);
+        }
+        catch
+        {
+            _pendingScroll = null;
+        }
+
+        _restoreScrollAfterLoad = true;
+        await OnLoadOlder.InvokeAsync();
     }
 
     /// <summary>Привязан ли pin-скролл к живому элементу лога: сбрасывается при
@@ -677,6 +746,15 @@
         {
             ui.Layers = Store.LoadLayers(Node.Id);
         }
+    }
+
+    /// <summary>Панель инспекции системного промпта (SHELF_PROMPT): панель
+    /// перечитывает промпт при открытии (OnInitialized) и по кнопке «Обновить».</summary>
+    private void TogglePrompt()
+    {
+        var ui = UiState;
+        ui.PromptOpen = !ui.PromptOpen;
+        ui.MenuOpen = false;
     }
 
     private void ToggleTodo()

@@ -742,6 +742,23 @@ ProjectContainer Factory(
             store.Close();
             pinned.Close();
         },
+        // Удаление проекта: убить фоновые detach/PTY-процессы агентов — их
+        // хендлы на логи detach/*.log держат каталоги проекта от удаления
+        // (IOException на Directory.Delete). Пакетно, без OnExit-уведомлений.
+        KillBackgroundProcesses = () =>
+        {
+            var killed = 0;
+            foreach (var session in supervisor.Sessions)
+            {
+                killed += detachedManager.KillAgent(session.Agent.Id);
+            }
+
+            return killed;
+        },
+        // Сироты с потерянным реестром (processes.json уничтожен полудалением
+        // каталога): поиск в ОС по путям логов — обёртка detach держит редирект
+        // в командной строке, потомки унаследовали хендл на лог-файл.
+        KillOrphanedLockHolders = paths => shellService.KillProcessesReferencingAsync(paths),
     };
 
     owner = container;

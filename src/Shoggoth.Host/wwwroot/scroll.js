@@ -723,3 +723,22 @@ window.clearScrollPosition = function (elementId) {
         // Игнорируем.
     }
 };
+
+// ── Сохранение позиции при подгрузке старых сообщений сверху ─────────────────
+// Кнопка «↑ показать старше» в логе ноды вставляет сообщения СВЕРХУ текущего
+// вида. Без компенсации браузер держит scrollTop прежним — и вид «прыгает» на
+// свежие сообщения. Снимаем scrollTop/scrollHeight ДО перерисовки
+// (captureScrollPos), после — докручиваем на разницу высот
+// (restoreScrollAfterPrepend): вставленная высота = scrollHeight − height.
+window.captureScrollPos = function (elementId) {
+    const el = document.getElementById(elementId);
+    if (!el) return null;
+    return { top: el.scrollTop, height: el.scrollHeight };
+};
+
+window.restoreScrollAfterPrepend = function (elementId, top, height) {
+    const el = document.getElementById(elementId);
+    if (!el) return;
+    const delta = el.scrollHeight - height;
+    if (delta > 0) el.scrollTop = top + delta;
+};

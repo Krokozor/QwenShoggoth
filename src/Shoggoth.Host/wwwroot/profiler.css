@@ -1,0 +1,149 @@
+/* ── UI-профайлер ─────────────────────────────────────────────────────────────
+   Плавающая панель графиков + кнопка-лаунчер. Палитра — из переменных app.css,
+   поэтому панель следует теме (тёмная/светлая). */
+
+.uip-launcher {
+    position: fixed;
+    left: 212px;
+    bottom: 14px;
+    z-index: 9998;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-size: 17px;
+    line-height: 1;
+    cursor: pointer;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+
+.uip-launcher:hover { border-color: var(--accent); }
+.uip-launcher.active { border-color: var(--accent); color: var(--accent); }
+
+.uip-panel {
+    position: fixed;
+    z-index: 9999;
+    width: 780px;
+    max-width: calc(100vw - 24px);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+    font-size: 12px;
+    color: var(--text);
+}
+
+.uip-panel[hidden] { display: none; }
+
+.uip-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    cursor: move;
+    user-select: none;
+}
+
+.uip-title { font-weight: 700; white-space: nowrap; }
+
+.uip-summary {
+    flex: 1;
+    min-width: 0;
+    color: var(--muted);
+    font: 11px/1.3 Consolas, monospace;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.uip-actions { display: flex; gap: 4px; flex: none; }
+
+.uip-btn {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 6px;
+    width: 26px;
+    height: 24px;
+    cursor: pointer;
+    font-size: 12px;
+    padding: 0;
+}
+
+.uip-btn:hover { border-color: var(--accent); }
+
+.uip-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--border);
+}
+
+.uip-win {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    border-radius: 6px;
+    padding: 2px 8px;
+    cursor: pointer;
+    font-size: 11px;
+}
+
+.uip-win:hover { color: var(--text); }
+.uip-win.active { color: var(--accent); border-color: var(--accent); }
+
+.uip-hint { color: var(--muted); font-size: 11px; }
+.uip-hint-right { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.uip-charts {
+    padding: 8px 12px 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.uip-canvas {
+    display: block;
+    width: 100%;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--bg) 60%, var(--panel));
+}
+
+.uip-offenders { padding: 4px 12px 10px; }
+
+.uip-offenders-title {
+    color: var(--muted);
+    font-size: 11px;
+    margin-bottom: 4px;
+}
+
+.uip-offenders-list {
+    max-height: 118px;
+    overflow: auto;
+    font: 11px/1.7 Consolas, monospace;
+}
+
+.uip-offender { display: flex; gap: 8px; align-items: baseline; }
+.uip-offender .uip-off-time { color: var(--muted); width: 58px; flex: none; }
+.uip-offender .uip-off-count { color: var(--muted); width: 32px; flex: none; }
+.uip-offender .uip-off-dur { color: var(--err); width: 66px; flex: none; }
+.uip-offender .uip-off-max { color: var(--muted); width: 62px; flex: none; }
+.uip-offender .uip-off-src {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Точка источника в списке виновников: цвет = cat задачи (app/raf/timer/external). */
+.uip-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 5px;
+}

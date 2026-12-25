@@ -253,6 +253,58 @@ public sealed class AgentHistorySurgery
     }
 
     /// <summary>
+    /// Очистка разговора до system-промпта (тулза clear_agent_history): удалить
+    /// все сообщения кроме ведущего system (основание разговора, тот же инвариант
+    /// что у откатов). Юзкейс: директор выдаёт настроенному агенту свежую задачу —
+    /// старый контекст протечка и мешает. Inbox чистит вызывающий (супервайзер):
+    /// старые задания не должны течь в новый контекст.
+    /// </summary>
+    /// <returns>Причина отказа и число удалённых сообщений.</returns>
+    public (TruncateFailure Failure, int Removed) ClearToSystem(AgentId agentId)
+    {
+        var session = _findSession(agentId);
+        if (session is null)
+        {
+            return (TruncateFailure.AgentNotFound, 0);
+        }
+
+        if (session.Running)
+        {
+            return (TruncateFailure.AgentBusy, 0);
+        }
+
+        int removed;
+        lock (session.ConversationGate)
+        {
+            // System — основание разговора, не удаляется (инвариант QP ChatLog).
+            var keep = session.Conversation.Count > 0
+                       && session.Conversation[0].Role == ChatRole.System
+                ? 1
+                : 0;
+            removed = session.Conversation.Count - keep;
+            if (removed > 0)
+            {
+                session.Conversation.RemoveRange(keep, removed);
+            }
+        }
+
+        if (removed == 0)
+        {
+            // Уже чисто — файл не перепишем, UI не дёрнем.
+            return (TruncateFailure.None, 0);
+        }
+
+        _store?.SaveHistory(agentId.Value, session.ConversationSnapshot());
+
+        // Полный SaveHistory выровнял файл с памятью — счётчик персиста синхронизирован.
+        session.HistoryPersistedCount = session.Conversation.Count;
+
+        // История изменилась — оповестить UI (см. EditMessage/TruncateFrom).
+        _historyChanged?.Invoke(agentId);
+        return (TruncateFailure.None, removed);
+    }
+
+    /// <summary>
     /// Реролл последнего assistant-сообщения (QP: rollback + regenerate):
     /// срезать его (и всё после) и провести ход по текущему разговору.
     /// </summary>

@@ -80,14 +80,27 @@ public sealed class AgentLoopRequest
     public AgentProfile? Profile { get; init; }
 
     /// <summary>
-    /// Активные полки этого хода (TOOL_SHELVES): снапшот на старте хода — как
-    /// Profile/Tools (конфигурация действует со следующего хода). Гейт сгруппированных
-    /// тулз при исполнении: тулза, чья полка не в списке, не исполняется, даже если
-    /// зарегистрирована (инвариант «рекламируется = разрешено», DESIGN.md §16.6).
-    /// Пусто — все полки неактивны (сгруппированные тулзы закрыты; у существующих
-    /// тулз групп нет — поведение не меняется).
+    /// Активные полки этого хода (TOOL_SHELVES): снапшот на старте хода; мутации
+    /// в середине хода (activate_shelf/деактивация из UI) подхватываются через
+    /// <see cref="RefreshPrompt"/> — активация действует НЕМЕДЛЕННО (TOOL_SHELVES
+    /// §3.6 «активация немедленная»), не дожидаясь следующего хода. Гейт
+    /// сгруппированных тулз при исполнении: тулза, чья полка не в списке, не
+    /// исполняется, даже если зарегистрирована (инвариант «рекламируется =
+    /// разрешено», DESIGN.md §16.6). Пусто — все полки неактивны (сгруппированные
+    /// тулзы закрыты; у существующих тулз групп нет — поведение не меняется).
     /// </summary>
     public IReadOnlyCollection<string> ActiveShelves { get; init; } = [];
+
+    /// <summary>
+    /// Mid-turn refresh промпта (TOOL_SHELVES): цикл зовёт его на границе итераций,
+    /// передавая снапшот полок, который сейчас использует. Если колбэк вернул
+    /// непустой результат (полки изменились — activate_shelf/deactivate_shelf/UI),
+    /// цикл подменяет тулзы/каталог/системный промпт и снапшот полок для
+    /// последующих итераций: активация полки действует сразу, модель продолжает
+    /// работу в том же ходе. Null — части фиксированы на ход (тесты/прямой запуск
+    /// цикла; прежнее поведение).
+    /// </summary>
+    public Func<IReadOnlyCollection<string>, AgentLoopPromptRefresh?>? RefreshPrompt { get; init; }
 
     /// <summary>Контекст исполнения тулз (агент, рабочая директория, задача).</summary>
     public required ToolContext Context { get; init; }
@@ -180,6 +193,17 @@ public sealed class AgentLoopRequest
     /// </summary>
     public bool SavePrompts { get; init; }
 
+    /// <summary>
+    /// Mid-turn инъекция (QP-паттерн QueuedMessageProvider, «отправить при
+    /// следующей возможности»): цикл зовёт её на границе итераций — после
+    /// тулзов предыдущей, ПЕРЕД следующим вызовом модели. Провайдер сам сливает
+    /// отложенные inbox-сообщения в разговор (под гейтами сессии); цикл их не
+    /// добавляет повторно. На первой итерации не зовётся: ход только начался,
+    /// inbox уже слит на входе хода (DrainInbox). Null — инъекции нет (прямой
+    /// запуск цикла в тестах).
+    /// </summary>
+    public Action? QueuedMessageProvider { get; init; }
+
     // ── TOOL_VISIBILITY волна 3: живая консоль тулз ──
 
     /// <summary>
@@ -196,3 +220,18 @@ public sealed class MessageIdState
 {
     public int Next { get; set; } = 1;
 }
+
+/// <summary>
+/// Новые части промпта после mid-turn изменения (TOOL_SHELVES): цикл
+/// <see cref="AgentLoop"/> подменяет ими тулзы/каталог/системный промпт и
+/// снапшот активных полок для последующих итераций хода.
+/// </summary>
+/// <param name="Tools">Тулзы, рекламируемые модели после изменения.</param>
+/// <param name="GatewayCatalog">Каталог gateway (директор/spawn) либо null.</param>
+/// <param name="SystemPrompt">Собранный системный промпт (индекс полок обновлён) либо null.</param>
+/// <param name="ActiveShelves">Активные полки после изменения (гейт исполнения).</param>
+public sealed record AgentLoopPromptRefresh(
+    IReadOnlyList<ToolDefinition> Tools,
+    string? GatewayCatalog,
+    string? SystemPrompt,
+    IReadOnlyCollection<string> ActiveShelves);

@@ -30,6 +30,7 @@ public static class ToolCallSummary
         [ToolNames.SpawnAgent] = ["name", "profile_id"],
         [ToolNames.SendToAgent] = ["agent", "text"],
         [ToolNames.KillAgent] = ["agent"],
+        [ToolNames.ClearAgentHistory] = ["agent"],
         [ToolNames.AgentStatus] = ["agent"],
         [ToolNames.ReadAgent] = ["agent"],
         [ToolNames.SetSlotPriority] = ["agent"],

@@ -2095,17 +2095,28 @@
     // Тяжёлый проход коалесцируется в окно HEAVY_PASS_MS.
     const HEAVY_PASS_MS = 80;
     let heavyPassTimer = null;
+    // Атрибуция тяжёлого прохода в UI-профайлере (profiler.js): trace-спан даёт
+    // имени-«app»-категории (красный на графике) вместо общей «rAF/таймер».
+    // profiler.js грузится после workspace.js, но вызов происходит в рантайме
+    // (rAF) — window.uiProfiler к тому моменту уже есть; страхуемся на случай,
+    // если профайлер не загрузился (тогда просто вызываем fn).
+    function traceSpan(name, fn) {
+        const p = window.uiProfiler;
+        return p && p.trace ? p.trace(name, fn) : fn();
+    }
     function scheduleHeavyPass() {
         if (heavyPassTimer !== null) return;
         heavyPassTimer = setTimeout(() => {
             heavyPassTimer = null;
             if (!container || !container.isConnected) return;
             requestAnimationFrame(() => {
-                drawEdges();
-                // Страховка: если после спавна/перерисовки ноды легли внахлёст
-                // (placeSpawn не нашёл свободное место / оверрайды перекрываются),
-                // мягко расталкиваем. На уже разложенной сетке — дешёвый no-op.
-                sepEnsure();
+                traceSpan('workspace.heavyPass', () => {
+                    drawEdges();
+                    // Страховка: если после спавна/перерисовки ноды легли внахлёст
+                    // (placeSpawn не нашёл свободное место / оверрайды перекрываются),
+                    // мягко расталкиваем. На уже разложенной сетке — дешёвый no-op.
+                    sepEnsure();
+                });
             });
         }, HEAVY_PASS_MS);
     }

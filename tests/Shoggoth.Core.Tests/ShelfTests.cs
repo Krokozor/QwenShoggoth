@@ -313,6 +313,48 @@ public class ShelfTests : IDisposable
         Assert.Equal(1, core.Executions);
     }
 
+    [Fact]
+    public async Task Loop_RefreshPrompt_ActivationTakesEffectImmediately()
+    {
+        // Mid-turn активация (TOOL_SHELVES §3.6 «активация немедленная»): после
+        // переключения полки следующая итерация цикла получает новые тулзы и
+        // открытый гейт — модель пользуется тулзой группы В ТОМ ЖЕ ходе, не дожидаясь
+        // следующего (иначе промпт «тулзы со следующего хода» ставит работу на паузу).
+        var shelves = new List<string>();
+        var registry = new InMemoryToolRegistry();
+        registry.Register(new ShelfFlipTool(shelves));
+        var grouped = new GroupedTestTool();
+        registry.Register(grouped);
+
+        var client = new ScriptedLlmClient();
+        client.EnqueueToolCall("shelf_flip", "{}");    // итерация 1: активация полки
+        client.EnqueueToolCall("grouped_tool", "{}");  // итерация 2: тулза группы
+        client.EnqueueText("done");
+
+        IReadOnlyList<ToolDefinition> Advertised() =>
+            registry.Definitions.Where(d => ShelfCatalog.IsAdvertised(d, shelves)).ToList();
+
+        await CollectAsync(new AgentLoopRequest
+        {
+            Conversation = new List<ChatMessage>(),
+            Llm = client,
+            ToolRegistry = registry,
+            Tools = Advertised(),
+            Context = NewContext(),
+            Profile = new AgentProfile { Id = "tester" },
+            ActiveShelves = shelves.ToArray(),
+            RefreshPrompt = current => shelves.SequenceEqual(current, StringComparer.OrdinalIgnoreCase)
+                ? null
+                : new AgentLoopPromptRefresh(Advertised(), null, null, [.. shelves]),
+        });
+
+        // Итерация 1: grouped_tool не рекламируется; итерация 2 (после активации) — да.
+        Assert.DoesNotContain(client.Requests[0].Tools, t => t.Name == "grouped_tool");
+        Assert.Contains(client.Requests[1].Tools, t => t.Name == "grouped_tool");
+        // Гейт: тулза группы исполнена — активация подействовала сразу.
+        Assert.Equal(1, grouped.Executions);
+    }
+
     // ── Тулзы активации ─────────────────────────────────────────────────────
 
     [Fact]
@@ -464,6 +506,33 @@ public sealed class GroupedTestTool : ITool
     {
         Executions++;
         return Task.FromResult("grouped ok");
+    }
+}
+
+/// <summary>
+/// Тестовая тулза, «активирующая полку browser» (добавляет Browser в общий
+/// список) — для теста mid-turn refresh (AgentLoopRequest.RefreshPrompt).
+/// </summary>
+[Tool("shelf_flip", "Активирует полку browser (тест)")]
+public sealed class ShelfFlipTool : ITool
+{
+    public sealed class Args
+    {
+    }
+
+    private readonly List<string> _shelves;
+
+    public ShelfFlipTool(List<string> shelves) => _shelves = shelves;
+
+    public ToolDefinition Definition { get; } = ToolSchema.From<ShelfFlipTool>();
+
+    public Task<string> ExecuteAsync(
+        string argumentsJson,
+        ToolContext context,
+        CancellationToken cancellationToken = default)
+    {
+        _shelves.Add("Browser");
+        return Task.FromResult("shelf activated");
     }
 }
 

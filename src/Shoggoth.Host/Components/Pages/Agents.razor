@@ -229,7 +229,7 @@ else
                                                 ? (isPending
                                                     ? " — помечена на деактивацию (тулзы выйдут при ближайшей естественной смене промпта); клик вернёт"
                                                     : " — активна; клик деактивирует (staged: тулзы выйдут при ближайшей естественной смене промпта)")
-                                                : " — неактивна; клик активирует (тулзы войдут в промпт со следующего хода)"))">
+                                                : " — неактивна; клик активирует (тулзы сразу войдут в промпт)"))">
                                         @(isActive ? "✓" : "✗") @name.ToLowerInvariant()@(isPending ? " (→off)" : "")
                                     </button>
                                 }
@@ -343,9 +343,10 @@ else
                                         @onchange="e => OnEffortChanged(session, e)"
                                         title="Усилие размышления для ходов этого агента: оверрайд значения профиля, действует со следующего хода. «профиль» — без оверрайда.">
                                     <option value="">профиль@(session.Profile.Limits.ReasoningEffort is { } profileEffort ? $" ({profileEffort})" : "")</option>
-                                    <option value="low">low</option>
-                                    <option value="medium">medium</option>
-                                    <option value="high">high</option>
+                                    @foreach (var effort in ReasoningEffortLevels.All)
+                                    {
+                                        <option value="@effort">@effort</option>
+                                    }
                                 </select>
                                 <select class="effort-select" value="@(session.FinalAnswerToUser ? "user" : "spawner")"
                                         @onchange="e => OnFinalAnswerToUserChanged(session, e)"

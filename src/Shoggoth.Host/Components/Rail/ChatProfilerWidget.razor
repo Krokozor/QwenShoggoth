@@ -33,6 +33,8 @@
         </span>
         <button class="btn btn-copy" title="Перемерить DOM и longtasks"
                 @onclick="RefreshAsync">⟳</button>
+        <button class="btn btn-copy" title="UI-профайлер: графики по времени (кадры, long tasks, мутации, heap)"
+                @onclick="OpenProfilerAsync">📈</button>
     </div>
 </div>
 
@@ -51,6 +53,21 @@
         if (firstRender)
         {
             await RefreshAsync();
+        }
+    }
+
+    /// <summary>Открывает панель UI-профайлера (profiler.js): графики по
+    /// времени — кадры, long tasks, мутации DOM, heap. Сбор идёт с загрузки
+    /// страницы, поэтому при открытии видна история, а не пустой график.</summary>
+    private async Task OpenProfilerAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("uiProfiler.open");
+        }
+        catch
+        {
+            // profiler.js не загружен — кнопка no-op
         }
     }
 

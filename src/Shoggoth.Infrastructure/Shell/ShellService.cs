@@ -377,4 +377,104 @@ public sealed class ShellService : IShellService
 
         return result;
     }
+
+    /// <summary>
+    /// Убить деревья процессов, чья командная строка ссылается на любой из путей
+    /// (сироты с потерянным реестром: cmd-обёртка detach держит редирект лога в
+    /// командной строке, потомки унаследовали хендл на файл). Один CIM-запрос на
+    /// весь список, фильтр в памяти; best-effort: при любой проблеме — 0, исключений
+    /// нет (вызывающий повторит удаление и отчитается честно).
+    /// </summary>
+    public async Task<int> KillProcessesReferencingAsync(
+        IReadOnlyList<string> paths,
+        CancellationToken cancellationToken = default)
+    {
+        if (paths.Count == 0 || !OperatingSystem.IsWindows() || cancellationToken.IsCancellationRequested)
+        {
+            return 0;
+        }
+
+        try
+        {
+            var psi = new ProcessStartInfo(
+                "powershell.exe",
+                "-NoProfile -NonInteractive -Command \"(Get-CimInstance Win32_Process) | " +
+                "Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress\"")
+            {
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using var ps = Process.Start(psi);
+            if (ps is null)
+            {
+                return 0;
+            }
+
+            var json = await ps.StandardOutput
+                .ReadToEndAsync()
+                .WaitAsync(ChildQueryReadTimeout, cancellationToken);
+            if (!ps.WaitForExit(ChildQueryExitGrace))
+            {
+                try
+                {
+                    ps.Kill();
+                }
+                catch (InvalidOperationException)
+                {
+                    // уже завершился
+                }
+
+                return 0;
+            }
+
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                return 0;
+            }
+
+            using var doc = JsonDocument.Parse(json);
+            var elements = doc.RootElement.ValueKind == JsonValueKind.Array
+                ? doc.RootElement.EnumerateArray().ToList()
+                : [doc.RootElement];
+
+            var killed = 0;
+            foreach (var element in elements)
+            {
+                if (element.ValueKind != JsonValueKind.Object
+                    || !element.TryGetProperty("ProcessId", out var pidElement)
+                    || pidElement.ValueKind != JsonValueKind.Number
+                    || !element.TryGetProperty("CommandLine", out var cmdElement)
+                    || cmdElement.ValueKind != JsonValueKind.String)
+                {
+                    continue;
+                }
+
+                var commandLine = cmdElement.GetString();
+                if (commandLine is null
+                    || !paths.Any(path => commandLine.Contains(path, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    using var probe = Process.GetProcessById(pidElement.GetInt32());
+                    probe.Kill(entireProcessTree: true);
+                    killed++;
+                }
+                catch (Exception)
+                {
+                    // Уже мёртв / отказ доступа — best-effort.
+                }
+            }
+
+            return killed;
+        }
+        catch
+        {
+            // best-effort: WMI недоступно / таймаут / парсинг — сирот не тронули.
+            return 0;
+        }
+    }
 }

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
@@ -270,16 +271,27 @@ public sealed class FinalTextRouter
         var line = $"- {agent.Name} ({agent.Id.Value}): {agent.State}";
         if (session.LastReport is { } report)
         {
-            line += $", отчёт: {TruncateText(report, 80)}";
+            line += $", отчёт: {TruncateText(OneLine(report), 80)}";
         }
 
         if (error is { } err)
         {
-            line += $", ОШИБКА: {TruncateText(err, 80)}";
+            line += $", ОШИБКА: {TruncateText(OneLine(err), 80)}";
         }
 
         return line;
     }
+
+    /// <summary>
+    /// Схлопывает многострочный текст в одну строку (любые пробелы/табы/переносы
+    /// → одиночный пробел). Отчёт подчинённого — markdown с заголовками и
+    /// списками: если обрезать его «как есть», срез сохраняет переносы строк, и
+    /// в чате «## Заголовок» рендерится заголовком (обрывая список подчинённых),
+    /// а «**жирный» остаётся висячим — сообщение выглядит обрезанным на полуслове.
+    /// Один подчинённый = одна строка статуса.
+    /// </summary>
+    private static string OneLine(string text) =>
+        Regex.Replace(text, @"\s+", " ").Trim();
 
     /// <summary>Склонение существительного «агент» по числу (1 агент / 2 агента / 5 агентов).</summary>
     internal static string AgentCountNoun(int count)

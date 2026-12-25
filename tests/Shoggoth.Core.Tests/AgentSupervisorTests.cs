@@ -203,11 +203,12 @@ public class AgentSupervisorTests : IDisposable
     }
 
     [Fact]
-    public async Task MidTurn_Send_WaitsForNextTurn()
+    public async Task MidTurn_Send_InjectedAtNextIteration()
     {
-        // DIRECTOR_PROTOCOL волна 1: сообщение, пришедшее во время хода, НЕ
-        // вливается в текущий ход — ждёт в inbox следующего хода (DrainInbox на
-        // входе хода). Mid-turn инъекция убрана.
+        // Mid-turn инъекция (QP QueuedMessageProvider, «отправить при следующей
+        // возможности»): сообщение, пришедшее во время хода, сливается в
+        // разговор на границе итераций — модель видит его следующим вызовом,
+        // не дожидаясь конца хода.
         var id = _supervisor.Spawn("worker", "Worker-1");
         var probe = new MidTurnProbeTool(
             () => _supervisor.Send(id, "mid-turn сообщение", "human", wake: false));
@@ -218,20 +219,19 @@ public class AgentSupervisorTests : IDisposable
         var outcome1 = await _supervisor.RunTurnAsync(id);
         Assert.Null(outcome1.Error);
 
-        // Первый ход НЕ увидел mid-turn сообщение: system, assistant(tool),
-        // tool(ok), assistant(финал) — user-сообщения между ними нет.
+        // Первый ход УСЛЫШАЛ mid-turn сообщение: system, assistant(tool),
+        // tool(ok), user(mid-turn), assistant(финал). Инъекция на границе
+        // итераций 1 — до финального ответа.
         var conv1 = _supervisor.GetSession(id).ConversationSnapshot();
-        Assert.Equal(4, conv1.Count);
-        Assert.DoesNotContain(conv1, m => m.Content.Contains("mid-turn"));
+        Assert.Equal(5, conv1.Count);
+        var midTurnIndex = conv1.ToList().FindIndex(m => m.Content.Contains("mid-turn"));
+        var finalIndex = conv1.ToList().FindIndex(m =>
+            m.Role == ChatRole.Assistant && m.Content.Contains("Финал"));
+        Assert.True(midTurnIndex >= 0, "mid-turn сообщение не инжектилось");
+        Assert.True(midTurnIndex < finalIndex, "инъекция должна быть до финала");
 
-        // Второй ход: DrainInbox слил сообщение, дождавшееся в inbox.
-        _llm.EnqueueText("Второй ход.");
-        var outcome2 = await _supervisor.RunTurnAsync(id);
-        Assert.Null(outcome2.Error);
-
-        var conv2 = _supervisor.GetSession(id).ConversationSnapshot();
-        Assert.Contains(conv2,
-            m => m.Role == ChatRole.User && m.Content.Contains("mid-turn сообщение"));
+        // Inbox пуст — сообщение уже слито в ход, второму ходу не достаётся.
+        Assert.Empty(_supervisor.GetSession(id).Inbox);
     }
 
     // ── USER_ATTENTION: финальный отчёт только без АКТИВНЫХ потомков ────────
@@ -806,6 +806,78 @@ public class AgentSupervisorTests : IDisposable
         var links = _supervisor.Links.List();
         Assert.Contains(links, l => l.FromAgentId == id.Value && l.ToAgentId == browserId);
         Assert.Contains(links, l => l.FromAgentId == browserId && l.ToAgentId == id.Value);
+    }
+
+    // ── Инспекция системного промпта (SHELF_PROMPT): PreviewSystemPrompt ──
+    // Ручная часть (оверрайд/профиль) + процедурная (индекс полок) + список
+    // тулз. Инспекция идёт через тот же BuildPromptParts, что и ход, — с
+    // запросом совпадает по построению (панель UI «Системный промпт»).
+
+    [Fact]
+    public void PreviewSystemPrompt_BaseFromProfile_SourceProfile()
+    {
+        _tools.Register(new CoreTestTool());
+        var id = _supervisor.Spawn("worker", "Worker-1");
+
+        var preview = _supervisor.PreviewSystemPrompt(_supervisor.GetSession(id));
+
+        Assert.Equal("Ты — исполнитель.", preview.BasePrompt);
+        Assert.Equal("profile", preview.BasePromptSource);
+    }
+
+    [Fact]
+    public void PreviewSystemPrompt_NodeOverride_SourceOverride()
+    {
+        _tools.Register(new CoreTestTool());
+        var id = _supervisor.Spawn("worker", "Worker-1", systemPromptOverride: "Оверрайд ноды.");
+
+        var preview = _supervisor.PreviewSystemPrompt(_supervisor.GetSession(id));
+
+        Assert.Equal("Оверрайд ноды.", preview.BasePrompt);
+        Assert.Equal("override", preview.BasePromptSource);
+    }
+
+    [Fact]
+    public void PreviewSystemPrompt_InactiveShelf_ToolsExcluded_IndexInactive()
+    {
+        _tools.Register(new CoreTestTool());
+        _tools.Register(new GroupedTestTool());
+        var id = _supervisor.Spawn("worker", "Worker-1");
+
+        var preview = _supervisor.PreviewSystemPrompt(_supervisor.GetSession(id));
+
+        // Полка не активна: тулза browser-полки не рекламируется, индекс — inactive.
+        Assert.DoesNotContain(preview.Tools, t => t.Name == "grouped_tool");
+        Assert.Contains(preview.Tools, t => t.Name == "core_tool");
+        Assert.Contains("| browser | inactive |", preview.ShelfIndex);
+    }
+
+    [Fact]
+    public void PreviewSystemPrompt_ActiveShelf_ToolsIncluded_IndexActive()
+    {
+        _tools.Register(new CoreTestTool());
+        _tools.Register(new GroupedTestTool());
+        var id = _supervisor.Spawn("worker", "Worker-1");
+        _supervisor.ActivateShelf(id, ToolGroup.Browser);
+
+        var preview = _supervisor.PreviewSystemPrompt(_supervisor.GetSession(id));
+
+        // Активация полки: тулза группы в списке, индекс показывает active.
+        Assert.Contains(preview.Tools, t => t.Name == "grouped_tool");
+        Assert.Contains("| browser | active |", preview.ShelfIndex);
+    }
+
+    [Fact]
+    public void PreviewSystemPrompt_Assembled_CombinesBaseAndShelfIndex()
+    {
+        _tools.Register(new CoreTestTool());
+        var id = _supervisor.Spawn("worker", "Worker-1");
+
+        var preview = _supervisor.PreviewSystemPrompt(_supervisor.GetSession(id));
+
+        // Собранный промпт = база + процедурные слои (индекс полок).
+        Assert.Contains("Ты — исполнитель.", preview.Assembled);
+        Assert.Contains("# Tool groups (shelves)", preview.Assembled);
     }
 
     public void Dispose()

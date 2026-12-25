@@ -222,6 +222,48 @@ public class HistorySurgeryTests : IDisposable
         Assert.Equal(10, session.MessageIds.Next);
     }
 
+    // — Очистка контекста (тулза clear_agent_history) —
+
+    [Fact]
+    public void ClearHistory_KeepsSystemPrompt_PersistsHistory()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.AddRange(
+        [
+            Msg(2, ChatRole.User, "старая задача"),
+            Msg(3, ChatRole.Assistant, "старый ответ"),
+        ]);
+        _agentStore.SaveHistory(id.Value, session.ConversationSnapshot());
+
+        var (ok, _) = _supervisor.ClearHistory(id);
+
+        Assert.True(ok);
+        Assert.Equal([1], session.ConversationSnapshot().Select(m => m.Id)); // system(1) — основание
+        Assert.Single(_agentStore.LoadHistory(id.Value));
+    }
+
+    [Fact]
+    public void ClearHistory_ClearsInbox_OldTasksDoNotLeak()
+    {
+        var id = SpawnWorker();
+        _supervisor.Send(id, "старая задача", wake: false);
+        _supervisor.Send(id, "и ещё одна", wake: false);
+
+        var (ok, _) = _supervisor.ClearHistory(id);
+
+        Assert.True(ok);
+        Assert.Empty(_supervisor.GetSession(id).Inbox);
+    }
+
+    [Fact]
+    public void ClearHistory_UnknownAgent_NotFound()
+    {
+        var (ok, message) = _supervisor.ClearHistory(AgentId.New());
+        Assert.False(ok);
+        Assert.Contains("не найден", message);
+    }
+
     // — Оповещение UI об изменении истории (LiveHub.Changed → перерисовка) —
 
     [Fact]

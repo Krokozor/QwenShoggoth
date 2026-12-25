@@ -44,6 +44,12 @@ public sealed class AgentHandle
 
     public AgentId Id { get; }
 
+    /// <summary>
+    /// Мост id → хендл (фидбек agents_api): из <see cref="AgentInfo.Id"/> хендл
+    /// получается присваиванием/аргументом, без рефлексии и конструкторов в лоб.
+    /// </summary>
+    public static implicit operator AgentHandle(AgentId id) => new(id);
+
     public override string ToString() => Id.Value;
 }
 
@@ -125,6 +131,27 @@ public sealed class AgentsFacade
                ?? throw new InvalidOperationException($"агент '{handle.Id.Value}' не найден");
     }
 
+    /// <summary>
+    /// Поиск сессии по id или имени (семантика V1 send_agent: id или имя,
+    /// регистронезависимо). Tool-политика живёт в публичных методах — строковые
+    /// оверлоады делегируют handle-версиям, где политика и применяется.
+    /// </summary>
+    private AgentHandle? Lookup(string idOrName)
+    {
+        if (string.IsNullOrWhiteSpace(idOrName))
+        {
+            return null;
+        }
+
+        var session = _supervisor.Sessions.FirstOrDefault(s =>
+            s.Agent.Id.Value.Equals(idOrName, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(s.Agent.Name, idOrName, StringComparison.OrdinalIgnoreCase));
+        return session is null ? null : new AgentHandle(session.Agent.Id);
+    }
+
+    private AgentHandle RequireHandle(string idOrName) =>
+        Lookup(idOrName) ?? throw new InvalidOperationException($"агент '{idOrName}' не найден");
+
     [ScriptApiDoc("Spawn an agent by profile; role hierarchy (director -> any, manager -> workers only) is enforced by the runtime. Returns a handle.")]
     public async Task<AgentHandle> Spawn(SpawnSpec spec)
     {
@@ -155,6 +182,9 @@ public sealed class AgentsFacade
         _supervisor.Send(session.Agent.Id, text, from: Actor);
     }
 
+    [ScriptApiDoc("Send a text message to an agent inbox by id or name (wakes the agent up).")]
+    public void Send(string to, string text) => Send(RequireHandle(to), text);
+
     [ScriptApiDoc("Replace an agent TODO list (full replacement). Self is always allowed; other agents - director/manager only.")]
     public void SetTodo(AgentHandle agent, IReadOnlyList<string> items)
     {
@@ -181,6 +211,9 @@ public sealed class AgentsFacade
             TodoList.SourceAgent);
     }
 
+    [ScriptApiDoc("Replace an agent TODO list by id or name (full replacement). Self is always allowed; other agents - director/manager only.")]
+    public void SetTodo(string agent, IReadOnlyList<string> items) => SetTodo(RequireHandle(agent), items);
+
     [ScriptApiDoc("Kill an agent; locked nodes are protected (parity with kill_agent).")]
     public async Task<bool> Kill(AgentHandle agent)
     {
@@ -195,6 +228,9 @@ public sealed class AgentsFacade
         return await _supervisor.Kill(session.Agent.Id);
     }
 
+    [ScriptApiDoc("Kill an agent by id or name; locked nodes are protected (parity with kill_agent).")]
+    public Task<bool> Kill(string agent) => Kill(RequireHandle(agent));
+
     [ScriptApiDoc("List all live agents: id, name, role, state, task, persistent.")]
     public IReadOnlyList<AgentInfo> List()
     {
@@ -207,6 +243,20 @@ public sealed class AgentsFacade
     {
         RequireTool(ToolNames.AgentStatus);
         return agent is null ? null : FindSession(agent.Id) is { } session ? Info(session) : null;
+    }
+
+    [ScriptApiDoc("Read one agent status by id or name; null - not found.")]
+    public AgentInfo? Get(string agent)
+    {
+        var handle = Lookup(agent);
+        return handle is null ? null : Get(handle);
+    }
+
+    [ScriptApiDoc("Find a live agent by id or name (case-insensitive); null - not found.")]
+    public AgentHandle? Find(string idOrName)
+    {
+        RequireTool(ToolNames.ListAgents);
+        return Lookup(idOrName);
     }
 
     private static AgentInfo Info(AgentSession session) => new(

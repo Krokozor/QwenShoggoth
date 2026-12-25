@@ -67,4 +67,15 @@ public interface IShellService
     Task<IReadOnlyList<ChildProcessInfo>> FindLiveChildrenAsync(
         int parentPid,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Убить деревья процессов, чья командная строка ссылается на любой из
+    /// путей (сироты с потерянным реестром detach-процессов: cmd-обёртка
+    /// держит редирект лога в командной строке, потомки унаследовали хендл).
+    /// Один CIM-запрос на весь список; best-effort: при любой проблеме — 0,
+    /// исключений нет. Возвращает число убитых процессов.
+    /// </summary>
+    Task<int> KillProcessesReferencingAsync(
+        IReadOnlyList<string> paths,
+        CancellationToken cancellationToken = default);
 }

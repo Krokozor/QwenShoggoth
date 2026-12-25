@@ -331,10 +331,11 @@ public partial class AgentChat
 
     private async Task Send()
     {
-        // UI-поглощение ввода (DIRECTOR_PROTOCOL, волна 5): на генерации
-        // (Running) отправка гасится — кнопка disabled, Enter не срабатывает.
-        // #101: то же для идущей загрузки вложений (uploads > 0) — иначе текст
-        // уходит без файла, а файл прилетает в уже очищенное поле.
+        // #101: отправка гасится только на время загрузки вложений (uploads > 0)
+        // — иначе текст уходит без файла, а файл прилетает в уже очищенное поле.
+        // На генерации (Running) отправка РАЗРЕШЕНА: сообщение падает в inbox и
+        // обрабатывается следующим ходом (очередь, DIRECTOR_PROTOCOL §3) — юзер
+        // не обязан прерывать ход, чтобы донести мысль.
         if (SendDisabled)
         {
             return;
@@ -361,6 +362,13 @@ public partial class AgentChat
         var (text, images) = ChatAttachments.PrepareSend(
             draft, pendingAttachments, Store, session.Agent.Id.Value, Multimodal);
 
+        // Ход уже идёт? Фиксируем ДО отправки: сообщение встанет в очередь —
+        // его подхватят при ближайшей возможности (mid-turn инъекция: сливается
+        // в разговор на границе итераций; если ход уже на финальной генерации —
+        // следующим ходом). Статус — честный фидбек: иначе юзер видит
+        // очищенный драфт, но пустой чат, и решает, что сообщение не ушло.
+        var queuedBehindTurn = session.Running;
+
         Supervisor.Send(
             session.Agent.Id,
             text,
@@ -369,6 +377,11 @@ public partial class AgentChat
         draft = "";
         pendingAttachments.Clear();
         _lastDraftSave = DateTime.UtcNow;
+
+        if (queuedBehindTurn)
+        {
+            statusText = "Сообщение в очереди — агент подхватит его при ближайшей возможности.";
+        }
 
         // COMPOSER_STATE: отправленное — не драфт, чистим серверное хранение.
         Drafts.ClearDraft(AgentId);

@@ -169,6 +169,10 @@
             <h2>Порядок серверов (глобально)</h2>
             <p class="muted">
                 Хвост цепочки «нода → профиль → глобал → авто» (SERVER_PREFERENCE).
+                Список — упорядоченная очередь направлений: агент идёт к первому
+                свободному, а совместимый, но занятый сервер пропускает и берёт
+                следующий. Чтобы ждать конкретный сервер, оставь в списке один
+                endpoint — пропускать некуда, агент дождётся его слота.
                 Каждый список по умолчанию жёсткий: только перечисленные, иначе
                 ожидание. Состояние «авто, порядок из списка» делает его мягким:
                 перечисленные пробуются первыми, остальные — после, по свободным
@@ -275,16 +279,12 @@
                 <input type="number" class="@SettingsFormHelpers.InvalidClass(SlotWaitTimeoutSeconds is -1 or (>= 1 and <= 86400))"
                        @bind="SlotWaitTimeoutSeconds" @bind:after="PersistRetryPolicy" />
             </label>
-            <label title="Как выбирать сервер при явном списке приоритетов, если ход не влезает в контекст: «сжимать на первом» — строгий порядок (сжимаем/ждём на первом сервере, способном обслужить ход); «сначала без сжатия» — берём сервер, где полный ход влезает целиком, и лишь если такого нет — сжимаем на первом.">
+            <label title="Как выбирать сервер при явном списке приоритетов, если ход не влезает в контекст: «сжимать на первом» — строгий порядок (берём первый сервер списка, способный обслужить ход, даже со сжатием); «сначала без сжатия» — берём сервер, где полный ход влезает целиком, и лишь если такого нет — сжимаем на первом. Занятый сервер пропускается, пока в списке есть свободный; ждать его можно, оставив один endpoint.">
                 Стратегия сжатия
                 <select @bind="CompactionStrategy" @bind:after="PersistServerSelection">
                     <option value="compress_on_first_match">сжимать на первом (строгий порядок)</option>
                     <option value="first_without_compaction">сначала без сжатия</option>
                 </select>
-            </label>
-            <label class="checkbox-row" title="Пропускать совместимый, но занятый сервер (нет свободного устройства) и переходить к следующему в списке приоритетов, вместо ожидания на нём. Выкл — ждём на первом (порядок свят).">
-                <input type="checkbox" @bind="SkipBusyServers" @bind:after="PersistServerSelection" />
-                Пропускать занятые серверы
             </label>
         </div>
     }
@@ -327,7 +327,6 @@
         PersistentRetryMaxMinutes = HostOptions.PersistentRetryMaxMinutes;
         SlotWaitTimeoutSeconds = HostOptions.SlotWaitTimeoutSeconds;
         CompactionStrategy = CompactionStrategies.Normalize(HostOptions.CompactionStrategy);
-        SkipBusyServers = HostOptions.SkipBusyServers;
     }
 
     protected override void OnParametersSet()
@@ -555,10 +554,12 @@
     private int PersistentRetryMaxMinutes;
     private int SlotWaitTimeoutSeconds;
 
-    // Стратегия выбора серверов (SERVER_PREFERENCE): стратегия сжатия + «пропускать
-    // занятые». Рантайм-настройки (config/settings.json), write-through в HostOptions.
+    // Стратегия выбора серверов (SERVER_PREFERENCE): стратегия сжатия.
+    // Рантайм-настройки (config/settings.json), write-through в HostOptions.
+    // Занятые серверы списка всегда пропускаются (переход к следующему
+    // свободному) — настройка «ждать на занятом» упразднена 2026-12-25: чтобы
+    // ждать конкретный сервер, оставь в списке один endpoint.
     private string CompactionStrategy = "compress_on_first_match";
-    private bool SkipBusyServers;
 
     private async Task PersistSavePrompts()
     {
@@ -675,9 +676,8 @@
     {
         var strategy = CompactionStrategies.Normalize(CompactionStrategy);
         HostOptions.CompactionStrategy = strategy;
-        HostOptions.SkipBusyServers = SkipBusyServers;
         HostSettingsStore.Save(Paths.SettingsFile, HostOptions);
         CompactionStrategy = strategy; // нормализованное имя в select
-        await OnStatus.InvokeAsync($"Выбор серверов: {strategy}, пропуск занятых: {(SkipBusyServers ? "да" : "нет")} (действует со следующего хода).");
+        await OnStatus.InvokeAsync($"Выбор серверов: {strategy} (действует со следующего хода). Занятые серверы списка пропускаются.");
     }
 }

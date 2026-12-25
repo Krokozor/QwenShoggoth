@@ -277,6 +277,10 @@
                 со всеми чатами, канбаном и закреплёнными файлами. Git-ветки останутся в
                 репозитории. Действие необратимо.
             </p>
+            @if (deleteError is not null)
+            {
+                <p style="color: var(--err); margin: 6px 0 0;">Не удалось удалить: @deleteError</p>
+            }
             <div class="modal-actions">
                 <button class="btn" @onclick="CloseDialogs">Отмена</button>
                 <button class="btn btn-danger" @onclick="DeleteProject">Удалить</button>
@@ -385,6 +389,7 @@
     private string newName = "";
     private string newWorkDir = "";
     private string? createError;
+    private string? deleteError;
     private string renameValue = "";
     private string workDirValue = "";
     private string? workDirError;
@@ -491,6 +496,7 @@
         newName = "";
         newWorkDir = "";
         createError = null;
+        deleteError = null;
         renameValue = "";
         workDirValue = "";
         workDirError = null;
@@ -613,9 +619,22 @@
 
     private async Task DeleteProject()
     {
-        if (Projects.Active is { } active)
+        deleteError = null;
+        try
         {
-            await Projects.DeleteAsync(active.Project.Id);
+            if (Projects.Active is { } active)
+            {
+                await Projects.DeleteAsync(active.Project.Id);
+            }
+        }
+        catch (Exception ex)
+        {
+            // Сбой удаления (залоченный файл, отказ доступа) — текст в диалоге
+            // и повтор под рукой; раньше исключение летело в circuit и роняло
+            // рендер (Unhandled exception in circuit).
+            deleteError = ex.Message;
+            StateHasChanged();
+            return;
         }
 
         CloseDialogs();

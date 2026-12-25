@@ -167,6 +167,10 @@ else
                         Память агента
                     </button>
                     <button @onclick="() => { contextOpen = !contextOpen; CloseChatMenu(); }">Состав контекста</button>
+                    <button @onclick="() => { promptOpen = !promptOpen; CloseChatMenu(); }"
+                            title="Инспекция системного промпта: ручная часть (оверрайд/профиль) + процедурная (полки, домейн-API, слои) + список тулз — что реально видит модель">
+                        Системный промпт
+                    </button>
                     <button @onclick="CompactNow" disabled="@(!CanCompact)"
                             title="@CompactTitle">Сжать контекст</button>
                     <button @onclick="CompactAllNow" disabled="@(!CanCompact)"
@@ -190,6 +194,15 @@ else
     @if (contextOpen)
     {
         <ContextPanel @key="session.Agent.Id" Session="session" Supervisor="Supervisor" Close="() => contextOpen = false" />
+    }
+
+    @* Инспекция системного промпта (SHELF_PROMPT): ручная + процедурная части
+       и список тулз — что реально видит модель на ходе (не запечённая база из
+       истории). @key — пересборка при смене агента. *@
+    @if (promptOpen)
+    {
+        <SystemPromptPanel @key="session.Agent.Id" Session="session" Supervisor="Supervisor"
+                           Close="() => promptOpen = false" />
     }
 
     @* TODO-панель (AGENT_TODO.md): логика в AgentTodoPanel (аудит: разрез
@@ -428,9 +441,10 @@ else
                 @onchange="OnEffortChanged"
                 title="Усилие размышления для ходов этого агента: оверрайд значения профиля, действует со следующего хода. «профиль» — без оверрайда.">
             <option value="">профиль@(session.Profile.Limits.ReasoningEffort is { } profileEffort ? $" ({profileEffort})" : "")</option>
-            <option value="low">low</option>
-            <option value="medium">medium</option>
-            <option value="high">high</option>
+            @foreach (var effort in ReasoningEffortLevels.All)
+            {
+                <option value="@effort">@effort</option>
+            }
         </select>
         <select class="effort-select" value="@(session.FinalAnswerToUser ? "user" : "spawner")"
                 @onchange="OnFinalAnswerToUserChanged"

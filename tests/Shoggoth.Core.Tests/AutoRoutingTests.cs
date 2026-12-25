@@ -953,7 +953,7 @@ public sealed class AutoRoutingTests
     }
 
     [Fact]
-    public async Task SkipBusyToggleMovesPastOccupiedServer()
+    public async Task BusyServerIsSkippedForNextInList()
     {
         var receiver = new Receiver { Reply = _ => Response(HttpStatusCode.OK, Done) };
         var slots = new SlotManager([], e => new OpenAiLlmClient(e.BaseUrl, receiver, gateway: true));
@@ -967,20 +967,23 @@ public sealed class AutoRoutingTests
             Snapshot(Dev(1, "a", available: false), Dev(2, "b", available: true), Device(3, "c")));
         var reqs = new TurnRequirements(512, 512, false, false);
 
-        // По умолчанию: «a» первый и совместим — ждём на нём (порядок свят).
-        Assert.Equal("a", slots.TryResolveFromPreference(["a", "b"], reqs)?.Id);
-        // «Пропускать занятые»: a → Skip, берём свободный b.
-        Assert.Equal("b", slots.TryResolveFromPreference(["a", "b"], reqs, skipBusy: true)?.Id);
-        await AssertTurnStaysOnB(slots, receiver, reqs, skipBusy: true);
+        // Список — упорядоченная очередь направлений: «a» занят → пропускаем,
+        // берём свободный «b».
+        Assert.Equal("b", slots.TryResolveFromPreference(["a", "b"], reqs)?.Id);
+        // Список из одного endpoint'а = «ждать этот сервер»: занятый возвращается
+        // (не пропускается — свободной альтернативы нет), агент берёт аренду и
+        // ждёт слот, а не получает «список недоступен».
+        Assert.Equal("a", slots.TryResolveFromPreference(["a"], reqs)?.Id);
+        await AssertTurnStaysOnB(slots, receiver, reqs);
     }
 
     private static async Task AssertTurnStaysOnB(SlotManager slots, Receiver receiver, TurnRequirements reqs,
-        SlotManager.CompactionStrategy strategy = SlotManager.CompactionStrategy.CompressOnFirstMatch, bool skipBusy = false)
+        SlotManager.CompactionStrategy strategy = SlotManager.CompactionStrategy.CompressOnFirstMatch)
     {
         slots.SlotWaitTimeout = TimeSpan.FromMilliseconds(300);
         // Своя бронь на «b» не должна увести ход на свободный «c».
         IReadOnlyList<string> preference = ["a", "b", "c"];
-        var lease = slots.AcquireTurnLeaseFromPreference(preference, 0, "agent", reqs, strategy, skipBusy);
+        var lease = slots.AcquireTurnLeaseFromPreference(preference, 0, "agent", reqs, strategy);
         var turn = new MigratingTurnClient(slots, lease, () => preference, 0, "agent");
         try
         {
@@ -1008,7 +1011,7 @@ public sealed class AutoRoutingTests
             Snapshot(Device(3, "primary") with { Available = false }, Device(1, "a")));
         Group(slots);
         IReadOnlyList<string>? preference = null;
-        var lease = slots.AcquireTurnLeaseFromPreference(preference, 0, requirements: new(1, 512, false, false), skipBusy: true);
+        var lease = slots.AcquireTurnLeaseFromPreference(preference, 0, requirements: new(1, 512, false, false));
         var turn = new MigratingTurnClient(slots, lease, () => preference, 0, null);
         try
         {
@@ -1038,52 +1041,8 @@ public sealed class AutoRoutingTests
         Assert.Equal(0, slots.GetGate("b")!.Active);
     }
 
-    [Theory]
-    [InlineData("a")] // занят
-    [InlineData("b")] // только со сжатием
-    public async Task LeaseRetryKeepsTurnSettingsButFollowsUpdatedPreference(string preferred)
-    {
-        var receiver = new Receiver { Reply = _ => ReplyText("ok") };
-        var slots = Setup(receiver);
-        slots.SlotWaitTimeout = TimeSpan.FromSeconds(2);
-        var b = Endpoint("b");
-        b.ContextLimit = 5600;
-        slots.SyncGateway([(Endpoint(), 1), (b, 1), (Endpoint("c"), 1)],
-            Snapshot(Device(1, "a"), Device(2, "b"), Device(3, "c")));
-        var gate = slots.GetGate("a")!;
-        await gate.AcquireAsync(0);
-        slots.QueueChanged += () => { if (slots.WaitingFor("a") > 0) gate.Release(); };
-        var root = Directory.CreateTempSubdirectory("shoggoth-supervisor");
-        try
-        {
-            var options = new HostRuntimeOptions { RetryMaxAttempts = 1, RetryBackoffBaseMs = 1,
-                SkipBusyServers = true, CompactionStrategy = CompactionStrategies.FirstWithoutCompaction };
-            var supervisor = Supervisor(root.FullName, slots, options);
-            var agent = supervisor.Spawn("worker", "Worker", serverPreference: ["a"]);
-            var session = supervisor.GetSession(agent);
-            session.Conversation.Add(new() { Role = ChatRole.User, Content = new string('x', 2600) });
-            supervisor.SessionsChanged += () =>
-            {
-                if (!session.WaitingForSlot || !options.SkipBusyServers) return;
-                options.SkipBusyServers = false;
-                options.CompactionStrategy = CompactionStrategies.CompressOnFirstMatch;
-                supervisor.SetServerPreference(agent, [preferred, "c"]);
-            };
-            foreach (var server in new[] { "c", preferred })
-            {
-                var before = receiver.Paths.Count;
-                supervisor.Send(agent, "hello", wake: false);
-                Assert.Null((await supervisor.RunTurnAsync(agent)).Error);
-                var sent = receiver.Paths.Skip(before);
-                Assert.NotEmpty(sent);
-                Assert.All(sent, path => Assert.Contains($"/p/{server}/", path));
-            }
-        }
-        finally { if (gate.Active > 0) gate.Release(); root.Delete(true); }
-    }
-
     [Fact]
-    public async Task WarmTurnUsesUpdatedSkipBusyWithoutReplacingItsOwnLease()
+    public async Task WarmTurnKeepsLeaseWhenUpdatedPreferenceSkipsBusyServer()
     {
         var receiver = new Receiver { Reply = _ => ReplyText("ok") };
         var slots = Setup(receiver);
@@ -1103,7 +1062,8 @@ public sealed class AutoRoutingTests
             Assert.Null((await supervisor.RunTurnAsync(agent)).Error);
             var session = supervisor.GetSession(agent);
             var warm = Assert.IsType<SlotManager.TurnSlotLease>(session.HeldSlotLease);
-            options.SkipBusyServers = true;
+            // Список сменился на [«a» (занят), «b»]: занятый пропускается, выбор
+            // остаётся «b» — тёплая аренда переиспользуется, а не заменяется.
             supervisor.SetServerPreference(agent, ["a", "b"]);
             supervisor.Send(agent, "second", wake: false);
             Assert.Null((await supervisor.RunTurnAsync(agent)).Error);

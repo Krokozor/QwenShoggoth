@@ -253,6 +253,68 @@ public sealed class DetachedProcessManager
             return false;
         }
 
+        return KillEntry(entry);
+    }
+
+    /// <summary>
+    /// Убить все detach/PTY-процессы агента пакетно (удаление проекта:
+    /// ProjectRegistry.DeleteAsync зовёт хук контейнера перед удалением
+    /// каталогов). В отличие от <see cref="Kill"/> (кнопка UI, один pid,
+    /// выход через поллинг) — записи снимаются с трекинга и помечаются мёртвыми
+    /// СРАЗУ, без OnExit-уведомления: проект удаляется, уведомление агенту
+    /// бессмысленно, а поллинг после удаления слал бы «системные» нотификации
+    /// о процессах несуществующего проекта. Возвращает число убитых процессов
+    /// (0 — грейс-ожидание освобождения хендлов вызывающему не нужно).
+    /// </summary>
+    public int KillAgent(AgentId agentId)
+    {
+        List<Entry> victims;
+        lock (_gate)
+        {
+            victims = [];
+            for (var i = _tracked.Count - 1; i >= 0; i--)
+            {
+                if (_tracked[i].AgentId.Equals(agentId))
+                {
+                    victims.Add(_tracked[i]);
+                    _tracked.RemoveAt(i);
+                }
+            }
+
+            foreach (var entry in victims)
+            {
+                MarkRecordDeadLocked(agentId, entry.Pid, -1);
+            }
+
+            if (victims.Count > 0)
+            {
+                PersistLocked(agentId);
+            }
+        }
+
+        // Kill — вне лока: process.Kill дерево быстрый, но пилотирование по
+        // pid (probe.StartTime) под локом реестра не нужно.
+        var killed = 0;
+        foreach (var entry in victims)
+        {
+            if (KillEntry(entry))
+            {
+                killed++;
+            }
+
+            DisposeQuietly(entry.Process);
+        }
+
+        return killed;
+    }
+
+    /// <summary>
+    /// Убить один трекящийся процесс (дерево). Хендл Process — точный kill;
+    /// без хендла (PTY: Win32-хендл; re-track после рестарта) — по pid со
+    /// сверкой времени старта (защита от PID-reuse).
+    /// </summary>
+    private static bool KillEntry(Entry entry)
+    {
         if (entry.Process is { } process)
         {
             try
@@ -267,11 +329,9 @@ public sealed class DetachedProcessManager
             }
         }
 
-        // Хендла нет (PTY: Win32-хендл; re-track после рестарта): убиваем по
-        // pid, но сверяем время старта — pid мог быть перезанят ОС.
         try
         {
-            using var probe = Process.GetProcessById(pid);
+            using var probe = Process.GetProcessById(entry.Pid);
             if (IsPidRecycled(probe, entry.StartedAt))
             {
                 return false;

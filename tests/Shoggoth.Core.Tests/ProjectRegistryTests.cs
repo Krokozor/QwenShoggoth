@@ -30,6 +30,12 @@ public class ProjectRegistryTests : IDisposable
     /// <summary>LLM контейнеров фикстуры (подменяется тестами гонки).</summary>
     private ILlmClient _containerLlm = null!;
 
+    /// <summary>Килл-хук фоновых процессов контейнеров (тест очистки DeleteAsync).</summary>
+    private Func<int>? _killBackground;
+
+    /// <summary>Килл-хук сирот с потерянным реестром (тест очистки DeleteAsync).</summary>
+    private Func<IReadOnlyList<string>, Task<int>>? _killOrphans;
+
     private readonly JsonProjectStore _projectStore;
     private readonly ProjectRegistry _registry;
 
@@ -97,6 +103,8 @@ public class ProjectRegistryTests : IDisposable
             ToolRegistry = new InMemoryToolRegistry(),
             Files = new AgentFileService(supervisor, agents),
             ClosePersistence = () => store.Close(),
+            KillBackgroundProcesses = _killBackground,
+            KillOrphanedLockHolders = _killOrphans,
         };
     }
 
@@ -284,6 +292,50 @@ public class ProjectRegistryTests : IDisposable
 
         Assert.Null(_registry.Active);
         Assert.Empty(_registry.Containers);
+    }
+
+    [Fact]
+    public async Task Delete_KillsBackgroundProcesses_BeforeCatalogs()
+    {
+        // Регресс (IOException при удалении проекта): живой detach/PTY-процесс
+        // держит хендл на detach/*.log в каталоге проекта — Directory.Delete
+        // падал бы «файл используется другим процессом». DeleteAsync обязан
+        // дёрнуть килл-хук ДО удаления каталогов.
+        var killCalled = false;
+        _killBackground = () => { killCalled = true; return 0; };
+
+        Seed("aaaa1111", "А", DateTimeOffset.UtcNow);
+        _registry.LoadAll();
+        var container = _registry.Active!;
+        Directory.CreateDirectory(container.ProjectDir);
+
+        Assert.True(await _registry.DeleteAsync("aaaa1111"));
+        Assert.True(killCalled);
+    }
+
+    [Fact]
+    public async Task Delete_KillsOrphanedLockHolders_ByDetachedLogPaths()
+    {
+        // Регресс (IOException при удалении «на повтор»): processes.json мог быть
+        // уничтожен полудалением каталога, и после рестарта хоста живой detach-
+        // обёртка — сирота, менеджер о ней не знает. DeleteAsync обязан сканировать
+        // ОС по путям логов detach-каталогов проекта (хук KillOrphanedLockHolders).
+        IReadOnlyList<string>? seenPaths = null;
+        _killOrphans = paths => { seenPaths = paths; return Task.FromResult(0); };
+
+        Seed("aaaa1111", "А", DateTimeOffset.UtcNow);
+        _registry.LoadAll();
+        var container = _registry.Active!;
+        var detachDir = Path.Combine(container.ProjectDir, "agents", "aaaa1111", "detach");
+        Directory.CreateDirectory(detachDir);
+        File.WriteAllText(Path.Combine(detachDir, "detach_20261220-135702_46de9932.log"), "x");
+        File.WriteAllText(Path.Combine(container.ProjectDir, "agents", "aaaa1111", "state.json"), "{}");
+
+        Assert.True(await _registry.DeleteAsync("aaaa1111"));
+
+        Assert.NotNull(seenPaths);
+        Assert.Contains(seenPaths!, p => p.EndsWith("detach_20261220-135702_46de9932.log"));
+        Assert.DoesNotContain(seenPaths!, p => p.EndsWith("state.json"));
     }
 
     [Fact]

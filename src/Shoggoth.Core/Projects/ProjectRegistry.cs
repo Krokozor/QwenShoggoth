@@ -323,8 +323,21 @@ public sealed class ProjectRegistry
     private static readonly TimeSpan DeleteQuiesceTimeout = TimeSpan.FromSeconds(5);
 
     /// <summary>
+    /// Грейс-пауза после kill фоновых detach/PTY-процессов: ОС освобождает
+    /// их хендлы (логи detach/*.log) асинхронно — Directory.Delete без паузы
+    /// может успеть до освобождения. Ретраи внутри DeleteDirectoryIfExists
+    /// подстрахуют остаточную гонку.
+    /// </summary>
+    private static readonly TimeSpan DetachedHandleGrace = TimeSpan.FromMilliseconds(400);
+
+    /// <summary>Попытки удаления каталога и пауза между ними (хендлы).</summary>
+    private const int DeleteAttempts = 4;
+    private const int DeleteAttemptDelayMs = 250;
+
+    /// <summary>
     /// Удалить проект вместе с данными (решение владельца 2026-12-11: чаты,
-    /// борд, закреплённые файлы, ворктри). Пауза → затихание → каталоги → индекс.
+    /// борд, закреплённые файлы, ворктри). Пауза → затихание → kill фоновых
+    /// процессов → каталоги → индекс.
     /// Git-ветки (task/*, agents/*) остаются в репозитории: несолитая работа
     /// видна оператору (философия D-5). Если удалён активный — переключение
     /// на следующий (по LastActiveAt); проектов не осталось — Active = null.
@@ -357,6 +370,29 @@ public sealed class ProjectRegistry
         // Затихание вне лока (ожидание асинхронно; lock не переживёт await).
         await container.Supervisor.WaitForTurnsToEndAsync(
             DeleteQuiesceTimeout, cancellationToken);
+
+        // Фоновые detach/PTY-процессы держат хендлы на лог-файлы в каталогах
+        // проекта — без kill Directory.Delete упал бы IOException («файл
+        // используется другим процессом»). Kill после затихания: ход мог
+        // успеть заспавнить новый detach-процесс.
+        var killed = container.KillBackgroundProcesses?.Invoke() ?? 0;
+
+        // Сироты с потерянным реестром: processes.json мог быть уничтожен
+        // полудалением каталога (рекурсивный Delete снимает файлы раньше
+        // залоченного лога), и после рестарта хоста менеджер о живых
+        // detach-обёртках не знает — KillBackgroundProcesses их не видит.
+        // Ищем в ОС по путям логов: обёртка держит редирект в командной строке.
+        var logPaths = EnumerateDetachedLogs(container.ProjectDir);
+        if (logPaths.Count > 0 && container.KillOrphanedLockHolders is not null)
+        {
+            killed += await container.KillOrphanedLockHolders(logPaths);
+        }
+
+        if (killed > 0)
+        {
+            await Task.Delay(DetachedHandleGrace, cancellationToken);
+        }
+
         container.ClosePersistence?.Invoke();
 
         lock (_gate)
@@ -509,11 +545,71 @@ public sealed class ProjectRegistry
         }
     }
 
+    /// <summary>
+    /// Пути detach/PTY-логов агентов проекта: сироты с потерянным реестром
+    /// ищутся в ОС по этим путям (cmd-обёртка держит редирект лога в
+    /// командной строке). Best-effort: нечитаемые подкаталоги пропускаются
+    /// (IgnoreInaccessible), сбой обхода — пустой список.
+    /// </summary>
+    private static IReadOnlyList<string> EnumerateDetachedLogs(string projectDir)
+    {
+        if (!Directory.Exists(projectDir))
+        {
+            return [];
+        }
+
+        try
+        {
+            // IgnoreInaccessible: один нечитаемый подкаталог (отказ доступа /
+            // reparse point) не должен обрывать ВЕСЬ обход — иначе поиск логов
+            // сирот тихо возвращает пусто и полудаление каталога остаётся
+            // незакрытым (SearchOption.AllDirectories бросает на первом
+            // недоступном каталоге).
+            return Directory
+                .EnumerateFiles(projectDir, "*.log", new EnumerationOptions
+                {
+                    RecurseSubdirectories = true,
+                    IgnoreInaccessible = true,
+                })
+                .Where(path =>
+                {
+                    var dir = Path.GetDirectoryName(path);
+                    return dir is not null
+                           && string.Equals(Path.GetFileName(dir), "detach", StringComparison.Ordinal);
+                })
+                .ToList();
+        }
+        catch (Exception)
+        {
+            // Полудалённый каталог / отказ доступа — поиск best-effort.
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// Удалить каталог с ретраями: хендлы убитых detach-процессов ОС
+    /// освобождает асинхронно, одиночный Directory.Delete может успеть до
+    /// освобождения (IOException «файл используется»). Сбой после всех
+    /// попыток бросается наружу: индекс не тронут, повтор безопасен.
+    /// </summary>
     private static void DeleteDirectoryIfExists(string path)
     {
-        if (Directory.Exists(path))
+        if (!Directory.Exists(path))
         {
-            Directory.Delete(path, true);
+            return;
+        }
+
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                Directory.Delete(path, true);
+                return;
+            }
+            catch (IOException) when (attempt < DeleteAttempts)
+            {
+                Thread.Sleep(DeleteAttemptDelayMs);
+            }
         }
     }
 }

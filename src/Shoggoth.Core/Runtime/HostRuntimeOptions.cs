@@ -104,13 +104,6 @@ public sealed class HostRuntimeOptions
     /// </summary>
     public string CompactionStrategy { get; set; } = CompactionStrategies.CompressOnFirstMatch;
 
-    /// <summary>
-    /// «Пропускать занятые»: если в явном списке совместимый, но занятый сервер
-    /// (нет свободного устройства), перейти к следующему в списке, а не ждать на
-    /// нём. Дефолт — false (ждать, порядок свят).
-    /// </summary>
-    public bool SkipBusyServers { get; set; }
-
     private readonly object _retrySync = new();
 
     /// <summary>

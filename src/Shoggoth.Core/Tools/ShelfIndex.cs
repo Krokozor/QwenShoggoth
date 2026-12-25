@@ -42,8 +42,9 @@ public static class ShelfIndex
             string.Empty,
             "Tool groups are collections of tools added to your prompt on demand: the core set is always " +
             "available, the groups below are not. After evaluating the task, if it requires a group's " +
-            "capability, activate that group with activate_shelf — its tools join your prompt starting next " +
-            "turn. When you are done with a group, deactivate it with deactivate_shelf to free context.",
+            "capability, activate that group with activate_shelf — its tools join your prompt immediately " +
+            "and are callable on your very next call; keep working, do not wait for another turn. " +
+            "When you are done with a group, deactivate it with deactivate_shelf to free context.",
             string.Empty,
             "| group | status | description |",
             "|---|---|---|",

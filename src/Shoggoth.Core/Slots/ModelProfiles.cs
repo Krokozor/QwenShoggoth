@@ -58,7 +58,7 @@ public sealed record ModelProfile
         Check(FrequencyPenalty, -2, 2, "Frequency penalty");
         if (RepetitionPenalty is double penalty && (!double.IsFinite(penalty) || penalty <= 0))
             throw new ArgumentException("Repetition penalty должен быть положительным.");
-        if (ReasoningEffort is not (null or "" or "none" or "minimal" or "low" or "medium" or "high" or "xhigh"))
+        if (!ReasoningEffortLevels.IsKnown(ReasoningEffort))
             throw new ArgumentException("Неизвестный режим рассуждения.");
         if (ContextLimit is < 512 or > 4194304 || MaxTokens is < 1 or > 4194304)
             throw new ArgumentException("Контекст от 512, ответ от 1 токена. Верхняя граница — 4 194 304.");

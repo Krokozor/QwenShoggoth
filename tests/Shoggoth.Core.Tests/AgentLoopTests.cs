@@ -462,9 +462,10 @@ public class AgentLoopTests
         Assert.Contains("echo:", secondAssistant.PromptSnapshot);
     }
 
-    // Mid-turn инъекция убрана (DIRECTOR_PROTOCOL, волна 1): сообщение, пришедшее
-    // во время хода, ждёт следующего — inbox сливается на входе хода (DrainInbox).
-    // Маршрутизация очереди проверяется в AgentSupervisorTests.
+    // Mid-turn инъекция (QP QueuedMessageProvider): сообщение, пришедшее во
+    // время хода, сливается в разговор на границе итераций — модель видит его
+    // следующим вызовом. Инъекция проверяется в AgentSupervisorTests
+    // (MidTurn_Send_InjectedAtNextIteration).
 
     [Fact]
     public async Task AssistantMessage_CarriesUsageAndTimestamp()

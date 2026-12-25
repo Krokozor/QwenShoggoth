@@ -25,6 +25,13 @@ public sealed class AgentLoop
     {
         var conversation = request.Conversation;
         var mcpSearch = McpToolSearch.ForTurn(request);
+        // Части промпта — мутабельные локалы: RefreshPrompt подменяет их при
+        // изменении полок в середине хода (TOOL_SHELVES: активация действует
+        // сразу, не дожидаясь следующего хода).
+        var tools = request.Tools;
+        var systemPrompt = request.SystemPrompt;
+        var turnContext = request.TurnContext;
+        var activeShelves = request.ActiveShelves;
         var toolCallsExecuted = 0;
         var emptyRerolls = 0; // волна 4: счётчик рероллов пустого ответа.
         var retryingEmptyAnswer = false;
@@ -45,13 +52,36 @@ public sealed class AgentLoop
         // вместо потолка (sanity-check, отмена, idle-таймаут стрима).
         for (var iteration = 0; request.MaxIterations < 0 || iteration < request.MaxIterations; iteration++)
         {
+            // TOOL_SHELVES: mid-turn refresh — если полки изменились с прошлой
+            // итерации (activate_shelf/deactivate_shelf/тумблер в UI), следующий
+            // вызов модели получает новые тулзы/индекс/гейт: активация полки
+            // действует сразу, модель продолжает работу в этом же ходе.
+            if (request.RefreshPrompt is { } refreshPrompt
+                && refreshPrompt(activeShelves) is { } refreshed)
+            {
+                tools = refreshed.Tools;
+                turnContext = refreshed.GatewayCatalog;
+                systemPrompt = refreshed.SystemPrompt;
+                activeShelves = refreshed.ActiveShelves;
+                mcpSearch = McpToolSearch.ForTurn(request.Profile, request.ToolRegistry, tools);
+            }
+
+            // Mid-turn инъекция (QP QueuedMessageProvider, «отправить при
+            // следующей возможности»): сообщения, пришедшие за время предыдущей
+            // итерации, сливаются в разговор ЗДЕСЬ — модель увидит их следующим
+            // вызовом, не дожидаясь конца всего хода. Первая итерация —
+            // исключение: ход только начался, inbox уже слит на входе хода
+            // (DrainInbox в RunClaimedTurnAsync).
+            if (iteration > 0)
+                request.QueuedMessageProvider?.Invoke();
+
             IReadOnlyList<ChatMessage> messages = conversation;
-            if (request.SystemPrompt is { Length: > 0 } || request.TurnContext is { Length: > 0 })
+            if (systemPrompt is { Length: > 0 } || turnContext is { Length: > 0 })
             {
                 List<ChatMessage> copy;
                 lock (request.ConversationGate ?? conversation)
                     copy = new List<ChatMessage>(conversation);
-                if (request.SystemPrompt is { Length: > 0 } prompt)
+                if (systemPrompt is { Length: > 0 } prompt)
                 {
                     // Собранный на ход промпт (SHELF_PROMPT): производный, историю
                     // не мутируем — заменяем только ведущие system-сообщения копии.
@@ -65,7 +95,7 @@ public sealed class AgentLoop
                         Timestamp = DateTimeOffset.UtcNow,
                     });
                 }
-                if (request.TurnContext is { Length: > 0 } note)
+                if (turnContext is { Length: > 0 } note)
                 {
                     // Сохраняем задание последним и не разделяем assistant/tool при продолжении хода.
                     var index = copy.FindLastIndex(m => m.Role == ChatRole.User);
@@ -93,7 +123,7 @@ public sealed class AgentLoop
             {
                 Messages = messages,
                 Model = request.Model,
-                Tools = mcpSearch?.Tools ?? request.Tools,
+                Tools = mcpSearch?.Tools ?? tools,
                 Temperature = request.Temperature,
                 MaxTokens = request.MaxTokens,
                 TopP = request.TopP,
@@ -389,7 +419,7 @@ public sealed class AgentLoop
                 else if (!gateway
                          && toolGroups.TryGetValue(call.Name, out var callGroup)
                          && callGroup is { } shelf && shelf != ToolGroup.Core
-                         && !request.ActiveShelves.Contains(shelf.ToString(), StringComparer.OrdinalIgnoreCase))
+                         && !activeShelves.Contains(shelf.ToString(), StringComparer.OrdinalIgnoreCase))
                 {
                     // TOOL_SHELVES: сгруппированная тулза с неактивной полкой не
                     // исполняется (инвариант «рекламируется = разрешено»): модель

@@ -208,6 +208,31 @@ public class FinalTextRouterTests : IDisposable
     }
 
     [Fact]
+    public void Route_SenderLine_MultilineReport_FlattenedToOneLine()
+    {
+        // Отчёт подчинённого — markdown с переносами. Срез в статус-блоке не
+        // должен сохранять переносы: иначе «## Заголовок» рендерится заголовком
+        // (обрывая список подчинённых), а «**жирный» — висячим, и сообщение в
+        // чате выглядит обрезанным на полуслове.
+        var director = NewSession("Dir");
+        var worker = NewSession("W1", spawnedBy: director.Agent.Id);
+
+        // Финальный отчёт воркера — markdown с переносами (как реальный отчёт:
+        // заголовки, списки, жирный). Route пишет его в LastReport, и статус-блок
+        // режет его же — переносы не должны пережить срез.
+        _router.Route(
+            worker, "**T-11 → review.** Отчёт:\n\n## Сделано\n\n**1. Ядро — порт",
+            isUserTurn: false);
+
+        var message = Assert.Single(director.Inbox);
+        var statusLine = message.Text
+            .Split('\n')
+            .First(l => l.Contains("отчёт: **T-11"));
+        Assert.Contains("## Сделано", statusLine); // срез схлопнут в одну строку
+        Assert.StartsWith("- W1", statusLine);
+    }
+
+    [Fact]
     public void AttentionSignal_RecordedWhenNoActiveDescendant()
     {
         var director = NewSession("Dir");
