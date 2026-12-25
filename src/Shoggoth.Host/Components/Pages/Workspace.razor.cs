@@ -146,8 +146,6 @@ public partial class Workspace
     private readonly HashSet<string> _hiddenAuxNodes = [];
 
     private List<WorkspaceNodeModel> Nodes = [];
-    private CanvasRefresh? _streamRefresh;
-    private ProjectContainer? _streamProject;
     private bool _disposed;
 
     /// <summary>Хаб браузеров (BROWSER.md волна 3): null — фича выключена.</summary>
@@ -209,7 +207,6 @@ public partial class Workspace
     {
         _browserHub = Services.GetService<IBrowserHub>();
         Hub.Changed += OnChanged;
-        Hub.CanvasChanged += OnStreamChanged;
         Slots.EnabledChanged += OnEnabledChanged;
         Rebuild();
     }
@@ -339,31 +336,6 @@ public partial class Workspace
         StateHasChanged();
     });
 
-    private void OnStreamChanged(ProjectContainer project)
-    {
-        if (_disposed || Projects.Active != project) return;
-        _ = InvokeAsync(() =>
-        {
-            if (_disposed || Projects.Active != project) return;
-            if (_streamProject != project)
-            {
-                _streamRefresh?.Dispose();
-                _streamProject = project;
-                _streamRefresh = new CanvasRefresh(TimeSpan.FromMilliseconds(250), () =>
-                {
-                    if (_disposed) return;
-                    _ = InvokeAsync(() =>
-                    {
-                        if (_disposed || Projects.Active != project || _streamProject != project) return;
-                        Rebuild();
-                        StateHasChanged();
-                    });
-                });
-            }
-            _streamRefresh?.Request();
-        });
-    }
-
     [JSInvokable]
     public void OnUploadedFileForAgent(
         string agentId,
@@ -397,10 +369,8 @@ public partial class Workspace
     public void Dispose()
     {
         _disposed = true;
-        _streamRefresh?.Dispose();
         _selfRef?.Dispose();
         Hub.Changed -= OnChanged;
-        Hub.CanvasChanged -= OnStreamChanged;
         Slots.EnabledChanged -= OnEnabledChanged;
     }
 }

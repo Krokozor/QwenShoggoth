@@ -187,7 +187,7 @@ public partial class AgentChat
     // CHAT_VISUALS волна 4: профайлер чата — «чат тормозит, что именно».
     // Браузерная сторона (DOM-узлы скроллера, longtasks) — из chatProfiler.stats
     // (scroll.js); серверная (Hub-события, время рендера) — NoteRender в
-    // RefreshAsync/RepaintAsync.
+    // RefreshAsync и в AgentStream (через OnRender).
     private bool profilerOpen;
     private int _hubEvents;
     private long _lastRenderMs;
@@ -316,7 +316,6 @@ public partial class AgentChat
         }
 
         Hub.Changed += OnChanged;
-        Hub.StreamChanged += OnStreamChanged;
         Slots.EnabledChanged += OnEnabledChanged;
     }
 

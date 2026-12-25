@@ -1,0 +1,150 @@
+@implements IDisposable
+@using Shoggoth.Core.Agents
+@using Shoggoth.Core.Runtime
+@using Shoggoth.Core.Slots
+@inject LiveHub Hub
+@inject SlotManager Slots
+
+@* Живой стрим текущего хода: размышления + печатающийся ответ + статус тулза.
+   Вынесен из AgentNode и AgentChat (было ДВЕ копии разметки — расходились).
+   Ключевое отличие от «стрим внутри ноды/страницы»: компонент сам подписан на
+   Hub.StreamChanged и перерисовывает ТОЛЬКО себя. Тик стрима больше не будит
+   страницу (Hub.CanvasChanged удалён из LiveHub) — раньше каждый токен пересбирал
+   весь граф и копировал разговоры всех нод. На канве троттлинг 250 мс
+   (CanvasRefresh — 4 кадра/с хватает для печатющегося текста), в чате достаточно
+   100 мс-троттлинга самого LiveHub. *@
+@{
+    var live = Hub.GetStream(Session.Agent.Id);
+    var liveTool = Hub.GetCurrentTool(Session.Agent.Id);
+}
+@if (live is { } stream && (stream.Content.Length > 0 || stream.Reasoning.Length > 0))
+{
+    <div class="chat-message role-assistant streaming" style="@AccentStyle">
+        @if (ShowSignatures && LiveSignature is { } liveSig)
+        {
+            <div class="chat-signature role-assistant"
+                 title="Профиль, модель и слот, которые генерируют ответ прямо сейчас">
+                @liveSig
+            </div>
+        }
+        @if (stream.Reasoning.Length > 0)
+        {
+            <details class="reasoning" open="@(stream.Content.Length == 0)">
+                <summary>Думает…</summary>
+                <pre>@stream.Reasoning</pre>
+            </details>
+        }
+        <div class="chat-content markdown">
+            @((MarkupString)AgentMarkdown.Render(stream.Content))
+            @* Курсор — только пока текст реально печатается: если исполняется
+               тулз, модель уже не генерирует (фазы хода — пузыри разделены). *@
+            @if (liveTool is null)
+            {
+                <span class="cursor">▍</span>
+            }
+        </div>
+    </div>
+}
+@if (liveTool is { } tool && !HideTools)
+{
+    @* Живой статус тулза (TOOL_VISIBILITY волна 3): терминальный пузырёк —
+       команда, живой вывод (чанки ToolOutputEvent), таймер от старта. На
+       завершении результат приходит в историю разговора, статус снимается. *@
+    <div class="chat-message role-tool streaming-tool"
+         title="Тулз исполняется прямо сейчас — по завершении результат появится в разговоре">
+        <div class="tool-live-head">
+            <span class="tool-running">→ @tool.Name</span>
+            <span class="muted tool-live-timer">@FormatElapsed(tool.StartedAt)</span>
+            <span class="muted">выполняется…</span>
+        </div>
+        @if (!string.IsNullOrWhiteSpace(tool.ArgumentsJson))
+        {
+            <pre class="tool-live-args">@ToolCallText.UnescapeForDisplay(tool.ArgumentsJson)</pre>
+        }
+        @if (tool.Output.Length > 0)
+        {
+            <pre class="tool-live-output">@tool.Output</pre>
+        }
+    </div>
+}
+@if (ShowEmpty && live is null && liveTool is null)
+{
+    <p class="muted ws-empty">Пусто.</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public AgentSession Session { get; set; } = default!;
+    [Parameter] public string? AccentStyle { get; set; }
+    [Parameter] public bool ShowSignatures { get; set; }
+    /// <summary>Скрывать живой статус тулза (режим «без инструментов»). В ноде
+    /// /workspace не передаётся — там тулзы часть истории ноды; в отдельном чате
+    /// AgentChat передаёт hideToolMessages.</summary>
+    [Parameter] public bool HideTools { get; set; }
+    /// <summary>Показывать «Пусто.» когда нет ни истории, ни стрима (страница
+    /// передаёт count своей истории).</summary>
+    [Parameter] public bool ShowEmpty { get; set; }
+    /// <summary>В ноде канвы — троттлинг 250 мс; в чате — без доп. троттлинга.</summary>
+    [Parameter] public bool InNode { get; set; }
+    /// <summary>Профайлер чата (AgentChat): замерить время рендера стрима.</summary>
+    [Parameter] public Action<System.Diagnostics.Stopwatch>? OnRender { get; set; }
+
+    private CanvasRefresh? _refresh;
+    private bool _disposed;
+
+    protected override void OnInitialized()
+    {
+        if (InNode) _refresh = new CanvasRefresh(TimeSpan.FromMilliseconds(250), Repaint);
+        Hub.StreamChanged += OnStream;
+    }
+
+    private void OnStream(AgentId id)
+    {
+        if (id != Session.Agent.Id) return;
+        if (_refresh is null) Repaint();
+        else _refresh.Request();
+    }
+
+    private void Repaint() => InvokeAsync(() =>
+    {
+        if (_disposed) return;
+        var timer = OnRender is null ? null : System.Diagnostics.Stopwatch.StartNew();
+        StateHasChanged();
+        if (timer is not null) OnRender?.Invoke(timer);
+    });
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Hub.StreamChanged -= OnStream;
+        _refresh?.Dispose();
+    }
+
+    /// <summary>
+    /// Подпись живого стрима: профиль + слот/модель текущего хода. LastServerId —
+    /// реально использованный endpoint; модель — из конфигурации серверов (в самом
+    /// сообщении их ещё нет — оно генерируется).
+    /// </summary>
+    private string? LiveSignature
+    {
+        get
+        {
+            if (Session.LastServerId is not { } serverId)
+            {
+                return null;
+            }
+
+            var model = Slots.Endpoints.FirstOrDefault(e => e.Id == serverId)?.Model;
+            return ChatStyle.AssistantSignature(Session.Agent.ProfileId, model, serverId);
+        }
+    }
+
+    /// <summary>
+    /// Таймер живого тулза: секунды от старта. Обновляется на перерисовках стрима
+    /// (StreamChanged ~100 мс) — для молчаливых тулз тикает по другим событиям хода.
+    /// </summary>
+    private static string FormatElapsed(DateTimeOffset startedAt)
+    {
+        var seconds = (DateTimeOffset.UtcNow - startedAt).TotalSeconds;
+        return $"{Math.Max(0, seconds):0.0}s";
+    }
+}

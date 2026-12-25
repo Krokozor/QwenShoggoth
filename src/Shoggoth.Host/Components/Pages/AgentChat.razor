@@ -127,17 +127,10 @@ else
             }
         </div>
 
-        @* Счётчик символов/с во время генерации (рядом с селектором сервера):
-           честная метрика — символы за скользящее окно 3 с (токены сервер
-           называет только в конце, в реальном времени их нет). Скрыт, когда
-           генерации нет — исполнение тулза, простой, конец хода. *@
-        @if (Hub.GetGenerationRate(session.Agent.Id) is { } rate)
-        {
-            <span class="badge badge-rate"
-                  title="Скорость генерации: ≈ @rate.CharsPerSecond.ToString("0") симв/с за последние 3 секунды (честный счётчик символов — точное число токенов сервер сообщает только в конце генерации)">
-                ⚡ @rate.CharsPerSecond.ToString("0") симв/с
-            </span>
-        }
+        @* Счётчик символов/с во время генерации — отдельный компонент GenerationRate
+           (сам подписан на StreamChanged и перерисовывает только себя): страница на
+           тики стрима не перерисовывается, а бейдж продолжает обновляться. *@
+        <GenerationRate AgentId="session.Agent.Id" />
 
         <span class="toolbar-spacer"></span>
 
@@ -294,65 +287,15 @@ else
             }
         }
 
-        @* Живой стрим текущего хода: размышления + печатающийся ответ. *@
-        @{
-            var live = Hub.GetStream(session.Agent.Id);
-            var liveTool = Hub.GetCurrentTool(session.Agent.Id);
-        }
-        @if (live is { } stream && (stream.Content.Length > 0 || stream.Reasoning.Length > 0))
-        {
-            <div class="chat-message role-assistant streaming" style="@LiveAccentStyle">
-                @if (ShowSignatures && LiveSignature is { } liveSig)
-                {
-                    <div class="chat-signature role-assistant"
-                         title="Профиль, модель и слот, которые генерируют ответ прямо сейчас">
-                        @liveSig
-                    </div>
-                }
-                @if (stream.Reasoning.Length > 0)
-                {
-                    <details class="reasoning" open="@(stream.Content.Length == 0)">
-                        <summary>Думает…</summary>
-                        <pre>@stream.Reasoning</pre>
-                    </details>
-                }
-                <div class="chat-content markdown">
-                    @((MarkupString)AgentMarkdown.Render(stream.Content))
-                    @* Курсор — только пока текст реально печатается: если
-                       исполняется тулз, модель уже не генерирует (QP: фазы
-                       хода — пузыри разделены). *@
-                    @if (liveTool is null)
-                    {
-                        <span class="cursor">▍</span>
-                    }
-                </div>
-            </div>
-        }
-        @* HIDE_TOOLS: живой статус тулза скрыт вместе с tool-сообщениями —
-           режим «без инструментов» показывает только диалог. *@
-        @if (liveTool is { } tool && !hideToolMessages)
-        {
-            @* Живой статус тулза (паттерн QP TurnViewViewModel.OnToolStarted +
-               TOOL_VISIBILITY волна 3): терминальный пузырёк — команда, живой
-               вывод (чанки ToolOutputEvent), таймер от старта. На завершении
-               результат приходит в историю разговора, статус снимается. *@
-            <div class="chat-message role-tool streaming-tool"
-                 title="Тулз исполняется прямо сейчас — по завершении результат появится в разговоре">
-                <div class="tool-live-head">
-                    <span class="tool-running">→ @tool.Name</span>
-                    <span class="muted tool-live-timer">@FormatElapsed(tool.StartedAt)</span>
-                    <span class="muted">выполняется…</span>
-                </div>
-                @if (!string.IsNullOrWhiteSpace(tool.ArgumentsJson))
-                {
-                    <pre class="tool-live-args">@ToolCallText.UnescapeForDisplay(tool.ArgumentsJson)</pre>
-                }
-                @if (tool.Output.Length > 0)
-                {
-                    <pre class="tool-live-output">@tool.Output</pre>
-                }
-            </div>
-        }
+        @* Живой стрим текущего хода — общий компонент AgentStream (тот же, что
+           в ноде /workspace): размышления + печатающийся ответ + статус тулза.
+           Сам подписан на Hub.StreamChanged и перерисовывает только себя — тик
+           стрима больше не будит страницу. В чате без доп. троттлинга
+           (InNode=false): хватает 100 мс-троттлинга LiveHub. HideTools — режим
+           «без инструментов» скрывает и живой статус тулза. OnRender — профайлер. *@
+        <AgentStream @key="session.Agent.Id" Session="session" AccentStyle="@LiveAccentStyle"
+                     ShowSignatures="ShowSignatures" HideTools="hideToolMessages"
+                     OnRender="NoteRender" />
         </div>
 
         @* Замок скролла: 🔒 — чат перемещается вниз на каждом новом сообщении;

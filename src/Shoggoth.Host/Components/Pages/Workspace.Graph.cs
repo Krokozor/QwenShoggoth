@@ -63,8 +63,6 @@ public partial class Workspace
                 Kind = WorkspaceNodeKind.Agent,
                 State = agent.State.ToString(),
                 Session = session,
-                LiveTail = Hub.GetStream(agent.Id),
-                CurrentTool = Hub.GetCurrentTool(agent.Id),
                 IsHumanCreated = agent.SpawnedBy is null && agent.Id.Value != directorIdValue,
                 Locked = agent.Locked,
                 FlowIn = WorkspaceFlow.FlowInFor(links, agent.Id.Value),

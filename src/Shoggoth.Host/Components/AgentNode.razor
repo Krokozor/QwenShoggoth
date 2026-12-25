@@ -361,58 +361,17 @@
                                                  OnReroll="() => RerollAsync()" />
                                     }
                                 }
-                                @if (Node.LiveTail is { } live && (live.Content.Length > 0 || live.Reasoning.Length > 0))
+                                @* Живой стрим текущего хода — общий компонент AgentStream
+                                   (размышления + печатающийся ответ + статус тулза). Сам
+                                   подписан на Hub.StreamChanged и перерисовывает только
+                                   себя: тик стрима больше не будит страницу (CanvasChanged
+                                   удалён из LiveHub). HideTools в ноде не передаём — тулзы
+                                   здесь часть истории ноды («без инструментов» — только чат). *@
+                                @if (Node.Session is { } streamSession)
                                 {
-                                    <div class="chat-message role-assistant streaming" style="@NodeAccentStyle()">
-                                        @if (ShowSignatures && LiveSignature() is { } liveSig)
-                                        {
-                                            <div class="chat-signature role-assistant"
-                                                 title="Профиль, модель и слот, которые генерируют ответ прямо сейчас">
-                                                @liveSig
-                                            </div>
-                                        }
-                                        @if (live.Reasoning.Length > 0)
-                                        {
-                                            <details class="reasoning" open="@(live.Content.Length == 0)">
-                                                <summary>Думает…</summary>
-                                                <pre>@live.Reasoning</pre>
-                                            </details>
-                                        }
-                                        <div class="chat-content markdown">
-                                            @((MarkupString)AgentMarkdown.Render(live.Content))
-                                            @* Курсор — только пока текст реально печатается: если
-                                               исполняется тулз, модель уже не генерирует. *@
-                                            @if (Node.CurrentTool is null)
-                                            {
-                                                <span class="cursor">▍</span>
-                                            }
-                                        </div>
-                                    </div>
-                                }
-                                @* Живой статус тулза (TOOL_VISIBILITY волна 3):
-                                   терминальный пузырёк — команда, живой вывод,
-                                   таймер. Тот же вид, что в чате агента.
-                                   HIDE_TOOLS здесь НЕ применяется: режим «скрыть
-                                   инструменты» — только для чата агента, в
-                                   /workspace тулзы — часть истории ноды. *@
-                                @if (Node.CurrentTool is { } tool)
-                                {
-                                    <div class="chat-message role-tool streaming-tool"
-                                         title="Тулз исполняется прямо сейчас — по завершении результат появится в разговоре">
-                                        <div class="tool-live-head">
-                                            <span class="tool-running">→ @tool.Name</span>
-                                            <span class="muted tool-live-timer">@FormatElapsed(tool.StartedAt)</span>
-                                            <span class="muted">выполняется…</span>
-                                        </div>
-                                        @if (!string.IsNullOrWhiteSpace(tool.ArgumentsJson))
-                                        {
-                                            <pre class="tool-live-args">@ToolCallText.UnescapeForDisplay(tool.ArgumentsJson)</pre>
-                                        }
-                                        @if (tool.Output.Length > 0)
-                                        {
-                                            <pre class="tool-live-output">@tool.Output</pre>
-                                        }
-                                    </div>
+                                    <AgentStream Session="streamSession" AccentStyle="@NodeAccentStyle()"
+                                                 InNode="true" ShowSignatures="ShowSignatures"
+                                                 ShowEmpty="@(Node.Messages.Count == 0)" />
                                 }
                                 @if (Node.Session is { Compacting: true } compacting)
                                 {
@@ -427,10 +386,8 @@
                                         }
                                     </div>
                                 }
-                                @if (Node.Messages.Count == 0 && Node.LiveTail is null && Node.CurrentTool is null)
-                                {
-                                    <p class="muted ws-empty">Пусто.</p>
-                                }
+                                @* «Пусто.» рендерит AgentStream (ShowEmpty) — отдельная
+                                   проверка больше не нужна: стрим и тулз внутри него. *@
                             </div>
 
                             @* Замок скролла (🔒/🔓): паритет со страницей чата
@@ -1070,32 +1027,6 @@
     {
         var color = ChatStyle.SanitizeColor(Node.Session?.Profile.Color);
         return color is null ? "" : $"border-color:{color};";
-    }
-
-    /// <summary>
-    /// Подпись пузыря живого стрима (волна 3): профиль + слот/модель текущего
-    /// хода. LastServerId — реально использованный endpoint; модель — из
-    /// конфигурации серверов (в самом сообщении их ещё нет — оно генерируется).
-    /// </summary>
-    private string? LiveSignature()
-    {
-        if (Node.Session?.LastServerId is not { } serverId)
-        {
-            return null;
-        }
-
-        var model = Slots.Endpoints.FirstOrDefault(e => e.Id == serverId)?.Model;
-        return ChatStyle.AssistantSignature(Node.Session.Agent.ProfileId, model, serverId);
-    }
-
-    /// <summary>
-    /// Таймер живого тулза (TOOL_VISIBILITY волна 3): секунды от старта.
-    /// Тот же вид, что в чате агента.
-    /// </summary>
-    private static string FormatElapsed(DateTimeOffset startedAt)
-    {
-        var seconds = (DateTimeOffset.UtcNow - startedAt).TotalSeconds;
-        return $"{Math.Max(0, seconds):0.0}s";
     }
 
     // — Пиннинг сервера на чат (CHAT_SLOTS, волна 2) —
