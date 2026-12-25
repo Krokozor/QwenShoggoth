@@ -102,9 +102,13 @@ public sealed class V2KanbanService
                 // Одно чтение полного списка (с tombstone) — из него выводим оба
                 // варианта и DamagedIds. _store.List попутно наполняет _damagedIds
                 // (повреждённые карточки в результат не попадают, но в счётчик — да).
-                var all = _store.List(includeDeleted: true);
-                _listCacheAll = all.Select(card => card.Snapshot()).ToList();
-                _listCache = all.Where(card => !card.IsDeleted).Select(card => card.Snapshot()).ToList();
+                // Snapshot один раз на карточку: оба кэша ссылаются на одни и те же
+                // снимки (двойной Snapshot плодил бы по объекту на карточку зря).
+                var snapshots = _store.List(includeDeleted: true)
+                    .Select(card => card.Snapshot())
+                    .ToList();
+                _listCacheAll = snapshots;
+                _listCache = snapshots.Where(card => !card.IsDeleted).ToList();
                 _damagedCache = _store.DamagedIds;
                 _cacheValid = true;
             }

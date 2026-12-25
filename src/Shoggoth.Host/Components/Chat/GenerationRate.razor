@@ -28,7 +28,14 @@
     private void OnStream(AgentId id)
     {
         if (id != AgentId || _disposed) return;
-        _ = InvokeAsync(StateHasChanged);
+        _ = InvokeAsync(() =>
+        {
+            // D-20: гонка с Dispose между проверкой выше и выполнением —
+            // поздний рендер на disposed-компоненте не должен становиться
+            // unobserved-исключением (тот же guard, что в AgentStream.Repaint).
+            if (_disposed) return;
+            StateHasChanged();
+        });
     }
 
     public void Dispose()

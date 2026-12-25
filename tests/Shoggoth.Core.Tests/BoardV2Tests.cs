@@ -157,6 +157,23 @@ public class BoardV2Tests : IDisposable
     }
 
     [Fact]
+    public void List_CachesUntilChanged_InvalidateCache_RereadsExternalEdits()
+    {
+        var card = _service.Create("Задача", Actors.Human);
+        Assert.Equal(CardStatus.Backlog, Assert.Single(_service.List()).Status);
+
+        // Внешняя правка (ручное редактирование файла): сервиса не видно —
+        // события Changed нет, кэш List() остаётся валидным.
+        var path = Path.Combine(_root, "board-v2", "cards", card.Id.ToString(), "card.json");
+        File.WriteAllText(path, File.ReadAllText(path).Replace("\"backlog\"", "\"done\""));
+        Assert.Equal(CardStatus.Backlog, Assert.Single(_service.List()).Status);
+
+        // InvalidateCache — следующий List() перечитывает доску с диска.
+        _service.InvalidateCache();
+        Assert.Equal(CardStatus.Done, Assert.Single(_service.List()).Status);
+    }
+
+    [Fact]
     public void Move_ToDoneWithoutReview_ReturnsWarningNotException()
     {
         var card = _service.Create("Задача", Actors.Human);
