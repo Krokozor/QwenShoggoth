@@ -84,6 +84,13 @@
     /// </summary>
     [Parameter] public string BoardStyle { get; set; } = "classic";
 
+    // Workspace заменяет снимок целиком. Пока он тот же, ход агента
+    // не меняет ни одну горошину. Отдельно учитываем раскладку и стиль.
+    private (IReadOnlyList<V2Card>, string?, double, double, string) _rendered;
+    protected override bool ShouldRender() => _rendered != (Cards, ParentId, AutoX, AutoY, BoardStyle);
+    protected override void OnAfterRender(bool firstRender) =>
+        _rendered = (Cards, ParentId, AutoX, AutoY, BoardStyle);
+
     /// <summary>Нормализованный стиль: неизвестное значение → classic. Класс
     /// аквариума, data-атрибут для board.js и геометрия горошин берутся
     /// только отсюда — иначе битое значение рассинхронило бы вид и раскладку.</summary>

@@ -1,10 +1,9 @@
 @page "/kanban"
+@using Shoggoth.Core.BoardV2
 @inject ProjectRegistry Projects
 @implements IDisposable
 
 <h1>Канбан V2</h1>
-
-@using Shoggoth.Core.BoardV2
 
 @if (Board is null)
 {
@@ -239,8 +238,8 @@ else
             if (!summaries.ContainsKey(id)) continue;
             var viewed = state.Viewed?.File;
             LoadVersions(id);
-            if (state.Visible.FindIndex(v => v.File == viewed) is var index && index >= 0)
-                state.ViewIndex = index;
+            var index = state.Visible.FindIndex(v => v.File == viewed);
+            if (index >= 0) state.ViewIndex = index;
             LoadJournal(id);
         }
     }
