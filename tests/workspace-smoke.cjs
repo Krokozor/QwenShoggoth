@@ -39,20 +39,24 @@ fs.writeFileSync(path.join(configDir, 'toolbar.json'), JSON.stringify({widgets: 
   {surface: 'workspace-node', id: 'priorities', side: 'right', visible: true, order: 1},
 ]}))
 
-const host = spawn('dotnet', [dll, '--urls', 'http://127.0.0.1:0',
-  '--Shoggoth:RepoRoot', root, '--Shoggoth:DataDirectory', dataDir,
-  '--Shoggoth:ConfigDirectory', configDir,
-  '--Shoggoth:ServerUrl', 'http://127.0.0.1:1/v1'],
-  {cwd: path.dirname(dll), windowsHide: true, env: {...process.env, ASPNETCORE_ENVIRONMENT: 'Production'}})
+let host = startHost()
+function startHost() {
+  const child = spawn('dotnet', [dll, '--urls', 'http://127.0.0.1:0',
+    '--Shoggoth:RepoRoot', root, '--Shoggoth:DataDirectory', dataDir,
+    '--Shoggoth:ConfigDirectory', configDir,
+    '--Shoggoth:ServerUrl', 'http://127.0.0.1:1/v1'],
+    {cwd: path.dirname(dll), windowsHide: true, env: {...process.env, ASPNETCORE_ENVIRONMENT: 'Production'}})
+  child.stdout.on('data', chunk => {
+    origin ??= String(chunk).match(/Now listening on: (http:\/\/127\.0\.0\.1:\d+)/)?.[1]
+  })
+  return child
+}
 const chrome = spawn(chromePath, ['--no-first-run', '--disable-gpu', '--remote-debugging-port=0',
   '--user-data-dir=' + path.join(root, 'profile'), 'about:blank'], {windowsHide: true})
 
 let origin, port, socket, requestId = 0
 const waiting = new Map()
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
-host.stdout.on('data', chunk => {
-  origin ??= String(chunk).match(/Now listening on: (http:\/\/127\.0\.0\.1:\d+)/)?.[1]
-})
 chrome.stderr.on('data', chunk => {
   port ??= String(chunk).match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/)?.[1]
 })
@@ -233,6 +237,61 @@ async function check() {
       await send('Page.navigate', {url: origin + route})
       await until(() => run(`!!${field}`), 'composer after send F5')
       assert.equal(await run(`${field}.value`), '', 'Sent draft restored ' + route)
+    }
+  }
+
+  // Длинная история в изолированном каталоге. Вариант без обращения к модели.
+  await send('Page.navigate', {url: 'about:blank'})
+  const stopped = new Promise(resolve => host.once('exit', resolve))
+  host.kill()
+  await stopped
+  const lines = Array.from({length: 60}, (_, i) => JSON.stringify({
+    Id: i + 1, Role: i % 2 ? 'assistant' : 'user',
+    Content: 'Строка ' + i + ('\n\nЕщё абзац.').repeat(i % 5),
+    Timestamp: new Date().toISOString(), ToolCalls: []
+  }))
+  const file = path.join(dataDir, 'projects', 'default', 'agents', worker.id, 'history.jsonl')
+  fs.writeFileSync(file, lines.join('\n') + '\n')
+  origin = null
+  host = startHost()
+  await until(() => origin, 'restart with history')
+  for (const route of ['/workspace', '/agents/' + worker.id + '/chat']) {
+    await send('Page.navigate', {url: origin + route})
+    const canvas = route === '/workspace'
+    const node = `document.querySelector('.ws-node[data-agent-id="${worker.id}"]')`
+    if (canvas) {
+      await until(() => run("!!document.querySelector('.ws-world')?.style.transform"), 'canvas')
+      await run('workspace.fit()')
+    }
+    const log = canvas ? node + ".querySelector('.ws-node-body')" : "document.querySelector('.chat-log')"
+    await until(() => run(`${log}?.querySelectorAll('.chat-message').length === 20`), '20 messages ' + route)
+    // При подключении circuit Blazor заменяет элементы пререндера.
+    await until(() => run(`chatPin._states.get(${log}?.id)?.el === ${log} && ${log}.scrollTop > 0`),
+      'interactive log ' + route)
+    await delay(250) // Первая прокрутка до конца проходит в несколько rAF.
+    await run(`window.logEl = ${log}; window.historyEl = logEl.querySelector('.chat-history')`)
+    assert.equal(await run('historyEl.firstElementChild.dataset.message'), '41')
+    await run(`{
+      window.anchor = historyEl.children[1]
+      logEl.scrollTop = historyEl.firstElementChild.offsetTop + 40
+      window.offset = anchor.offsetTop - logEl.scrollTop
+    }`)
+    await until(() => run('Number(historyEl.dataset.start) < 40'), 'prepend ' + route)
+    assert.ok(await run('anchor.isConnected && Math.abs(anchor.offsetTop - logEl.scrollTop - offset) <= 1'), 'anchor ' + route)
+    await run('logEl.scrollTop = 0')
+    await until(() => run('historyEl.firstElementChild.dataset.message === "1"'), 'first message')
+    assert.equal(await run('historyEl.children.length'), 20)
+    assert.equal(await run("!!logEl.parentElement.querySelector('.chat-pin-pill')"), false)
+    await run('logEl.scrollTop = logEl.scrollHeight')
+    await until(() => run('historyEl.lastElementChild.dataset.message === "60"'), 'back to tail')
+    if (canvas) {
+      await run('logEl.scrollTop = 0')
+      await until(() => run('historyEl.dataset.start === "0"'), 'first page before pan')
+      await run(`window.composer = ${node}.querySelector('textarea'); ${node}.style.left = '50000px'`)
+      await until(() => run('!historyEl.isConnected'), 'offscreen history released')
+      assert.ok(await run('composer.isConnected'), 'composer kept')
+      await run(`${node}.style.left = '0px'`)
+      await until(() => run("logEl.querySelector('.chat-history')?.dataset.start === '0'"), 'first page after pan')
     }
   }
 }
