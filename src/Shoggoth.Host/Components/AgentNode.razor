@@ -302,16 +302,11 @@
                                         (компакций: @Node.Session.CompactionCount)
                                     </div>
                                 }
-                                @if (Node.Truncated)
-                                {
-                                    <p class="muted ws-empty">
-                                        …показаны последние @Node.Messages.Count сообщений
-                                    </p>
-                                }
+                                @{ var conversation = ConversationOf(); }
                                 @* CHAT_STYLE_EDGES (волна 1): рендер сообщений —
                                    общий компонент MessageView (подписи, цвет
                                    профиля, хирургия истории — в одном месте). *@
-                                @foreach (var msg in Node.Messages)
+                                @foreach (var msg in conversation)
                                 {
                                     @* Скрытые в режиме «без инструментов» — не рендерим
                                        вовсе: пустой MessageView в flex-контейнере
@@ -322,7 +317,7 @@
                                     @if (!skipInlineTool && !MessageView.IsHiddenInToolMode(msg, HideWorkspaceTools, UiState.EditMessageId == msg.Id))
                                     {
                                     <MessageView Message="msg"
-                                                 Conversation="Node.Messages"
+                                                 Conversation="conversation"
                                                  Session="Node.Session"
                                                  Editing="@(UiState.EditMessageId == msg.Id)"
                                                  EditContent="@UiState.EditContent"
@@ -340,7 +335,12 @@
                                                  OnReroll="() => RerollAsync()" />
                                     }
                                 }
-                                @if (Node.LiveTail is { } live && (live.Content.Length > 0 || live.Reasoning.Length > 0))
+                                <AgentStream AgentId="@(new AgentId(Node.Id))">
+                                @{
+                                    var liveTail = Hub.GetStream(new AgentId(Node.Id));
+                                    var currentTool = Hub.GetCurrentTool(new AgentId(Node.Id));
+                                }
+                                @if (liveTail is { } live && (live.Content.Length > 0 || live.Reasoning.Length > 0))
                                 {
                                     <div class="chat-message role-assistant streaming" style="@NodeAccentStyle()">
                                         @if (ShowSignatures && LiveSignature() is { } liveSig)
@@ -361,7 +361,7 @@
                                             @((MarkupString)AgentMarkdown.Render(live.Content))
                                             @* Курсор — только пока текст реально печатается: если
                                                исполняется тулз, модель уже не генерирует. *@
-                                            @if (Node.CurrentTool is null)
+                                            @if (currentTool is null)
                                             {
                                                 <span class="cursor">▍</span>
                                             }
@@ -374,7 +374,7 @@
                                    HIDE_TOOLS здесь НЕ применяется: режим «скрыть
                                    инструменты» — только для чата агента, в
                                    /workspace тулзы — часть истории ноды. *@
-                                @if (Node.CurrentTool is { } tool)
+                                @if (currentTool is { } tool)
                                 {
                                     <div class="chat-message role-tool streaming-tool"
                                          title="Тулз исполняется прямо сейчас — по завершении результат появится в разговоре">
@@ -393,6 +393,11 @@
                                         }
                                     </div>
                                 }
+                                @if (conversation.Count == 0 && liveTail is null && currentTool is null)
+                                {
+                                    <p class="muted ws-empty">Пусто.</p>
+                                }
+                                </AgentStream>
                                 @if (Node.Session is { Compacting: true } compacting)
                                 {
                                     <div class="compaction-preview">
@@ -406,10 +411,7 @@
                                         }
                                     </div>
                                 }
-                                @if (Node.Messages.Count == 0 && Node.LiveTail is null && Node.CurrentTool is null)
-                                {
-                                    <p class="muted ws-empty">Пусто.</p>
-                                }
+
                             </div>
 
                             @* Замок скролла (🔒/🔓): паритет со страницей чата
@@ -566,7 +568,7 @@
     [Parameter] public EventCallback<(WorkspaceNodeModel Node, DetachedProcessRecord Record)> OnOpenProcessLog { get; set; }
     [Parameter] public EventCallback<string> OnToggleTodoNode { get; set; }
     [Parameter] public EventCallback OnTogglePriorities { get; set; }
-    [Parameter] public EventCallback<AgentNode> OnAgentNodeReady { get; set; }
+    [Parameter] public Action<AgentNode>? OnAgentNodeReady { get; set; }
 
     protected override void OnAfterRender(bool firstRender)
     {
@@ -574,7 +576,7 @@
         {
             // Композер уже получил свой @ref — страница регистрирует его
             // для page-level JSInvokable-колбэков (paste / upload-state).
-            _ = OnAgentNodeReady.InvokeAsync(this);
+            OnAgentNodeReady?.Invoke(this);
         }
 
         // CHAT_VISUALS волна 1: pin-скролл лога ноды (chatPin в scroll.js) —
@@ -860,7 +862,7 @@
 
     /// <summary>Полный разговор сессии (не усечённый снимок ноды) для экспорта.</summary>
     private IReadOnlyList<ChatMessage> ConversationOf() =>
-        Node.Session?.ConversationSnapshot() ?? Node.Messages;
+        Node.Session?.ConversationSnapshot() ?? [];
 
     private bool CanEditHistory() => Node.Session is { } s
         && !s.Running

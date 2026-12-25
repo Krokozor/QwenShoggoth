@@ -70,23 +70,10 @@ public partial class Workspace
                 Kind = WorkspaceNodeKind.Agent,
                 State = agent.State.ToString(),
                 Session = session,
-                LiveTail = Hub.GetStream(agent.Id),
-                CurrentTool = Hub.GetCurrentTool(agent.Id),
                 IsHumanCreated = agent.SpawnedBy is null && agent.Id.Value != directorIdValue,
                 Locked = agent.Locked,
                 FlowIn = WorkspaceFlow.FlowInFor(links, agent.Id.Value),
             };
-
-            var conversation = session.ConversationSnapshot();
-            if (conversation.Count > MaxMessages)
-            {
-                model.Truncated = true;
-                model.Messages = conversation.TakeLast(MaxMessages).ToList();
-            }
-            else
-            {
-                model.Messages = conversation.ToList();
-            }
 
             nodes.Add(model);
         }
