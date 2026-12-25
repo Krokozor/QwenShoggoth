@@ -778,6 +778,9 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
 .bg-option-row input[type="range"] { width: 220px; accent-color: var(--accent); }
 
 .ws-node-body {
+    /* Контекст позиционирования для observeHistory: root.offsetTop .chat-history
+       внутри него меряется относительно этого (волна D — оконная история). */
+    position: relative;
     padding: 8px 10px;
     flex: 1;
     min-height: 0;
@@ -785,20 +788,6 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     display: flex;
     flex-direction: column;
     gap: 6px;
-}
-
-/* Кнопка «↑ показать старше» над хвостом лога ноды: на всю ширину, сдержанная.
-   Хвост рендерится укороченно (MaxMessages) — DOM лога пропорционален числу
-   сообщений, это усилитель тормозов; старое грузится по требованию. */
-.ws-load-older {
-    align-self: stretch;
-    margin: 2px 0;
-    font-size: 12px;
-    color: var(--muted);
-}
-
-.ws-load-older:hover {
-    color: var(--text);
 }
 
 /* Обёртка лога ноды: контейнер позиционирования для замка скролла (🔒/🔓) —

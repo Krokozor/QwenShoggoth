@@ -312,38 +312,22 @@
                                         (компакций: @Node.Session.CompactionCount)
                                     </div>
                                 }
-                                @if (Node.Truncated)
-                                {
-                                    @* Хвост истории рендерится укороченно (MaxMessages):
-                                       DOM лога пропорционален числу сообщений — главный
-                                       усилитель тормозов при стриме+драге. Старое
-                                       грузится по требованию, позиция скролла
-                                       сохраняется (LoadOlderAsync). *@
-                                    <button type="button" class="btn btn-copy ws-load-older"
-                                            @onclick="LoadOlderAsync"
-                                            title="Подгрузить ещё сообщений старше в этот лог. Хвост держим коротким: DOM лога пропорционален числу сообщений — это усилитель тормозов при стриме и драге.">
-                                        ↑ Показать старше
-                                    </button>
+                                @{
+                                    // Полный разговор (не урезанный снимок): ChatHistory
+                                    // сам монтирует окно ~20 сообщений вокруг скролла,
+                                    // старые подгружаются прокруткой вверх (волна D —
+                                    // замена капа MaxMessages + кнопки «Показать старше»).
+                                    var conversation = ConversationOf();
                                 }
-                                @* CHAT_STYLE_EDGES (волна 1): рендер сообщений —
-                                   общий компонент MessageView (подписи, цвет
-                                   профиля, хирургия истории — в одном месте). *@
-                                @foreach (var msg in Node.Messages)
-                                {
-                                    @* Скрытые в режиме «без инструментов» — не рендерим
-                                       вовсе: пустой MessageView в flex-контейнере
-                                       .ws-node-body оставлял бы gap между соседними.
-                                       CHAT_VISUALS волна 2: в режиме инлайн-результатов
-                                       отдельный пузырь role=tool не рендерится. *@
-                                    var skipInlineTool = msg.Role == ChatRole.Tool && InlineToolResults;
-                                    @if (!skipInlineTool && !MessageView.IsHiddenInToolMode(msg, HideWorkspaceTools, UiState.EditMessageId == msg.Id))
-                                    {
-                                    @* @key по id сообщения: при «показать старше»
-                                       старые вставляются СВЕРХУ — без ключа Blazor
-                                       сопоставляет список по индексам и перерисовывает
-                                       весь лог (и ломает scroll-anchoring). *@
-                                    <MessageView @key="msg.Id" Message="msg"
-                                                 Conversation="Node.Messages"
+                                @* Оконная виртуализация истории: ChatHistory (общий для
+                                   ноды и чата) + MessageView внутри. Фильтр «без
+                                   инструментов» применяется до выбора окна. *@
+                                <ChatHistory Conversation="conversation" Context="msg"
+                                             HideTools="HideWorkspaceTools"
+                                             InlineTools="InlineToolResults"
+                                             EditingId="UiState.EditMessageId">
+                                    <MessageView Message="msg"
+                                                 Conversation="conversation"
                                                  Session="Node.Session"
                                                  Editing="@(UiState.EditMessageId == msg.Id)"
                                                  EditContent="@UiState.EditContent"
@@ -359,8 +343,7 @@
                                                  OnStartEdit="m => StartEdit(m)"
                                                  OnRollback="m => Rollback(m)"
                                                  OnReroll="() => RerollAsync()" />
-                                    }
-                                }
+                                </ChatHistory>
                                 @* Живой стрим текущего хода — общий компонент AgentStream
                                    (размышления + печатающийся ответ + статус тулза). Сам
                                    подписан на Hub.StreamChanged и перерисовывает только
@@ -371,7 +354,7 @@
                                 {
                                     <AgentStream Session="streamSession" AccentStyle="@NodeAccentStyle()"
                                                  InNode="true" ShowSignatures="ShowSignatures"
-                                                 ShowEmpty="@(Node.Messages.Count == 0)" />
+                                                 ShowEmpty="@(conversation.Count == 0)" />
                                 }
                                 @if (Node.Session is { Compacting: true } compacting)
                                 {
@@ -547,9 +530,6 @@
     [Parameter] public EventCallback<string> OnToggleTodoNode { get; set; }
     [Parameter] public EventCallback OnTogglePriorities { get; set; }
     [Parameter] public EventCallback<AgentNode> OnAgentNodeReady { get; set; }
-    /// <summary>Кнопка «↑ показать старше»: страница подгружает ещё старых
-    /// сообщений в лог этой ноды (Workspace.LoadOlder).</summary>
-    [Parameter] public EventCallback OnLoadOlder { get; set; }
 
     /// <summary>Тумблер синглтон-ноды канвы (Канбан «__board», Закреплённые
     /// файлы «__files») из категории «На канве» в меню «⋮». Страница скрывает/
@@ -596,48 +576,6 @@
             _pinAttached = true;
             _ = JS.InvokeVoidAsync("chatPin.attach", LogElementId, IsChatLocked());
         }
-
-        // Восстановление позиции скролла после «↑ показать старше»: старые
-        // сообщения вставились СВЕРХУ, докручиваем на разницу высот — иначе вид
-        // прыгает на свежие сообщения. Снимок снят в LoadOlderAsync до
-        // перерисовки; здесь DOM уже содержит подгруженный хвост.
-        if (_restoreScrollAfterLoad)
-        {
-            _restoreScrollAfterLoad = false;
-            if (_pendingScroll is { } snap && !UiState.Collapsed)
-            {
-                _ = JS.InvokeVoidAsync("restoreScrollAfterPrepend", LogElementId, snap.Top, snap.Height);
-            }
-
-            _pendingScroll = null;
-        }
-    }
-
-    // Состояние сохранения скролла для «показать старше» (см. OnAfterRender).
-    private bool _restoreScrollAfterLoad;
-    private ScrollSnapshot? _pendingScroll;
-
-    private readonly record struct ScrollSnapshot(double Top, double Height);
-
-    /// <summary>
-    /// «↑ показать старше»: снимаем позицию скролла ДО перерисовки (иначе
-    /// после вставки старых сообщений сверху не поймём, что удерживать),
-    /// просим страницу подгрузить хвост, а в OnAfterRender докручиваем на
-    /// разницу высот — вид остаётся на своих сообщениях.
-    /// </summary>
-    private async Task LoadOlderAsync()
-    {
-        try
-        {
-            _pendingScroll = await JS.InvokeAsync<ScrollSnapshot?>("captureScrollPos", LogElementId);
-        }
-        catch
-        {
-            _pendingScroll = null;
-        }
-
-        _restoreScrollAfterLoad = true;
-        await OnLoadOlder.InvokeAsync();
     }
 
     /// <summary>Привязан ли pin-скролл к живому элементу лога: сбрасывается при
@@ -902,7 +840,7 @@
 
     /// <summary>Полный разговор сессии (не усечённый снимок ноды) для экспорта.</summary>
     private IReadOnlyList<ChatMessage> ConversationOf() =>
-        Node.Session?.ConversationSnapshot() ?? Node.Messages;
+        Node.Session?.ConversationSnapshot() ?? [];
 
     private bool CanEditHistory() => Node.Session is { } s
         && !s.Running

@@ -59,32 +59,6 @@ public partial class Workspace
     // KanbanV2 (опционален в контейнере — на всякий случай nullable).
     private V2KanbanService? Board => Proj.KanbanV2;
 
-    /// <summary>
-    /// Сколько последних сообщений рендерить в ноде. Хвост истории — это
-    /// страховка от длинных историй И производительность: каждый узел лога —
-    /// это DOM, а пересчёт стиля/лейаута/покраски пропорционален их числу
-    /// (профайлер 2026-12-25: 5500 узлов = тормоза при стриме+драге, 1600 —
-    /// плавно). Старое грузится по требованию кнопкой «показать старше»
-    /// (LoadOlder), а не рендерится целиком.
-    /// </summary>
-    private const int MaxMessages = 40;
-
-    /// <summary>Сколько старых сообщений добавляет одна кнопка «показать старше».</summary>
-    private const int LoadOlderStep = 40;
-
-    /// <summary>
-    /// Подгрузить ещё <see cref="LoadOlderStep"/> старых сообщений в лог ноды
-    /// (кнопка «↑ показать старше» в шапке хвоста). LoadedOlder живёт в
-    /// WorkspaceNodeUi — переживает Rebuild() на каждый hub-тик.
-    /// </summary>
-    private void LoadOlder(string agentId)
-    {
-        var ui = Ui(agentId);
-        ui.LoadedOlder += LoadOlderStep;
-        Rebuild();
-        StateHasChanged();
-    }
-
     private readonly AgentNodeStore NodeStore = new();
 
     /// <summary>ChatComposer нод по id агента: page-level JSInvokable
