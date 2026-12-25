@@ -94,6 +94,10 @@
                     <input type="checkbox" @bind="ProfileFormStopOnFailure" />
                     Остановить серию после ошибки edit_file, write_file или shell
                 </label>
+                <label title="Со следующего хода. В журнале сохраняются только счётчики синхронных команд shell с is_build=true.">
+                    <input type="checkbox" @bind="ProfileFormTrackBuildActivity" />
+                    Считать команды сборки и тестов в «Последних ходах»
+                </label>
                 <label title="Максимум токенов в ответе модели за один ход.">
                     Max tokens
                     <input type="number" @bind="ProfileFormMaxTokens" />
@@ -266,6 +270,7 @@
     private string ProfileFormColor = "";
     private int ProfileFormMaxEmptyRerolls = 2;
     private bool ProfileFormStopOnFailure;
+    private bool ProfileFormTrackBuildActivity;
     private int ProfileFormMaxTokens = 4096;
     private AgentLimits ProfileFormLimits = new();
 
@@ -290,6 +295,7 @@
         ProfileFormColor = "";
         ProfileFormMaxEmptyRerolls = 2;
         ProfileFormStopOnFailure = false;
+        ProfileFormTrackBuildActivity = false;
         ProfileFormMaxTokens = 4096;
         ProfileFormLimits = new AgentLimits();
     }
@@ -338,6 +344,7 @@
         ProfileFormColor = profile.Color ?? "";
         ProfileFormMaxEmptyRerolls = profile.Limits.MaxEmptyRerolls;
         ProfileFormStopOnFailure = profile.Limits.StopOnToolFailure;
+        ProfileFormTrackBuildActivity = profile.TrackBuildActivity;
         ProfileFormMaxTokens = profile.Limits.MaxTokens;
         ProfileFormLimits = CloneLimits(profile.Limits);
     }
@@ -403,6 +410,7 @@
             Role = ParseRole(ProfileFormRole),
             SystemPrompt = ProfileFormSystemPrompt,
             ResultContract = ProfileFormResultContract,
+            TrackBuildActivity = ProfileFormTrackBuildActivity,
             AllowedTools = SettingsFormHelpers.ParseToolList(ProfileFormAllowed),
             DeniedTools = SettingsFormHelpers.ParseToolList(ProfileFormDenied),
             McpSearchThreshold = Math.Max(0, ProfileFormMcpThreshold),

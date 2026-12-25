@@ -22,6 +22,15 @@ public class ProfileLoaderTests : IDisposable
     }
 
     [Fact]
+    public void BuildActivity_IsOptInPerProfile()
+    {
+        ProfileLoader.EnsureDefaults(_root);
+        Assert.All(ProfileLoader.Load(_root), profile => Assert.False(profile.TrackBuildActivity));
+        ProfileStore.Save(_root, new AgentProfile { Id = "builder", TrackBuildActivity = true });
+        Assert.True(ProfileLoader.Load(_root).Single(p => p.Id == "builder").TrackBuildActivity);
+    }
+
+    [Fact]
     public void Load_ReadsDefaultProfiles()
     {
         ProfileLoader.EnsureDefaults(_root);

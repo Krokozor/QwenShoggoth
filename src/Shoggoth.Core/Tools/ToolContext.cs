@@ -1,6 +1,7 @@
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
+using Shoggoth.Core.Tools.Shell;
 
 namespace Shoggoth.Core.Tools;
 
@@ -75,6 +76,7 @@ public sealed class ToolContext
 
     // Как и ReportOutput, состояние относится к одному последовательному вызову.
     internal ToolFailure Failure { get; set; }
+    internal BuildActivityCounter? BuildActivity { get; set; }
     internal bool AllowEditHint { get; set; }
 
     internal string Fail(string message, ToolFailure failure = ToolFailure.Operation)

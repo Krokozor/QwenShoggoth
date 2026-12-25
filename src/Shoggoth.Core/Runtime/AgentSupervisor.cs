@@ -1478,6 +1478,9 @@ public sealed class AgentSupervisor
                 session.Profile = currentProfile;
             }
 
+            // Счётчик принадлежит ходу и переживает пересборку запроса после компакции.
+            if (session.Profile.TrackBuildActivity) trace.TrackBuildActivity();
+
             // Inbox → conversation как user-сообщения (паттерн QP «отправить при
             // следующей возможности», §16.1). Слив — в AgentInbox.DrainInbox
             // (под InboxGate → ConversationGate; иначе потеря/дубли сообщения).
@@ -1600,6 +1603,7 @@ public sealed class AgentSupervisor
             migrator.OnMigrated = endpoint => OnTurnMigrated(session, request, endpoint);
             request.OnEmptyRetry = trace.EmptyRetried;
             request.OnToolMeasured = trace.ToolFinished;
+            request.Context.BuildActivity = trace.BuildActivity;
 
             // После принудительной компакции разговор и слои памяти меняются —
             // запрос пересобираем: собранный промпт производный (SHELF_PROMPT),
@@ -1619,6 +1623,7 @@ public sealed class AgentSupervisor
                     RefreshPromptParts);
                 request.OnEmptyRetry = trace.EmptyRetried;
                 request.OnToolMeasured = trace.ToolFinished;
+                request.Context.BuildActivity = trace.BuildActivity;
             }
 
             // Overflow-retry строго один (DESIGN §16.1, волна 2, P2-5): 400 с

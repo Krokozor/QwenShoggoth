@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Storage;
+using Shoggoth.Core.Tools.Shell;
 
 namespace Shoggoth.Core.Runtime;
 
@@ -24,6 +25,8 @@ public sealed record TurnTrace(Guid Id, string AgentId, DateTimeOffset StartedAt
     public int EmptyRetries { get; init; }
     public int ToolCount { get; init; }
     public long? ToolMs { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BuildActivity? BuildActivity { get; init; }
     public double? LocalWaitMs { get; init; }
     public double? GatewayWaitMs { get; init; }
     public double? RetryWaitMs { get; init; }
@@ -70,10 +73,15 @@ internal sealed class TurnRecorder(string agentId)
     private readonly Queue<GenerationTrace> _generations = new();
     private TurnTrace _trace = new(Guid.NewGuid(), agentId, DateTimeOffset.UtcNow);
 
+    public BuildActivityCounter? BuildActivity { get; private set; }
+
+    public void TrackBuildActivity() => BuildActivity = new();
+
     public TurnTrace Start => _trace with { Active = true };
 
     public TurnTrace Finish(TurnStatus status, TimeSpan duration, bool canceled) => _trace with
     {
+        BuildActivity = BuildActivity?.Snapshot(),
         Outcome = status, Canceled = canceled, DurationMs = duration.TotalMilliseconds, Generations = _generations.ToArray()
     };
 

@@ -20,6 +20,9 @@ public sealed class AgentProfile
     /// </summary>
     public string ResultContract { get; set; } = "";
 
+    /// <summary>Считать отмеченные сборки и тесты в журнале ходов со следующего хода.</summary>
+    public bool TrackBuildActivity { get; set; }
+
     /// <summary>Разрешённые имена тулз; пусто = все доступные (минус DeniedTools).</summary>
     public List<string> AllowedTools { get; set; } = [];
 

@@ -43,6 +43,18 @@ public class ShellToolTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task BuildActivity_IgnoresListingAndInvalidDetachedBuild()
+    {
+        var tool = CreateTool();
+        var counter = new BuildActivityCounter();
+        _context.BuildActivity = counter;
+        await tool.ExecuteAsync("""{"action":"list","is_build":true}""", _context);
+        var error = await tool.ExecuteAsync("""{"command":"unused","detach":true,"is_build":true}""", _context);
+        Assert.StartsWith("Error:", error);
+        Assert.Equal(0, counter.Snapshot().Requests);
+    }
+
     private ShellTool CreateTool() => new(_limits, _shell, _manager);
 
     [Fact]

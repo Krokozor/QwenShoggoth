@@ -51,6 +51,13 @@ else
                         {
                             <p>Генераций @turn.GenerationCount · Попыток отправки @turn.Attempts · Символов @turn.OutputChars
                                 · Вызовов инструментов @turn.ToolCount · Время инструментов @Elapsed(turn.ToolMs)</p>
+                            @if (turn.BuildActivity is { } builds)
+                            {
+                                <p>Команды с меткой сборки или теста · запросов @builds.Requests
+                                    · код 0 — @builds.ZeroExit · допустимый ненулевой — @builds.AllowedNonZero
+                                    · другой код — @builds.OtherExit · тайм-ауты — @builds.Timeouts
+                                    · без результата — @builds.NoResult</p>
+                            }
                             <p>Повторы · сервер или слот @turn.ServerRetries · сеть @turn.NetworkRetries
                                 · переназначение после 409 @turn.AddressedRetries
                                 · переполнение контекста @turn.OverflowRetries · пустой ответ @turn.EmptyRetries</p>

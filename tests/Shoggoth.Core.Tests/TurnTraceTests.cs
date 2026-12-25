@@ -6,6 +6,7 @@ using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Slots;
 using Shoggoth.Core.Testing;
 using Shoggoth.Core.Tools;
+using Shoggoth.Core.Tools.Shell;
 using Shoggoth.Infrastructure.Storage;
 
 namespace Shoggoth.Core.Tests;
@@ -110,6 +111,95 @@ public sealed class TurnTraceTests : IDisposable
     {
         var root = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(FileFor(id)));
         return (root.ValueKind == JsonValueKind.Array ? root : root.GetProperty("Turns")).EnumerateArray().ToArray();
+    }
+
+    [Fact]
+    public async Task BuildActivity_FollowsProfilePerTurnAndNeverEntersToolOutput()
+    {
+        var supervisor = new AgentSupervisor(_tools, _events,
+            new SlotManager([Endpoint("a")], _ => _llm), _store, projectWorkDir: () => _root.FullName);
+        supervisor.RegisterProfile(new AgentProfile { Id = "worker" });
+        _tools.Register(new ShellTool(new ToolLimitsOptions(), new BuildShell(), new DetachedProcessManager()));
+        var first = supervisor.Spawn("worker", "First", persistent: true);
+        var second = supervisor.Spawn("worker", "Second");
+        const string marked = """{"command":"secret-build","is_build":true}""";
+        const string unmarked = """{"command":"secret-build"}""";
+
+        _llm.EnqueueToolCall("shell", marked).EnqueueText("done");
+        await supervisor.RunTurnAsync(first);
+        Assert.Null(Assert.Single(supervisor.GetSession(first).RecentTurns).BuildActivity);
+        Assert.False(Read(first)[0].TryGetProperty("BuildActivity", out _));
+
+        supervisor.RegisterProfile(new AgentProfile { Id = "worker", TrackBuildActivity = true });
+        _llm.EnqueueToolCall("shell", marked).EnqueueToolCall("shell", unmarked)
+            .EnqueueToolCall("shell", """{"command":"allowed","is_build":true,"success_exit_code":7}""")
+            .EnqueueToolCall("shell", """{"command":"failed","is_build":true}""")
+            .EnqueueToolCall("shell", """{"command":"timeout","is_build":true}""")
+            .EnqueueToolCall("shell", """{"command":"missing","is_build":true}""").EnqueueText("done");
+        await supervisor.RunTurnAsync(first);
+        var session = supervisor.GetSession(first);
+        var stats = new BuildActivity(Requests: 5, ZeroExit: 1, AllowedNonZero: 1, OtherExit: 1, Timeouts: 1);
+        Assert.Equal(stats, session.RecentTurns[0].BuildActivity);
+        Assert.Equal(1, stats.NoResult);
+        var outputs = session.ConversationSnapshot().Where(m => m.ToolCallId != null).Select(m => m.Content);
+        Assert.Equal(3, outputs.Count(text => text == "exit code: 0\nsecret-output"));
+        Assert.DoesNotContain("secret-", File.ReadAllText(FileFor(first)));
+
+        _llm.EnqueueText("done");
+        await supervisor.RunTurnAsync(second);
+        Assert.Equal(new BuildActivity(0, 0, 0, 0, 0),
+            Assert.Single(supervisor.GetSession(second).RecentTurns).BuildActivity);
+
+        supervisor.RegisterProfile(new AgentProfile { Id = "worker" });
+        _llm.EnqueueToolCall("shell", marked).EnqueueText("done");
+        await supervisor.RunTurnAsync(first);
+        Assert.Null(session.RecentTurns[0].BuildActivity);
+        Assert.Equal(stats, session.RecentTurns[1].BuildActivity);
+        var restored = Create();
+        restored.RestoreSessions();
+        Assert.Equal(stats, restored.GetSession(first).RecentTurns[1].BuildActivity);
+    }
+
+    [Fact]
+    public async Task BuildActivity_CancellationWhileWaitingLeavesOneRequestWithoutResult()
+    {
+        using var cancel = new CancellationTokenSource();
+        var supervisor = new AgentSupervisor(_tools, _events,
+            new SlotManager([Endpoint("a")], _ => _llm), _store, projectWorkDir: () => _root.FullName);
+        supervisor.RegisterProfile(new AgentProfile { Id = "worker", TrackBuildActivity = true });
+        _tools.Register(new ShellTool(new ToolLimitsOptions(), new BuildShell(cancel), new DetachedProcessManager()));
+        var id = supervisor.Spawn("worker", "Test");
+        _llm.EnqueueToolCall("shell", """{"command":"wait","is_build":true}""");
+
+        Assert.True((await supervisor.RunTurnAsync(id, cancel.Token)).Canceled);
+        var turn = Assert.Single(supervisor.GetSession(id).RecentTurns);
+        Assert.Equal(TurnStatus.Canceled, turn.Outcome);
+        Assert.Equal(new BuildActivity(1, 0, 0, 0, 0), turn.BuildActivity);
+    }
+
+    private sealed class BuildShell(CancellationTokenSource? cancel = null) : IShellService
+    {
+        public Task<ShellRunResult> RunAsync(string workDir, string command, ShellInterpreter interpreter,
+            int timeoutSeconds, CancellationToken cancellationToken, Action<string>? onOutput, bool isBuild)
+        {
+            cancel?.Cancel();
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(command switch
+            {
+                "allowed" or "failed" => new ShellRunResult(7, "", ""),
+                "timeout" => new ShellRunResult(-1, "", "", TimedOut: true),
+                "missing" => new ShellRunResult(-1, "", "secret-start-error"),
+                _ => new ShellRunResult(0, "secret-output", "")
+            });
+        }
+
+        public Task<(System.Diagnostics.Process Process, string LogPath)> StartDetachedAsync(string workDir,
+            string command, ShellInterpreter interpreter, string logPath, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+        public Task<IReadOnlyList<ChildProcessInfo>> FindLiveChildrenAsync(int parentPid, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
+        public Task<int> KillProcessesReferencingAsync(IReadOnlyList<string> paths, CancellationToken cancellationToken)
+            => throw new NotSupportedException();
     }
 
     [Fact]

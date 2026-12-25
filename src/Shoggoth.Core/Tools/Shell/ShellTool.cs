@@ -148,11 +148,16 @@ public sealed class ShellTool : ITool
         ToolContext context, string workDir, string command, ShellInterpreter interpreter, int timeout,
         bool isBuild, int successExitCode, CancellationToken cancellationToken)
     {
+        // Запрос может быть отменён ещё в очереди сервиса, до запуска процесса.
+        var activity = isBuild ? context.BuildActivity : null;
+        activity?.Requested();
+
         // Живая консоль (TOOL_VISIBILITY волна 3): ReportOutput привязан
         // AgentLoop'ом к callId вызова — стримим вывод в UI по мере чтения.
         var result = await _shell.RunAsync(
             workDir, command, interpreter, timeout, cancellationToken,
             context.ReportOutput, isBuild);
+        activity?.Returned(result, successExitCode);
 
         if (result.TimedOut)
         {
