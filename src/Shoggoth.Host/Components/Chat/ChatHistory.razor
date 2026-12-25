@@ -11,11 +11,15 @@
    применяется ДО выбора окна — окно считает видимые сообщения, а не сырые.
    Общий для ноды /workspace и отдельного чата /agents/{id}/chat. *@
 <div @ref="_root" class="chat-history" data-start="@_start" data-count="@_messages.Count"
-     data-tail="@_messages.LastOrDefault()?.Id"
+     data-tail="@(_messages.Count > 0 ? _messages[_messages.Count - 1].Id : (int?)null)"
      style="padding-top:@(_start * Estimate)px; padding-bottom:@(Math.Max(0, _messages.Count - _start - Limit) * Estimate)px">
     <CascadingValue Value="this" IsFixed="true">
-        @foreach (var message in _messages.Skip(_start).Take(Limit))
+        @* Индексный срез окна: Skip/Take (LINQ) проталкивали бы итератор по всем
+           _start элементам на КАЖДЫЙ рендер — это O(длина разговора), что противоречит
+           смыслу окна (DOM и работа — пропорциональны окну, а не истории). *@
+        @for (var i = _start; i < Math.Min(_start + Limit, _messages.Count); i++)
         {
+            var message = _messages[i];
             <div @key="message.Id" data-message="@message.Id">
                 @ChildContent(message)
             </div>

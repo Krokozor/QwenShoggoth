@@ -207,7 +207,8 @@ else
 
     @if (repeatsOpen)
     {
-        <RepeatPanel @key="session" Session="session" Hidden="hideToolMessages" Close="() => repeatsOpen = false" />
+        <RepeatPanel @key="session" Session="session" Hidden="hideToolMessages" Close="() => repeatsOpen = false"
+                     JumpToMessage="id => _chatHistory?.Flash(id)" />
     }
 
     @* TEAM_SETUP решение #5: подтверждение убийства залоченной ноды.
@@ -239,7 +240,7 @@ else
            сообщений вокруг скролла (фильтр «без инструментов» — до выбора окна,
            в Visible()), MessageView внутри. Цель диагностики и её assistant-ответ
            всегда видимы (TargetId/AssistantId). *@
-        <ChatHistory @key="session" Conversation="conversation" Context="message"
+        <ChatHistory @ref="_chatHistory" @key="session" Conversation="conversation" Context="message"
                      HideTools="hideToolMessages" InlineTools="_prefs.InlineToolResults"
                      EditingId="editingId" TargetId="_target?.Id" AssistantId="_target?.AssistantId">
             @{

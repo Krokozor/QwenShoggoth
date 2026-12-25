@@ -132,6 +132,11 @@ public partial class AgentChat
     private DotNetObjectReference<AgentChat>? _selfRef;
     private ElementReference _pasteAttachedTo;
 
+    // Оконная история (волна D): ссылка на ChatHistory, чтобы RepeatPanel мог
+    // центрировать окно на сообщении перед подсветкой (flashMessage по id не
+    // найдёт сообщение вне текущего ~20-сообщенческого окна).
+    private ChatHistory? _chatHistory;
+
     // Файлы агента (UI_PLAN §B4).
     private string? filesRoot;
     private IReadOnlyList<string> fileList = [];

@@ -113,9 +113,20 @@ window.observeHistory = function (root, owner, estimate) {
         const pin = window.chatPin._states.get(log.id);
         const followed = pin?.follow && pin.stick;
         const tailChange = changes.find(change => change.attributeName === 'data-tail');
-        if (tailChange && pin && !followed && Number(root.dataset.tail) > Number(tailChange.oldValue)) {
-            pin.unread++;
-            window.chatPin._renderPill(pin);
+        if (tailChange && pin && !followed) {
+            // Дельта data-tail = число сообщений, дописанных в конец (id
+            // последовательны, MessageIdState.Next++). Раньше (до окон) счёт
+            // шёл по каждому добавленному .chat-message — пачка из N сообщений
+            // давала N; инкремент на запись давал бы 1 и занижал пилюлю.
+            // oldValue === null — атрибут появился впервые (история из пустой
+            // стала непустой): дельта неизвестна, считаем 1 (низкая оценка).
+            const delta = tailChange.oldValue === null
+                ? 1
+                : Number(root.dataset.tail) - Number(tailChange.oldValue);
+            if (delta > 0) {
+                pin.unread += delta;
+                window.chatPin._renderPill(pin);
+            }
         }
         if (followed) log.scrollTop = log.scrollHeight;
         else if (anchor && root.contains(anchor.row))
