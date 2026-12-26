@@ -129,7 +129,12 @@
             _observer = await JS.InvokeAsync<IJSObjectReference>("observeWorkspaceNode", _shell, _self);
             if (_self is null) await DisposeAsync();
         }
-        catch (JSDisconnectedException) { }
+        catch (JSException)
+        {
+            // Устаревший JS (рассинхрон кэша после пересборки) или сбой интеропа:
+            // виртуализация молча выключается (ноды всегда видимы), но цирклет не
+            // умирает от исключения интеропа.
+        }
     }
 
     /// <summary>Вызывается из observeWorkspaceNode (IntersectionObserver) при смене

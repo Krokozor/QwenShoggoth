@@ -126,7 +126,11 @@
                 await JS.InvokeVoidAsync("flashMessage", $"msg-{id}", _root);
             }
         }
-        catch (JSDisconnectedException) { }
+        catch (JSException)
+        {
+            // Устаревший JS / сбой интеропа: оконная история молча выключается,
+            // цирклет жив.
+        }
     }
 
     public async ValueTask DisposeAsync()
