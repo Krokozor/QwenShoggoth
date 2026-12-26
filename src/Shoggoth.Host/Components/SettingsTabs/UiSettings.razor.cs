@@ -304,6 +304,12 @@ public partial class UiSettings
             _attentionStickerSize = Math.Clamp(prefs.AttentionStickerSize, 24, 160);
             _notificationsMax = Math.Clamp(prefs.NotificationsMax, 3, 50);
             _notificationsPosition = prefs.NotificationsPosition == "bottom" ? "bottom" : "top";
+            _nodeStreamThrottleMin = Math.Clamp(prefs.NodeStreamThrottleMin, ThrottleHardMin, ThrottleHardMax);
+            _nodeStreamThrottleMax = Math.Clamp(prefs.NodeStreamThrottleMax, ThrottleHardMin, ThrottleHardMax);
+            _chatStreamThrottleMin = Math.Clamp(prefs.ChatStreamThrottleMin, ThrottleHardMin, ThrottleHardMax);
+            _chatStreamThrottleMax = Math.Clamp(prefs.ChatStreamThrottleMax, ThrottleHardMin, ThrottleHardMax);
+            if (_nodeStreamThrottleMin > _nodeStreamThrottleMax) _nodeStreamThrottleMax = _nodeStreamThrottleMin;
+            if (_chatStreamThrottleMin > _chatStreamThrottleMax) _chatStreamThrottleMax = _chatStreamThrottleMin;
             // Звук внимания: хранится инверсией (mute=true → звук выкл).
             // attention.js читает ключ через JSON.parse: сырое true/false →
             // boolean, любая кавычковая строка → truthy («заглушено»). Чекбокс
@@ -352,6 +358,10 @@ public partial class UiSettings
                     AttentionStickerSize = _attentionStickerSize,
                     NotificationsMax = _notificationsMax,
                     NotificationsPosition = _notificationsPosition,
+                    NodeStreamThrottleMin = _nodeStreamThrottleMin,
+                    NodeStreamThrottleMax = _nodeStreamThrottleMax,
+                    ChatStreamThrottleMin = _chatStreamThrottleMin,
+                    ChatStreamThrottleMax = _chatStreamThrottleMax,
                 }));
             await OnStatus.InvokeAsync("Настройка сохранена (этот браузер).");
         }

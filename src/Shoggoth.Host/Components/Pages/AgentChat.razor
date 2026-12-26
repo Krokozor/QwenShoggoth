@@ -289,7 +289,7 @@ else
            (InNode=false): хватает 100 мс-троттлинга LiveHub. HideTools — режим
            «без инструментов» скрывает и живой статус тулза. OnRender — профайлер. *@
         <AgentStream @key="session.Agent.Id" Session="session" AccentStyle="@LiveAccentStyle"
-                     ShowSignatures="ShowSignatures" HideTools="hideToolMessages"
+                     ShowSignatures="ShowSignatures" HideTools="hideToolMessages" ThrottleMin="chatStreamThrottleMin" ThrottleMax="chatStreamThrottleMax"
                      OnRender="NoteRender" />
         </div>
 

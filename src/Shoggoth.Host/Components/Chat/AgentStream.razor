@@ -10,9 +10,10 @@
    Ключевое отличие от «стрим внутри ноды/страницы»: компонент сам подписан на
    Hub.StreamChanged и перерисовывает ТОЛЬКО себя. Тик стрима больше не будит
    страницу (Hub.CanvasChanged удалён из LiveHub) — раньше каждый токен пересбирал
-   весь граф и копировал разговоры всех нод. На канве троттлинг 250 мс
-   (CanvasRefresh — 4 кадра/с хватает для печатющегося текста), в чате достаточно
-   100 мс-троттлинга самого LiveHub. *@
+   весь граф и копировал разговоры всех нод. Троттлинг реpaint'а адаптивный:
+   интервал плавает внутри [ThrottleMin, ThrottleMax] по времени рендера (EMA) —
+   страница передаёт диапазон ноды или чата из UiPrefs (Настройки → Интерфейс →
+   Производительность интерфейса). *@
 @{
     var live = Hub.GetStream(Session.Agent.Id);
     var liveTool = Hub.GetCurrentTool(Session.Agent.Id);
@@ -83,40 +84,71 @@
     /// <summary>Показывать «Пусто.» когда нет ни истории, ни стрима (страница
     /// передаёт count своей истории).</summary>
     [Parameter] public bool ShowEmpty { get; set; }
-    /// <summary>В ноде канвы — троттлинг 250 мс; в чате — без доп. троттлинга.</summary>
-    [Parameter] public bool InNode { get; set; }
     /// <summary>Профайлер чата (AgentChat): замерить время рендера стрима.</summary>
     [Parameter] public Action<System.Diagnostics.Stopwatch>? OnRender { get; set; }
 
-    private CanvasRefresh? _refresh;
+    /// <summary>
+    /// Адаптивный троттлинг (мс): интервал реpaint'а плавает внутри [ThrottleMin,
+    /// ThrottleMax] по времени рендера (EMA) — быстрый рендер → Min (чаще),
+    /// тяжёлый → Max (реже). Страница передаёт диапазон ноды (/workspace) или
+    /// чата (/agents/…/chat) из UiPrefs. Жёсткий пол 100 мс — частота StreamChanged
+    /// у LiveHub (ниже событий всё равно не приходит).
+    /// </summary>
+    [Parameter] public int ThrottleMin { get; set; } = 250;
+    [Parameter] public int ThrottleMax { get; set; } = 250;
+
+    // Адаптивный троттлинг: мутабельный интервал (CanvasRefresh берёт интервал в
+    // конструкторе и не умеет плавать). EMA времени рендера → интервал в [min,max].
+    // volatile: OnStream приходит из фонового потока LiveHub-таймера, AdaptInterval
+    // пишется на sync-контексте (InvokeAsync) — нужна видимость между потоками.
+    // Гонка «два потока оба прошли порог → двойной repaint» безвредна (троттлинг
+    // приблизительный, лишний StateHasChanged не вреден).
+    private volatile int _currentIntervalMs;
+    private volatile int _lastRepaintMs;
+    private double _renderEmaMs;
     private bool _disposed;
 
     protected override void OnInitialized()
     {
-        if (InNode) _refresh = new CanvasRefresh(TimeSpan.FromMilliseconds(250), Repaint);
+        _currentIntervalMs = Math.Max(100, Math.Min(ThrottleMin, ThrottleMax));
         Hub.StreamChanged += OnStream;
     }
 
     private void OnStream(AgentId id)
     {
-        if (id != Session.Agent.Id) return;
-        if (_refresh is null) Repaint();
-        else _refresh.Request();
+        if (id != Session.Agent.Id || _disposed) return;
+        var now = Environment.TickCount;  // int: wrap ~24.9 дней, разницы корректны
+        if (now - _lastRepaintMs < _currentIntervalMs) return;  // троттлинг
+        _lastRepaintMs = now;
+        Repaint();
     }
 
     private void Repaint() => InvokeAsync(() =>
     {
         if (_disposed) return;
-        var timer = OnRender is null ? null : System.Diagnostics.Stopwatch.StartNew();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         StateHasChanged();
-        if (timer is not null) OnRender?.Invoke(timer);
+        sw.Stop();
+        OnRender?.Invoke(sw);
+        AdaptInterval(sw.Elapsed.TotalMilliseconds);
     });
+
+    /// <summary>EMA времени рендера → интервал в [min, max]: рендер <=2 мс → min
+    /// (самый отзывчивый), >=10 мс → max (экономный), между — линейно. EMA (0.8/0.2)
+    /// сглаживает всплески, чтобы интервал не дёргался от одного тяжёлого кадра.</summary>
+    private void AdaptInterval(double renderMs)
+    {
+        _renderEmaMs = _renderEmaMs <= 0 ? renderMs : _renderEmaMs * 0.8 + renderMs * 0.2;
+        var lo = Math.Max(100, Math.Min(ThrottleMin, ThrottleMax));
+        var hi = Math.Max(lo, Math.Max(ThrottleMin, ThrottleMax));
+        var factor = Math.Clamp((_renderEmaMs - 2.0) / 8.0, 0.0, 1.0);
+        _currentIntervalMs = (int)(lo + (hi - lo) * factor);
+    }
 
     public void Dispose()
     {
         _disposed = true;
         Hub.StreamChanged -= OnStream;
-        _refresh?.Dispose();
     }
 
     /// <summary>

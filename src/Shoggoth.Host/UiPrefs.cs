@@ -101,6 +101,25 @@ public static class UiPrefs
         /// Настройка — Настройки → «Интерфейс» → «Пространство» → «Стиль ноды-доски».
         /// </summary>
         public string BoardStyle { get; set; } = "classic";
+
+        /// <summary>
+        /// Адаптивный троттлинг живого стрима (мс) — нода в /workspace. AgentStream
+        /// меряет время реpaint'а (EMA) и плавает интервалом обновления внутри
+        /// [Min, Max]: быстрый рендер → Min (чаще), тяжёлый → Max (реже). Жёсткий
+        /// clamp [100, 1000] мс — safety-границы (применяются при чтении и в UI).
+        /// Дефолт [200, 600] (прежние фиксированные 250 мс попадают внутрь).
+        /// Настройка — Настройки → «Интерфейс» → «Производительность».
+        /// </summary>
+        public int NodeStreamThrottleMin { get; set; } = 200;
+        public int NodeStreamThrottleMax { get; set; } = 600;
+
+        /// <summary>
+        /// Адаптивный троттлинг живого стрима (мс) — чат /agents/{id}/chat. Та же
+        /// семантика, что у NodeStreamThrottle*, но для страницы чата. Дефолт
+        /// [100, 400] (прежние 100 мс = пол LiveHub StreamThrottle — это Min).
+        /// </summary>
+        public int ChatStreamThrottleMin { get; set; } = 100;
+        public int ChatStreamThrottleMax { get; set; } = 400;
     }
 
     /// <summary>Разобрать сохранённые настройки; null/битый JSON → дефолты.</summary>

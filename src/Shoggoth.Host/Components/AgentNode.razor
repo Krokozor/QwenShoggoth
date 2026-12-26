@@ -358,7 +358,7 @@
                                 @if (Node.Session is { } streamSession)
                                 {
                                     <AgentStream Session="streamSession" AccentStyle="@NodeAccentStyle()"
-                                                 InNode="true" ShowSignatures="ShowSignatures"
+                                                 ShowSignatures="ShowSignatures" ThrottleMin="NodeStreamThrottleMin" ThrottleMax="NodeStreamThrottleMax"
                                                  ShowEmpty="@(conversation.Count == 0)" />
                                 }
                                 @if (Node.Session is { Compacting: true } compacting)
@@ -529,6 +529,13 @@
     /// (UiPrefs.InlineToolResults); отдельный пузырь role=tool не рендерится.</summary>
     [Parameter] public bool InlineToolResults { get; set; } = true;
     [Parameter] public bool ShowTaskChip { get; set; } = true;
+    /// <summary>
+    /// Адаптивный троттлинг стрима ноды (/workspace) (UiPrefs.NodeStreamThrottle*):
+    /// передаётся в AgentStream — тот плавает интервалом реpaint'а в диапазоне по
+    /// времени рендера (EMA).
+    /// </summary>
+    [Parameter] public int NodeStreamThrottleMin { get; set; } = 200;
+    [Parameter] public int NodeStreamThrottleMax { get; set; } = 600;
     [Parameter] public EventCallback<WorkspaceNodeModel> OnKillRequest { get; set; }
     [Parameter] public EventCallback<string> OnOpenBrowser { get; set; }
     [Parameter] public EventCallback<WorkspaceNodeModel> OnOpenNodeSettings { get; set; }

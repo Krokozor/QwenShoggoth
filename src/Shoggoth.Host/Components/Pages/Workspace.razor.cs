@@ -165,6 +165,14 @@ public partial class Workspace
     private bool ShowTaskChip = true;
 
     /// <summary>
+    /// Адаптивный троттлинг стрима ноды (/workspace) (UiPrefs.NodeStreamThrottle*,
+    /// волна «троттлинг-диапазон»): AgentStream плавает интервалом реpaint'а внутри
+    /// диапазона по времени рендера (EMA). Передаётся в AgentNode → AgentStream.
+    /// </summary>
+    private int NodeStreamThrottleMin = 200;
+    private int NodeStreamThrottleMax = 600;
+
+    /// <summary>
     /// Эстетика ноды-доски (UiPrefs.BoardStyle, KANBAN_VISIBILITY волна 5):
     /// classic / aquarium / spores / abyss. Передаётся в BoardNode (класс стиля
     /// на аквариуме + data-атрибут для board.js). Дефолт classic.
@@ -238,6 +246,8 @@ public partial class Workspace
                 HideWorkspaceTools = prefs.HideToolMessages; // вынос hide-tools и в workspace
                 InlineToolResults = prefs.InlineToolResults; // CHAT_VISUALS волна 2
                 ShowTaskChip = prefs.ShowTaskChip; // KANBAN_VISIBILITY волна 1
+                NodeStreamThrottleMin = prefs.NodeStreamThrottleMin; // троттлинг-диапазон
+                NodeStreamThrottleMax = prefs.NodeStreamThrottleMax;
                 _boardStyle = prefs.BoardStyle is "aquarium" or "spores" or "abyss"
                     ? prefs.BoardStyle
                     : "classic"; // KANBAN_VISIBILITY волна 5

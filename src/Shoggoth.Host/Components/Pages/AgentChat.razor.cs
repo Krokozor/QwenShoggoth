@@ -276,6 +276,10 @@ public partial class AgentChat
     private UiPrefs.Prefs _prefs = new();
     private bool ShowSignatures => _prefs.ShowSignatures;
     private bool hideToolMessages => _prefs.HideToolMessages;
+    // Адаптивный троттлинг стрима чата (волна «троттлинг-диапазон»): диапазон из
+    // UiPrefs, AgentStream плавает интервалом реpaint'а внутри него по EMA рендера.
+    private int chatStreamThrottleMin => _prefs.ChatStreamThrottleMin;
+    private int chatStreamThrottleMax => _prefs.ChatStreamThrottleMax;
 
     // Статусная строка: отчёты о действиях (скопировано/сохранено).
     private string statusText = "";
