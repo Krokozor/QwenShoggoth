@@ -107,6 +107,14 @@
     private volatile int _lastRepaintMs;
     private double _renderEmaMs;
     private bool _disposed;
+    // Секундомер полного цикла реpaint'а: стартует в Repaint (перед
+    // StateHasChanged), останавливается в OnAfterRender. StateHasChanged лишь
+    // СТАВИТ компонент в очередь рендера и сразу возвращается — мерять время
+    // вокруг него бессмысленно (получалась константа ~микросекунды, EMA
+    // стремилась к нулю и интервал прижимался к Min). Полный цикл
+    // StateHasChanged → OnAfterRender = постановка в очередь + BuildRenderTree
+    // + diff + применение — то, что реально стоит реpaint'а.
+    private System.Diagnostics.Stopwatch? _renderWatch;
 
     protected override void OnInitialized()
     {
@@ -126,12 +134,24 @@
     private void Repaint() => InvokeAsync(() =>
     {
         if (_disposed) return;
-        var sw = System.Diagnostics.Stopwatch.StartNew();
+        _renderWatch = System.Diagnostics.Stopwatch.StartNew();
         StateHasChanged();
+    });
+
+    /// <summary>Конец цикла рендера: секундомер, запущенный в Repaint, меряет
+    /// ЗДЕСЬ полный реpaint (очередь + BuildRenderTree + diff + применение), а не
+    /// стоимость постановки в очередь. Отсюда адаптивный интервал и честное время
+    /// для профайлера (NoteRender больше не показывает ~0 мс на каждый тик).</summary>
+    protected override void OnAfterRender(bool firstRender)
+    {
+        base.OnAfterRender(firstRender);
+        var sw = _renderWatch;
+        if (sw is null) return;
+        _renderWatch = null;
         sw.Stop();
         OnRender?.Invoke(sw);
         AdaptInterval(sw.Elapsed.TotalMilliseconds);
-    });
+    }
 
     /// <summary>EMA времени рендера → интервал в [min, max]: рендер <=2 мс → min
     /// (самый отзывчивый), >=10 мс → max (экономный), между — линейно. EMA (0.8/0.2)

@@ -343,8 +343,10 @@ public partial class AgentChat
         // быть пересоздан (session null↔не null) — вешаем на новый.
         await AttachPasteAsync();
 
-        // T-13: восстановление позиции скролла при первой загрузке.
-        if (firstRender)
+        // T-13: восстановление позиции скролла при первой загрузке. Но если
+        // пришли с целью диагностики (выше _jumpPending уже отфлешен к цели) —
+        // НЕ восстанавливаем старую позицию: она затрёт прыжок к цели.
+        if (firstRender && !TargetCurrent())
         {
             await RestoreScrollPosition();
         }

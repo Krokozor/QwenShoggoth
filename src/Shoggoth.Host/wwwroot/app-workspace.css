@@ -535,6 +535,15 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     --ws-bg-vignette: rgba(70, 90, 120, 0.14);
 }
 
+/* Регистр кастомных свойств фона: inherits:false. Зум/панорама (workspace.js)
+   меняет --ws-bg-ox/oy/size на .ws-canvas; ноды — потомки канвы, а кастомные
+   свойства по умолчанию НАСЛЕДУЮТСЯ — каждый тик зума инвалидировал бы стили
+   всех нод. Зарегистрированные с inherits:false не протекают в ноды: зум дёргает
+   только background самой канвы. */
+@property --ws-bg-ox   { syntax: "*"; inherits: false; }
+@property --ws-bg-oy   { syntax: "*"; inherits: false; }
+@property --ws-bg-size { syntax: "*"; inherits: false; }
+
 /* Точки — классический паттерн (бывший дефолт .ws-canvas). */
 .ws-canvas[data-ws-bg="dots"] {
     background-image: radial-gradient(circle, var(--border) 1px, transparent 1px);

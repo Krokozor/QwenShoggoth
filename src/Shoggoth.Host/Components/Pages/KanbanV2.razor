@@ -60,7 +60,7 @@ else
                     {
                         var isExpanded = expanded.ContainsKey(card.Id);
                         var attachCount = Board.ListAttachments(card.Id).Count;
-                        <div class="card @(isExpanded ? "card-expanded" : "")" draggable="true"
+                        <div @key="card.Id" class="card @(isExpanded ? "card-expanded" : "")" draggable="true"
                              @ondragstart="() => dragging = card"
                              @ondragend="EndDrag">
                             <div class="card-title">

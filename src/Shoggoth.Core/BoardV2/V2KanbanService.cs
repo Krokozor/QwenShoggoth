@@ -39,6 +39,14 @@ public sealed class V2KanbanService
     private IReadOnlyList<int> _damagedCache = Array.Empty<int>();
     private volatile bool _cacheValid;
 
+    // Кэш ListAttachments (производительность /kanban): страница канбана зовёт
+    // его на КАЖДУЮ карточку на КАЖДЫЙ рендер — без кэша это O(карточек) чтений
+    // card.json (RequireCardLocked) + папок attachments/ с диска на каждый
+    // рендер. Кэш пер-карточку (id → список вложений), гасится тем же Changed
+    // (вложения — мутация доски). Гонка «мутация → Changed» та же, что у
+    // List()-кэша: устаревшее на один рендер, самолечается следующим вызовом.
+    private Dictionary<int, IReadOnlyList<AttachmentInfo>>? _attachCache;
+
     /// <summary>Доска изменилась (создание/перемещение/назначение/удаление/описание/
     /// todo/вложения) — для live-UI (LiveHub подписывается и перерисовывает страницы).
     /// Событие поднимается ВНЕ лока мутации (паттерн D-8, как у V1-канбана).</summary>
@@ -58,7 +66,7 @@ public sealed class V2KanbanService
         // Внутренняя инвалидация кэша: любая мутация поднимает Changed → забываем
         // List()-кэш. Срабатывает ВНЕ лока (D-8); _cacheValid volatile — запись
         // атомарна и видна другим потокам.
-        Changed += () => _cacheValid = false;
+        Changed += () => { _cacheValid = false; _attachCache = null; };
     }
 
     /// <summary>Создать карточку. Description обязательна; Title опциональна.</summary>
@@ -394,7 +402,12 @@ public sealed class V2KanbanService
         lock (_gate)
         {
             RequireCardLocked(id);
-            return _store.ListAttachments(id);
+            var cache = _attachCache;
+            if (cache is not null && cache.TryGetValue(id, out var cached))
+                return cached;
+            var list = _store.ListAttachments(id);
+            (_attachCache ??= new Dictionary<int, IReadOnlyList<AttachmentInfo>>())[id] = list;
+            return list;
         }
     }
 

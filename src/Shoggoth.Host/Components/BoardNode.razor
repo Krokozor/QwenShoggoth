@@ -89,6 +89,16 @@
     /// </summary>
     [Parameter] public string BoardStyle { get; set; } = "classic";
 
+    // Workspace передаёт снимок доски целиком. Пока он тот же (тот же instance
+    // кэша List() — сравнение по ссылке), ход агента не меняет ни одну горошину:
+    // пропускаем перерендер и пересчёт раскладки (ComputePeas). Учитываем также
+    // раскладку (AutoX/AutoY/ParentId — позиция в WorkspaceNode) и стиль.
+    private (IReadOnlyList<V2Card>? Cards, string? ParentId, double AutoX, double AutoY, string? BoardStyle) _rendered;
+    protected override bool ShouldRender() =>
+        !(_rendered == (Cards, ParentId, AutoX, AutoY, BoardStyle));
+    protected override void OnAfterRender(bool firstRender) =>
+        _rendered = (Cards, ParentId, AutoX, AutoY, BoardStyle);
+
     /// <summary>Нормализованный стиль: неизвестное значение → classic. Класс
     /// аквариума, data-атрибут для board.js и геометрия горошин берутся
     /// только отсюда — иначе битое значение рассинхронило бы вид и раскладку.</summary>
