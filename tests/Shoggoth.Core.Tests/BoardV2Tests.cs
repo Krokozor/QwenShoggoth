@@ -174,6 +174,24 @@ public class BoardV2Tests : IDisposable
     }
 
     [Fact]
+    public void InvalidateCache_ClearsAttachmentCache_RereadsExternalEdits()
+    {
+        var card = _service.Create("Задача", Actors.Human);
+        _service.AddAttachment(card.Id, "ref.png", [1], Actors.Human);
+        Assert.Contains("ref.png", _service.ListAttachments(card.Id).Select(a => a.Name));
+
+        // Внешняя правка: файл вложения удалён с диска — сервиса не видно
+        // (события Changed нет), кэш ListAttachments остаётся валидным.
+        File.Delete(Path.Combine(_root, "board-v2", "cards", card.Id.ToString(), "attachments", "ref.png"));
+        Assert.Contains("ref.png", _service.ListAttachments(card.Id).Select(a => a.Name));
+
+        // InvalidateCache гасит и кэш вложений — следующий ListAttachments()
+        // перечитывает папку attachments/ с диска.
+        _service.InvalidateCache();
+        Assert.Empty(_service.ListAttachments(card.Id));
+    }
+
+    [Fact]
     public void Move_ToDoneWithoutReview_ReturnsWarningNotException()
     {
         var card = _service.Create("Задача", Actors.Human);

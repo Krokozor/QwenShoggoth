@@ -45,7 +45,8 @@ public sealed class V2KanbanService
     // рендер. Кэш пер-карточку (id → список вложений), гасится тем же Changed
     // (вложения — мутация доски). Гонка «мутация → Changed» та же, что у
     // List()-кэша: устаревшее на один рендер, самолечается следующим вызовом.
-    private Dictionary<int, IReadOnlyList<AttachmentInfo>>? _attachCache;
+    // volatile — как у _cacheValid: обнуляется ВНЕ _gate (обработчик Changed).
+    private volatile Dictionary<int, IReadOnlyList<AttachmentInfo>>? _attachCache;
 
     /// <summary>Доска изменилась (создание/перемещение/назначение/удаление/описание/
     /// todo/вложения) — для live-UI (LiveHub подписывается и перерисовывает страницы).
@@ -126,11 +127,15 @@ public sealed class V2KanbanService
     }
 
     /// <summary>
-    /// Принудительно забыть кэш <see cref="List"/>: для кнопки «Обновить» и
-    /// внешних правок файлов (сервис их не видит — события Changed нет). Следующий
-    /// List() перечитает доску с диска.
+    /// Принудительно забыть кэши <see cref="List"/> и <see cref="ListAttachments"/>:
+    /// для кнопки «Обновить» и внешних правок файлов (сервис их не видит — события
+    /// Changed нет). Следующие List()/ListAttachments() перечитают с диска.
     /// </summary>
-    public void InvalidateCache() => _cacheValid = false;
+    public void InvalidateCache()
+    {
+        _cacheValid = false;
+        _attachCache = null; // вложения живут на диске — «Обновить» должен перечитать и их
+    }
 
     /// <summary>ID повреждённых карточек при последнем чтении доски (кэш <see cref="List"/>).
     /// Наполняется вместе со списком при промахе кэша; до первого List() — пуст.</summary>

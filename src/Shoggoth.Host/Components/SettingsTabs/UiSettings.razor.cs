@@ -342,6 +342,17 @@ public partial class UiSettings
     // когда юзер перестал двигать (300 мс); само значение обновляется сразу (@bind).
     private System.Threading.Timer? _uiPrefsPersistTimer;
 
+    // Ползунки min/max независимы — юзер может тянуть min выше max. Нормализуем
+    // здесь же (паритет с чтением настроек: max подтягивается к min), иначе
+    // сессия жила бы с переставленными границами (AgentStream плавает в
+    // [max,min]), а перезагрузка — уже с нормализованными: расхождение вида.
+    private void OnThrottleRangeChanged()
+    {
+        if (_nodeStreamThrottleMax < _nodeStreamThrottleMin) _nodeStreamThrottleMax = _nodeStreamThrottleMin;
+        if (_chatStreamThrottleMax < _chatStreamThrottleMin) _chatStreamThrottleMax = _chatStreamThrottleMin;
+        ScheduleUiPrefsPersist();
+    }
+
     private void ScheduleUiPrefsPersist()
     {
         _uiPrefsPersistTimer?.Dispose();

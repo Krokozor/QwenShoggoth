@@ -242,19 +242,19 @@
         <div class="bg-option-row">
             <span>Стрим ноды (/workspace):</span>
             <BoundedSlider @bind-Value="_nodeStreamThrottleMin" Min="100" Max="1000" Step="10"
-                           Label="min" Unit="ms" @bind-Value:after="ScheduleUiPrefsPersist"
+                           Label="min" Unit="ms" @bind-Value:after="OnThrottleRangeChanged"
                            Tooltip="Минимальный интервал обновления (самая частая обновляемость)" />
             <BoundedSlider @bind-Value="_nodeStreamThrottleMax" Min="100" Max="1000" Step="10"
-                           Label="max" Unit="ms" @bind-Value:after="ScheduleUiPrefsPersist"
+                           Label="max" Unit="ms" @bind-Value:after="OnThrottleRangeChanged"
                            Tooltip="Максимальный интервал обновления (самая редкая)" />
         </div>
         <div class="bg-option-row">
             <span>Стрим чата (/agents/…/chat):</span>
             <BoundedSlider @bind-Value="_chatStreamThrottleMin" Min="100" Max="1000" Step="10"
-                           Label="min" Unit="ms" @bind-Value:after="ScheduleUiPrefsPersist"
+                           Label="min" Unit="ms" @bind-Value:after="OnThrottleRangeChanged"
                            Tooltip="Минимальный интервал обновления (самая частая обновляемость)" />
             <BoundedSlider @bind-Value="_chatStreamThrottleMax" Min="100" Max="1000" Step="10"
-                           Label="max" Unit="ms" @bind-Value:after="ScheduleUiPrefsPersist"
+                           Label="max" Unit="ms" @bind-Value:after="OnThrottleRangeChanged"
                            Tooltip="Максимальный интервал обновления (самая редкая)" />
         </div>
     </div>
