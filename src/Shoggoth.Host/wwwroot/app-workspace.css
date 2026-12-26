@@ -2694,6 +2694,18 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     50% { opacity: 1; }
 }
 
+/* data-still (ставит board.js): доска вне экрана или движения выключены —
+   гасим CSS-анимации (пульс Бездны, пузырьки, каустика) и дрейф-переходы.
+   Композитор не тратит кадры на невидимое; при выключенных движениях горошины
+   действительно стоят (смена статуса их не дрейфует). */
+.board-aquarium[data-still] .board-vessel::after,
+.board-aquarium[data-still] .board-bubble,
+.board-aquarium[data-still] .board-pea,
+.board-aquarium[data-still] .pea-Review::after {
+    animation: none;
+    transition: none;
+}
+
 /* prefers-reduced-motion (паритет с остальной канвой): каустика, пульс
    бездны и дрейф горошин — мгновенно/статично, пока не включён
    motion-override («игнорировать уменьшение движения»). */
