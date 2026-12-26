@@ -681,6 +681,15 @@
                 }
             }
         }
+        // Ссылки на элементы нод для updatePulses (вместо скана nodes() каждый кадр).
+        // Элементы стабильны: Blazor обновляет data-flow-in на месте (оболочка .ws-node
+        // не размонтируется виртуализацией), поэтому ссылки валидны между вызовами
+        // syncSquirm. У flow-рёбер (filled=false) нет parentId/childId — updatePulses
+        // их и так пропускает.
+        state.liveEdges.forEach(sim => {
+            sim.parent = sim.parentId ? byId[sim.parentId] : null;
+            sim.child = sim.childId ? byId[sim.childId] : null;
+        });
         ensureSquirmLoop();
     }
 
@@ -982,13 +991,15 @@
 
     function updatePulses() {
         const now = Date.now();
-        const byId = {};
-        nodes().forEach(n => { byId[n.dataset.agentId] = n; });
+        // Ссылки на ноды проставляет syncSquirm (sim.parent/sim.child) — скан
+        // nodes() каждый кадр не нужен. isConnected страхует от удалённых нод
+        // (ссылки обновит следующий syncSquirm); нет ссылки (ребро только что
+        // создано) — ребро пропускаем.
         state.liveEdges.forEach(sim => {
             if (!sim.filled || !sim.parentId) return;
-            const child = byId[sim.childId];
-            const parent = byId[sim.parentId];
-            if (!child || !parent) return;
+            const child = sim.child;
+            const parent = sim.parent;
+            if (!child || !parent || !child.isConnected || !parent.isConnected) return;
             const downTs = latestTsCached(child, sim.parentId);
             const upTs = latestTsCached(parent, sim.childId);
             let newPulse = null;
