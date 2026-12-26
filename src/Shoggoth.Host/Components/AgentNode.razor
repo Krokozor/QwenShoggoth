@@ -186,7 +186,7 @@
                             @Widgets(ToolbarSide.Right)
                         </div>
                     </Header>
-                    <Body>
+                    <AgentBody Context="visible">
                         @* USER_ATTENTION: стикер «агент закончил и дал финальный
                            ответ» — над нодой (за пределами чата), крупный и
                            удобный. Видимость/содержимое/размер — attention.js
@@ -227,7 +227,7 @@
                                 <SlotWaitBadge Wait="wait" />
                             </div>
                         }
-                        @if (Node.Session is { } session)
+                        @if (visible && Node.Session is { } session)
                         {
                             // План TODO читаем один раз на рендер ноды (файл
                             // todo.json): и для решения «показывать ли ряд
@@ -304,6 +304,13 @@
                                странице чата агента. *@
                             <div class="ws-node-log">
                             <div class="ws-node-body" id="@LogElementId" @onclick:stopPropagation="true">
+                                @* Волна C: тяжёлое содержимое чата (окно истории +
+                                   стрим + компакция) монтируется только когда нода
+                                   в кадре. Контейнер .ws-node-body остаётся всегда —
+                                   на нём живёт historyPosition скролла (переживает
+                                   выгрузку ноды за экран). *@
+                                @if (visible && Node.Session is not null)
+                                {
                                 @if (Node.Session is { LastCompactedAt: { } compactedAt })
                                 {
                                     <div class="compaction-banner"
@@ -312,13 +319,11 @@
                                         (компакций: @Node.Session.CompactionCount)
                                     </div>
                                 }
-                                @{
-                                    // Полный разговор (не урезанный снимок): ChatHistory
-                                    // сам монтирует окно ~20 сообщений вокруг скролла,
-                                    // старые подгружаются прокруткой вверх (волна D —
-                                    // замена капа MaxMessages + кнопки «Показать старше»).
-                                    var conversation = ConversationOf();
-                                }
+                                // Полный разговор (не урезанный снимок): ChatHistory
+                                // сам монтирует окно ~20 сообщений вокруг скролла,
+                                // старые подгружаются прокруткой вверх (волна D —
+                                // замена капа MaxMessages + кнопки «Показать старше»).
+                                var conversation = ConversationOf();
                                 @* Оконная виртуализация истории: ChatHistory (общий для
                                    ноды и чата) + MessageView внутри. Фильтр «без
                                    инструментов» применяется до выбора окна. *@
@@ -371,6 +376,7 @@
                                 }
                                 @* «Пусто.» рендерит AgentStream (ShowEmpty) — отдельная
                                    проверка больше не нужна: стрим и тулз внутри него. *@
+                                }
                             </div>
 
                             @* Замок скролла (🔒/🔓): паритет со страницей чата
@@ -493,7 +499,7 @@
                                 </div>
                             }
                         }
-                    </Body>
+                    </AgentBody>
                 </WorkspaceNode>
 
 @code {

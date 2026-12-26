@@ -3329,3 +3329,36 @@
         },
     };
 })();
+
+// Виртуализация нод канвы (волна C): тело ноды монтируется/размонтируется по
+// видимости — на большом канвасе DOM и рендер-стоимость пропорциональны видимым
+// нодам, а не всем. Оболочка (.ws-node) остаётся всегда (раскладка + рёбра
+// workspace.js), у агента композер и его очередь загрузок живут в AgentBody
+// мимо этого флага. Монтируем сразу (при зуме граница пересекает ноду несколько
+// раз за жест — выгрузка уже видимого тела откладывается на 400 мс, чтобы быстрый
+// пан не дёргал mount/unmount). rootMargin 160 px — запас, чтобы Blazor успел
+// прислать тело до появления ноды в окне. Координаты после pan/zoom учитывает
+// браузер (transform на .ws-world).
+window.observeWorkspaceNode = function (node, owner) {
+    if (!node?.isConnected) return { disconnect() {} };
+    let timer;
+    let visible = false;
+    function setVisible(next) {
+        if (!node.isConnected || visible === next) return;
+        visible = next;
+        owner.invokeMethodAsync('SetVisible', next)
+            .catch(error => { if (node.isConnected) console.warn(error); });
+    }
+    const observer = new IntersectionObserver(entries => {
+        clearTimeout(timer);
+        if (entries.at(-1).isIntersecting) setVisible(true);
+        else if (visible) timer = setTimeout(() => setVisible(false), 400);
+    }, { root: node.closest('.ws-canvas'), rootMargin: '160px' });
+    observer.observe(node);
+    return {
+        disconnect() {
+            clearTimeout(timer);
+            observer.disconnect();
+        }
+    };
+};
