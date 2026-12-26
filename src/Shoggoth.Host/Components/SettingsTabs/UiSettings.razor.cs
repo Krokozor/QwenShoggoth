@@ -336,10 +336,32 @@ public partial class UiSettings
         }
         StateHasChanged();
     }
+    // Перетаскивание слайдера (BoundedSlider) даёт непрерывные @oninput-события:
+    // без дебаунса каждое = JS-interop + localStorage + мигание статус-строки.
+    // Тот же паттерн, что у ScheduleBgPersist (UiSettings.Canvas.cs): сохраняем,
+    // когда юзер перестал двигать (300 мс); само значение обновляется сразу (@bind).
+    private System.Threading.Timer? _uiPrefsPersistTimer;
+
+    private void ScheduleUiPrefsPersist()
+    {
+        _uiPrefsPersistTimer?.Dispose();
+        _uiPrefsPersistTimer = new System.Threading.Timer(
+            _ =>
+            {
+                // Тикер мог дожить до удаления страницы: InvokeAsync на удалённом
+                // компоненте — ObjectDisposedException, гасим (Dispose выше не
+                // дождётся запущенный колбэк).
+                try { _ = InvokeAsync(PersistUiPrefs); }
+                catch (ObjectDisposedException) { }
+            },
+            null, 300, System.Threading.Timeout.Infinite);
+    }
+
     /// <summary>
     /// Сохраняет весь UiPrefs целиком (ShowSignatures + HideToolMessages +
     /// IgnoreReducedMotion + ShowTaskChip + BoardStyle + AttentionStickerSize +
-    /// NotificationsMax + NotificationsPosition): сериализация идёт по полям, поэтому любой
+    /// NotificationsMax + NotificationsPosition + NodeStreamThrottle* +
+    /// ChatStreamThrottle*): сериализация идёт по полям, поэтому любой
     /// контрол пишет все — иначе остальные сбрасывались бы в дефолт.
     /// </summary>
     private async Task PersistUiPrefs()

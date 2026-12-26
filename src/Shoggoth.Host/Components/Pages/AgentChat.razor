@@ -285,9 +285,10 @@ else
         @* Живой стрим текущего хода — общий компонент AgentStream (тот же, что
            в ноде /workspace): размышления + печатающийся ответ + статус тулза.
            Сам подписан на Hub.StreamChanged и перерисовывает только себя — тик
-           стрима больше не будит страницу. В чате без доп. троттлинга
-           (InNode=false): хватает 100 мс-троттлинга LiveHub. HideTools — режим
-           «без инструментов» скрывает и живой статус тулза. OnRender — профайлер. *@
+           стрима больше не будит страницу. Троттлинг адаптивный: диапазон из
+           UiPrefs (ChatStreamThrottle*, дефолт [100,400] мс), интервал плавает
+           внутри по EMA времени рендера. HideTools — режим «без инструментов»
+           скрывает и живой статус тулза. OnRender — профайлер. *@
         <AgentStream @key="session.Agent.Id" Session="session" AccentStyle="@LiveAccentStyle"
                      ShowSignatures="ShowSignatures" HideTools="hideToolMessages" ThrottleMin="chatStreamThrottleMin" ThrottleMax="chatStreamThrottleMax"
                      OnRender="NoteRender" />
