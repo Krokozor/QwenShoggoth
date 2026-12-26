@@ -104,6 +104,80 @@ AgentId не сравнивается со string. Исправлено адди
 попали автоматически (дрейф-гарды рефлексивные). Тесты: AgentsFacadeTests
 (+7), AgentIdTests (+2).
 
+## Волна 5 — Agent object и History API (в работе, 2026-12-26)
+
+**Проблема** (обнаружена в PR #151/#152): директор не знает, что реально
+сделал воркер. PR #151 (авто-верификация билдов в отчётах) закрыт —
+хардкодит частный случай (exit codes) в генерализированный механизм.
+PR #152 (History API по запросу) открыл тему, но идея слабая: лимит 500
+записей, нет arguments, нет timestamp, нет hints для директора.
+
+**Решение**: два изменения.
+
+### 1. Agent object — live-обёртка над AgentSession
+
+Директор чаще работает с **конкретным агентом**, а не с коллекцией.
+Плоский фасад (`agents.History("W1")`, `agents.Todos("W1")`) требует
+тащить ID каждый раз. Agent object — естественнее и легче расширять:
+
+```csharp
+var agent = agents.Get("W1");   // live-объект (тонкая обёртка над AgentSession)
+agent.History()                  // снапшот истории под ConversationGate
+agent.Todos()                    // todo-лист агента
+agent.Send("message")            // отправка сообщения
+agent.Boss                       // начальник (или null)
+agent.Subordinates               // подчинённые
+agent.Spawn(new SpawnSpec { ... }) // спавн подчинённого (родитель — этот агент)
+```
+
+**Важно**: Agent object — **не сущность вне рантайма** (см. «Решения»).
+Это тонкая обёртка над существующим `AgentSession`: без своей персистентности,
+без своего lifecycle. Мутации идут через доменные сервисы (AgentSupervisor,
+TodoService), guardrails сохраняются.
+
+### 2. History API — полная экспозиция без лимитов
+
+`AgentMessage` расширяется относительно PR #152:
+
+| Поле | PR #152 | Волна 5 |
+|---|---|---|
+| Id, Role, Content | ✅ | ✅ |
+| Tool | ✅ | ✅ |
+| **Arguments** | ❌ | ✅ ToolCall.ArgumentsJson |
+| Outcome | ✅ | ✅ |
+| **Timestamp** | ❌ | ✅ DateTimeOffset? |
+| DurationMs, Tokens | ✅ | ✅ |
+
+**Arguments критичны**: директор должен видеть **что воркер передал в тулз**
+(какую команду запустил, какой файл читал), а не только результат. Сценарий:
+«воркер-дебил в лупе» — директор видит одинаковые arguments и понимает паттерн.
+
+**Без лимитов**: история очищается при компакции, лимит 500 записей
+бессмысленен. Query сам фильтрует (`.Where()`, `.TakeLast()`).
+
+**LINQ — достаточно**: никаких helper methods (`FindByTool()`, `FindLoops()`).
+Директор композит запросы сам: `.Where(m => m.Tool == "shell").Select(m => m.Arguments)`.
+
+### 3. Hints в describe_api
+
+Директор должен **знать** что можно верифицировать действия воркеров.
+Hints размещаются в `describe_api(domain='agents.history')` — не в system
+prompt (проще, директор вызовет когда нужно).
+
+### Связанный cleanup: удаление ToolResult.Classify
+
+`ToolResult.Classify` (парсинг текста результата тулза для цветовой
+кодировки UI) — говно из TOOL_VISIBILITY волна 1. В QwenPlayground (оригинал)
+парсинга не было: тулзы возвращают текст, UI показывает как есть.
+
+Политика Shoggoth: **тулз возвращает результат работы как текст**. «Fail» —
+только системные ошибки (timeout, denied, invalid args), когда тулз не
+запустился. Если shell вернул `exit code: 7` — это результат, не фейл.
+UI не должен парсить текст чтобы «придумать» успех/фейл.
+
+**Удаляется**: `ToolResult.Classify`, `ToolResult.CssClass`, `ToolResult.Label`,
+`ToolResultStatus` enum. UI показывает результат тулза как есть.
+
 ## Решения
 
 - **Единый источник истины:** доменные сервисы; V1-тулзы и V2-фасад — две
@@ -113,6 +187,11 @@ AgentId не сравнивается со string. Исправлено адди
 - **Фасад = сервисы (глаголы), не сущности:** `new Agent(...)` — ловушка
   (объект вне рантайма: без персистентности/ворктри/orphan recovery/слотов).
   Spawn возвращает хендл; мутации хендла — через сервисы.
+  **Уточнение (волна 5):** Agent object — **не сущность вне рантайма**, а
+  тонкая live-обёртка над существующим `AgentSession`. Без своей персистентности,
+  без своего lifecycle. Мутации идут через доменные сервисы (AgentSupervisor,
+  TodoService), guardrails сохраняются. Обёртка даёт удобство «директор работает
+  с конкретным агентом», а не новую сущность.
 - **Гранулярность:** секции бандла в манифесте (профиль фильтрует секции,
   не имена тулз) + тулзы бандла как полки (директор включает/выключает
   куски в рантайме). Философия ROLE_TOOL_ACCESS сохраняется на уровне бандла.
@@ -173,3 +252,52 @@ AgentId не сравнивается со string. Исправлено адди
   (позиции/границы/пины/виджеты) — пилот workspace_api.
 - Бюджет токенов push-индекса vs pull-доков: порог, после которого индекс
   урезается до одних названий секций.
+- **Workspace позиции (волна 5)**: сейчас в localStorage (client-side).
+  Сервер-авторитарная модель предполагает один юзер на воркфлоу, так что
+  можно хранить на сервере. Nice-to-have, не критично — отложено.
+
+## Журнал рефакторинга
+
+### 2026-12-26 — Волна 5: Agent object и History API
+
+**Контекст**: обсуждение PR #151 (верификация билдов, закрыт) и PR #152
+(History API, открыт). Обе попытки решают одну проблему: директор не знает
+что реально сделал воркер.
+
+**Решения**:
+1. **AgentRef** — live-обёртка над AgentSession. Директор работает с
+   конкретным агентом: `agent.History()` вместо `agents.History("W1")`.
+   Легче расширять, естественнее для директоров.
+2. **Полная экспозиция истории** — arguments (ToolCall.ArgumentsJson),
+   timestamp. Без лимитов (история очищается при компакции).
+3. **LINQ достаточно** — никаких helper methods. Директор композит запросы сам.
+4. **Hints в describe_api** — не в system prompt. Директор узнаёт о возможностях
+   верификации через `describe_api(domain='agents.history')`.
+5. **Удаление ToolResult.Classify** — парсинг текста для UI-цветов это говно
+   из TOOL_VISIBILITY. Тулзы возвращают текст, UI показывает как есть.
+
+**Реализация** (2026-12-26):
+- ✅ `AgentHistory.cs` — AgentMessage record (Id, Role, Content, Tool, Arguments,
+  Outcome, Timestamp, DurationMs, Tokens) + AgentHistory class (Capture под
+  ConversationGate, Statistics, Search, Read)
+- ✅ `AgentRef.cs` — live-обёртка: Identity (Id, Name, Role, State), History(),
+  Boss, Subordinates, Send, Kill, Spawn, Todos, SetTodo
+- ✅ `AgentsFacade.cs` — Spawn(parent), Get() → AgentRef?, ListAgents(), GetTodos()
+- ✅ `FacadeDocs.cs` — домен agents.history с примерами верификации
+- ✅ Удалён ToolResult.Classify/CssClass/Label/ToolResultStatus
+- ✅ MessageView.razor — убрана цветовая кодировка и авто-раскрытие
+- ✅ CSS — удалены .tool-ok/.tool-error/.tool-cancelled/.tool-timeout
+- ✅ Гвард явного parent-спавна (`AgentsFacade.Spawn`): родитель — живая сессия
+  и не выше вызывающего по иерархии. Иначе две дыры в §4.6: мёртвый/фиктивный id
+  (гвард иерархии молча пропускает несуществующую сессию — мягкость там для
+  гонки `_caller`, а не для произвольного parent) и менеджер, называющий
+  родителем директора, спавнит менеджера. `_caller`-путь (parent=null) не тронут.
+- ✅ Тесты: `AgentRefHistoryTests` (+22) — Capture (пары tool-вызов↔результат,
+  arguments, изоляция снапшота, компакция, статистика/поиск), AgentRef
+  (identity/Boss/Subordinates/Send/Todos/Spawn), ListAgents/GetTodos, гвард
+  parent; `FacadeDocsTests` (+1 — домен agents.history рендерится и несёт
+  ключевую поверхность). Core 1831/1831, Host 333/333.
+
+**Отложено**: workspace позиции на сервере (nice-to-have).
+
+**Статус**: реализовано, готово к тестированию на реальных сценариях.

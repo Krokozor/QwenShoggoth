@@ -107,7 +107,7 @@ public sealed class DescribeApiTool : ITool
 
     public sealed class Args
     {
-        [ToolParameter("Domain name: agents.")]
+        [ToolParameter("Domain name: agents or agents.history.")]
         public string Domain { get; set; } = FacadeDocs.AgentsDomain;
     }
 

@@ -40,6 +40,22 @@ public class FacadeDocsTests
     }
 
     [Fact]
+    public void Render_HistoryDomain_ReturnsVerificationHints()
+    {
+        // Волна 5: домен agents.history — рукописные hints верификации
+        // (describe_api(domain='agents.history')). Пиним, что домен рендерится
+        // и несёт ключевую поверхность (History/Arguments/Search/Statistics).
+        var docs = FacadeDocs.Render(FacadeDocs.AgentsHistoryDomain);
+
+        Assert.Contains("agent.History()", docs);
+        Assert.Contains("Arguments", docs);
+        Assert.Contains("Search", docs);
+        Assert.Contains("Statistics", docs);
+        // Компактный вариант тех же примеров (они уже компактные).
+        Assert.Equal(docs, FacadeDocs.RenderCompact(FacadeDocs.AgentsHistoryDomain));
+    }
+
+    [Fact]
     public void Render_IncludesVersionHeader()
     {
         var docs = FacadeDocs.Render(FacadeDocs.AgentsDomain);

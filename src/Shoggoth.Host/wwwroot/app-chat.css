@@ -397,20 +397,12 @@ h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); }
     overflow-y: auto;
 }
 
-/* TOOL_VISIBILITY волна 1: читаемые карточки тулз — статусы, действия,
-   cross-link'и, «развернуть» целиком. */
+/* TOOL_VISIBILITY волна 1: читаемые карточки тулз — действия, cross-link'и,
+   «развернуть» целиком. (Статус-кодировка убрана в волне 5 SCRIPT_BUNDLES:
+   тулз возвращает текст — UI показывает как есть, без парсинга «успех/фейл».) */
 
 /* «Развернуть»: снимаем ограничение высоты (кнопка под карточкой). */
 .tool-call pre.expanded { max-height: none; overflow-y: visible; }
-
-/* Провалы видны сразу: цвет summary + подсветка карточки (автораскрытие —
-   в разметке, open у details). */
-.tool-call.tool-error > summary { color: var(--err); }
-.tool-call.tool-error { background: rgba(224, 108, 108, 0.07); border-radius: 6px; }
-.tool-call.tool-cancelled > summary { color: var(--muted); }
-.tool-call.tool-cancelled { background: rgba(154, 160, 171, 0.07); border-radius: 6px; }
-.tool-call.tool-timeout > summary { color: var(--warn); }
-.tool-call.tool-timeout { background: rgba(224, 164, 76, 0.07); border-radius: 6px; }
 
 /* Shell — консольный вид вывода (темнее панели). */
 .tool-call.tool-shell pre { background: var(--bg); }
@@ -426,7 +418,7 @@ h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); }
 .tool-actions .btn-copy { margin-top: 0; }
 
 /* CHAT_VISUALS волна 2: вызов + результат на ОДНОЙ строке (.tool-row):
-   summary вызова, чип статуса результата, ссылки. Тело результата
+   summary вызова, чип «← результат», ссылки. Тело результата
    разворачивается под строкой (.tool-call-inline). */
 .tool-row {
     display: flex;
@@ -443,10 +435,6 @@ h3 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); }
     border-radius: 999px;
     cursor: pointer;
 }
-.tool-chip.tool-ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
-.tool-chip.tool-error { color: var(--err); border-color: color-mix(in srgb, var(--err) 45%, var(--border)); }
-.tool-chip.tool-cancelled { color: var(--muted); }
-.tool-chip.tool-timeout { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
 .tool-call-inline { margin: 2px 0 4px; }
 .tool-call-inline pre { max-height: 320px; overflow-y: auto; }
 

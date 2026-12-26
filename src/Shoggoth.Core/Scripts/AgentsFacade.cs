@@ -153,7 +153,7 @@ public sealed class AgentsFacade
         Lookup(idOrName) ?? throw new InvalidOperationException($"агент '{idOrName}' не найден");
 
     [ScriptApiDoc("Spawn an agent by profile; role hierarchy (director -> any, manager -> workers only) is enforced by the runtime. Returns a handle.")]
-    public async Task<AgentHandle> Spawn(SpawnSpec spec)
+    public async Task<AgentHandle> Spawn(SpawnSpec spec, AgentId? parent = null)
     {
         ArgumentNullException.ThrowIfNull(spec);
         RequireTool(ToolNames.SpawnAgent);
@@ -162,13 +162,35 @@ public sealed class AgentsFacade
             throw new InvalidOperationException("SpawnSpec.ProfileId обязателен");
         }
 
+        // Явный parent (AgentRef.Spawn / скрипт) должен быть живой сессией и не
+        // выше вызывающего по иерархии. Иначе две дыры в гварде §4.6: (1) мёртвый
+        // / фиктивный id — AgentSupervisor.Spawn молча пропускает иерархию для
+        // несуществующей сессии (мягкость там рассчитана на гонку _caller, а не на
+        // произвольный parent); (2) менеджер называет родителем директора и
+        // спавнит менеджера (CanSpawn(director, manager)=true). _caller-путь
+        // (parent=null) сохраняет прежнюю мягкость: сессия вызывающего могла
+        // умереть во время хода.
+        if (parent is { } parentId)
+        {
+            var parentSession = FindSession(parentId)
+                ?? throw new InvalidOperationException(
+                    $"родительский агент '{parentId.Value}' не найден — спавн с родителем требует живой сессии.");
+            if (_callerProfile is { } callerProfile
+                && parentSession.Profile.EffectiveRole > callerProfile.EffectiveRole)
+            {
+                throw new InvalidOperationException(
+                    $"нельзя указать родителем агента выше себя по иерархии (родитель: " +
+                    $"{parentSession.Profile.EffectiveRole}, ты: {callerProfile.EffectiveRole}).");
+            }
+        }
+
         var id = await _supervisor.SpawnAsync(
             spec.ProfileId,
             string.IsNullOrWhiteSpace(spec.Name) ? spec.ProfileId : spec.Name,
             spec.Persistent,
             Actor,
             spec.SlotPriority,
-            spawnedBy: _caller,
+            spawnedBy: parent ?? _caller,
             serverPreference: spec.Servers,
             firstMessage: spec.FirstMessage);
         return new AgentHandle(id);
@@ -238,15 +260,24 @@ public sealed class AgentsFacade
         return [.. _supervisor.Sessions.Select(Info).OrderBy(info => info.Name, StringComparer.Ordinal)];
     }
 
+    [ScriptApiDoc("List all live agents as AgentRef wrappers (wave 5: agent.History(), agent.Send(), etc.).")]
+    public IReadOnlyList<AgentRef> ListAgents()
+    {
+        RequireTool(ToolNames.ListAgents);
+        return [.. _supervisor.Sessions
+            .Select(session => new AgentRef(session, this))
+            .OrderBy(a => a.Name, StringComparer.Ordinal)];
+    }
+
     [ScriptApiDoc("Read one agent status; null - not found.")]
-    public AgentInfo? Get(AgentHandle agent)
+    public AgentRef? Get(AgentHandle agent)
     {
         RequireTool(ToolNames.AgentStatus);
-        return agent is null ? null : FindSession(agent.Id) is { } session ? Info(session) : null;
+        return agent is null ? null : FindSession(agent.Id) is { } session ? new AgentRef(session, this) : null;
     }
 
     [ScriptApiDoc("Read one agent status by id or name; null - not found.")]
-    public AgentInfo? Get(string agent)
+    public AgentRef? Get(string agent)
     {
         var handle = Lookup(agent);
         return handle is null ? null : Get(handle);
@@ -257,6 +288,38 @@ public sealed class AgentsFacade
     {
         RequireTool(ToolNames.ListAgents);
         return Lookup(idOrName);
+    }
+
+    [ScriptApiDoc("Read agent TODO list as strings (wave 5: for AgentRef.Todos()).")]
+    public IReadOnlyList<string> GetTodos(AgentId agentId)
+    {
+        // Без RequireTool: V1-тулзы только ПИШУТ todo (todo_write), read-паритета
+        // нет; чтение не мутация, а сама V2-поверхность роль-гейтится (ScriptAccess:
+        // директор/менеджер). Write-путь (SetTodo) политику соблюдает.
+        if (_todos is null)
+        {
+            return [];
+        }
+
+        var todoList = _todos.Get(agentId);
+        return todoList?.Items.Select(item => item.Content).ToList() ?? [];
+    }
+
+    /// <summary>
+    /// Снапшот истории агента с фиксацией «внимания» (волна 5, паритет с V1
+    /// read_agent): чтение чужой истории — таргетированное событие, пишем ребро
+    /// «читатель → прочитанный», чтобы граф /workspace нарисовал поток и
+    /// пропульсировал его (CHAT_STYLE_EDGES волна 4). Self-read и не-акторы
+    /// AgentLinkTracker игнорирует сам. Вызывается из <see cref="AgentRef.History"/>.
+    /// </summary>
+    internal AgentHistory CaptureHistory(AgentSession session)
+    {
+        if (_caller is { } caller)
+        {
+            _supervisor.Links.Record(caller.Value, session.Agent.Id.Value, DateTimeOffset.UtcNow);
+        }
+
+        return AgentHistory.Capture(session);
     }
 
     private static AgentInfo Info(AgentSession session) => new(
