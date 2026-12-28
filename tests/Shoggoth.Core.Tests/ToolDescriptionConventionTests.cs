@@ -15,7 +15,7 @@ namespace Shoggoth.Core.Tests;
 /// 2. в описаниях нет битых {{-фрагментов (незакрытых/пустых);
 /// 3. рендер всех [Tool]-тулз не оставляет плейсхолдеров и сохраняет валидный
 ///    JSON-схему;
-/// 4. рукописные схемы с плейсхолдерами (shell, pty_read) рендерятся в
+/// 4. схемы с плейсхолдерами (shell, pty_read, read_file, grep) рендерятся в
 ///    валидный JSON и при дефолтах, и при -1 («без лимита»).
 /// </summary>
 public class ToolDescriptionConventionTests
@@ -85,12 +85,41 @@ public class ToolDescriptionConventionTests
     }
 
     [Fact]
+    public void NoHandwrittenJsonSchemas_InToolSources()
+    {
+        // Единый стиль описаний (QP): схема тулзы строится из [Tool]/[ToolParameter]
+        // через ToolSchema.From. Рукописные JSON-схемы (ParametersJsonSchema = """{...}""")
+        // запрещены — иначе стиль «ручного JSON» размножается снова (инцидент: агенты
+        // брали некорректный пример и плодили manual-схемы). Динамические тулзы
+        // (MCP/Bundle/Script) схему не пишут руками и под правило не попадают.
+        var toolsDir = FindToolsDir();
+        Assert.NotNull(toolsDir);
+
+        foreach (var file in Directory.EnumerateFiles(toolsDir!, "*.cs", SearchOption.AllDirectories))
+        {
+            var text = File.ReadAllText(file);
+            Assert.DoesNotContain("ParametersJsonSchema = \"\"\"", text);
+        }
+    }
+
+    /// <summary>Каталог src/Shoggoth.Core/Tools от корня репозитория (из bin-каталога).</summary>
+    private static string? FindToolsDir()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Shoggoth.slnx")))
+        {
+            dir = dir.Parent;
+        }
+
+        return dir is null ? null : Path.Combine(dir.FullName, "src", "Shoggoth.Core", "Tools");
+    }
+
+    [Fact]
     public void AllToolClasses_HaveNestedArgs()
     {
         // [Tool] регистрируется через ToolSchema.From, который ТРЕБУЕТ вложенный
         // Args (иначе InvalidOperationException на регистрации — BundleStatusTool
-        // однажды уронил старт хоста на этом). Тулзы без [Tool] (рукописные
-        // Definition, как ShellTool/PtyReadTool) под правило не попадают.
+        // однажды уронил старт хоста на этом).
         foreach (var toolType in ToolTypes())
         {
             Assert.True(toolType.GetNestedType("Args") is not null,
@@ -124,7 +153,8 @@ public class ToolDescriptionConventionTests
     [Fact]
     public void HandwrittenSchemas_Rendered_ValidJson()
     {
-        // shell и pty_read — рукописные схемы с плейсхолдерами (не [Tool]).
+        // shell и pty_read — описания с плейсхолдерами ([ToolParameter]);
+        // рендер при дефолтах и при -1 («без лимита») остаётся валидным JSON.
         var defaults = new ToolLimitsOptions();
         var shell = new ShellTool(defaults, null!, null!).Definition;
         var pty = new PtyReadTool(null!, defaults).Definition;
@@ -166,8 +196,9 @@ public class ToolDescriptionConventionTests
     [Fact]
     public void HandwrittenTools_All_Rendered_NoPlaceholdersLeft_ValidSchema()
     {
-        // Рукописные определения (без [Tool]): рендер не оставляет плейсхолдеров
-        // и сохраняет валидный JSON. Сервисы не нужны — Definition их не трогает.
+        // Все файловые/shell-тулзы с плейсхолдерами: рендер не оставляет
+        // плейсхолдеров и сохраняет валидный JSON. Сервисы не нужны —
+        // Definition их не трогает.
         var limits = new ToolLimitsOptions();
         ITool[] tools =
         [

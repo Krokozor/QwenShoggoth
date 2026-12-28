@@ -14,17 +14,29 @@ namespace Shoggoth.Infrastructure.Storage;
 public sealed class JsonFileStore
 {
     /// <summary>Опции для одиночных документов (отступы — читаемость человеком).</summary>
-    public static readonly JsonSerializerOptions Options = Create(writeIndented: true);
+    public static readonly JsonSerializerOptions Options = CreateOptions(writeIndented: true);
 
     /// <summary>Опции для JSONL (компактно — одна запись на строку).</summary>
-    public static readonly JsonSerializerOptions CompactOptions = Create(writeIndented: false);
+    public static readonly JsonSerializerOptions CompactOptions = CreateOptions(writeIndented: false);
 
-    private static JsonSerializerOptions Create(bool writeIndented) => new()
+    /// <summary>Фабрика JSON-опций (единый snake_case-конвертер); переиспользуется
+    /// <see cref="JsonV2CardStore"/> (DRY-аудит 2026-12-28, п. 3).</summary>
+    internal static JsonSerializerOptions CreateOptions(
+        bool writeIndented, bool ignoreNulls = false, bool relaxedEscaping = false)
     {
-        WriteIndented = writeIndented,
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
-    };
+        var options = new JsonSerializerOptions
+        {
+            WriteIndented = writeIndented,
+            PropertyNameCaseInsensitive = true,
+            DefaultIgnoreCondition = ignoreNulls ? JsonIgnoreCondition.WhenWritingNull : JsonIgnoreCondition.Never,
+            Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
+        };
+        if (relaxedEscaping)
+        {
+            options.Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
+        }
+        return options;
+    }
 
     private readonly string _root;
     private readonly HashSet<string> _warnedCorrupt = new(StringComparer.Ordinal);
@@ -98,36 +110,10 @@ public sealed class JsonFileStore
         }
     }
 
-    private void ReportCorrupt(string path, JsonException ex)
-    {
-        if (!_warnedCorrupt.Add(path))
-        {
-            return; // уже предупредили — не спамим лог на повторных чтениях
-        }
+    private void ReportCorrupt(string path, JsonException ex) =>
+        CorruptReporter.ReportOnce(_warnedCorrupt, path, $"{path}: битый JSON ({ex.Message})", CorruptFile);
 
-        try
-        {
-            CorruptFile?.Invoke($"{path}: битый JSON ({ex.Message})");
-        }
-        catch
-        {
-            // хук логирования не должен ломать чтение
-        }
-    }
-
-    private static void QuarantineCorrupt(string path)
-    {
-        try
-        {
-            var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture);
-            File.Move(path, path + ".corrupt-" + stamp);
-        }
-        catch (IOException)
-        {
-            // файл занят (антивирус, другой процесс) — оставляем на месте;
-            // следующее чтение повторит попытку.
-        }
-    }
+    private static void QuarantineCorrupt(string path) => CorruptReporter.Quarantine(path);
 
     public void Write<T>(string relativePath, T value) where T : class
         => Write(relativePath, value, requireAtomicReplace: false);

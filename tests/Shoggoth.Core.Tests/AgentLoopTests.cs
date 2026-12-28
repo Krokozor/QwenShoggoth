@@ -735,7 +735,7 @@ public class AgentLoopTests
         registry.Register(new StageImageTool());
         var conversation = new List<ChatMessage>();
 
-        await CollectAsync(new AgentLoopRequest
+        var events = await CollectAsync(new AgentLoopRequest
         {
             Conversation = conversation,
             Llm = client,
@@ -743,6 +743,13 @@ public class AgentLoopTests
             Tools = [new ToolDefinition { Name = "stage", Description = "тест" }],
             Context = NewContextWithStaging(),
         });
+
+        // Картинка сразу на tool-результате (рендер в чате без ожидания
+        // инжекта) + событие инжекта для мгновенной перерисовки UI.
+        var toolResult = conversation.First(m => m.Role == ChatRole.Tool);
+        Assert.Single(toolResult.Attachments!);
+        Assert.Equal("/fake/screenshot.png", toolResult.Attachments![0].Path);
+        Assert.Contains(events, e => e is InjectedMessageEvent);
 
         // разговор: assistant(tool_call) + tool(результат) + USER(вложение) + assistant(текст)
         Assert.Equal(4, conversation.Count);

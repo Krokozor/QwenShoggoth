@@ -43,12 +43,7 @@ public class AgentSupervisorPersistenceTests : IDisposable
     {
         var supervisor = new AgentSupervisor(
             _tools, _events, _slots, _agentStore, compaction);
-        supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        supervisor.RegisterProfile(TestProfiles.Worker());
         return supervisor;
     }
 
@@ -391,12 +386,7 @@ public class AgentSupervisorPersistenceTests : IDisposable
         AgentSupervisor WithDirector()
         {
             var supervisor = CreateSupervisor();
-            supervisor.RegisterProfile(new AgentProfile
-            {
-                Id = "director",
-                Name = "Director",
-                SystemPrompt = "Ты — директор.",
-            });
+            supervisor.RegisterProfile(TestProfiles.Director());
             return supervisor;
         }
 
@@ -581,12 +571,7 @@ public class AgentSupervisorPersistenceTests : IDisposable
                 MinMessagesToCompact = 2,
                 KeepRatio = 0.3,
             });
-        supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        supervisor.RegisterProfile(TestProfiles.Worker());
         var id = supervisor.Spawn("worker", "Worker-1");
 
         _tools.Register(new LongEchoTool(new string('x', 300)));

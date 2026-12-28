@@ -44,9 +44,7 @@ public sealed class RoslynUnusedUsingsTool : ITool
         ToolContext context,
         CancellationToken cancellationToken = default)
     {
-        using var document = ToolArguments.Parse(argumentsJson);
-        var args = ToolBinding.Bind<Args>(document);
-        var (service, resolveError) = _target.Resolve(context);
+        var (args, service, resolveError) = _target.ResolveAndParse<Args>(argumentsJson, context);
         if (service is null)
         {
             return resolveError!;

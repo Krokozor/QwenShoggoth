@@ -18,6 +18,11 @@ namespace Shoggoth.Core.Tools.Files;
 /// .csproj с BOM не снимает его молча (шум в git-diff), UTF-16 не конвертируется
 /// в UTF-8.
 /// </summary>
+[Tool(
+    ToolNames.EditFile,
+    "Replace exact text in a file. old_string must match the file content exactly once " +
+    "(otherwise the error reports the match count - extend the context to make it unique). " +
+    "Line endings are tolerated: CRLF/LF/mixed all work. To create a new file use write_file.")]
 public sealed class EditFileTool : ITool
 {
     // Потолок размера файла для правки (аудит, OOM-защита): edit_file держит
@@ -31,16 +36,20 @@ public sealed class EditFileTool : ITool
 
     private long MaxEditBytes => _limits?.ReadFile.MaxFileBytes ?? DefaultLimits.MaxFileBytes;
 
-    public ToolDefinition Definition { get; } = new()
+    public ToolDefinition Definition { get; } = ToolSchema.From<EditFileTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.EditFile,
-        Description =
-            "Replace exact text in a file. old_string must match the file content exactly once " +
-            "(otherwise the error reports the match count - extend the context to make it unique). " +
-            "Line endings are tolerated: CRLF/LF/mixed all work. To create a new file use write_file.",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"path":{"type":"string","description":"File path"},"old_string":{"type":"string","description":"Exact text to replace (must match exactly once)"},"new_string":{"type":"string","description":"Replacement text"}},"required":["path","old_string","new_string"]}""",
-    };
+        [ToolParameter("File path", Required = true)]
+        public string Path { get; set; } = "";
+
+        [ToolParameter("Exact text to replace (must match exactly once)", Required = true)]
+        public string OldString { get; set; } = "";
+
+        [ToolParameter("Replacement text", Required = true)]
+        public string NewString { get; set; } = "";
+    }
 
     public async Task<string> ExecuteAsync(
         string argumentsJson,

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Shoggoth.Core.IO;
 using Shoggoth.Core.Serialization;
 using Shoggoth.Core.Slots;
+using Shoggoth.Infrastructure.Storage;
 
 namespace Shoggoth.Infrastructure.Config;
 
@@ -12,27 +13,11 @@ namespace Shoggoth.Infrastructure.Config;
 /// </summary>
 public static class ServerConfigStore
 {
-    public static IReadOnlyList<ServerEndpoint> Load(string path, Action<string>? warning = null)
-    {
-        if (!File.Exists(path))
-        {
-            return [];
-        }
-
-        try
-        {
-            var endpoints = JsonSerializer.Deserialize<List<ServerEndpoint>>(
-                File.ReadAllText(path), DomainJson.Options);
-            return endpoints ?? [];
-        }
-        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
-        {
-            // D-15 (волна 4): битый файл ИЛИ сбой IO — конфиг игнорируется, но
-            // старт хоста не роняем (раньше IOException пролетал наружу).
-            warning?.Invoke($"servers.json: {ex.Message} — конфиг игнорируется");
-            return [];
-        }
-    }
+    public static IReadOnlyList<ServerEndpoint> Load(string path, Action<string>? warning = null) =>
+        // D-15 (волна 4): битый файл ИЛИ сбой IO — конфиг игнорируется, но
+        // старт хоста не роняем (раньше IOException пролетал наружу).
+        JsonConfigStore.Load<List<ServerEndpoint>>(
+            path, "servers.json", () => [], warning, "конфиг игнорируется");
 
     public static void Save(string path, IReadOnlyList<ServerEndpoint> endpoints) =>
         AtomicFile.WriteAllText(path, JsonSerializer.Serialize(endpoints.Where(e => !e.GatewayManaged), DomainJson.Options));

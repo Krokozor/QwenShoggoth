@@ -319,6 +319,17 @@
                                         (компакций: @Node.Session.CompactionCount)
                                     </div>
                                 }
+                                @if (Node.Session is { } loopSession && loopSession.LoopGuardScore > 0)
+                                {
+                                    <div class="loopguard-banner"
+                                         title="Детектор лупов (LOOP_GUARD.md §3): штрафной счёт за повторяющиеся tool-вызовы и результаты. На пороге остановки ход отменяется и начальнику уходит доклад.">
+                                        ⚠ Луп-гард: счёт @loopSession.LoopGuardScore
+                                        @if (loopSession.LoopGuardLastDelta > 0)
+                                        {
+                                            <span>(+@loopSession.LoopGuardLastDelta)</span>
+                                        }
+                                    </div>
+                                }
                                 // Полный разговор (не урезанный снимок): ChatHistory
                                 // сам монтирует окно ~20 сообщений вокруг скролла,
                                 // старые подгружаются прокруткой вверх (волна D —
@@ -337,12 +348,15 @@
                                                  Editing="@(UiState.EditMessageId == msg.Id)"
                                                  EditContent="@UiState.EditContent"
                                                  EditReasoning="@UiState.EditReasoning"
+                                                 EditToolCalls="UiState.EditToolCalls"
                                                  CanEditHistory="CanEditHistory()"
                                                  ShowSignatures="ShowSignatures"
                                                  HideToolMessages="HideWorkspaceTools"
                                                  InlineToolResults="InlineToolResults"
                                                  OnEditReasoningInput="e => OnEditReasoningInput(e)"
                                                  OnEditContentInput="e => OnEditContentInput(e)"
+                                                 OnEditToolCallArgs="e => OnEditToolCallArgs(e)"
+                                                 OnToggleToolCallRemove="i => ToggleToolCallRemove(i)"
                                                  OnSaveEdit="() => SaveEdit()"
                                                  OnCancelEdit="() => CancelEdit()"
                                                  OnStartEdit="m => StartEdit(m)"
@@ -865,15 +879,38 @@
         ui.EditMessageId = message.Id;
         ui.EditContent = message.Content;
         ui.EditReasoning = message.Reasoning ?? "";
+        ui.EditToolCalls = message.ToolCalls.Count > 0
+            ? [.. message.ToolCalls.Select(c => new ToolCallEditState { ArgumentsJson = c.ArgumentsJson })]
+            : null;
     }
 
-    private void CancelEdit() => UiState.EditMessageId = null;
+    private void CancelEdit()
+    {
+        UiState.EditMessageId = null;
+        UiState.EditToolCalls = null;
+    }
 
     private void OnEditReasoningInput(ChangeEventArgs e) =>
         UiState.EditReasoning = e.Value?.ToString() ?? "";
 
     private void OnEditContentInput(ChangeEventArgs e) =>
         UiState.EditContent = e.Value?.ToString() ?? "";
+
+    private void OnEditToolCallArgs((int Index, string Value) edit)
+    {
+        if (UiState.EditToolCalls is { } calls && edit.Index >= 0 && edit.Index < calls.Count)
+        {
+            calls[edit.Index].ArgumentsJson = edit.Value;
+        }
+    }
+
+    private void ToggleToolCallRemove(int index)
+    {
+        if (UiState.EditToolCalls is { } calls && index >= 0 && index < calls.Count)
+        {
+            calls[index].Remove = !calls[index].Remove;
+        }
+    }
 
     private void SaveEdit()
     {
@@ -883,11 +920,31 @@
             return;
         }
 
-        var ok = Supervisor.EditMessage(new AgentId(Node.Id), id, ui.EditContent, ui.EditReasoning);
+        // Аргументы tool-вызовов — raw JSON, который уйдёт модели на следующем
+        // ходе: невалидный JSON сервер отклонил бы, поэтому проверяем до сейва
+        // (бэкенд валидирует повторно — атомарный отказ всей правки).
+        if (ui.EditToolCalls is { } calls)
+        {
+            for (var i = 0; i < calls.Count; i++)
+            {
+                if (!calls[i].Remove && !AgentHistorySurgery.IsValidToolArguments(calls[i].ArgumentsJson))
+                {
+                    ui.StatusText = $"Вызов №{i + 1}: аргументы — невалидный JSON, правка не сохранена";
+                    return;
+                }
+            }
+        }
+
+        IReadOnlyList<ToolCallEdit>? toolEdits = ui.EditToolCalls is { Count: > 0 } edited
+            ? [.. edited.Select((c, i) => new ToolCallEdit(i, c.Remove ? null : c.ArgumentsJson, c.Remove))]
+            : null;
+
+        var ok = Supervisor.EditMessage(new AgentId(Node.Id), id, ui.EditContent, ui.EditReasoning, toolEdits);
         ui.StatusText = ok
             ? "Сообщение обновлено"
-            : "Не удалось обновить: агент занят или сообщение не найдено";
+            : "Не удалось обновить: агент занят, сообщение не найдено или правка tool-вызова невалидна";
         ui.EditMessageId = null;
+        ui.EditToolCalls = null;
     }
 
     private void Rollback(ChatMessage message)
@@ -905,6 +962,7 @@
             _ => "Откат не выполнен",
         };
         ui.EditMessageId = null;
+        ui.EditToolCalls = null;
     }
 
     private async Task RerollAsync()

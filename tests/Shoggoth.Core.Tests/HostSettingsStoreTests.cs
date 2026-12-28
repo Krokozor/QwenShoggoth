@@ -10,8 +10,8 @@ namespace Shoggoth.Core.Tests;
 /// </summary>
 public class HostSettingsStoreTests : IDisposable
 {
-    private readonly string _root =
-        Path.Combine(Path.GetTempPath(), "shoggoth_hostset_" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly TempRoot _temp = new("shoggoth_hostset");
+    private string _root => _temp.Root;
 
     [Fact]
     public void Load_MissingFile_Defaults()
@@ -205,11 +205,5 @@ public class HostSettingsStoreTests : IDisposable
         Assert.True(options.SavePrompts);
     }
 
-    public void Dispose()
-    {
-        if (Directory.Exists(_root))
-        {
-            Directory.Delete(_root, true);
-        }
-    }
+    public void Dispose() => _temp.Dispose();
 }

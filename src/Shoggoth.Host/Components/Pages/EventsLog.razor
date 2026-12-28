@@ -52,7 +52,7 @@ else
                            показывает полный JSON (title — быстрый тултип). *@
                         <span class="payload-cell @(expandedPayloads.Contains(domainEvent.Seq) ? "payload-open" : "")"
                               title="@domainEvent.PayloadJson"
-                              @onclick="() => TogglePayload(domainEvent.Seq)">@Truncate(domainEvent.PayloadJson)</span>
+                              @onclick="() => TogglePayload(domainEvent.Seq)">@TextTruncate.Truncate(domainEvent.PayloadJson, 120)</span>
                         @if (expandedPayloads.Contains(domainEvent.Seq))
                         {
                             <pre class="payload-full">@domainEvent.PayloadJson</pre>
@@ -160,6 +160,4 @@ else
         }
     }
 
-    private static string Truncate(string text) =>
-        text.Length <= 120 ? text : text[..120] + "…";
 }

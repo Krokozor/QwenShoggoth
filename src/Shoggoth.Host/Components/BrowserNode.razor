@@ -30,7 +30,7 @@
                  @onclick="OpenClicked" />
             @if (_pageUrl is { Length: > 0 } url)
             {
-                <div class="ws-browser-status" title="@url">🌐 @Truncate(url)</div>
+                <div class="ws-browser-status" title="@url">🌐 @TextTruncate.Truncate(url, 60)</div>
             }
             <button class="btn btn-xs ws-browser-open" @onclick="OpenClicked">Открыть</button>
         </div>
@@ -143,8 +143,6 @@
         }
     }
 
-    private static string Truncate(string text) =>
-        text.Length <= 60 ? text : text[..60] + "…";
 
     public void Dispose()
     {

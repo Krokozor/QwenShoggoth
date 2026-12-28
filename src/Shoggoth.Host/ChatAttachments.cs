@@ -26,12 +26,12 @@ public static class ChatAttachments
         string mime,
         byte[] bytes)
     {
-        var name = string.IsNullOrWhiteSpace(fileName) ? FallbackName(mime) : fileName;
+        var name = NormalizeName(fileName, mime);
         var path = store.SaveUpload(agentId, name, bytes);
         return new ChatAttachment
         {
             Path = path,
-            Mime = string.IsNullOrWhiteSpace(mime) ? "application/octet-stream" : mime,
+            Mime = NormalizeMime(mime),
             SizeBytes = bytes.Length,
             Caption = name,
         };
@@ -49,11 +49,11 @@ public static class ChatAttachments
         string dataRelativePath,
         long sizeBytes)
     {
-        var name = string.IsNullOrWhiteSpace(fileName) ? FallbackName(mime) : fileName;
+        var name = NormalizeName(fileName, mime);
         return new ChatAttachment
         {
             Path = dataRelativePath,
-            Mime = string.IsNullOrWhiteSpace(mime) ? "application/octet-stream" : mime,
+            Mime = NormalizeMime(mime),
             SizeBytes = sizeBytes,
             Caption = name,
         };
@@ -100,6 +100,17 @@ public static class ChatAttachments
         var agentDir = Path.Combine(AgentFileNames.AgentsDir, agentId);
         return store.ResolveAgentPath(agentId, Path.GetRelativePath(agentDir, dataRelativePath));
     }
+
+    /// <summary>
+    /// Имя/MIME-фолбэки чипа вложения — единый путь двух способов создания
+    /// (байты и уже сохранённый файл), чтобы поведение не разъезжалось
+    /// (DRY-аудит 2026-12-26 §2.4).
+    /// </summary>
+    private static string NormalizeName(string? fileName, string? mime) =>
+        string.IsNullOrWhiteSpace(fileName) ? FallbackName(mime) : fileName;
+
+    private static string NormalizeMime(string? mime) =>
+        string.IsNullOrWhiteSpace(mime) ? "application/octet-stream" : mime;
 
     /// <summary>Имя вложения, когда источник имени не дал (Ctrl+V без имени).</summary>
     private static string FallbackName(string? mime)

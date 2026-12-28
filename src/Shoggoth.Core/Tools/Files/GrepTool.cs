@@ -10,6 +10,12 @@ namespace Shoggoth.Core.Tools.Files;
 /// При обрезке полный список совпадений сохраняется артефактом (attachment),
 /// если контекст его поддерживает, — данные не теряются, контекст не взрывается.
 /// </summary>
+[Tool(
+    ToolNames.Grep,
+    "Search file contents with a regex in the agent's working directory. Returns matching " +
+    "lines as path:line: text. include is a glob filter for files (*.cs, src/**/*.cs). " +
+    "{{grep_preview_policy}}. Searches contents only - there is no filename search, " +
+    "use shell for that.")]
 public sealed class GrepTool : ITool
 {
     private readonly ToolLimitsOptions _limits;
@@ -20,17 +26,17 @@ public sealed class GrepTool : ITool
     /// текущие значения настроек — ToolLimitTemplates).</summary>
     public ToolDefinition Definition => ToolLimitTemplates.Render(RawDefinition, _limits);
 
-    private static readonly ToolDefinition RawDefinition = new()
+    private static readonly ToolDefinition RawDefinition = ToolSchema.From<GrepTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.Grep,
-        Description =
-            "Search file contents with a regex in the agent's working directory. Returns matching " +
-            "lines as path:line: text. include is a glob filter for files (*.cs, src/**/*.cs). " +
-            "{{grep_preview_policy}}. Searches contents only - there is no filename search, " +
-            "use shell for that.",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"pattern":{"type":"string","description":"Regex pattern to search for"},"include":{"type":"string","description":"Glob filter for files, e.g. *.cs or src/**/*.cs"}},"required":["pattern"]}""",
-    };
+        [ToolParameter("Regex pattern to search for", Required = true)]
+        public string Pattern { get; set; } = "";
+
+        [ToolParameter("Glob filter for files, e.g. *.cs or src/**/*.cs")]
+        public string Include { get; set; } = "";
+    }
 
     public async Task<string> ExecuteAsync(
         string argumentsJson,

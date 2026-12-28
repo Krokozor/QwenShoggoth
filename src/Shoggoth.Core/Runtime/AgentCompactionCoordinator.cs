@@ -34,6 +34,16 @@ public sealed class AgentCompactionCoordinator
     internal const string UnknownSummary =
         "Исход отправки сводки на шлюз неизвестен. История сохранена, автоматический повтор отключён.";
 
+    /// <summary>
+    /// Потолок генерации суммаризации (QP ServiceCompletionClient.MaxTokens = 60000):
+    /// размышления о результате съедают десятки тысяч токенов. Прежние 2048 хватало
+    /// только на размышление — при высоком reasoning_effort модель упирала в max_tokens
+    /// до первого content-токена (finish=length), сводка приходила пустой, и компакция
+    /// молча становилась «сжимать нечего». Apply ещё режет по OutputLimit и контексту
+    /// сервера, так что завышение безопасно.
+    /// </summary>
+    internal const int CompactionMaxTokens = 60000;
+
     private readonly IAgentStore? _store;
     private readonly ModelProfiles? _modelProfiles;
     private readonly CompactionOptions? _compaction;
@@ -100,6 +110,36 @@ public sealed class AgentCompactionCoordinator
         CancellationToken cancellationToken,
         ILlmClient? turnClient = null) =>
         MaybeCompactWithOutcomeAsync(session, cancellationToken, turnClient);
+
+    /// <summary>
+    /// Публичная проверка бюджет-гарда (LOOP_GUARD.md §4): нужна ли компакция
+    /// сейчас. Вызывается пер-итерационным хуком, чтобы проактивно (до 400) выйти
+    /// из цикла и перезапустить его со сжатым разговором.
+    /// </summary>
+    public Task<bool> NeedsCompactionAsync(
+        AgentSession session,
+        CancellationToken cancellationToken,
+        ILlmClient? turnClient = null)
+    {
+        if (_store is null || _compaction is null)
+        {
+            return Task.FromResult(false);
+        }
+
+        ServerEndpoint? endpoint = null;
+        ILlmClient? client = null;
+        try
+        {
+            (endpoint, client) = ResolveForCompaction(session, turnClient);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ServerListUnavailableException)
+        {
+            // нет доступных endpoint'ов — деградируем к фиксированному порогу
+        }
+
+        return NeedsCompactionAsync(
+            session, session.ConversationSnapshot(), endpoint, client, cancellationToken);
+    }
 
     internal async Task<CompactionOutcome> MaybeCompactWithOutcomeAsync(
         AgentSession session, CancellationToken cancellationToken, ILlmClient? turnClient)
@@ -221,7 +261,11 @@ public sealed class AgentCompactionCoordinator
         int imageTokenEstimate,
         CancellationToken cancellationToken)
     {
-        var images = snapshot.Sum(message => message.Attachments?.Count ?? 0);
+        // Tool-вложения — UI-only копия (load_image), на wire не уходят: та же
+        // инклюзия, что у ContextCompactor.EstimateTokens (иначе двойной счёт
+        // картинки: копия на tool-результате + инжект user-сообщения).
+        var images = snapshot.Sum(message =>
+            message.Role != ChatRole.Tool ? message.Attachments?.Count ?? 0 : 0);
         if (client is ITokenCounter counter)
         {
             var exact = await counter.CountTokensAsync(
@@ -362,10 +406,15 @@ public sealed class AgentCompactionCoordinator
 
         // Превью стрима (паттерн QP CompactionPreview): сводка сегмента печатается
         // в UI по мере генерации; троттлинг, чтобы не топить circuit.
+        // Reasoning (reasoning_content) в превью НЕ идёт — это шум, — но пока модель
+        // думает и сводка ещё не началась, он виден в стадии: иначе UI выглядит
+        // зависшим (баг: при xhigh размышление съедало весь бюджет, превью минутами
+        // пустело, юзер не видел ни потока токенов, ни прогресса).
         var lastRaise = DateTime.MinValue;
-        void OnSummaryDelta(string? delta)
+        var summarizingStage = full ? "Суммаризация всего контекста" : "Суммаризация";
+        var contentStarted = false;
+        void RaiseThrottled()
         {
-            session.CompactionPreview = (session.CompactionPreview ?? "") + delta;
             var now = DateTime.UtcNow;
             if (now - lastRaise < CompactionPreviewThrottle)
             {
@@ -374,6 +423,29 @@ public sealed class AgentCompactionCoordinator
 
             lastRaise = now;
             _onCompactionChanged(session.Agent.Id);
+        }
+
+        void OnSummaryDelta(string? delta)
+        {
+            session.CompactionPreview = (session.CompactionPreview ?? "") + delta;
+            if (!contentStarted)
+            {
+                contentStarted = true;
+                session.CompactionStage = summarizingStage;
+            }
+
+            RaiseThrottled();
+        }
+
+        void OnReasoningChars(int chars)
+        {
+            if (contentStarted)
+            {
+                return; // сводка уже пишется — стадия размышления больше не актуальна.
+            }
+
+            session.CompactionStage = $"Размышление… (~{chars / 4} токенов)";
+            RaiseThrottled();
         }
 
         // Конвейер делает до двух LLM-вызовов: сводка сегмента, затем слияние
@@ -387,18 +459,29 @@ public sealed class AgentCompactionCoordinator
                 snapshot,
                 layers,
                 session.Profile.SystemPrompt,
-                (prompt, ct) =>
+                async (prompt, ct) =>
                 {
                     summarizeCall++;
                     if (summarizeCall == 1)
                     {
-                        return SummarizeAsync(session, prompt, ct, OnSummaryDelta, turnClient);
+                        var summary = await SummarizeAsync(
+                            session, prompt, ct, OnSummaryDelta, turnClient, OnReasoningChars);
+                        if (string.IsNullOrWhiteSpace(summary))
+                        {
+                            // Модель не выдала ни одного токена слоя (например,
+                            // размышление съело бюджет). Это провал, а не «сжимать
+                            // нечего» — иначе компакция молча становится no-op'ом.
+                            throw new InvalidOperationException(
+                                "Суммаризация сегмента вернула пустой ответ — слой памяти не записан.");
+                        }
+
+                        return summary;
                     }
 
                     session.CompactionStage = "Объединение слоёв";
                     session.CompactionPreview = null;
                     _onCompactionChanged(session.Agent.Id);
-                    return SummarizeAsync(session, prompt, ct, turnClient: turnClient);
+                    return await SummarizeAsync(session, prompt, ct, turnClient: turnClient);
                 },
                 _compaction,
                 full,
@@ -480,10 +563,46 @@ public sealed class AgentCompactionCoordinator
         string prompt,
         CancellationToken cancellationToken,
         Action<string?>? onDelta = null,
-        ILlmClient? turnClient = null)
+        ILlmClient? turnClient = null,
+        Action<int>? onReasoningChars = null)
     {
         var (endpoint, client) = ResolveForCompaction(session, turnClient);
         var model = string.IsNullOrWhiteSpace(endpoint.Model) ? null : endpoint.Model;
+        var profile = _modelProfiles?.Find(endpoint);
+
+        // Бюджет суммаризации должен ВЛЕЗТЬ в исполнителя: диспетчер (ExactRouting/
+        // шлюз) требует prompt + max_tokens <= контекст и max_tokens <= MaxOutput
+        // устройства / OutputLimit сервера, иначе ни один девайс не Fits и ход
+        // отклоняется. Два потолка:
+        //   • OutputLimit сервера — заявленный максимум вывода; когда не заявлен,
+        //     берём бюджет хода агента (он ГАРАНТИРОВАН влезает — ход им идёт);
+        //   • контекст минус промпт — промпт суммаризации транскрипт переменного
+        //     размера, оцениваем chars/4 (тем же счётом, что диспетчер:
+        //     TurnRequirements.From → EstimateTokens), с запасом на округление.
+        // Профиль (Apply ниже) режет дальше — это нижний этаж.
+        var maxTokens = CompactionMaxTokens;
+        if (endpoint.OutputLimit > 0)
+        {
+            maxTokens = Math.Min(maxTokens, endpoint.OutputLimit);
+        }
+        else
+        {
+            maxTokens = Math.Min(maxTokens,
+                session.SamplingOverride?.MaxTokens ?? session.Profile.Limits.MaxTokens);
+        }
+
+        var context = endpoint.ContextLimit;
+        if (profile is { ContextLimit: int profileContext } && profileContext > 0
+            && (context <= 0 || profileContext < context))
+        {
+            context = profileContext;
+        }
+
+        if (context > 0)
+        {
+            maxTokens = Math.Min(maxTokens, Math.Max(1, context - prompt.Length / 4 - 64));
+        }
+
         var request = new LlmRequest
         {
             IsCompaction = true,
@@ -491,18 +610,26 @@ public sealed class AgentCompactionCoordinator
             Model = model,
             ReasoningEffort = session.ReasoningEffortOverride,
             Temperature = session.Profile.Limits.Temperature,
-            MaxTokens = 2048,
+            MaxTokens = maxTokens,
         };
 
-        if (_modelProfiles?.Find(endpoint) is { } profile)
+        if (profile is not null)
             request = profile.Apply(request, endpoint, session.ReasoningEffortOverride);
         var text = new StringBuilder();
+        var reasoningChars = 0;
         await foreach (var chunk in client.StreamAsync(request, cancellationToken))
         {
             if (chunk.Kind == LlmChunkKind.ContentDelta)
             {
                 text.Append(chunk.Text);
                 onDelta?.Invoke(chunk.Text);
+            }
+            else if (chunk.Kind == LlmChunkKind.ReasoningDelta)
+            {
+                // Размышление в сводку не входит, но UI нужно знать, что модель
+                // жива: стадия показывает «Размышление… (~N токенов)».
+                reasoningChars += chunk.Text?.Length ?? 0;
+                onReasoningChars?.Invoke(reasoningChars);
             }
         }
 

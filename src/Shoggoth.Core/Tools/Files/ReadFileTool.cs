@@ -12,6 +12,13 @@ namespace Shoggoth.Core.Tools.Files;
 /// Исключение из автокаппинга AgentLoop: вывод тулзы — сам файл проекта, копия в
 /// attachment бессмысленна (урок QP: «безопасное чтение» уводило копию в артефакты).
 /// </summary>
+[Tool(
+    ToolNames.ReadFile,
+    "Read a text file (path relative to the agent's working directory, or absolute). " +
+    "Returns numbered lines. {{read_file_whole_policy}}. Pass offset/limit to read " +
+    "exactly what you need (e.g. offset=1 limit=200). {{read_file_line_policy}}; when " +
+    "truncated, the reply says which line to continue from. Binary files are refused. " +
+    "Use when you already know the file; to search file contents use grep.")]
 public sealed class ReadFileTool : ITool
 {
     private readonly ToolLimitsOptions _limits;
@@ -22,18 +29,20 @@ public sealed class ReadFileTool : ITool
     /// {{read_file_line_policy}} → текущие значения настроек — ToolLimitTemplates).</summary>
     public ToolDefinition Definition => ToolLimitTemplates.Render(RawDefinition, _limits);
 
-    private static readonly ToolDefinition RawDefinition = new()
+    private static readonly ToolDefinition RawDefinition = ToolSchema.From<ReadFileTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.ReadFile,
-        Description =
-            "Read a text file (path relative to the agent's working directory, or absolute). " +
-            "Returns numbered lines. {{read_file_whole_policy}}. Pass offset/limit to read " +
-            "exactly what you need (e.g. offset=1 limit=200). {{read_file_line_policy}}; when " +
-            "truncated, the reply says which line to continue from. Binary files are refused. " +
-            "Use when you already know the file; to search file contents use grep.",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"path":{"type":"string","description":"File path (relative to the agent's working directory, or absolute)"},"offset":{"type":"integer","description":"First line to read (1-based)"},"limit":{"type":"integer","description":"Maximum number of lines to read"}},"required":["path"]}""",
-    };
+        [ToolParameter("File path (relative to the agent's working directory, or absolute)", Required = true)]
+        public string Path { get; set; } = "";
+
+        [ToolParameter("First line to read (1-based)")]
+        public int Offset { get; set; }
+
+        [ToolParameter("Maximum number of lines to read")]
+        public int Limit { get; set; }
+    }
 
     public async Task<string> ExecuteAsync(
         string argumentsJson,

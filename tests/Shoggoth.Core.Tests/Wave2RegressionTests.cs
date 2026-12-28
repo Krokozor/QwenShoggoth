@@ -201,6 +201,127 @@ public class Wave2RegressionTests
         Assert.Equal(2, llm.Calls);
     }
 
+    [Fact]
+    public async Task OverflowRetry_LoopGuardHookSurvivesRequestRebuild()
+    {
+        // Регрессия (LOOP_GUARD.md §3-§4): RebuildRequestAfterCompaction обязан
+        // переприсоединять OnIterationEnd — иначе после перезахода на компакции
+        // гард лупов молча отваливался бы на остаток хода (персист истории,
+        // скоринг детектора и бюджет-гард исчезали бы бесследно).
+        //
+        // Скрипт: 1) overflow 400 → компакция + rebuild; 2) echo {} (итерация 1,
+        // baseline); 3) тот же echo {} (итерация 2: тот же вызов И тот же результат
+        // → детектор +2); 4) текст. Если хук потерялся после rebuild,
+        // LoopGuardScore остался бы 0.
+        var llm = new OverflowThenScriptLlmClient();
+        var registry = new InMemoryToolRegistry();
+        registry.Register(new EchoTool());
+        var root = Path.Combine(Path.GetTempPath(), "shoggoth_w2_" + Guid.NewGuid().ToString("N")[..8]);
+        var events = new FileEventLog(new JsonFileStore(root));
+        var slots = new SlotManager(
+            [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
+            _ => llm);
+        var supervisor = new AgentSupervisor(registry, events, slots);
+        supervisor.RegisterProfile(new AgentProfile { Id = "worker", Name = "Worker" });
+        var id = supervisor.Spawn("worker", "Воркер");
+
+        var outcome = await supervisor.RunTurnAsync(id);
+
+        Assert.Null(outcome.Error);
+        Assert.Equal("готово", outcome.FinalText);
+        Assert.Equal(4, llm.Calls); // overflow + две итерации тулзы + финальный текст
+        Assert.Equal(2, supervisor.GetSession(id).LoopGuardScore);
+    }
+
+    [Fact]
+    public async Task LoopGuard_ScoreRestoredFromHistory_NotRecountedFromZero()
+    {
+        // LOOP_GUARD.md §7: накопленный счёт восстанавливается из последнего
+        // assistant-сообщения (LoopGuardScore) — луп, переживший компакцию или
+        // рестарт хоста, не отсчитывает порог заново с нуля.
+        //
+        // Скрипт: в истории счёт 6; echo {} (итерация 1 — baseline, счёт остаётся
+        // 6); тот же echo {} (итерация 2: повтор вызова И результата → +2 → 8);
+        // текст. Без восстановления финальный счёт был бы 2 (только повтор
+        // итерации 2), с восстановлением — 8.
+        var llm = new ScriptedLlmClient();
+        llm.EnqueueToolCall("echo", "{}");
+        llm.EnqueueToolCall("echo", "{}");
+        llm.EnqueueText("готово");
+        var registry = new InMemoryToolRegistry();
+        registry.Register(new EchoTool());
+        var root = Path.Combine(Path.GetTempPath(), "shoggoth_w2_" + Guid.NewGuid().ToString("N")[..8]);
+        var events = new FileEventLog(new JsonFileStore(root));
+        var slots = new SlotManager(
+            [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
+            _ => llm);
+        var supervisor = new AgentSupervisor(registry, events, slots);
+        supervisor.RegisterProfile(new AgentProfile { Id = "worker", Name = "Worker" });
+        var id = supervisor.Spawn("worker", "Воркер");
+        supervisor.GetSession(id).Conversation.Add(new ChatMessage
+        {
+            Id = 999,
+            Role = ChatRole.Assistant,
+            Content = "предыдущий ход",
+            LoopGuardScore = 6,
+        });
+
+        var outcome = await supervisor.RunTurnAsync(id);
+
+        Assert.Null(outcome.Error);
+        Assert.Equal("готово", outcome.FinalText);
+        Assert.Equal(8, supervisor.GetSession(id).LoopGuardScore);
+    }
+
+    [Fact]
+    public async Task LoopGuard_Restore_UsesLatestScore_IncludingZero_AfterDecay()
+    {
+        // Регрессия (LOOP_GUARD.md §7): фильтр восстановления «score > 0»
+        // пропускал assistant-сообщения с нулевым счётом — после затухания
+        // штрафа (две чистые итерации → -1) следующий ход тащил устаревший
+        // положительный счёт из старой истории. Хук пишет счёт на КАЖДОЙ
+        // итерации, поэтому последнее сообщение всегда помнит текущую сумму.
+        //
+        // Скрипт: история — старый message (счёт 6) и новый (счёт 0, после
+        // затухания); ход: одна чистая итерация echo (baseline, повтора нет)
+        // + текст. С багом финальный счёт был бы 6 (устаревшее восстановление),
+        // с фиксом — 0.
+        var llm = new ScriptedLlmClient();
+        llm.EnqueueToolCall("echo", "{}");
+        llm.EnqueueText("готово");
+        var registry = new InMemoryToolRegistry();
+        registry.Register(new EchoTool());
+        var root = Path.Combine(Path.GetTempPath(), "shoggoth_w2_" + Guid.NewGuid().ToString("N")[..8]);
+        var events = new FileEventLog(new JsonFileStore(root));
+        var slots = new SlotManager(
+            [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
+            _ => llm);
+        var supervisor = new AgentSupervisor(registry, events, slots);
+        supervisor.RegisterProfile(new AgentProfile { Id = "worker", Name = "Worker" });
+        var id = supervisor.Spawn("worker", "Воркер");
+        var conversation = supervisor.GetSession(id).Conversation;
+        conversation.Add(new ChatMessage
+        {
+            Id = 999,
+            Role = ChatRole.Assistant,
+            Content = "предыдущий ход: луп",
+            LoopGuardScore = 6,
+        });
+        conversation.Add(new ChatMessage
+        {
+            Id = 998,
+            Role = ChatRole.Assistant,
+            Content = "луп отпущен, штраф затух до нуля",
+            LoopGuardScore = 0,
+        });
+
+        var outcome = await supervisor.RunTurnAsync(id);
+
+        Assert.Null(outcome.Error);
+        Assert.Equal("готово", outcome.FinalText);
+        Assert.Equal(0, supervisor.GetSession(id).LoopGuardScore);
+    }
+
     // ── P2-6: таймаут ожидания слота ─────────────────────────────────────
 
     [Fact]
@@ -482,6 +603,50 @@ public class Wave2RegressionTests
                 Kind = LlmChunkKind.Final,
                 FinishReason = "stop",
             };
+            await Task.CompletedTask;
+        }
+    }
+
+    /// <summary>Первый вызов — 400 «context length», дальше — скриптованная
+    /// последовательность: tool-вызов echo {}, тот же вызов, текст. Id вызовов
+    /// уникальны (детектор лупов хеширует имя+аргументы, не id).</summary>
+    private sealed class OverflowThenScriptLlmClient : ILlmClient
+    {
+        public int Calls { get; private set; }
+
+        public async IAsyncEnumerable<LlmChunk> StreamAsync(
+            LlmRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            if (Calls == 1)
+            {
+                throw new LlmHttpStatusException(
+                    400,
+                    "This model's maximum context length is 4096 tokens (context length exceeded)");
+            }
+
+            if (Calls is 2 or 3)
+            {
+                yield return new LlmChunk
+                {
+                    Kind = LlmChunkKind.ToolCallStart,
+                    ToolCallIndex = 0,
+                    ToolCallId = $"call_{Calls}",
+                    ToolCallName = "echo",
+                };
+                yield return new LlmChunk
+                {
+                    Kind = LlmChunkKind.ToolCallArguments,
+                    ToolCallIndex = 0,
+                    ArgumentsDelta = "{}",
+                };
+                yield return new LlmChunk { Kind = LlmChunkKind.Final, FinishReason = "tool_calls" };
+                yield break;
+            }
+
+            yield return new LlmChunk { Kind = LlmChunkKind.ContentDelta, Text = "готово" };
+            yield return new LlmChunk { Kind = LlmChunkKind.Final, FinishReason = "stop" };
             await Task.CompletedTask;
         }
     }

@@ -1,8 +1,20 @@
+using System.Text.Json;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Storage;
 
 namespace Shoggoth.Core.Runtime;
+
+/// <summary>
+/// Правка tool-вызова внутри assistant-сообщения (ручная чистка истории при
+/// зацикливании агента): новые аргументы и/или удаление вызова вместе с его
+/// tool-результатом.
+/// </summary>
+/// <param name="Index">Позиция вызова в <see cref="ChatMessage.ToolCalls"/>.</param>
+/// <param name="ArgumentsJson">Новый raw JSON аргументов; null — не менять.
+/// Пустая строка нормализуется в "{}".</param>
+/// <param name="Remove">Удалить вызов (и его tool-результат) из истории.</param>
+public sealed record ToolCallEdit(int Index, string? ArgumentsJson, bool Remove);
 
 /// <summary>
 /// Исход отката от сообщения (хирургия истории). UI показывает точную причину
@@ -71,11 +83,18 @@ public sealed class AgentHistorySurgery
     }
 
     /// <summary>
-    /// Правка сообщения (QP EditMessageWindow): человек правит контент и мысли.
-    /// Только когда агент не в ходе (иначе цикл мутирует разговор параллельно).
-    /// ID не переиспользуются (§16.16) — правка не трогает структуру.
+    /// Правка сообщения (QP EditMessageWindow): человек правит контент и мысли,
+    /// а также tool-вызовы (аргументы/удаление — ручная чистка истории при
+    /// зацикливании агента). Только когда агент не в ходе (иначе цикл мутирует
+    /// разговор параллельно). ID не переиспользуются (§16.16) — правка не
+    /// трогает структуру сообщений.
     /// </summary>
-    public bool EditMessage(AgentId agentId, int messageId, string content, string? reasoning)
+    /// <param name="toolEdits">Правки tool-вызовов (null/пусто — не трогать).
+    /// Валидируются атомарно: выход за границу списка или невалидный JSON
+    /// аргументов отклоняет всю правку (иначе часть вызовов обновилась бы,
+    /// часть нет).</param>
+    public bool EditMessage(AgentId agentId, int messageId, string content, string? reasoning,
+        IReadOnlyList<ToolCallEdit>? toolEdits = null)
     {
         var session = _findSession(agentId);
         if (session is null || session.Running)
@@ -91,11 +110,26 @@ public sealed class AgentHistorySurgery
                 return false;
             }
 
+            // Валидация tool-правок ДО мутаций (атомарность).
+            if (toolEdits is { Count: > 0 })
+            {
+                foreach (var edit in toolEdits)
+                {
+                    if (edit.Index < 0 || edit.Index >= message.ToolCalls.Count ||
+                        !IsValidToolArguments(edit.ArgumentsJson))
+                    {
+                        return false;
+                    }
+                }
+            }
+
             message.Content = content;
             message.Reasoning = string.IsNullOrWhiteSpace(reasoning) ? null : reasoning;
             message.Evidence = null;
             message.OutputReceipt = null;
             message.DurationMs = null;
+
+            ApplyToolEdits(session, message, toolEdits);
         }
 
         _store?.SaveHistory(agentId.Value, session.ConversationSnapshot());
@@ -108,6 +142,102 @@ public sealed class AgentHistorySurgery
         // перезагрузки страницы.
         _historyChanged?.Invoke(agentId);
         return true;
+    }
+
+    /// <summary>
+    /// Валиден ли raw JSON аргументов tool-вызова. Пусто/null — валидно (null —
+    /// «не менять», пустое нормализуется в "{}"). Невалидный JSON отклоняется:
+    /// сервер отверг бы запрос с такими аргументами на следующем ходе.
+    /// </summary>
+    public static bool IsValidToolArguments(string? argumentsJson)
+    {
+        if (string.IsNullOrWhiteSpace(argumentsJson))
+        {
+            return true;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(argumentsJson);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Применение tool-правок (вызовы уже провалидированы): замена аргументов
+    /// и удаление вызовов ВМЕСТЕ с их tool-результатами. Результат вызова
+    /// позиции i лежит в непрерывном блоке Tool после assistant-сообщения на
+    /// позиции owner+1+i (конвенция ToolMessagePair) — без удаления результата
+    /// в истории остались бы висячие tool-ответы, сервер отклонил бы запрос.
+    /// </summary>
+    private static void ApplyToolEdits(AgentSession session, ChatMessage message,
+        IReadOnlyList<ToolCallEdit>? toolEdits)
+    {
+        if (toolEdits is not { Count: > 0 })
+        {
+            return;
+        }
+
+        var removed = new HashSet<int>();
+        foreach (var edit in toolEdits)
+        {
+            if (edit.Remove)
+            {
+                removed.Add(edit.Index);
+                continue;
+            }
+
+            if (edit.ArgumentsJson is { } arguments)
+            {
+                var old = message.ToolCalls[edit.Index];
+                message.ToolCalls[edit.Index] = new ToolCall
+                {
+                    Id = old.Id,
+                    Name = old.Name,
+                    ArgumentsJson = string.IsNullOrWhiteSpace(arguments) ? "{}" : arguments,
+                };
+            }
+        }
+
+        if (removed.Count == 0)
+        {
+            return;
+        }
+
+        // Результаты удаляемых вызовов собираем ДО мутаций (индексы сдвинутся).
+        // Позиционная оценка (owner+1+i) сверяется с ToolCallId вызова: если
+        // конвенция ToolMessagePair нарушена (битая история после крах/ручной
+        // правки), удаляем только ТОЧНОЕ совпадение — чужой tool-ответ не трогаем.
+        var ownerIndex = session.Conversation.IndexOf(message);
+        var orphaned = new List<ChatMessage>();
+        foreach (var index in removed)
+        {
+            var callId = message.ToolCalls[index].Id;
+            var resultIndex = ownerIndex + 1 + index;
+            if (resultIndex < session.Conversation.Count &&
+                session.Conversation[resultIndex] is { Role: ChatRole.Tool } candidate &&
+                candidate.ToolCallId == callId)
+            {
+                orphaned.Add(candidate);
+            }
+        }
+
+        for (var i = message.ToolCalls.Count - 1; i >= 0; i--)
+        {
+            if (removed.Contains(i))
+            {
+                message.ToolCalls.RemoveAt(i);
+            }
+        }
+
+        foreach (var orphan in orphaned)
+        {
+            session.Conversation.Remove(orphan);
+        }
     }
 
     /// <summary>

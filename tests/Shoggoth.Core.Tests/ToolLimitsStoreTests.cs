@@ -10,22 +10,10 @@ namespace Shoggoth.Core.Tests;
 /// </summary>
 public class ToolLimitsStoreTests : IDisposable
 {
-    private readonly string _dir =
-        Path.Combine(Path.GetTempPath(), "shoggoth_toollimits_" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly TempRoot _temp = new("shoggoth_toollimits");
+    private string _dir => _temp.Root;
 
-    public ToolLimitsStoreTests() => Directory.CreateDirectory(_dir);
-
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(_dir, true);
-        }
-        catch (IOException)
-        {
-            // best-effort
-        }
-    }
+    public void Dispose() => _temp.Dispose();
 
     private string FilePath => Path.Combine(_dir, "tools.json");
 

@@ -35,12 +35,7 @@ public class SamplingOverrideTests : IDisposable
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => _llm);
         _supervisor = new AgentSupervisor(_tools, _events, slots, _agentStore);
-        _supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        _supervisor.RegisterProfile(TestProfiles.Worker());
     }
 
     [Fact]
@@ -104,12 +99,7 @@ public class SamplingOverrideTests : IDisposable
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => _llm);
         var supervisor2 = new AgentSupervisor(_tools, _events, slots, _agentStore);
-        supervisor2.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        supervisor2.RegisterProfile(TestProfiles.Worker());
         supervisor2.RestoreSessions();
 
         var restored = supervisor2.GetSession(id).SamplingOverride;

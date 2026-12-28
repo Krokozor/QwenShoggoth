@@ -110,6 +110,25 @@ public sealed class ChatMessage
     public string? Model { get; set; }
 
     /// <summary>
+    /// Штраф детектора лупов (LOOP_GUARD.md §3), начисленный этому assistant-
+    /// сообщению: +1 за повтор tool-вызова и/или tool-результата. Null / отсутствие
+    /// в старой истории = 0 баллов (не перебираем историю ради вычисления — KISS).
+    /// UI показывает красную плашку «+N» у кнопок сообщения.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? LoopGuardDelta { get; set; }
+
+    /// <summary>
+    /// Накопленный штраф детектора лупов (LOOP_GUARD.md §3) на момент этого
+    /// assistant-сообщения. Хранится рядом с дельтой, чтобы суммарный счёт
+    /// восстанавливался из последнего сообщения без перебора всей истории (после
+    /// рестарта сессия стартует с 0, а история помнит сумму). Null = старая
+    /// история / нет штрафа.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? LoopGuardScore { get; set; }
+
+    /// <summary>
     /// Вложения (MULTIMODAL волна 1): картинки, приложенные к сообщению. Null /
     /// пусто — текстовое сообщение (старая история читается как null, UI и
     /// клиент деградируют мягко). В history.jsonl хранится ссылкой (path/mime/

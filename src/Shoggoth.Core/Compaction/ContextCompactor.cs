@@ -114,7 +114,8 @@ public sealed class ContextCompactor
                 chars += call.Name.Length + call.ArgumentsJson.Length;
             }
 
-            if (message.Attachments is { Count: > 0 })
+            // Tool-вложения — UI-only копия (load_image), на wire не уходят.
+            if (message.Role != ChatRole.Tool && message.Attachments is { Count: > 0 })
             {
                 images += message.Attachments.Count;
             }

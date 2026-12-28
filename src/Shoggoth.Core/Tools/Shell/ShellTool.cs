@@ -20,6 +20,15 @@ namespace Shoggoth.Core.Tools.Shell;
 /// (DESIGN.md §2, безопасность — «вишенка на торте»). Позиция зафиксирована здесь,
 /// чтобы не потерялась.
 /// </summary>
+[Tool(
+    ToolNames.Shell,
+    "Run a shell command in the agent's working directory (cmd.exe /c by default; " +
+    "interpreter=powershell passes the command via EncodedCommand, so quoting and " +
+    "non-ASCII are safe). Returns exit code and output. With detach=true the command " +
+    "runs as a background process (server, game): output goes to a log file, " +
+    "the process survives the turn, and you are notified when it exits. " +
+    "Set is_build=true for builds and test runs so the host can serialize them. " +
+    "With action=list it lists the background processes you launched (pid, command, log).")]
 public sealed class ShellTool : ITool
 {
     private readonly ToolLimitsOptions _limits;
@@ -37,20 +46,32 @@ public sealed class ShellTool : ITool
     /// текущие значения настроек — ToolLimitTemplates).</summary>
     public ToolDefinition Definition => ToolLimitTemplates.Render(RawDefinition, _limits);
 
-    private static readonly ToolDefinition RawDefinition = new()
+    private static readonly ToolDefinition RawDefinition = ToolSchema.From<ShellTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.Shell,
-        Description =
-            "Run a shell command in the agent's working directory (cmd.exe /c by default; " +
-            "interpreter=powershell passes the command via EncodedCommand, so quoting and " +
-            "non-ASCII are safe). Returns exit code and output. With detach=true the command " +
-            "runs as a background process (server, game): output goes to a log file, " +
-            "the process survives the turn, and you are notified when it exits. " +
-            "Set is_build=true for builds and test runs so the host can serialize them. " +
-            "With action=list it lists the background processes you launched (pid, command, log).",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"command":{"type":"string","description":"Command to execute"},"timeout_seconds":{"type":"integer","description":"Timeout in seconds: {{shell_timeout_policy}}"},"interpreter":{"type":"string","enum":["cmd","powershell"],"description":"Interpreter: 'cmd' (default) or 'powershell'"},"success_exit_code":{"type":"integer","description":"Additional success exit code for a synchronous command (e.g. 1 for diff-like commands). Code 0 is always success."},"is_build":{"type":"boolean","description":"Mark a synchronous build or test run. Incompatible with detach=true."},"detach":{"type":"boolean","description":"Run as a background process (survives the turn; you are notified when it exits)"},"action":{"type":"string","enum":["run","list"],"description":"'run' (default) or 'list' (list your background processes)"}},"required":[]}""",
-    };
+        [ToolParameter("Command to execute")]
+        public string Command { get; set; } = "";
+
+        [ToolParameter("Timeout in seconds: {{shell_timeout_policy}}")]
+        public int TimeoutSeconds { get; set; }
+
+        [ToolParameter("Interpreter: 'cmd' (default) or 'powershell'", Enum = new[] { "cmd", "powershell" })]
+        public string Interpreter { get; set; } = "";
+
+        [ToolParameter("Additional success exit code for a synchronous command (e.g. 1 for diff-like commands). Code 0 is always success.")]
+        public int SuccessExitCode { get; set; }
+
+        [ToolParameter("Mark a synchronous build or test run. Incompatible with detach=true.")]
+        public bool IsBuild { get; set; }
+
+        [ToolParameter("Run as a background process (survives the turn; you are notified when it exits)")]
+        public bool Detach { get; set; }
+
+        [ToolParameter("'run' (default) or 'list' (list your background processes)", Enum = new[] { "run", "list" })]
+        public string Action { get; set; } = "";
+    }
 
     public async Task<string> ExecuteAsync(
         string argumentsJson,

@@ -1,7 +1,4 @@
-using System.Text.Json;
-using Shoggoth.Core.IO;
 using Shoggoth.Core.Mcp;
-using Shoggoth.Core.Serialization;
 using Shoggoth.Infrastructure.Storage;
 
 namespace Shoggoth.Infrastructure.Config;
@@ -17,32 +14,16 @@ public static class McpConfigStore
     /// <summary>Загрузить конфиг; отсутствующий/битый файл → дефолты McpConfig.</summary>
     public static McpConfig Load(string path, Action<string>? warning = null)
     {
-        if (!File.Exists(path))
-        {
-            return new McpConfig();
-        }
-
-        try
-        {
-            var config = JsonSerializer.Deserialize<McpConfig>(
-                File.ReadAllText(path), DomainJson.Options) ?? new McpConfig();
-            config.Options.Sanitize();
-            ValidateServers(config, warning);
-            return config;
-        }
-        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
-        {
-            var reason = ex is JsonException
-                ? "битый JSON"
-                : $"сбой чтения ({ex.GetType().Name})";
-            warning?.Invoke($"mcp.json: {reason} — дефолтный MCP-конфиг ({ex.Message})");
-            return new McpConfig();
-        }
+        var config = JsonConfigStore.Load(
+            path, "mcp.json", () => new McpConfig(), warning, "дефолтный MCP-конфиг");
+        config.Options.Sanitize();
+        ValidateServers(config, warning);
+        return config;
     }
 
     /// <summary>Сохранить (читаемый вид: отступы — файл правят и люди, и UI).</summary>
     public static void Save(string path, McpConfig config) =>
-        AtomicFile.WriteAllText(path, JsonSerializer.Serialize(config, JsonFileStore.Options));
+        JsonConfigStore.Save(path, config);
 
     /// <summary>
     /// Валидация записей: невалидные → пропуск с предупреждением (хост не падает

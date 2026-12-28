@@ -39,12 +39,7 @@ public class ShelfTests : IDisposable
         _supervisor = new AgentSupervisor(
             _tools, _events, slots, _agentStore,
             new CompactionOptions { MinMessagesToCompact = 4 });
-        _supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        _supervisor.RegisterProfile(TestProfiles.Worker());
         _supervisor.RegisterProfile(new AgentProfile
         {
             Id = "shelves",
@@ -203,12 +198,7 @@ public class ShelfTests : IDisposable
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => new ScriptedLlmClient());
         var restored = new AgentSupervisor(_tools, _events, slots, _agentStore);
-        restored.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        restored.RegisterProfile(TestProfiles.Worker());
         restored.RestoreSessions();
 
         Assert.Equal(["Browser"], restored.GetSession(id).ActiveShelves);
@@ -427,12 +417,7 @@ public class ShelfTests : IDisposable
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => new ScriptedLlmClient());
         var restored = new AgentSupervisor(_tools, _events, slots, _agentStore);
-        restored.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        restored.RegisterProfile(TestProfiles.Worker());
         restored.RestoreSessions();
 
         // QP: «flush pending при первом запросе после рестарта» — после рестарта

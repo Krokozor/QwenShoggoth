@@ -33,12 +33,7 @@ public class ManagementToolsTests : IDisposable
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => _llm);
         _supervisor = new AgentSupervisor(_registry, _events, _slots, _agentStore);
-        _supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        _supervisor.RegisterProfile(TestProfiles.Worker());
         ManagementTools.RegisterAll(
             _registry, _kanbanV2, _supervisor, new PinnedFilesService());
     }

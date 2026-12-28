@@ -33,12 +33,7 @@ public class TokenAndCancelTests : IDisposable
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => _llm);
         _supervisor = new AgentSupervisor(_tools, _events, slots);
-        _supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        _supervisor.RegisterProfile(TestProfiles.Worker());
     }
 
     [Fact]
@@ -80,12 +75,7 @@ public class TokenAndCancelTests : IDisposable
             [new ServerEndpoint { Id = "block", BaseUrl = "http://block/v1" }],
             _ => blocking);
         var supervisor = new AgentSupervisor(_tools, _events, slots);
-        supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        supervisor.RegisterProfile(TestProfiles.Worker());
 
         var id = supervisor.Spawn("worker", "W-1");
         var turn = supervisor.RunTurnAsync(id);

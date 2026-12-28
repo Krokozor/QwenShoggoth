@@ -370,12 +370,7 @@ public class RebuildGateTests : IDisposable
             _ => new ScriptedLlmClient());
         _supervisor = new AgentSupervisor(
             new InMemoryToolRegistry(), events, slots, new FileAgentStore(store));
-        _supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        _supervisor.RegisterProfile(TestProfiles.Worker());
     }
 
     [Fact]
@@ -488,12 +483,7 @@ public class RebuildServiceTests : IDisposable
             _ => new ScriptedLlmClient());
         _supervisor = new AgentSupervisor(
             new InMemoryToolRegistry(), events, slots, new FileAgentStore(store));
-        _supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        _supervisor.RegisterProfile(TestProfiles.Worker());
 
         _service = new RebuildService(_repo, _runDir, _runner, _supervisor);
         _service.TestRetryDelay = TimeSpan.Zero; // пауза ретрая — только в проде

@@ -1,7 +1,5 @@
 using System.Globalization;
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Shoggoth.Core.BoardV2;
 using Shoggoth.Core.IO;
 
@@ -15,29 +13,13 @@ namespace Shoggoth.Infrastructure.Storage;
 /// </summary>
 public sealed class JsonV2CardStore : IV2CardStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
-    };
+    private static readonly JsonSerializerOptions JsonOptions = JsonFileStore.CreateOptions(writeIndented: true);
 
-    private static readonly JsonSerializerOptions CompactOptions = new()
-    {
-        WriteIndented = false,
-        PropertyNameCaseInsensitive = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
-    };
+    private static readonly JsonSerializerOptions CompactOptions = JsonFileStore.CreateOptions(writeIndented: false, ignoreNulls: true);
 
     /// <summary>Файлы версий: один JSON на генерацию. Кириллица не экранируется —
     /// файл остаётся читаемым (UnsafeRelaxedJsonEscaping).</summary>
-    private static readonly JsonSerializerOptions VersionOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNameCaseInsensitive = true,
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-    };
+    private static readonly JsonSerializerOptions VersionOptions = JsonFileStore.CreateOptions(writeIndented: true, relaxedEscaping: true);
 
     private readonly string _root;
     private readonly List<int> _damagedIds = [];
@@ -178,36 +160,10 @@ public sealed class JsonV2CardStore : IV2CardStore
         }
     }
 
-    private void ReportCorrupt(string path, JsonException ex)
-    {
-        if (!_warnedCorrupt.Add(path))
-        {
-            return; // уже предупредили — не спамим лог на повторных чтениях
-        }
+    private void ReportCorrupt(string path, JsonException ex) =>
+        CorruptReporter.ReportOnce(_warnedCorrupt, path, $"{path}: битый JSON ({ex.Message})", CorruptFile);
 
-        try
-        {
-            CorruptFile?.Invoke($"{path}: битый JSON ({ex.Message})");
-        }
-        catch
-        {
-            // хук логирования не должен ломать чтение
-        }
-    }
-
-    private static void QuarantineCorrupt(string path)
-    {
-        try
-        {
-            var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture);
-            File.Move(path, path + ".corrupt-" + stamp);
-        }
-        catch (IOException)
-        {
-            // файл занят (антивирус, другой процесс) — оставляем на месте;
-            // следующее чтение повторит попытку.
-        }
-    }
+    private static void QuarantineCorrupt(string path) => CorruptReporter.Quarantine(path);
 
     public void SaveAssignments(IReadOnlyList<CardAssignment> assignments)
     {

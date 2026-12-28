@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Shoggoth.Core.IO;
 using Shoggoth.Core.Serialization;
+using Shoggoth.Infrastructure.Storage;
 
 namespace Shoggoth.Infrastructure.Config;
 
@@ -30,24 +31,10 @@ public static class ServerStateStore
 
     public static ServerStateFile Load(string path, Action<string>? warning = null)
     {
-        if (!File.Exists(path))
-        {
-            return new ServerStateFile();
-        }
-
-        try
-        {
-            var file = JsonSerializer.Deserialize<ServerStateFile>(
-                File.ReadAllText(path), DomainJson.Options);
-            file ??= new ServerStateFile();
-            file.States ??= new Dictionary<string, ServerState>(StringComparer.Ordinal);
-            return file;
-        }
-        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
-        {
-            warning?.Invoke($"server-states.json: {ex.Message} — состояния игнорируются");
-            return new ServerStateFile();
-        }
+        var file = JsonConfigStore.Load(
+            path, "server-states.json", () => new ServerStateFile(), warning, "состояния игнорируются");
+        file.States ??= new Dictionary<string, ServerState>(StringComparer.Ordinal);
+        return file;
     }
 
     /// <summary>Сохранить (читаемый вид: отступы — файл правят и люди, и UI).</summary>

@@ -35,14 +35,8 @@ public class RunClaimedTurnCharacterizationTests : IDisposable
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1", MaxParallel = 4 }],
             _ => _llm);
         _supervisor = new AgentSupervisor(_tools, _events, _slots, new FileAgentStore(_store));
-        _supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker", Name = "Worker", SystemPrompt = "Ты — исполнитель.",
-        });
-        _supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "director", Name = "Director", SystemPrompt = "Ты — директор.",
-        });
+        _supervisor.RegisterProfile(TestProfiles.Worker());
+        _supervisor.RegisterProfile(TestProfiles.Director());
     }
 
     public void Dispose()
@@ -95,10 +89,7 @@ public class RunClaimedTurnCharacterizationTests : IDisposable
             [new ServerEndpoint { Id = "block", BaseUrl = "http://block/v1" }],
             _ => new BlockingLlmClient());
         var supervisor = new AgentSupervisor(_tools, _events, slots);
-        supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker", Name = "Worker", SystemPrompt = "Ты — исполнитель.",
-        });
+        supervisor.RegisterProfile(TestProfiles.Worker());
         var id = supervisor.Spawn("worker", "W-1");
         var session = supervisor.GetSession(id);
         var turn = supervisor.RunTurnAsync(id);
@@ -125,10 +116,7 @@ public class RunClaimedTurnCharacterizationTests : IDisposable
             [new ServerEndpoint { Id = "slow", BaseUrl = "http://slow/v1" }],
             _ => new TimeoutLlmClient());
         var supervisor = new AgentSupervisor(_tools, _events, slots);
-        supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker", Name = "Worker", SystemPrompt = "Ты — исполнитель.",
-        });
+        supervisor.RegisterProfile(TestProfiles.Worker());
         var id = supervisor.Spawn("worker", "W-1");
 
         var outcome = await supervisor.RunTurnAsync(id);

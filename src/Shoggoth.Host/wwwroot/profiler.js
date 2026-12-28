@@ -456,8 +456,9 @@
     // ── отрисовка ────────────────────────────────────────────────────────────
 
     function cssVar(name, fallback) {
-        const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-        return v || fallback;
+        // Единая реализация — window.cssVar из workspace.js (грузится раньше,
+        // App.razor); DRY-аудит 2026-12-26 §2.4.
+        return window.cssVar(getComputedStyle(document.documentElement), name, fallback);
     }
 
     function sizeCanvases() {

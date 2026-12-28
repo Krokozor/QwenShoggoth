@@ -1124,7 +1124,10 @@ public sealed class AutoRoutingTests
         var slots = Setup(receiver);
         // +254: собранный промпт на ход включает индекс полок (~1020 символов),
         // бюджет считается по нему (SHELF_PROMPT), а не по запечённому «test».
-        slots.ModelProfiles.Save(slots.Endpoints.Single(), new() { ContextLimit = 5554 });
+        // +220: wait_for_answer (~220 токенов схема+описание) рекламируется всем
+        // агентам — промпт хода вырос, низ окна «влез / триггер сжатия» поднялся
+        // (budget-guard схем тулз не считает, верх не сдвинулся) — окно сузилось.
+        slots.ModelProfiles.Save(slots.Endpoints.Single(), new() { ContextLimit = 5774 });
         var root = Directory.CreateTempSubdirectory("shoggoth-supervisor");
         try
         {
@@ -1344,7 +1347,8 @@ public sealed class AutoRoutingTests
         Group(slots);
         slots.ModelProfiles.Save(slots.Endpoints.Single(e => e.Model == "b"),
             // +254: собранный промпт на ход включает индекс полок (~1020 символов).
-            new() { SubstitutionGroup = "fast", ContextLimit = 5554, Temperature = 0.73, MaxTokens = 4096 });
+            // +220: wait_for_answer (~220 токенов) раздувает оценку промпта у всех агентов.
+            new() { SubstitutionGroup = "fast", ContextLimit = 5774, Temperature = 0.73, MaxTokens = 4096 });
         var root = Directory.CreateTempSubdirectory("shoggoth-supervisor");
         try
         {

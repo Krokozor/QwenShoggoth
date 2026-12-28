@@ -8,6 +8,7 @@ using Shoggoth.Core.Chat;
 using Shoggoth.Core.Compaction;
 using Shoggoth.Core.Concurrency;
 using Shoggoth.Core.Events;
+using Shoggoth.Core.IO;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Mcp;
 using Shoggoth.Core.Notifications;
@@ -55,6 +56,15 @@ public sealed class AgentSession
     /// счётчик нельзя было захватить по значению/передать как ref.
     /// </summary>
     public int HistoryPersistedCount { get; set; }
+
+    /// <summary>
+    /// Текущий штрафной счёт детектора лупов (LOOP_GUARD.md §3). Мутируется
+    /// потоком хода в пер-итерационном хуке; UI читает для плашки на ноде.
+    /// </summary>
+    public int LoopGuardScore { get; set; }
+
+    /// <summary>Последняя прибавка счёта детектора лупов (для плашки «+delta»).</summary>
+    public int LoopGuardLastDelta { get; set; }
 
     public Queue<InboxMessage> Inbox { get; } = new();
 
@@ -262,6 +272,22 @@ public sealed class AgentSession
 
     /// <summary>Число успешных компакций за жизнь сессии.</summary>
     public int CompactionCount { get; set; }
+
+    /// <summary>
+    /// wait_for_answer: подчинённый, чей ответ/ошибка/убийство должен разбудить
+    /// эту сессию. Null — не ждём никого. Персистится в state.json; очищается
+    /// на старте следующего хода (любой wake — «ожидание разрешено», даже
+    /// постороннее сообщение). Слот при этом НЕ удерживается: терминальный
+    /// вызов завершает ход и finally освобождает аренду.
+    /// </summary>
+    public AgentId? WaitingForAgentId { get; set; }
+
+    /// <summary>Момент истечения wait_for_answer (таймаут → синтетический wake).</summary>
+    public DateTimeOffset? WaitExpiresAt { get; set; }
+
+    /// <summary>Генерация ожидания: инкремент при установке/снятии, чтобы
+    /// устаревший таймаут не разбудил уже разрешённое ожидание.</summary>
+    internal long WaitGeneration;
 }
 
 /// <summary>
@@ -496,7 +522,7 @@ public sealed class AgentSupervisor
         _finalTextRouter = new FinalTextRouter(
             FindSession, () => Sessions, events, _inbox, Wake, Links, () => Attention);
 
-        _router = new TerminalRouter(_inbox, events);
+        _router = new TerminalRouter(_inbox, events, FindSession, () => Sessions, ScheduleWaitTimeout);
     }
 
     /// <summary>
@@ -893,6 +919,10 @@ public sealed class AgentSupervisor
         }
 
         _sessions.TryRemove(id, out _);
+
+        // wait_for_answer: ожидание убитой цели должно разрешаться сразу,
+        // а не висеть до таймаута.
+        NotifyWaiters(id, $"[рантайм] Агент «{session.Agent.Name}» ({id.Value}), которого вы ждали через wait_for_answer, убит. Ожидание завершено — решите, что делать дальше.");
 
         // Директор убит — сбрасываем и переизбираем (волна 2, P1-2; лок W3-7):
         // иначе DirectorId висит на мёртвой сессии — сироты не к кому реаттачить,
@@ -1314,6 +1344,76 @@ public sealed class AgentSupervisor
     public void Wake(AgentId id) => _wakeQueue.Writer.TryWrite(id);
 
     /// <summary>
+    /// Таймаут wait_for_answer: фоновый Task.Delay до истечения ожидания.
+    /// Если ожидание ещё актуально (та же генерация, тот же target, не истекло
+    /// раньше — ход уже стартовал и очистил ожидание), кладём в inbox
+    /// синтетическое runtime-сообщение и будим агента. Отмена хоста не
+    /// обрабатывается: задача fire-and-forget, её исключение не роняет процесс.
+    /// </summary>
+    private void ScheduleWaitTimeout(AgentSession session, long generation, DateTimeOffset expiresAt)
+    {
+        var delay = expiresAt - DateTimeOffset.UtcNow;
+        if (delay <= TimeSpan.Zero)
+            return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delay);
+                lock (session)
+                {
+                    if (session.WaitGeneration != generation
+                        || session.WaitingForAgentId is null
+                        || session.WaitExpiresAt is not { } expiry
+                        || expiry > DateTimeOffset.UtcNow)
+                        return;
+                    session.WaitingForAgentId = null;
+                    session.WaitExpiresAt = null;
+                    session.WaitGeneration++;
+                }
+                _inbox.EnqueueToAgent(
+                    session.Agent.Id,
+                    new InboxMessage(
+                        "[рантайм] Таймаут wait_for_answer истёк: подчинённый не ответил за отведённое время. " +
+                        "Проверь его статус (agent_status) и реши: разбуди, убей или отчитайся начальству.",
+                        Actors.Runtime, DateTimeOffset.UtcNow));
+            }
+            catch
+            {
+                // Таймаут — best-effort: сбой не должен ронять процесс.
+            }
+        });
+    }
+
+    /// <summary>
+    /// Разбудить всех, кто ждёт <paramref name="target"/> (wait_for_answer):
+    /// цель убита или упала — ожидание должно разрешаться, а не висеть
+    /// до таймаута. Все ожидающие, включая спавнера: в пути ошибки он
+    /// дополнительно получает детальный доклад (NotifySpawnerOfFailure),
+    /// а в пути убийства это уведомление — единственное (убийство —
+    /// осознанное действие человека, доклад об «отказе» не шлётся).
+    /// </summary>
+    /// <param name="skip">Агент, которого НЕ уведомлять (например, прямой
+    /// спавнер цели в пути успеха: отчёт уже уходит ему через FinalTextRouter,
+    /// повторное уведомление было бы дублём).</param>
+    private void NotifyWaiters(AgentId target, string message, AgentId? skip = null)
+    {
+        foreach (var waiter in Sessions.ToArray())
+        {
+            if (waiter.WaitingForAgentId != target || waiter.Agent.Id == target
+                || (skip is { } skipped && waiter.Agent.Id == skipped))
+                continue;
+            lock (waiter)
+            {
+                waiter.WaitingForAgentId = null;
+                waiter.WaitExpiresAt = null;
+                waiter.WaitGeneration++;
+            }
+            _inbox.EnqueueToAgent(waiter.Agent.Id, new InboxMessage(message, Actors.Runtime, DateTimeOffset.UtcNow));
+        }
+    }
+
+    /// <summary>
     /// Wake-цикл: потребляет очередь пробуждений, крутит агентов до простоя.
     /// Каждое пробуждение — независимая задача; сериализация на агента — через
     /// _turnGates. Параллелизм между агентами не ограничен (ограничит SlotManager).
@@ -1455,6 +1555,11 @@ public sealed class AgentSupervisor
                 return new TurnOutcome { Canceled = true };
             }
 
+            // wait_for_answer разрешено: любой wake (отчёт цели, чужое сообщение,
+            // человек) — ожидание снято, иначе таймаут будил бы уже идущий ход.
+            session.WaitingForAgentId = null;
+            session.WaitExpiresAt = null;
+            session.WaitGeneration++;
             session.Agent.State = AgentState.Running;
             trace = new TurnRecorder(id.Value);
         }
@@ -1462,6 +1567,35 @@ public sealed class AgentSupervisor
         // Настройки выбора и повторов действуют со следующего хода (DESIGN §16.1).
         // Сам список серверов перечитываем при каждой попытке аренды.
         var retryPolicy = _hostOptions?.SnapshotRetryPolicy() ?? RetryPolicySnapshot.Default;
+
+        // Детектор лупов на этот ход (LOOP_GUARD.md §3): пороги — снапшот настроек,
+        // смена в UI действует со следующего хода.
+        var loopDetector = new LoopDetector(
+            _hostOptions?.LoopGuardWarnThreshold ?? 5,
+            _hostOptions?.LoopGuardStopThreshold ?? 10);
+
+        // Восстановление счёта из истории (LOOP_GUARD.md §7): последнее assistant-
+        // сообщение с LoopGuardScore — накопленный штраф до компакции/рестарта;
+        // без этого луп, переживший рестарт, отсчитывал бы порог заново. Берём
+        // любое записанное значение, включая 0: хук пишет счёт на каждой итерации,
+        // и если штраф затух до нуля — последнее сообщение хранит именно 0,
+        // а фильтр «> 0» протащил бы устаревший положительный счёт из-за затухания.
+        // Null (старая история) пропускается. Клампим ниже stop-порога: иначе
+        // первая же итерация нового хода получила Stop независимо от того,
+        // повторяется ли луп.
+        var historySnapshot = session.ConversationSnapshot();
+        for (var i = historySnapshot.Count - 1; i >= 0; i--)
+        {
+            var m = historySnapshot[i];
+            if (m.Role == ChatRole.Assistant && m.LoopGuardScore is int score)
+            {
+                loopDetector.Restore(Math.Min(score, loopDetector.StopThreshold - 1));
+                break;
+            }
+        }
+
+        session.LoopGuardScore = loopDetector.Score;
+        session.LoopGuardLastDelta = 0;
         var strategy = CompactionStrategies.Normalize(_hostOptions?.CompactionStrategy)
             == CompactionStrategies.FirstWithoutCompaction
                 ? SlotManager.CompactionStrategy.FirstWithoutCompaction
@@ -1558,6 +1692,12 @@ public sealed class AgentSupervisor
             turnLease = await _leases.AcquireWithRetryAsync(
                 session, requirements, strategy, retryPolicy, linkedCts.Token);
 
+            // Дренаж перед первой отправкой (инбокс «копится до отправки»): сообщения,
+            // пришедшие пока агент ждал серверный слот, сливаются в разговор ДО первого
+            // запроса на сервер. Пока агент генерирует, работает mid-turn инъекция на
+            // границах итераций (отменить запрос и ре-рендерить нельзя).
+            _inbox.DrainInbox(session, PersistHistory);
+
             // TOOL_SHELVES (issue #133) + #121: смена сервера при аренде снимает
             // staged-полки, а директор/юзер мог сменить корень проекта. Части промпта
             // собраны ДО аренды — если полки или корень изменились, пересобираем
@@ -1601,6 +1741,19 @@ public sealed class AgentSupervisor
             request.OnEmptyRetry = trace.EmptyRetried;
             request.OnToolMeasured = trace.ToolFinished;
 
+            // Пер-итерационный хук защиты от лупов (LOOP_GUARD.md §3-§4): append
+            // истории, скоринг детектора, эскалация (предупреждение/остановка).
+            // Присоединяется к запросу при создании И после каждой пересборки на
+            // компакции (RebuildRequestAfterCompaction) — иначе после перезахода
+            // гард молча отваливался бы на остаток хода.
+            void AttachIterationHook()
+            {
+                request.OnIterationEnd = (snapshot, ct) =>
+                    OnIterationEndAsync(session, snapshot, loopDetector, migrator, linkedCts);
+            }
+
+            AttachIterationHook();
+
             // После принудительной компакции разговор и слои памяти меняются —
             // запрос пересобираем: собранный промпт производный (SHELF_PROMPT),
             // старый request нес бы до-компакционный промпт без слоёв. Компакция
@@ -1619,12 +1772,26 @@ public sealed class AgentSupervisor
                     RefreshPromptParts);
                 request.OnEmptyRetry = trace.EmptyRetried;
                 request.OnToolMeasured = trace.ToolFinished;
+                AttachIterationHook();
+            }
+
+            // Единый диспетчер «выйти из цикла и перезайти» (генерализованный
+            // overflow-retry): принудительная компакция + rebuild запроса; цикл
+            // перезапускается со свежим request на следующем витке while.
+            async Task RestartTurnAsync()
+            {
+                await _compactionCoordinator.ForceCompactAsync(session, linkedCts.Token, migrator);
+                RebuildRequestAfterCompaction();
             }
 
             // Overflow-retry строго один (DESIGN §16.1, волна 2, P2-5): 400 с
             // сигнатурой переполнения контекста → принудительная компакция →
             // повтор цикла. Флаг исключает зацикливание.
             var overflowRetried = false;
+
+            // Проактивный бюджет-гард (LOOP_GUARD.md §4) тоже строго один на ход:
+            // компакция уже выполнена, повторный триггер означал бы зацикливание.
+            var budgetRetried = false;
 
             // Политика ретраев хода (issue #48, config/settings.json): ошибки
             // сервера (5xx) и ожидание слота (SlotWaitTimeoutException) — пауза
@@ -1704,10 +1871,25 @@ public sealed class AgentSupervisor
                     overflowRetried = true;
                     // Компакция идёт на слоте хода (клиент хода держит слот —
                     // отдельный клиент встал бы в очередь за ним до таймаута).
-                    await _compactionCoordinator.ForceCompactAsync(
-                        session, linkedCts.Token, migrator);
-                    RebuildRequestAfterCompaction();
+                    await RestartTurnAsync();
                     trace.OverflowRetried();
+                }
+                catch (TurnRestartException ex) when (ex.Reason == TurnRestartReason.BudgetExceeded
+                    && !budgetRetried)
+                {
+                    // Проактивный бюджет-гард (LOOP_GUARD.md §4): тот же диспетчер
+                    // «выйти и перезайти», что и у overflow-retry.
+                    budgetRetried = true;
+                    await RestartTurnAsync();
+                }
+                catch (TurnRestartException)
+                {
+                    // Бюджет-гард сработал повторно ПОСЛЕ компакции — компакция не
+                    // освободила достаточно контекста (например, system-промпт или
+                    // закреплённые сообщения сами не помещаются). Повтор бессмыслен
+                    // (зациклит ход) — честная ошибка вместо внутреннего сообщения
+                    // «перезапуск хода: BudgetExceeded».
+                    outcome.Error = "контекст не помещается даже после компакции";
                 }
                 catch (Exception ex) when (TurnRetryPolicy.IsRetryable(ex, migrator.CurrentLease.Endpoint)
                     && migrator.Retries.CanRetry
@@ -1878,6 +2060,24 @@ public sealed class AgentSupervisor
                 && !killed)
             {
                 NotifySpawnerOfFailure(session, outcome);
+                // wait_for_answer: ожидающие (не только спавнер) должны узнать
+                // об ошибке цели, а не висеть до таймаута.
+                NotifyWaiters(id, $"[рантайм] Агент «{session.Agent.Name}» ({id.Value}), которого вы ждали через wait_for_answer, завершился с ошибкой: {outcome.Error}. Ожидание завершено — проверьте статус и решите, что делать дальше.");
+            }
+            else if (outcome.Error is null
+                && !outcome.Canceled
+                && !killed)
+            {
+                // wait_for_answer: ожидающие должны узнать и об УСПЕШНОМ завершении
+                // цели (DESIGN §4.3: «wake — при отчёте цели»). Отчёт уходит прямому
+                // спавнеру через FinalTextRouter, поэтому непрямой ожидающий (ждёт
+                // потомка через цепочку, не прямой спавнер) висел бы до таймаута —
+                // будим его. Прямого спавнера пропускаем ТОЛЬКО когда есть финальный
+                // текст (отчёт уже у него); без финального текста (терминальная тулза)
+                // отчёта спавнер не получил — уведомляем и его тоже.
+                NotifyWaiters(id,
+                    $"[рантайм] Агент «{session.Agent.Name}» ({id.Value}), которого вы ждали через wait_for_answer, завершил ход. Ожидание завершено — проверьте статус/историю и решите, что делать дальше.",
+                    skip: string.IsNullOrWhiteSpace(outcome.FinalText) ? null : session.Agent.SpawnedBy);
             }
 
             outcome.Duration = stopwatch.Elapsed;
@@ -1957,7 +2157,85 @@ public sealed class AgentSupervisor
         session.HistoryPersistedCount = snapshot.Count;
     }
 
+    /// <summary>
+    /// Пер-итерационный хук защиты от лупов (LOOP_GUARD.md §3-§4): append истории
+    /// (крах посреди серии теряет максимум последнюю итерацию), скоринг детектора
+    /// лупов (два канала: запрос=tool-вызов, ответ=tool-результат) и эскалация —
+    /// предупреждение в разговор на warn-пороге, отмена хода + доклад спавнеру на
+    /// stop-пороге. Зовётся из AgentLoop на границе итераций.
+    /// </summary>
+    private async Task OnIterationEndAsync(
+        AgentSession session,
+        LoopIterationSnapshot snapshot,
+        LoopDetector detector,
+        ILlmClient? turnClient,
+        CancellationTokenSource linkedCts)
+    {
+        // 1. Скоринг детектора: два независимых канала. Дельта пришивается к
+        // assistant-сообщению этой итерации (persistится в history.jsonl) ДО append'а.
+        var callsHash = snapshot.Calls.Count == 0
+            ? null
+            : string.Join("|", snapshot.Calls.Select(c => c.Name + ":" + c.ArgumentsJson));
+        var resultsHash = snapshot.Outcomes.Count == 0
+            ? null
+            : string.Join("|", snapshot.Outcomes.Select(o => o.Name + ":" + o.Result));
+        var before = detector.Score;
+        detector.Observe(callsHash, resultsHash);
+        var delta = detector.Score - before;
+        session.LoopGuardScore = detector.Score;
+        session.LoopGuardLastDelta = delta;
+        if (snapshot.Assistant is { } assistant)
+        {
+            if (delta != 0)
+            {
+                assistant.LoopGuardDelta = delta;
+            }
 
+            // Накопленный счёт пишем всегда (даже при delta=0), чтобы сумма
+            // восстанавливалась из последнего сообщения без перебора истории.
+            assistant.LoopGuardScore = detector.Score;
+        }
+
+        // 2. Append истории: крах-устойчивость длинных серий. Без стора (тесты/
+        // прямой запуск цикла) персиста нет — хук не роняет ход.
+        if (_store is not null)
+        {
+            PersistHistory(session);
+        }
+
+        // 3. Бюджет-гард (LOOP_GUARD.md §4): проактивный выход из цикла при
+        // переполнении контекста — до 400, на границе итерации. Диспетчер
+        // супервайзера ловит исключение, компактит и перезапускает цикл.
+        if (_compactionCoordinator is not null
+            && await _compactionCoordinator.NeedsCompactionAsync(session, linkedCts.Token, turnClient))
+        {
+            throw new TurnRestartException(TurnRestartReason.BudgetExceeded);
+        }
+
+        // 4. Эскалация.
+        switch (detector.Action)
+        {
+            case LoopDetectorAction.Warn:
+                var tool = snapshot.Calls.Count > 0 ? snapshot.Calls[0].Name : "инструмент";
+                _inbox.EnqueueToAgent(session.Agent.Id, new InboxMessage(
+                    $"[loop guard] Ты {detector.Score} раз подряд делаешь одно и то же ({tool}). " +
+                    "Смени подход или заверши ход отчётом.",
+                    Actors.Runtime, DateTimeOffset.UtcNow));
+                break;
+
+            case LoopDetectorAction.Stop:
+                if (session.Agent.SpawnedBy is { } spawner)
+                {
+                    _inbox.Send(spawner,
+                        $"[loop guard] Агент «{session.Agent.Name}» ({session.Agent.Id.Value}) вероятно ушёл в луп " +
+                        $"(счёт {detector.Score}): повторяются одинаковые вызовы и результаты. Ход отменён — проверь задачу.",
+                        Actors.Runtime, wake: true);
+                }
+
+                linkedCts.Cancel();
+                break;
+        }
+    }
 
     /// <summary>
     /// Уведомление спавнера об отказе хода (FAILURE_NOTIFICATION): детерминированная
@@ -1996,7 +2274,7 @@ public sealed class AgentSupervisor
         lines.Add($"Прогресс: {outcome.Iterations} итераций, {outcome.ToolCalls} тулзов");
         if (session.LastReport is { } report)
         {
-            lines.Add($"Последний отчёт: {FinalTextRouter.TruncateText(report, 200)}");
+            lines.Add($"Последний отчёт: {TextTruncate.Truncate(report, 200)}");
         }
 
         lines.Add("Агент в idle: разбуди send_to_agent или убей и спавни нового.");
@@ -2412,6 +2690,8 @@ public sealed class AgentSupervisor
                         conversation.Count > 0 ? conversation.Max(m => m.Id) + 1 : 1),
                 },
                 LastReport = record.LastReport,
+                WaitingForAgentId = record.WaitingForAgent is null ? null : new AgentId(record.WaitingForAgent),
+                WaitExpiresAt = record.WaitExpiresAt,
             };
 
             session.Turns.Restore(_store as ITurnTraceStore, record.Id);
@@ -2447,6 +2727,22 @@ public sealed class AgentSupervisor
             }
 
             _sessions[session.Agent.Id] = session;
+
+            // wait_for_answer переживает рестарт: ожидание не истекло — перепланируем
+            // таймаут (иначе ожидание висело бы без конца). Истекло — сбрасываем.
+            if (session.WaitingForAgentId is not null)
+            {
+                if (session.WaitExpiresAt is { } expiry && expiry > DateTimeOffset.UtcNow)
+                {
+                    session.WaitGeneration++;
+                    ScheduleWaitTimeout(session, session.WaitGeneration, expiry);
+                }
+                else
+                {
+                    session.WaitingForAgentId = null;
+                    session.WaitExpiresAt = null;
+                }
+            }
 
             // D-6 (волна 4): восстановленный inbox должен быть обработан, а не
             // лежать мёртвым грузом до внешнего события. Wake безопасен и до
@@ -3238,8 +3534,9 @@ public sealed class AgentSupervisor
         => _shelves.Deactivate(agentId, group);
 
     /// <summary>Правка сообщения (QP EditMessageWindow) — см. <see cref="AgentHistorySurgery"/>.</summary>
-    public bool EditMessage(AgentId agentId, int messageId, string content, string? reasoning) =>
-        _history.EditMessage(agentId, messageId, content, reasoning);
+    public bool EditMessage(AgentId agentId, int messageId, string content, string? reasoning,
+        IReadOnlyList<ToolCallEdit>? toolEdits = null) =>
+        _history.EditMessage(agentId, messageId, content, reasoning, toolEdits);
 
     /// <summary>Откат от сообщения (QP ChatLog.RemoveFrom) — см. <see cref="AgentHistorySurgery"/>.</summary>
     public TruncateFailure TruncateFrom(AgentId agentId, int messageId) =>

@@ -447,25 +447,9 @@ public sealed class FileAgentStore : IAgentStore, ITurnTraceStore
     private void ReportCorruptLine(string relativePath, JsonException ex) =>
         ReportCorrupt(relativePath, $"битая JSONL-строка ({ex.Message})");
 
-    private void ReportCorrupt(string relativePath, string message)
-    {
-        lock (_gate)
-        {
-            if (!_warnedCorrupt.Add(relativePath + "|" + message))
-            {
-                return; // уже предупредили — не спамим лог на повторных чтениях
-            }
-        }
-
-        try
-        {
-            CorruptLine?.Invoke($"{relativePath}: {message}");
-        }
-        catch
-        {
-            // хук логирования не должен ломать чтение
-        }
-    }
+    private void ReportCorrupt(string relativePath, string message) =>
+        CorruptReporter.ReportOnce(_warnedCorrupt, relativePath + "|" + message,
+            $"{relativePath}: {message}", CorruptLine, _gate);
 
     private void WriteJsonl<T>(string relativePath, IReadOnlyList<T> items)
     {

@@ -31,12 +31,7 @@ public class WakeLoopTests : IDisposable
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => _llm);
         _supervisor = new AgentSupervisor(_tools, _events, slots, _agentStore);
-        _supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        _supervisor.RegisterProfile(TestProfiles.Worker());
     }
 
     [Fact]

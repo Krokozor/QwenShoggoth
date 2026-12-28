@@ -21,6 +21,9 @@ public static class DomainEventTypes
     public const string AgentReattached = "agent.reattached";
     public const string AgentSentMessage = "agent.sent_message";
 
+    /// <summary>wait_for_answer: агент суспендировал ход и ждёт подчинённого.</summary>
+    public const string AgentWaitingForAnswer = "agent.waiting_for_answer";
+
     /// <summary>
     /// send_message не доставлен (SEND_ADDRESSING): получатель не найден или
     /// тулза вызвана без to/text. Раньше такой вызов молча глотался — модель

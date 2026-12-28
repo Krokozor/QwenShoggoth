@@ -281,18 +281,8 @@ public class AuditRegressionTests
                 _ => slotLlm);
             Supervisor = new AgentSupervisor(
                 new InMemoryToolRegistry(), events, slots, AgentStore);
-            Supervisor.RegisterProfile(new AgentProfile
-            {
-                Id = "worker",
-                Name = "Worker",
-                SystemPrompt = "Ты — исполнитель.",
-            });
-            Supervisor.RegisterProfile(new AgentProfile
-            {
-                Id = "director",
-                Name = "Director",
-                SystemPrompt = "Ты — директор.",
-            });
+            Supervisor.RegisterProfile(TestProfiles.Worker());
+            Supervisor.RegisterProfile(TestProfiles.Director());
         }
 
         public void Dispose()

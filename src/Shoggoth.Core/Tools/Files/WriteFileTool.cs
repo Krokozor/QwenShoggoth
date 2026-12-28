@@ -9,17 +9,23 @@ namespace Shoggoth.Core.Tools.Files;
 /// атомарная запись (AtomicFile — сбой посреди записи не оставляет полудокумент).
 /// Многострочный контент через shell — ад с кавычками; это не «пара команд».
 /// </summary>
+[Tool(
+    ToolNames.WriteFile,
+    "Write text to a file, creating directories if needed. Overwrites the file completely. " +
+    "For targeted edits of an existing file use edit_file.")]
 public sealed class WriteFileTool : ITool
 {
-    public ToolDefinition Definition { get; } = new()
+    public ToolDefinition Definition { get; } = ToolSchema.From<WriteFileTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.WriteFile,
-        Description =
-            "Write text to a file, creating directories if needed. Overwrites the file completely. " +
-            "For targeted edits of an existing file use edit_file.",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"path":{"type":"string","description":"File path"},"content":{"type":"string","description":"Full new content of the file"}},"required":["path","content"]}""",
-    };
+        [ToolParameter("File path", Required = true)]
+        public string Path { get; set; } = "";
+
+        [ToolParameter("Full new content of the file", Required = true)]
+        public string Content { get; set; } = "";
+    }
 
     public async Task<string> ExecuteAsync(
         string argumentsJson,

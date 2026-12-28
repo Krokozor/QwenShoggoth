@@ -44,11 +44,26 @@ public static class ToolSchema
             }
 
             var jsonName = parameter.Name ?? ToSnakeCase(property.Name);
-            properties[jsonName] = new JsonObject
+            var schema = new JsonObject
             {
                 ["type"] = JsonTypeOf(property.PropertyType),
                 ["description"] = parameter.Description,
             };
+            if (parameter.Enum is { Length: > 0 } values)
+            {
+                schema["enum"] = new JsonArray(values.Select(v => JsonValue.Create(v)).ToArray());
+            }
+
+            // List<T> — вложенная схема items (todo_write, servers): string-элемент
+            // → {type:string}, объект с [ToolParameter] → BuildObjectSchema.
+            if (TryGetEnumerableElementType(property.PropertyType, out var itemType))
+            {
+                schema["items"] = itemType == typeof(string)
+                    ? new JsonObject { ["type"] = "string" }
+                    : BuildObjectSchema(itemType);
+            }
+
+            properties[jsonName] = schema;
             if (parameter.Required)
             {
                 required.Add(jsonName);
@@ -75,6 +90,68 @@ public static class ToolSchema
             // Core → null (экономия места в определениях; null = всегда рекламируется).
             Group = tool.Group == ToolGroup.Core ? null : tool.Group,
         };
+    }
+
+    /// <summary>
+    /// Схема object для типа аргументов (вложенные items <c>List&lt;T&gt;</c>):
+    /// свойства с <see cref="ToolParameterAttribute"/> → properties/required.
+    /// </summary>
+    private static JsonObject BuildObjectSchema(Type argsType)
+    {
+        var properties = new JsonObject();
+        var required = new JsonArray();
+        foreach (var property in argsType.GetProperties())
+        {
+            var parameter = property.GetCustomAttribute<ToolParameterAttribute>();
+            if (parameter is null)
+            {
+                continue;
+            }
+
+            var jsonName = parameter.Name ?? ToSnakeCase(property.Name);
+            var itemSchema = new JsonObject
+            {
+                ["type"] = JsonTypeOf(property.PropertyType),
+                ["description"] = parameter.Description,
+            };
+            if (parameter.Enum is { Length: > 0 } values)
+            {
+                itemSchema["enum"] = new JsonArray(values.Select(v => JsonValue.Create(v)).ToArray());
+            }
+
+            properties[jsonName] = itemSchema;
+            if (parameter.Required)
+            {
+                required.Add(jsonName);
+            }
+        }
+
+        var schema = new JsonObject { ["type"] = "object", ["properties"] = properties };
+        if (required.Count > 0)
+        {
+            schema["required"] = required;
+        }
+
+        return schema;
+    }
+
+    /// <summary>Элемент <c>IEnumerable</c> (не string) для вложенных items.</summary>
+    private static bool TryGetEnumerableElementType(Type type, out Type element)
+    {
+        element = typeof(string);
+        if (type == typeof(string) || !typeof(System.Collections.IEnumerable).IsAssignableFrom(type))
+        {
+            return false;
+        }
+
+        var arg = type.GetGenericArguments() is { Length: 1 } ga ? ga[0] : null;
+        if (arg is null)
+        {
+            return false;
+        }
+
+        element = arg;
+        return true;
     }
 
     /// <summary>

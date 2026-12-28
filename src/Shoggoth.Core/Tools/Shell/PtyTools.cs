@@ -36,6 +36,13 @@ public static class PtyTools
     }
 }
 
+[Tool(
+    ToolNames.PtyStart,
+    "Start a process on a pseudo-console (Windows ConPTY): it has a REAL terminal - " +
+    "ReadConsole, stdin prompts, 'press any key' screens and TUIs all work. Output goes " +
+    "to a log file; the process is tracked like a shell detach (you are notified when it " +
+    "exits). Use pty_send to type into it and pty_read to read new output. For commands " +
+    "WITHOUT interaction use the shell tool instead.")]
 public sealed class PtyStartTool : ITool
 {
     private readonly IPtyService _pty;
@@ -47,18 +54,17 @@ public sealed class PtyStartTool : ITool
         _detached = detached;
     }
 
-    public ToolDefinition Definition { get; } = new()
+    public ToolDefinition Definition { get; } = ToolSchema.From<PtyStartTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.PtyStart,
-        Description =
-            "Start a process on a pseudo-console (Windows ConPTY): it has a REAL terminal - " +
-            "ReadConsole, stdin prompts, 'press any key' screens and TUIs all work. Output goes " +
-            "to a log file; the process is tracked like a shell detach (you are notified when it " +
-            "exits). Use pty_send to type into it and pty_read to read new output. For commands " +
-            "WITHOUT interaction use the shell tool instead.",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"command":{"type":"string","description":"Command line (cmd syntax by default)"},"interpreter":{"type":"string","enum":["cmd","powershell"],"description":"Interpreter: 'cmd' (default) or 'powershell'"}},"required":["command"]}""",
-    };
+        [ToolParameter("Command line (cmd syntax by default)", Required = true)]
+        public string Command { get; set; } = "";
+
+        [ToolParameter("Interpreter: 'cmd' (default) or 'powershell'", Enum = new[] { "cmd", "powershell" })]
+        public string Interpreter { get; set; } = "";
+    }
 
     public async Task<string> ExecuteAsync(
         string argumentsJson,
@@ -169,23 +175,35 @@ public sealed class PtyStartTool : ITool
     }
 }
 
+[Tool(
+    ToolNames.PtySend,
+    "Type into a PTY process's terminal (started by pty_start): text and/or a special key. " +
+    "Keys: enter, tab, escape, backspace, ctrl_c, ctrl_d, up, down, left, right, home, end, " +
+    "delete, insert, f1-f12. Newlines in text become Enter. After sending, read the response " +
+    "with pty_read. For 'press any key' prompts send any key (e.g. key=enter or text=x).")]
 public sealed class PtySendTool : ITool
 {
     private readonly IPtyService _pty;
 
     public PtySendTool(IPtyService pty) => _pty = pty;
 
-    public ToolDefinition Definition { get; } = new()
+    public ToolDefinition Definition { get; } = ToolSchema.From<PtySendTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.PtySend,
-        Description =
-            "Type into a PTY process's terminal (started by pty_start): text and/or a special key. " +
-            "Keys: enter, tab, escape, backspace, ctrl_c, ctrl_d, up, down, left, right, home, end, " +
-            "delete, insert, f1-f12. Newlines in text become Enter. After sending, read the response " +
-            "with pty_read. For 'press any key' prompts send any key (e.g. key=enter or text=x).",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"pid":{"type":"integer","description":"PID of the process from pty_start"},"text":{"type":"string","description":"Text to type (UTF-8; newlines become Enter)"},"key":{"type":"string","description":"Special key to press after the text"},"enter":{"type":"boolean","description":"Press Enter after (default true)"}},"required":["pid"]}""",
-    };
+        [ToolParameter("PID of the process from pty_start", Required = true)]
+        public int Pid { get; set; }
+
+        [ToolParameter("Text to type (UTF-8; newlines become Enter)")]
+        public string Text { get; set; } = "";
+
+        [ToolParameter("Special key to press after the text")]
+        public string Key { get; set; } = "";
+
+        [ToolParameter("Press Enter after (default true)")]
+        public bool Enter { get; set; } = true;
+    }
 
     public Task<string> ExecuteAsync(
         string argumentsJson,
@@ -297,6 +315,12 @@ public sealed class PtySendTool : ITool
     }
 }
 
+[Tool(
+    ToolNames.PtyRead,
+    "Read NEW output from a PTY process (started by pty_start): returns everything that " +
+    "appeared since the last pty_read for this pid (per-process cursor), so a REPL dialog " +
+    "loop is self-delimiting: send → read → send → read. Returns '(no new output)' when " +
+    "nothing new. The full history is in the log file (read_file).")]
 public sealed class PtyReadTool : ITool
 {
     private readonly IPtyService _pty;
@@ -316,17 +340,17 @@ public sealed class PtyReadTool : ITool
     /// текущее значение настроек — ToolLimitTemplates).</summary>
     public ToolDefinition Definition => ToolLimitTemplates.Render(RawDefinition, _limits);
 
-    private static readonly ToolDefinition RawDefinition = new()
+    private static readonly ToolDefinition RawDefinition = ToolSchema.From<PtyReadTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.PtyRead,
-        Description =
-            "Read NEW output from a PTY process (started by pty_start): returns everything that " +
-            "appeared since the last pty_read for this pid (per-process cursor), so a REPL dialog " +
-            "loop is self-delimiting: send → read → send → read. Returns '(no new output)' when " +
-            "nothing new. The full history is in the log file (read_file).",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"pid":{"type":"integer","description":"PID of the process from pty_start"},"max_bytes":{"type":"integer","description":"Maximum bytes to return in one call (default: {{pty_read_default_bytes}})"}},"required":["pid"]}""",
-    };
+        [ToolParameter("PID of the process from pty_start", Required = true)]
+        public int Pid { get; set; }
+
+        [ToolParameter("Maximum bytes to return in one call (default: {{pty_read_default_bytes}})")]
+        public int MaxBytes { get; set; }
+    }
 
     public Task<string> ExecuteAsync(
         string argumentsJson,

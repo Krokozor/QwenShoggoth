@@ -1,6 +1,7 @@
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Compaction;
 using Shoggoth.Core.Runtime;
+using Shoggoth.Host.Components.Chat;
 
 namespace Shoggoth.Host;
 
@@ -84,6 +85,10 @@ public sealed class WorkspaceNodeUi
     public int? EditMessageId;
     public string EditContent = "";
     public string EditReasoning = "";
+
+    /// <summary>Состояние tool-вызовов в редакторе (аргументы + удаление);
+    /// инициализируется из Message.ToolCalls при «правка».</summary>
+    public List<ToolCallEditState>? EditToolCalls;
     public AgentLayers? Layers;
     public IReadOnlyList<string> FileList = [];
     public string? FilesRoot;

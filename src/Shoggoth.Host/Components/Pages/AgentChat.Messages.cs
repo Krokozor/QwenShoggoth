@@ -32,13 +32,36 @@ public partial class AgentChat
         editingId = message.Id;
         editContent = message.Content;
         editReasoning = message.Reasoning ?? "";
+        editToolCalls = message.ToolCalls.Count > 0
+            ? [.. message.ToolCalls.Select(c => new ToolCallEditState { ArgumentsJson = c.ArgumentsJson })]
+            : null;
     }
 
-    private void CancelEdit() => editingId = null;
+    private void CancelEdit()
+    {
+        editingId = null;
+        editToolCalls = null;
+    }
 
     private void OnEditReasoningInput(ChangeEventArgs e) => editReasoning = e.Value?.ToString() ?? "";
 
     private void OnEditContentInput(ChangeEventArgs e) => editContent = e.Value?.ToString() ?? "";
+
+    private void OnEditToolCallArgs((int Index, string Value) edit)
+    {
+        if (editToolCalls is { } calls && edit.Index >= 0 && edit.Index < calls.Count)
+        {
+            calls[edit.Index].ArgumentsJson = edit.Value;
+        }
+    }
+
+    private void ToggleToolCallRemove(int index)
+    {
+        if (editToolCalls is { } calls && index >= 0 && index < calls.Count)
+        {
+            calls[index].Remove = !calls[index].Remove;
+        }
+    }
 
     // — CHAT_STYLE_EDGES (волна 3): цвет пузыря живого стрима —
 
@@ -55,11 +78,31 @@ public partial class AgentChat
             return;
         }
 
-        var ok = Supervisor.EditMessage(session.Agent.Id, id, editContent, editReasoning);
+        // Аргументы tool-вызовов — raw JSON, который уйдёт модели на следующем
+        // ходе: невалидный JSON сервер отклонил бы, поэтому проверяем до сейва
+        // (бэкенд валидирует повторно — атомарный отказ всей правки).
+        if (editToolCalls is { } calls)
+        {
+            for (var i = 0; i < calls.Count; i++)
+            {
+                if (!calls[i].Remove && !AgentHistorySurgery.IsValidToolArguments(calls[i].ArgumentsJson))
+                {
+                    statusText = $"Вызов №{i + 1}: аргументы — невалидный JSON, правка не сохранена";
+                    return;
+                }
+            }
+        }
+
+        IReadOnlyList<ToolCallEdit>? toolEdits = editToolCalls is { Count: > 0 } edited
+            ? [.. edited.Select((c, i) => new ToolCallEdit(i, c.Remove ? null : c.ArgumentsJson, c.Remove))]
+            : null;
+
+        var ok = Supervisor.EditMessage(session.Agent.Id, id, editContent, editReasoning, toolEdits);
         statusText = ok
             ? "Сообщение обновлено"
-            : "Не удалось обновить: агент занят или сообщение не найдено";
+            : "Не удалось обновить: агент занят, сообщение не найдено или правка tool-вызова невалидна";
         editingId = null;
+        editToolCalls = null;
     }
 
     private void Rollback(ChatMessage message)
@@ -81,6 +124,7 @@ public partial class AgentChat
             _ => "Откат не выполнен",
         };
         editingId = null;
+        editToolCalls = null;
     }
 
     private async Task Reroll()

@@ -1,6 +1,7 @@
 using System.Text;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Chat;
+using Shoggoth.Core.IO;
 
 namespace Shoggoth.Host;
 
@@ -75,6 +76,7 @@ public static class ChatExport
         // Чанки живого вывода (TOOL_VISIBILITY волна 3) в ленту не попадают
         // (фильтр LiveHub) — честный switch на случай прямого вызова.
         ToolOutputEvent => "",
+        InjectedMessageEvent m => $"вложено: {Truncate(m.Message.Content, 60)} ({m.Message.Attachments?.Count ?? 0} картинок)",
         TerminalToolCalledEvent t => $"терминал: {t.Name}",
         AgentDoneEvent d => d.FinalText is null
             ? "ход завершён (терминальная тулза)"
@@ -83,6 +85,5 @@ public static class ChatExport
         _ => agentEvent.GetType().Name,
     };
 
-    public static string Truncate(string text, int max) =>
-        string.IsNullOrEmpty(text) ? "" : text.Length <= max ? text : text[..max] + "…";
+    public static string Truncate(string text, int max) => TextTruncate.Truncate(text, max);
 }

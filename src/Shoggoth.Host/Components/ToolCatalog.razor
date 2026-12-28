@@ -80,7 +80,7 @@
                 <small class="muted">@Budget([tool.Definition], single: true)</small>
             </td>
             <td class="truncate" title="@tool.Definition.Description">
-                @Truncate(tool.Definition.Description, 70)
+                @TextTruncate.Truncate(tool.Definition.Description, 70)
             </td>
             <td class="order-cell" @onclick:stopPropagation>
                 <input type="number"
@@ -406,8 +406,6 @@
         confirmPurge = false;
     }
 
-    private static string Truncate(string text, int max) =>
-        text.Length <= max ? text : text[..max] + "…";
 
     private static string PrettySchema(string schema)
     {

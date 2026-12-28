@@ -10,20 +10,12 @@ namespace Shoggoth.Core.Tests;
 /// </summary>
 public class BrowserConfigStoreTests : IDisposable
 {
-    private readonly string _root =
-        Path.Combine(Path.GetTempPath(), "shoggoth_browsercfg_" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly TempRoot _temp = new("shoggoth_browsercfg");
+    private string _root => _temp.Root;
 
     private string ConfigFile => Path.Combine(_root, "browser.json");
 
-    public BrowserConfigStoreTests() => Directory.CreateDirectory(_root);
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_root))
-        {
-            Directory.Delete(_root, true);
-        }
-    }
+    public void Dispose() => _temp.Dispose();
 
     [Fact]
     public void Load_MissingFile_Defaults()

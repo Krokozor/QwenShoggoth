@@ -94,7 +94,7 @@ else
                         "todo" when Todos.Get(session.Agent.Id) is { Items.Count: > 0 } agentTodo => @<span class="badge"
                               title="TODO-план агента (todo.json): выполнено/всего. Правка — ⋮ → TODO-план или в чате агента.">
                             ☑ @agentTodo.DoneCount/@agentTodo.Items.Count@(agentTodo.Current is { } currentTodo
-                                ? $" · {Truncate(currentTodo.Content, 40)}"
+                                ? $" · {TextTruncate.Truncate(currentTodo.Content, 40)}"
                                 : "")
                         </span>,
                         "inbox" when session.Inbox.Count > 0 => @<span class="badge badge-agent"
@@ -274,7 +274,7 @@ else
                             {
                                 <div class="agent-mini-msg role-@message.Role">
                                     <span class="agent-mini-role">@RoleLabel(message.Role)</span>
-                                    <span class="agent-mini-text">@Truncate(PreviewOf(message), 140)</span>
+                                    <span class="agent-mini-text">@TextTruncate.Truncate(PreviewOf(message), 140)</span>
                                 </div>
                             }
 
@@ -290,7 +290,7 @@ else
                                         {
                                             <em class="muted">думает…</em>
                                         }
-                                        @Truncate(live.Content.Length > 0 ? live.Content : live.Reasoning, 140)
+                                        @TextTruncate.Truncate(live.Content.Length > 0 ? live.Content : live.Reasoning, 140)
                                     </span>
                                 </div>
                             }

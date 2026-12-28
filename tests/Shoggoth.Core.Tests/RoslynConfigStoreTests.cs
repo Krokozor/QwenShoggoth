@@ -11,20 +11,12 @@ namespace Shoggoth.Core.Tests;
 /// </summary>
 public class RoslynConfigStoreTests : IDisposable
 {
-    private readonly string _root =
-        Path.Combine(Path.GetTempPath(), "shoggoth_roslyncfg_" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly TempRoot _temp = new("shoggoth_roslyncfg");
+    private string _root => _temp.Root;
 
     private string ConfigFile => Path.Combine(_root, "roslyn.json");
 
-    public RoslynConfigStoreTests() => Directory.CreateDirectory(_root);
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_root))
-        {
-            Directory.Delete(_root, true);
-        }
-    }
+    public void Dispose() => _temp.Dispose();
 
     [Fact]
     public void Load_MissingFile_Defaults()

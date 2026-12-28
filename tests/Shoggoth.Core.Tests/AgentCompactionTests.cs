@@ -35,12 +35,7 @@ public class AgentCompactionTests : IDisposable
         _supervisor = new AgentSupervisor(
             new InMemoryToolRegistry(), events, slots, _agentStore,
             new CompactionOptions { MinMessagesToCompact = 4 });
-        _supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        _supervisor.RegisterProfile(TestProfiles.Worker());
     }
 
     public void Dispose()

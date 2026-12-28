@@ -408,6 +408,11 @@ public sealed class AgentLoop
                 long? durationMs = null;
                 var deniedBy = CallOutcome.Denied;
                 var gateway = mcpSearch?.Handles(call.Name) == true;
+                // Снимок стейджинга до вызова (см. BatchResult.Attachments ниже):
+                // картинки, добавленные ЭТИМ вызовом (load_image), привязываются
+                // к его tool-результату для рендера в чате; инжект user-сообщения
+                // для модели остаётся отдельным (wire: картинки только в user-роли).
+                var stagedBefore = request.Context.StagedImages.Count;
                 if (!gateway && request.Profile is { } profile && !ToolPolicy.IsRegistryAllowed(profile, call.Name))
                 {
                     // H-1: политика профиля применяется ПРИ ИСПОЛНЕНИИ — запрещённый
@@ -499,6 +504,7 @@ public sealed class AgentLoop
                     CallName = call.Name,
                     Result = result,
                     DurationMs = durationMs,
+                    Attachments = request.Context.StagedImages.Skip(stagedBefore).ToList(),
                     Outcome = request.Context.Failure switch
                     {
                         ToolFailure.Denied => deniedBy,
@@ -582,7 +588,7 @@ public sealed class AgentLoop
             if (request.Context.StagedImages.Count > 0)
             {
                 var staged = request.Context.StagedImages;
-                AddToConversation(request, new ChatMessage
+                var injected = new ChatMessage
                 {
                     Id = request.MessageIds.Next++,
                     Role = ChatRole.User,
@@ -590,8 +596,28 @@ public sealed class AgentLoop
                     From = Actors.Runtime,
                     Timestamp = DateTimeOffset.UtcNow,
                     Attachments = [.. staged],
-                });
+                };
+                AddToConversation(request, injected);
                 staged.Clear();
+                // Сразу после инжекта: UI перерисовывается по событию, а не
+                // дожидаясь первого токена следующей итерации.
+                yield return new InjectedMessageEvent(injected);
+            }
+
+            // Пер-итерационный хук защиты от лупов (LOOP_GUARD.md §3-§4): append
+            // истории (крах-устойчивость), скоринг детектора лупов и проверка
+            // бюджет-гарда компакции. Зовётся на границе итераций — после тулзов и
+            // flush батча, ПЕРЕД следующим вызовом модели. Остановка (stop) приходит
+            // отменой токена супервайзером; хук не глотает исключения.
+            if (request.OnIterationEnd is { } onIterationEnd)
+            {
+                var outcomes = new List<ToolOutcome>(batch.Count);
+                foreach (var b in batch)
+                {
+                    outcomes.Add(new ToolOutcome(b.CallName, b.Result));
+                }
+
+                await onIterationEnd(new LoopIterationSnapshot(toolCalls, outcomes, message), cancellationToken);
             }
         }
 
@@ -684,12 +710,17 @@ public sealed class AgentLoop
         public required string CallName { get; init; }
         public required string Result { get; set; }
         public long? DurationMs { get; init; }
+        /// <summary>Картинки, стейдженые этим вызовом (load_image): UI-only
+        /// копия на tool-результате (wire tool-роль остаётся строкой;
+        /// модель видит картинки из инжекта user-сообщения).</summary>
+        public List<ChatAttachment>? Attachments { get; init; }
     }
 
     private static string SaveResult(AgentLoopRequest request, BatchResult result)
     {
         var saved = ApplyOutputCap(request, result.CallName, result.Result, out var output);
-        AddToolResponse(request, result.CallId, saved, result.Outcome, result.DurationMs, result.Result.Length, output);
+        AddToolResponse(request, result.CallId, saved, result.Outcome, result.DurationMs,
+            result.Result.Length, output, result.Attachments);
         return saved;
     }
 
@@ -700,7 +731,8 @@ public sealed class AgentLoop
         CallOutcome outcome,
         long? durationMs = null,
         int? originalChars = null,
-        OutputReceipt? output = null) => AddToConversation(request, new ChatMessage
+        OutputReceipt? output = null,
+        List<ChatAttachment>? attachments = null) => AddToConversation(request, new ChatMessage
         {
             Id = request.MessageIds.Next++,
             Role = ChatRole.Tool,
@@ -710,6 +742,7 @@ public sealed class AgentLoop
             Content = content,
             DurationMs = durationMs,
             Timestamp = DateTimeOffset.UtcNow,
+            Attachments = attachments is { Count: > 0 } ? attachments : null,
         });
 
     /// <summary>

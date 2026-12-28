@@ -1419,6 +1419,38 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     font-size: 13px;
 }
 
+/* --- Детектор лупов (LOOP_GUARD.md §3): красный баннер штрафного счёта на ноде --- */
+
+.loopguard-banner {
+    margin: 0 0 12px;
+    padding: 8px 12px;
+    border: 1px solid var(--danger, #e5484d);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--danger, #e5484d) 12%, var(--panel));
+    color: var(--danger, #e5484d);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.loopguard-banner span {
+    font-weight: 400;
+    opacity: 0.85;
+}
+
+/* Пер-message плашка штрафа детектора лупов у кнопок сообщения (LOOP_GUARD.md §3). */
+.loopguard-chip {
+    display: inline-block;
+    padding: 1px 7px;
+    margin-right: 6px;
+    border: 1px solid var(--danger, #e5484d);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--danger, #e5484d) 14%, transparent);
+    color: var(--danger, #e5484d);
+    font-size: 11px;
+    font-weight: 700;
+    vertical-align: middle;
+}
+
 .compaction-preview {
     margin: 8px 0;
     padding: 10px 12px;
@@ -1481,6 +1513,50 @@ body.rail-reordering { cursor: grabbing; user-select: none; }
     width: 100%;
     resize: vertical;
     font: inherit;
+}
+
+/* Правка tool-вызовов в инлайн-редакторе (ручная чистка истории при
+   зацикливании агента): аргументы raw JSON + удаление вызова. Помеченный
+   на удаление — приглушён и зачёркнут, но остаётся редактируемым
+   («вернуть» снимает пометку до сохранения). */
+.tool-call-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.tool-call-editor-title {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.tool-call-edit {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px;
+    background: var(--panel-2);
+}
+
+.tool-call-edit.removing { opacity: 0.55; }
+.tool-call-edit.removing .tool-call-edit-name { text-decoration: line-through; }
+
+.tool-call-edit-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 4px;
+}
+
+.tool-call-edit-name {
+    font-family: monospace;
+    font-size: 12px;
+    color: var(--accent);
+}
+
+.tool-call-edit textarea {
+    font-family: monospace;
+    font-size: 12px;
 }
 
 .spawn-link {

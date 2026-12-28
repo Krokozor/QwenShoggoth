@@ -11,8 +11,8 @@ namespace Shoggoth.Core.Tests;
 /// </summary>
 public class McpConfigStoreTests : IDisposable
 {
-    private readonly string _root =
-        Path.Combine(Path.GetTempPath(), "shoggoth_mcp_cfg_" + Guid.NewGuid().ToString("N")[..8]);
+    private readonly TempRoot _temp = new("shoggoth_mcp_cfg");
+    private string _root => _temp.Root;
 
     private string Path_(string name = "mcp.json") => Path.Combine(_root, name);
 
@@ -159,11 +159,5 @@ public class McpConfigStoreTests : IDisposable
             { Name = "x", Transport = "stdio", Command = "dotnet" }.Validate());
     }
 
-    public void Dispose()
-    {
-        if (Directory.Exists(_root))
-        {
-            Directory.Delete(_root, true);
-        }
-    }
+    public void Dispose() => _temp.Dispose();
 }

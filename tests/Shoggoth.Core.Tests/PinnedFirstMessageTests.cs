@@ -40,18 +40,8 @@ public class PinnedFirstMessageTests : IDisposable
         _supervisor = new AgentSupervisor(
             new InMemoryToolRegistry(), _events, slots,
             pinnedFiles: _pinned, projectWorkDir: () => _projectWorkDir);
-        _supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
-        _supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "director",
-            Name = "Director",
-            SystemPrompt = "Ты — директор.",
-        });
+        _supervisor.RegisterProfile(TestProfiles.Worker());
+        _supervisor.RegisterProfile(TestProfiles.Director());
     }
 
     private AgentId Spawn(string profile = "worker", string name = "A") =>

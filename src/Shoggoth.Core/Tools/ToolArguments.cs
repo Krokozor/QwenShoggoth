@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Shoggoth.Core.IO;
 
 namespace Shoggoth.Core.Tools;
 
@@ -174,8 +175,8 @@ public static class ToolArguments
     private static string Describe(JsonElement value) =>
         value.ValueKind switch
         {
-            JsonValueKind.String => Quote(Truncate(value.GetString() ?? "")),
-            JsonValueKind.Number => Truncate(value.GetRawText()),
+            JsonValueKind.String => Quote(TextTruncate.Truncate(value.GetString() ?? "", 40)),
+            JsonValueKind.Number => TextTruncate.Truncate(value.GetRawText(), 40),
             JsonValueKind.True => "true",
             JsonValueKind.False => "false",
             JsonValueKind.Array => "массив",
@@ -183,7 +184,6 @@ public static class ToolArguments
             _ => value.ValueKind.ToString(),
         };
 
-    private static string Truncate(string text) => text.Length <= 40 ? text : text[..40] + "…";
 
     private static string Quote(string text) => $"'{text}'";
 }

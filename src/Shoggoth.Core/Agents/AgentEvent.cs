@@ -44,6 +44,11 @@ public sealed record ToolOutputEvent(string CallId, string Chunk) : AgentEvent;
 /// </summary>
 public sealed record TerminalToolCalledEvent(string Name, string ArgumentsJson) : AgentEvent;
 
+/// <summary>Сообщение добавлено в разговор вне генерации (инжект стейдженых
+/// тулзами картинок — load_image): UI перерисовывается сразу, не дожидаясь
+/// следующего токена/assistant-события.</summary>
+public sealed record InjectedMessageEvent(ChatMessage Message) : AgentEvent;
+
 /// <summary>
 /// Ход завершён. FinalText — если модель ответила текстом (без тулзов);
 /// null — если ход завершён терминальной тулзой.

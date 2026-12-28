@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Shoggoth.Core.Chat;
+using Shoggoth.Core.IO;
 using Shoggoth.Core.Projects;
 using Shoggoth.Core.Serialization;
 using Shoggoth.Core.Storage;
@@ -56,7 +57,7 @@ public sealed class ProjectNameJobType : IBackgroundJobType
         var dialog = history
             .Where(m => m.Role is ChatRole.User or ChatRole.Assistant)
             .TakeLast(ContextMessages)
-            .Select(m => $"{(m.Role == ChatRole.User ? "Человек" : "Директор")}: {Truncate(m.Content, 500)}");
+            .Select(m => $"{(m.Role == ChatRole.User ? "Человек" : "Директор")}: {TextTruncate.Truncate(m.Content, 500)}");
 
         var sb = new StringBuilder();
         sb.AppendLine("Ниже — фрагмент переписки с директором проекта (агентом, который управляет проектом).");
@@ -136,6 +137,4 @@ public sealed class ProjectNameJobType : IBackgroundJobType
         return name;
     }
 
-    private static string Truncate(string text, int max) =>
-        text.Length <= max ? text : text[..max] + "…";
 }

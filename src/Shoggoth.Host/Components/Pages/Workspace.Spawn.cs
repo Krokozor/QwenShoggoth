@@ -64,71 +64,11 @@ public partial class Workspace
     private void SaveNodeSettings(NodeSettingsPayload payload)
     {
         _settingsAgentId = null;
-        var id = new AgentId(payload.AgentId);
-        var session = Supervisor.FindSession(id);
-        if (session is null)
+        if (NodeSettingsApplier.Apply(Supervisor, payload, msg => Ui(payload.AgentId).StatusText = msg))
         {
-            return;
+            StateHasChanged();
         }
-
-        var ui = Ui(payload.AgentId);
-
-        if (session.Agent.Name != payload.Name && !string.IsNullOrWhiteSpace(payload.Name))
-        {
-            Supervisor.Rename(id, payload.Name);
-        }
-
-        if (session.Agent.Locked != payload.Locked)
-        {
-            Supervisor.SetLocked(id, payload.Locked);
-        }
-
-        if (session.Agent.SlotPriority != payload.SlotPriority)
-        {
-            Supervisor.SetSlotPriority(id, payload.SlotPriority);
-        }
-
-        if ((session.Agent.SystemPromptOverride ?? "") != (payload.SystemPrompt ?? ""))
-        {
-            if (!Supervisor.SetSystemPromptOverride(id, payload.SystemPrompt))
-            {
-                ui.StatusText = "Промпт не изменён: агент занят — дождитесь конца его хода";
-            }
-        }
-
-        if (!SameServerPreference(session.Agent.ServerPreference, payload.ServerPreference)
-            || session.Agent.SoftServerPreference != payload.SoftServerPreference)
-        {
-            try
-            {
-                Supervisor.SetServerPreference(id, payload.ServerPreference, payload.SoftServerPreference);
-            }
-            catch (InvalidOperationException ex)
-            {
-                ui.StatusText = ex.Message;
-            }
-        }
-
-        var currentParent = session.Agent.SpawnedBy?.Value;
-        if (currentParent != payload.ParentId)
-        {
-            try
-            {
-                Supervisor.Reparent(
-                    id, payload.ParentId is null ? null : new AgentId(payload.ParentId));
-            }
-            catch (InvalidOperationException ex)
-            {
-                ui.StatusText = ex.Message;
-            }
-        }
-
-        StateHasChanged();
     }
-
-    /// <summary>Равенство списков приоритетов серверов (null — наследовать профиль).</summary>
-    private static bool SameServerPreference(IReadOnlyList<string>? a, IReadOnlyList<string>? b) =>
-        a is null == b is null && (a is null || a.SequenceEqual(b!));
 
     // — TEAM_SETUP волна 2: палитра + drag-and-drop спавн —
 

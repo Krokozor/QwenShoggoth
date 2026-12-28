@@ -18,26 +18,39 @@ namespace Shoggoth.Core.Tools.Todo;
 /// (свой последний вызов + результат); реинжекций в промпт НЕТ (KV-кеш +
 /// галлюцинации — решения владельца 2026-12-10).
 /// </summary>
+[Tool(
+    ToolNames.TodoWrite,
+    "Create or update the agent's TODO plan (the working plan for the current task). " +
+    "The owner sees it in the TODO panel above the chat. Use proactively when the task " +
+    "has 3 or more separate steps, or when the user gave several tasks. Send the ENTIRE " +
+    "list on every call - it replaces the previous one. Mark an item in_progress when you " +
+    "start it, and completed when it is really done. Call only when the list changed. " +
+    "An empty array clears the list. " +
+    "Statuses: pending | in_progress | completed.")]
 public sealed class TodoWriteTool : ITool
 {
     private readonly TodoService _todos;
 
     public TodoWriteTool(TodoService todos) => _todos = todos;
 
-    public ToolDefinition Definition { get; } = new()
+    public ToolDefinition Definition { get; } = ToolSchema.From<TodoWriteTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.TodoWrite,
-        Description =
-            "Create or update the agent's TODO plan (the working plan for the current task). " +
-            "The owner sees it in the TODO panel above the chat. Use proactively when the task " +
-            "has 3 or more separate steps, or when the user gave several tasks. Send the ENTIRE " +
-            "list on every call - it replaces the previous one. Mark an item in_progress when you " +
-            "start it, and completed when it is really done. Call only when the list changed. " +
-            "An empty array clears the list. " +
-            "Statuses: pending | in_progress | completed.",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string","description":"Item text (one line)"},"status":{"type":"string","enum":["pending","in_progress","completed"],"description":"Item status (default pending)"}},"required":["content"]},"description":"The whole TODO list (replaces the previous one)"}},"required":["todos"]}""",
-    };
+        [ToolParameter("The whole TODO list (replaces the previous one)", Required = true)]
+        public List<TodoEntry> Todos { get; set; } = [];
+    }
+
+    /// <summary>Пункт TODO-плана для схемы (вложенная items); домен — Todo.TodoItem.</summary>
+    public sealed class TodoEntry
+    {
+        [ToolParameter("Item text (one line)", Required = true)]
+        public string Content { get; set; } = "";
+
+        [ToolParameter("Item status (default pending)", Enum = new[] { "pending", "in_progress", "completed" })]
+        public string Status { get; set; } = "";
+    }
 
     public Task<string> ExecuteAsync(
         string argumentsJson,

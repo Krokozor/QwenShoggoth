@@ -53,6 +53,22 @@ else if (Message.Role == ChatRole.Tool)
             <summary title="@ToolResult.FirstLine(Message.Content)">@ResultSummaryText(call)</summary>
             <pre class="@(_expanded ? "expanded" : "")">@Message.Content</pre>
         </details>
+        @* load_image: картинки рендерятся сразу в результате тулзы (UI-only
+           копия Attachments на tool-сообщении; модель видит их из инжекта
+           user-сообщения — wire tool-роль остаётся строкой). *@
+        @if (Message.Attachments is { Count: > 0 } && Session is { } toolSession)
+        {
+            <div class="chat-attachments" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">
+                @foreach (var att in Message.Attachments)
+                {
+                    var url = AttachmentUrl(toolSession, att);
+                    <a href="@url" target="_blank" rel="noopener" title="@att.Path">
+                        <img src="@url" loading="lazy" alt="@(att.Caption ?? att.Path)"
+                             style="max-width:240px;max-height:240px;border-radius:6px;" />
+                    </a>
+                }
+            </div>
+        }
         <div class="tool-actions">
             <button class="btn btn-copy"
                     title="@(_expanded ? "Свернуть вывод" : "Развернуть вывод целиком (снять ограничение высоты)")"
@@ -109,12 +125,48 @@ else
         @if (Editing)
         {
             <div class="message-editor">
-                <label>мысли (reasoning)
-                    <textarea rows="3" value="@EditReasoning" @oninput="OnEditReasoningInput"></textarea>
-                </label>
+                @* Reasoning — ТОЛЬКО у assistant: user/tool-сообщения мыслей не
+                   имеют, пустой «think»-блок в их редакторе вводил бы в заблуждение. *@
+                @if (Message.Role == ChatRole.Assistant)
+                {
+                    <label>мысли (reasoning)
+                        <textarea rows="3" value="@EditReasoning" @oninput="OnEditReasoningInput"></textarea>
+                    </label>
+                }
                 <label>контент
                     <textarea rows="5" value="@EditContent" @oninput="OnEditContentInput"></textarea>
                 </label>
+                @* Правка tool-вызовов (ручная чистка истории при зацикливании
+                   агента): аргументы raw JSON + удаление вызова вместе с его
+                   результатом. Состояние — у владельца (EditToolCalls). *@
+                @if (EditToolCalls is { Count: > 0 })
+                {
+                    <div class="tool-call-editor">
+                        <div class="tool-call-editor-title">tool-вызовы</div>
+                        @for (var index = 0; index < Message.ToolCalls.Count; index++)
+                        {
+                            var call = Message.ToolCalls[index];
+                            var callIndex = index;
+                            var state = index < EditToolCalls.Count ? EditToolCalls[index] : null;
+                            <div class="tool-call-edit @(state?.Remove == true ? "removing" : "")">
+                                <div class="tool-call-edit-head">
+                                    <span class="tool-call-edit-name">→ @call.Name</span>
+                                    <button class="btn btn-copy"
+                                            title="@(state?.Remove == true
+                                                ? "Вернуть вызов в историю"
+                                                : "Удалить вызов вместе с его результатом из истории (чистка при зацикливании)")"
+                                            @onclick="() => OnToggleToolCallRemove.InvokeAsync(callIndex)">
+                                        @(state?.Remove == true ? "вернуть" : "удалить")
+                                    </button>
+                                </div>
+                                <label>аргументы (JSON)
+                                    <textarea rows="2" value="@state?.ArgumentsJson"
+                                              @oninput="e => OnToolCallArgsInput(callIndex, e)"></textarea>
+                                </label>
+                            </div>
+                        }
+                    </div>
+                }
                 <div class="toolbar">
                     <button class="btn btn-primary"
                             title="Сохранить правку сообщения (история персистится, правки уйдут в следующие ходы)"
@@ -214,6 +266,19 @@ else
                     <details class="tool-call-inline tool-@call.Name" open>
                         <pre>@openResult.Content</pre>
                     </details>
+                    @if (openResult.Attachments is { Count: > 0 } && Session is { } inlineSession)
+                    {
+                        <div class="chat-attachments" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">
+                            @foreach (var att in openResult.Attachments)
+                            {
+                                var url = AttachmentUrl(inlineSession, att);
+                                <a href="@url" target="_blank" rel="noopener" title="@att.Path">
+                                    <img src="@url" loading="lazy" alt="@(att.Caption ?? att.Path)"
+                                         style="max-width:240px;max-height:240px;border-radius:6px;" />
+                                </a>
+                            }
+                        </div>
+                    }
                     <div class="tool-actions">
                         <button class="btn btn-copy" title="Открыть полный результат в ридере"
                                 @onclick="() => _inlineReader = (openResult, call.Name)">в ридере</button>
@@ -226,6 +291,13 @@ else
         @if (!Editing)
         {
             <div class="msg-actions">
+                @if (Message.LoopGuardDelta is > 0)
+                {
+                    <span class="loopguard-chip"
+                          title="Детектор лупов (LOOP_GUARD.md §3): этот ход получил штраф — повторяющиеся tool-вызов и/или результат.">
+                        +@Message.LoopGuardDelta
+                    </span>
+                }
                 @if (!string.IsNullOrWhiteSpace(Message.Content)
                      || !string.IsNullOrWhiteSpace(Message.Reasoning)
                      || Message.ToolCalls.Count > 0)
@@ -280,6 +352,13 @@ else
     [Parameter] public string EditContent { get; set; } = "";
     [Parameter] public string EditReasoning { get; set; } = "";
 
+    /// <summary>
+    /// Состояние tool-вызовов в редакторе (аргументы + пометка удаления);
+    /// владелец инициализирует его из Message.ToolCalls при «правка».
+    /// Null/пусто — у сообщения нет tool-вызовов, блок не рендерится.
+    /// </summary>
+    [Parameter] public IReadOnlyList<ToolCallEditState>? EditToolCalls { get; set; }
+
     /// <summary>Хирургия истории доступна (агент не в ходе, не на компакции).</summary>
     [Parameter] public bool CanEditHistory { get; set; }
 
@@ -307,6 +386,13 @@ else
 
     [Parameter] public EventCallback<ChangeEventArgs> OnEditReasoningInput { get; set; }
     [Parameter] public EventCallback<ChangeEventArgs> OnEditContentInput { get; set; }
+    [Parameter] public EventCallback<(int Index, string Value)> OnEditToolCallArgs { get; set; }
+    [Parameter] public EventCallback<int> OnToggleToolCallRemove { get; set; }
+
+    /// <summary>Ввод аргументов tool-вызова: прокидывает индекс вызова наверх
+    /// (лямбда в @oninput не может содержать кавычек — атрибут в двойных кавычках).</summary>
+    private void OnToolCallArgsInput(int index, ChangeEventArgs e) =>
+        OnEditToolCallArgs.InvokeAsync((index, e.Value?.ToString() ?? ""));
     [Parameter] public EventCallback OnSaveEdit { get; set; }
     [Parameter] public EventCallback OnCancelEdit { get; set; }
     [Parameter] public EventCallback<ChatMessage> OnStartEdit { get; set; }
@@ -519,6 +605,10 @@ else
         History.Flash(messageId);
         return Task.CompletedTask;
     }
+
+    /// <summary>URL data-эндпоинта вложения (песочница uploads/).</summary>
+    private static string AttachmentUrl(AgentSession session, ChatAttachment att) =>
+        $"/api/agents/{session.Agent.Id.Value}/data?path={Uri.EscapeDataString(att.Path)}";
 
     // Кэш Markdown: рендер только при смене контента (окно ChatHistory перерисует
     // строки при прокрутке — повторный render одинакового текста не нужен).

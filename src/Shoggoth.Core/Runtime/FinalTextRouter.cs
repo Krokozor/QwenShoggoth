@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Chat;
 using Shoggoth.Core.Events;
+using Shoggoth.Core.IO;
 using Shoggoth.Core.Serialization;
 using Shoggoth.Core.Storage;
 
@@ -271,12 +272,12 @@ public sealed class FinalTextRouter
         var line = $"- {agent.Name} ({agent.Id.Value}): {agent.State}";
         if (session.LastReport is { } report)
         {
-            line += $", отчёт: {TruncateText(OneLine(report), 80)}";
+            line += $", отчёт: {TextTruncate.Truncate(OneLine(report), 80)}";
         }
 
         if (error is { } err)
         {
-            line += $", ОШИБКА: {TruncateText(OneLine(err), 80)}";
+            line += $", ОШИБКА: {TextTruncate.Truncate(OneLine(err), 80)}";
         }
 
         return line;
@@ -310,6 +311,5 @@ public sealed class FinalTextRouter
         };
     }
 
-    internal static string TruncateText(string text, int max) =>
-        text.Length <= max ? text : text[..max] + "…";
+    internal static string TruncateText(string text, int max) => TextTruncate.Truncate(text, max);
 }

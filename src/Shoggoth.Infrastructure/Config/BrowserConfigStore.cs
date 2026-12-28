@@ -1,8 +1,5 @@
 using System.Collections.Concurrent;
-using System.Text.Json;
 using Shoggoth.Core.Browser;
-using Shoggoth.Core.IO;
-using Shoggoth.Core.Serialization;
 using Shoggoth.Infrastructure.Storage;
 
 namespace Shoggoth.Infrastructure.Config;
@@ -45,30 +42,14 @@ public static class BrowserConfigStore
     /// </summary>
     public static bool TryLoad(string path, out BrowserConfig config, out string? error)
     {
-        if (!File.Exists(path))
+        var ok = JsonConfigStore.TryLoad(
+            path, "browser.json", () => new BrowserConfig(), out config, out error);
+        if (ok)
         {
-            config = new BrowserConfig();
-            error = null;
-            return true;
+            config.Sanitize();
         }
 
-        try
-        {
-            config = JsonSerializer.Deserialize<BrowserConfig>(
-                File.ReadAllText(path), DomainJson.Options) ?? new BrowserConfig();
-            config.Sanitize();
-            error = null;
-            return true;
-        }
-        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
-        {
-            var reason = ex is JsonException
-                ? "битый JSON"
-                : $"сбой чтения ({ex.GetType().Name})";
-            config = new BrowserConfig();
-            error = $"browser.json: {reason} ({ex.Message})";
-            return false;
-        }
+        return ok;
     }
 
     /// <summary>
@@ -99,7 +80,7 @@ public static class BrowserConfigStore
     {
         lock (GateFor(path))
         {
-            AtomicFile.WriteAllText(path, JsonSerializer.Serialize(config, JsonFileStore.Options));
+            JsonConfigStore.Save(path, config);
         }
     }
 }

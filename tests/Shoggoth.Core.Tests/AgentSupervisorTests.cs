@@ -31,18 +31,8 @@ public class AgentSupervisorTests : IDisposable
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => _llm);
         _supervisor = new AgentSupervisor(_tools, _events, slots);
-        _supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
-        _supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "director",
-            Name = "Director",
-            SystemPrompt = "Ты — директор.",
-        });
+        _supervisor.RegisterProfile(TestProfiles.Worker());
+        _supervisor.RegisterProfile(TestProfiles.Director());
     }
 
     [Fact]
@@ -361,12 +351,7 @@ public class AgentSupervisorTests : IDisposable
             [new ServerEndpoint { Id = "ep", BaseUrl = "http://test/v1", Model = "qwen-35b" }],
             _ => _llm);
         var supervisor = new AgentSupervisor(_tools, _events, slots);
-        supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        supervisor.RegisterProfile(TestProfiles.Worker());
         var id = supervisor.Spawn("worker", "Worker-1");
         _llm.EnqueueText("ok");
 
@@ -621,6 +606,108 @@ public class AgentSupervisorTests : IDisposable
         Assert.Contains(_events.Read(), e => e.Type == DomainEventTypes.AgentMessageDropped);
         Assert.Contains(_supervisor.GetSession(alice).Inbox,
             m => m.Text.Contains("send_message не доставлен"));
+    }
+
+    [Fact]
+    public async Task WaitForAnswer_RegistersWaitingWithoutReportingUp()
+    {
+        // Терминальная суспензия: ход завершается без финального текста
+        // (отчёт начальству не уходит преждевременно), ожидание персистится,
+        // слот освобождается в finally хода.
+        var manager = _supervisor.Spawn("director", "Manager");
+        var worker = _supervisor.Spawn("worker", "Worker-1", spawnedBy: manager);
+        _llm.EnqueueToolCall(TerminalTools.WaitForAnswer,
+            JsonSerializer.Serialize(new { agent = "Worker-1", timeout_seconds = 60 }));
+
+        var outcome = await _supervisor.RunTurnAsync(manager);
+
+        Assert.Equal(TerminalTools.WaitForAnswer, outcome.TerminalTool);
+        var session = _supervisor.GetSession(manager);
+        Assert.Equal(worker, session.WaitingForAgentId);
+        Assert.True(session.WaitExpiresAt > DateTimeOffset.UtcNow);
+        Assert.Null(session.LastReport);
+    }
+
+    [Fact]
+    public async Task WaitForAnswer_NonDescendant_RejectedAndNotifies()
+    {
+        var alice = _supervisor.Spawn("worker", "Alice");
+        var bob = _supervisor.Spawn("worker", "Bob");
+        _llm.EnqueueToolCall(TerminalTools.WaitForAnswer,
+            JsonSerializer.Serialize(new { agent = "Bob" }));
+
+        await _supervisor.RunTurnAsync(alice);
+
+        var aliceSession = _supervisor.GetSession(alice);
+        Assert.Null(aliceSession.WaitingForAgentId);
+        Assert.Contains(aliceSession.Inbox, m => m.Text.Contains("wait_for_answer отклонён"));
+    }
+
+    [Fact]
+    public async Task WaitForAnswer_Self_Rejected()
+    {
+        var alice = _supervisor.Spawn("worker", "Alice");
+        _llm.EnqueueToolCall(TerminalTools.WaitForAnswer,
+            JsonSerializer.Serialize(new { agent = "Alice" }));
+
+        await _supervisor.RunTurnAsync(alice);
+
+        Assert.Null(_supervisor.GetSession(alice).WaitingForAgentId);
+        Assert.Contains(_supervisor.GetSession(alice).Inbox,
+            m => m.Text.Contains("wait_for_answer отклонён"));
+    }
+
+    [Fact]
+    public async Task WaitForAnswer_KilledTarget_WakesWaiter()
+    {
+        var manager = _supervisor.Spawn("director", "Manager");
+        var worker = _supervisor.Spawn("worker", "Worker-1", spawnedBy: manager);
+        _llm.EnqueueToolCall(TerminalTools.WaitForAnswer,
+            JsonSerializer.Serialize(new { agent = "Worker-1", timeout_seconds = 3600 }));
+
+        await _supervisor.RunTurnAsync(manager);
+        Assert.Equal(worker, _supervisor.GetSession(manager).WaitingForAgentId);
+
+        await _supervisor.Kill(worker);
+
+        var managerSession = _supervisor.GetSession(manager);
+        Assert.Null(managerSession.WaitingForAgentId);
+        Assert.Contains(managerSession.Inbox, m => m.Text.Contains("wait_for_answer"));
+    }
+
+    [Fact]
+    public async Task WaitForAnswer_IndirectWaiter_WokenOnTargetSuccess()
+    {
+        // Регрессия (DESIGN §4.3 «wake — при отчёте цели»): непрямой ожидающий —
+        // тот, кто ждёт потомка через цепочку, а не его прямого спавнера — должен
+        // проснуться при УСПЕШНОМ завершении цели, а не висеть до таймаута.
+        // Иерархия: Director → Manager → Worker. Director ждёт Worker (внука).
+        // Отчёт Worker уходит Manager (прямому спавнеру), а Director будится
+        // рантайм-уведомлением о завершении хода цели.
+        _supervisor.RegisterProfile(new AgentProfile
+        {
+            Id = "manager",
+            Name = "Manager",
+            SystemPrompt = "Ты — менеджер.",
+            Role = AgentRole.Manager,
+        });
+        var director = _supervisor.Spawn("director", "Director");
+        var manager = _supervisor.Spawn("manager", "Manager", spawnedBy: director);
+        var worker = _supervisor.Spawn("worker", "Worker-1", spawnedBy: manager);
+        _llm.EnqueueToolCall(TerminalTools.WaitForAnswer,
+            JsonSerializer.Serialize(new { agent = "Worker-1", timeout_seconds = 3600 }));
+        _llm.EnqueueText("готово");
+
+        await _supervisor.RunTurnAsync(director);
+        Assert.Equal(worker, _supervisor.GetSession(director).WaitingForAgentId);
+
+        await _supervisor.RunTurnAsync(worker);
+
+        var directorSession = _supervisor.GetSession(director);
+        Assert.Null(directorSession.WaitingForAgentId);
+        Assert.Contains(directorSession.Inbox, m => m.Text.Contains("завершил ход"));
+        // Прямой спавнер (Manager) получил отчёт — и не дублируется уведомлением.
+        Assert.Contains(_supervisor.GetSession(manager).Inbox, m => m.Text.Contains("готово"));
     }
 
     [Fact]

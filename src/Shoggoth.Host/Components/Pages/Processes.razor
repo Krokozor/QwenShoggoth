@@ -85,7 +85,7 @@
                 {
                     <tr>
                         <td><code>@record.Pid</code></td>
-                        <td><code title="@record.Command">@Truncate(record.Command, 80)</code></td>
+                        <td><code title="@record.Command">@TextTruncate.Truncate(record.Command, 80)</code></td>
                         <td>@record.StartedAt.LocalDateTime.ToString("HH:mm:ss")</td>
                         <td>
                             @if (record.Alive)
@@ -123,7 +123,7 @@
 {
     <div class="panel">
         <h2>
-            Лог: <code>@Truncate(open.Command, 60)</code>
+            Лог: <code>@TextTruncate.Truncate(open.Command, 60)</code>
             <small class="muted">pid @open.Pid</small>
         </h2>
         @if (logError is not null)
@@ -246,6 +246,4 @@
         Refresh();
     }
 
-    private static string Truncate(string text, int max) =>
-        string.IsNullOrEmpty(text) || text.Length <= max ? text : text[..max] + "…";
 }

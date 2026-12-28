@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using Shoggoth.Core.IO;
 using Shoggoth.Core.Tools;
 using Shoggoth.Core.Tools.Shell;
 
@@ -134,7 +135,7 @@ public sealed class ShellService : IShellService
             return new ShellRunResult(-1, "", $"Не удалось запустить процесс: {ex.Message}");
         }
 
-        _log?.Invoke($"▶ shell pid={process.Id} [{interpreter}]: {Truncate(command)}");
+        _log?.Invoke($"▶ shell pid={process.Id} [{interpreter}]: {TextTruncate.Truncate(command, 160)}");
 
         // W5-4: чтение с капом — без него одна команда с гигантским выводом
         // материализовала бы гигабайты в строке и роняла хост по OOM.
@@ -235,7 +236,7 @@ public sealed class ShellService : IShellService
         {
             _log?.Invoke(
                 "⚠ shell(detach): несбалансированные кавычки в команде — редирект лога " +
-                $"мог быть съедён cmd: {Truncate(command)}");
+                $"мог быть съедён cmd: {TextTruncate.Truncate(command, 160)}");
         }
 
         var startInfo = new ProcessStartInfo
@@ -249,13 +250,11 @@ public sealed class ShellService : IShellService
 
         var process = Process.Start(startInfo)
                       ?? throw new InvalidOperationException("не удалось запустить detach-процесс");
-        _log?.Invoke($"▶ shell(detach) pid={process.Id}: {Truncate(commandLine)}");
+        _log?.Invoke($"▶ shell(detach) pid={process.Id}: {TextTruncate.Truncate(commandLine, 160)}");
         return Task.FromResult((process, logPath));
     }
 
     /// <summary>Команда в лог — обрезанная (команды агентов бывают длинными).</summary>
-    private static string Truncate(string text, int max = 160) =>
-        text.Length <= max ? text : text[..max] + "…";
 
     /// <summary>
     /// Эвристика для диагностики detach: число двойных кавычек нечётно — cmd

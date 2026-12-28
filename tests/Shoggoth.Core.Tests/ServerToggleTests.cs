@@ -147,12 +147,7 @@ public class ServerToggleTests : IDisposable
     private AgentSupervisor CreateSupervisor()
     {
         var supervisor = new AgentSupervisor(_tools, _events, _slots, _agentStore);
-        supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        supervisor.RegisterProfile(TestProfiles.Worker());
         return supervisor;
     }
 

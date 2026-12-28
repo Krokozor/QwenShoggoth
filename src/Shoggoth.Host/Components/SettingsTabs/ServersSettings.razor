@@ -219,10 +219,20 @@
                 историю раздувает history.jsonl. Дефолт — выкл. Действует на новые
                 сообщения (старые снапшоты не ретроактивны).
             </p>
-            <label title="Сколько итераций модели (ходов) разрешено на задачу. Защита от бесконечных циклов: исчерпал — агент останавливается. Глобальный потолок — единственный: пер-профильных лимитов нет (решение владельца 2026-12-14 — пер-ролевые лимиты ходов вредят автономии). -1 — без лимита (зацикливание ловим другими способами).">
-                Макс. ходов на задачу (-1 = без лимита)
+            <label title="Сколько итераций цикла (итерация = одно сообщение ассистента + его tool-вызовы) разрешено на ход. Защита от бесконечных циклов: исчерпал — агент останавливается. Глобальный потолок — единственный: пер-профильных лимитов нет (решение владельца 2026-12-14 — пер-ролевые лимиты вредят автономии). -1 — без лимита (зацикливание ловим другими способами).">
+                Макс. итераций на ход (-1 = без лимита)
                 <input type="number" class="@SettingsFormHelpers.InvalidClass(SettingsFormHelpers.IsUnlimitedCap(MaxTurns))"
                        @bind="MaxTurns" @bind:after="PersistMaxTurns" />
+            </label>
+            <label title="Порог предупреждения детектора лупов (LOOP_GUARD.md §3): при достижении штрафного счёта в разговор инжектится сообщение «смени подход или закончи отчётом».">
+                Детектор лупов: порог предупреждения
+                <input type="number" class="@SettingsFormHelpers.InvalidClass(LoopGuardWarn is >= 1 and <= 1000)"
+                       @bind="LoopGuardWarn" @bind:after="PersistLoopGuard" />
+            </label>
+            <label title="Порог остановки детектора лупов (LOOP_GUARD.md §3): при достижении счёта ход отменяется, начальнику уходит доклад о вероятном лупе.">
+                Детектор лупов: порог остановки
+                <input type="number" class="@SettingsFormHelpers.InvalidClass(LoopGuardStop is >= 1 and <= 1000)"
+                       @bind="LoopGuardStop" @bind:after="PersistLoopGuard" />
             </label>
             <label title="От отправки запроса до HTTP-заголовков. Включает очередь на шлюзе и холодную загрузку модели. Отмена хода прерывает ожидание раньше.">
                 Ожидание ответа шлюза, с (1–86400)
@@ -320,6 +330,8 @@
         LlmIdleTimeout = HostOptions.LlmStreamIdleTimeoutSeconds;
         GatewayHeadersTimeout = HostOptions.GatewayHeadersTimeoutSeconds;
         MaxTurns = HostOptions.MaxTurns;
+        LoopGuardWarn = HostOptions.LoopGuardWarnThreshold;
+        LoopGuardStop = HostOptions.LoopGuardStopThreshold;
         RetryMode = RetryModes.Normalize(HostOptions.RetryMode);
         RetryMaxAttempts = HostOptions.RetryMaxAttempts;
         RetryBackoffBaseMs = HostOptions.RetryBackoffBaseMs;
@@ -545,6 +557,10 @@
     private int GatewayHeadersTimeout;
     private int MaxTurns;
 
+    // Пороги детектора лупов (LOOP_GUARD.md §3): write-through в HostOptions.
+    private int LoopGuardWarn;
+    private int LoopGuardStop;
+
     // Политика ретраев хода (issue #48): серверные настройки рантайма
     // (config/settings.json), write-through в HostOptions + SlotManager.
     private string RetryMode = "bounded";
@@ -622,6 +638,26 @@
         await OnStatus.InvokeAsync(MaxTurns < 0
             ? "Лимит ходов выключен (действует со следующего хода)."
             : $"Макс. ходов на задачу: {MaxTurns} (действует со следующего хода).");
+    }
+
+    private async Task PersistLoopGuard()
+    {
+        if (LoopGuardWarn is < 1 or > 1000 || LoopGuardStop is < 1 or > 1000
+            || LoopGuardStop <= LoopGuardWarn)
+        {
+            await OnStatus.InvokeAsync("Ошибка: пороги детектора лупов — 1..1000, остановка должна быть больше предупреждения.");
+            LoopGuardWarn = HostOptions.LoopGuardWarnThreshold; // откат полей
+            LoopGuardStop = HostOptions.LoopGuardStopThreshold;
+            return;
+        }
+
+        // Write-through: мутабельный синглтон + файл. Детектор создаётся на старте
+        // хода (AgentSupervisor.RunTurnAsync): правка действует со следующего хода.
+        HostOptions.LoopGuardWarnThreshold = LoopGuardWarn;
+        HostOptions.LoopGuardStopThreshold = LoopGuardStop;
+        HostSettingsStore.Save(Paths.SettingsFile, HostOptions);
+        await OnStatus.InvokeAsync(
+            $"Пороги детектора лупов: предупреждение {LoopGuardWarn}, остановка {LoopGuardStop} (действует со следующего хода).");
     }
 
     private async Task PersistRetryPolicy()

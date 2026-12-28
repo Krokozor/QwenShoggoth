@@ -269,6 +269,10 @@ public partial class AgentChat
     private string editContent = "";
     private string editReasoning = "";
 
+    /// <summary>Состояние tool-вызовов в редакторе (аргументы + удаление);
+    /// инициализируется из Message.ToolCalls при «правка».</summary>
+    private List<ToolCallEditState>? editToolCalls;
+
     // CHAT_STYLE_EDGES (волна 3) + HIDE_TOOLS: личные настройки отображения
     // (localStorage, UiPrefs — тот же ключ, что у /workspace и Settings).
     // Хранится весь объект, а не отдельные поля: тоггл «скрыть инструменты»

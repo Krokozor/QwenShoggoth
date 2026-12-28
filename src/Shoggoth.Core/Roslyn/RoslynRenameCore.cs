@@ -50,14 +50,14 @@ internal static class RoslynRenameCore
 
         // 1. Декларации (дедуп по месту: FindDeclarationsAsync возвращает metadata-копии
         //    символа из каждого проекта-ссыльщика).
-        var declarations = await FindDeclarationsAsync(solution, name, ct);
+        var declarations = await RoslynCoreHelpers.FindDeclarationsAsync(solution, name, ct);
         if (declarations.Count == 0)
         {
             return new Outcome { Error = $"symbol '{name}' not found" };
         }
         if (file is not null || line is not null)
         {
-            var match = declarations.FirstOrDefault(d => MatchesLocation(d, file, line, root));
+            var match = declarations.FirstOrDefault(d => RoslynCoreHelpers.MatchesLocation(d, file, line, root));
             if (match is null)
             {
                 return new Outcome { Error = $"declaration of '{name}' not found at {file}:{line}" };
@@ -69,7 +69,7 @@ internal static class RoslynRenameCore
             var candidates = declarations
                 .Select(d => (
                     Description: Describe(d),
-                    Path: FormatLocation(d.Locations.FirstOrDefault(l => l.IsInSource), root)))
+                    Path: RoslynCoreHelpers.FormatLocation(d.Locations.FirstOrDefault(l => l.IsInSource), root)))
                 .ToList();
             return new Outcome
             {
@@ -224,7 +224,7 @@ internal static class RoslynRenameCore
         }
 
         // 4. Коллизии ловит компилятор: дифф ошибок до/после по затронутым проектам.
-        var newErrors = await DiffErrorsAsync(solution, modified, affectedProjects, root, ct);
+        var newErrors = await RoslynCoreHelpers.DiffErrorsAsync(solution, modified, affectedProjects, root, ct);
         if (newErrors.Count > 0)
         {
             return new Outcome
@@ -252,7 +252,7 @@ internal static class RoslynRenameCore
 
         var changedFiles = byDocument
             .Select(kv => (
-                Path: FormatPath(kv.Key, solution, root),
+                Path: RoslynCoreHelpers.FormatDocumentPath(kv.Key, solution, root),
                 Locations: kv.Value.Count))
             .OrderBy(f => f.Path, StringComparer.Ordinal)
             .ToList();
@@ -477,57 +477,6 @@ internal static class RoslynRenameCore
 
     // ─────────────────────────── вспомогательное ───────────────────────────
 
-    private static async Task<List<ISymbol>> FindDeclarationsAsync(Solution solution, string name, CancellationToken ct)
-    {
-        var declarations = new List<ISymbol>();
-        var seen = new HashSet<string>();
-        foreach (var project in solution.Projects)
-        {
-            foreach (var symbol in await SymbolFinder.FindDeclarationsAsync(project, name, ignoreCase: false, SymbolFilter.All, ct))
-            {
-                var declaration = symbol.Locations.FirstOrDefault(l => l.IsInSource);
-                if (declaration is null)
-                {
-                    continue;
-                }
-                var span = declaration.GetLineSpan();
-                if (!seen.Add($"{span.Path}:{span.StartLinePosition}"))
-                {
-                    continue;
-                }
-                declarations.Add(symbol);
-            }
-        }
-        return declarations;
-    }
-
-    private static bool MatchesLocation(ISymbol symbol, string? file, int? line, string root)
-    {
-        var declaration = symbol.Locations.FirstOrDefault(l => l.IsInSource);
-        if (declaration is null)
-        {
-            return false;
-        }
-        var span = declaration.GetLineSpan();
-        if (line is not null && span.StartLinePosition.Line + 1 != line)
-        {
-            return false;
-        }
-        if (file is not null)
-        {
-            var expected = Path.IsPathRooted(file)
-                ? file
-                : Path.Combine(root, file);
-            // Живой солюшен: полный путь. In-memory (тесты): относительный путь документа.
-            if (!string.Equals(span.Path, expected, StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(span.Path, file, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-        }
-        return true;
-    }
-
     private static string Describe(ISymbol symbol)
     {
         return symbol switch
@@ -541,76 +490,4 @@ internal static class RoslynRenameCore
         };
     }
 
-    private static string FormatLocation(Location? location, string root)
-    {
-        if (location is null || !location.IsInSource)
-        {
-            return "—";
-        }
-        var span = location.GetLineSpan();
-        return $"{FormatPathRaw(span.Path, root)}:{span.StartLinePosition.Line + 1}";
-    }
-
-    private static string FormatPath(DocumentId documentId, Solution solution, string root)
-    {
-        var path = solution.GetDocument(documentId)?.FilePath;
-        return path is null ? "<in-memory>" : FormatPathRaw(path, root);
-    }
-
-    private static string FormatPathRaw(string? path, string root)
-    {
-        // In-memory (тесты): относительный путь документа — Relative честно отдаёт его как есть.
-        return path is null ? "?" : LocationFormatter.Relative(path, root).Replace('\\', '/');
-    }
-
-    /// <summary>Дифф ошибок компиляции до/после rename по затронутым проектам.</summary>
-    private static async Task<List<string>> DiffErrorsAsync(
-        Solution before, Solution after, HashSet<ProjectId> projects, string root, CancellationToken ct)
-    {
-        var beforeErrors = new HashSet<string>();
-        var afterErrors = new List<string>();
-        foreach (var projectId in projects)
-        {
-            var projBefore = before.GetProject(projectId);
-            if (projBefore is null)
-            {
-                continue;
-            }
-            var compilationBefore = await projBefore.GetCompilationAsync(ct);
-            if (compilationBefore is not null)
-            {
-                foreach (var diagnostic in compilationBefore.GetDiagnostics(ct))
-                {
-                    if (diagnostic.Severity == DiagnosticSeverity.Error)
-                    {
-                        beforeErrors.Add(FormatDiagnostic(diagnostic, root));
-                    }
-                }
-            }
-            var projAfter = after.GetProject(projectId);
-            if (projAfter is null)
-            {
-                continue;
-            }
-            var compilationAfter = await projAfter.GetCompilationAsync(ct);
-            if (compilationAfter is not null)
-            {
-                foreach (var diagnostic in compilationAfter.GetDiagnostics(ct))
-                {
-                    if (diagnostic.Severity == DiagnosticSeverity.Error)
-                    {
-                        afterErrors.Add(FormatDiagnostic(diagnostic, root));
-                    }
-                }
-            }
-        }
-        return afterErrors.Where(e => !beforeErrors.Contains(e)).Distinct().ToList();
-    }
-
-    private static string FormatDiagnostic(Diagnostic diagnostic, string root)
-    {
-        var location = diagnostic.Location.GetLineSpan();
-        var path = location.Path is null ? "?" : FormatPathRaw(location.Path, root);
-        return $"{diagnostic.Id}: {diagnostic.GetMessage()} ({path}:{location.StartLinePosition.Line + 1})";
-    }
 }

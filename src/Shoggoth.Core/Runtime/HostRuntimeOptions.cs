@@ -104,6 +104,19 @@ public sealed class HostRuntimeOptions
     /// </summary>
     public string CompactionStrategy { get; set; } = CompactionStrategies.CompressOnFirstMatch;
 
+    /// <summary>
+    /// Порог предупреждения детектора лупов (LOOP_GUARD.md §3): при достижении
+    /// штрафного счёта в разговор инжектится сообщение «ты N раз подряд делаешь
+    /// X одинаково». Дефолт 5.
+    /// </summary>
+    public int LoopGuardWarnThreshold { get; set; } = 5;
+
+    /// <summary>
+    /// Порог остановки детектора лупов (LOOP_GUARD.md §3): при достижении счёта
+    /// ход отменяется, начальнику уходит доклад. Дефолт 10.
+    /// </summary>
+    public int LoopGuardStopThreshold { get; set; } = 10;
+
     private readonly object _retrySync = new();
 
     /// <summary>
@@ -196,6 +209,27 @@ public sealed class HostRuntimeOptions
         }
 
         CompactionStrategy = CompactionStrategies.Normalize(CompactionStrategy);
+
+        // Пороги детектора лупов: warn в [1..1000], stop в [1..1000] и > warn
+        // (иначе остановка срабатывает раньше предупреждения). Мусор → дефолты.
+        if (LoopGuardWarnThreshold is < 1 or > 1000)
+        {
+            LoopGuardWarnThreshold = defaults.LoopGuardWarnThreshold;
+        }
+
+        if (LoopGuardStopThreshold is < 1 or > 1000)
+        {
+            LoopGuardStopThreshold = defaults.LoopGuardStopThreshold;
+        }
+
+        if (LoopGuardStopThreshold <= LoopGuardWarnThreshold)
+        {
+            LoopGuardStopThreshold = defaults.LoopGuardStopThreshold;
+            if (LoopGuardStopThreshold <= LoopGuardWarnThreshold)
+            {
+                LoopGuardStopThreshold = LoopGuardWarnThreshold + 1;
+            }
+        }
     }
 }
 

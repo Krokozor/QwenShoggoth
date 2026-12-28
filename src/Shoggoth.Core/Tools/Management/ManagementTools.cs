@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.BoardV2;
 using Shoggoth.Core.Chat;
+using Shoggoth.Core.IO;
 using Shoggoth.Core.Llm;
 using Shoggoth.Core.Runtime;
 using Shoggoth.Core.Tools.Images;
@@ -38,6 +39,12 @@ public static class ManagementTools
     }
 }
 
+[Tool(
+    ToolNames.SpawnAgent,
+    "Spawn an agent by profile. Returns the agent id. " +
+    "Pass task_id (a V2 kanban card id, a number) to assign the card: the agent receives its " +
+    "full contract (description, todo, attachments, card folder) in one message and wakes up. " +
+    "For a standalone assignment without a card use first_message (it replaces the card contract).")]
 public sealed class SpawnAgentTool : ITool
 {
     private readonly AgentSupervisor _supervisor;
@@ -49,17 +56,32 @@ public sealed class SpawnAgentTool : ITool
         _kanban = kanban;
     }
 
-    public ToolDefinition Definition { get; } = new()
+    public ToolDefinition Definition { get; } = ToolSchema.From<SpawnAgentTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.SpawnAgent,
-        Description =
-            "Spawn an agent by profile. Returns the agent id. " +
-            "Pass task_id (a V2 kanban card id, a number) to assign the card: the agent receives its " +
-            "full contract (description, todo, attachments, card folder) in one message and wakes up. " +
-            "For a standalone assignment without a card use first_message (it replaces the card contract).",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"profile_id":{"type":"string"},"name":{"type":"string"},"persistent":{"type":"boolean","description":"Persistent (lives between tasks)"},"first_message":{"type":"string","description":"Full assignment text instead of the card contract. State the goal, paths, acceptance criteria and constraints."},"task_id":{"type":"integer","description":"Optional: V2 kanban card id (a number, e.g. 42 for T-42) to assign the agent"},"slot_priority":{"type":"integer","description":"Server slot priority: when slots are scarce, agents with higher priority are served first (0 - normal)"},"servers":{"type":"array","items":{"type":"string"},"description":"Server priority override for this agent: ordered endpoint ids, first = preferred. Omit to inherit the profile's server preference."}},"required":["profile_id"]}""",
-    };
+        [ToolParameter("Profile id", Required = true)]
+        public string ProfileId { get; set; } = "";
+
+        [ToolParameter("Agent name (defaults to the profile id)")]
+        public string Name { get; set; } = "";
+
+        [ToolParameter("Persistent (lives between tasks)")]
+        public bool Persistent { get; set; }
+
+        [ToolParameter("Full assignment text instead of the card contract. State the goal, paths, acceptance criteria and constraints.")]
+        public string FirstMessage { get; set; } = "";
+
+        [ToolParameter("Optional: V2 kanban card id (a number, e.g. 42 for T-42) to assign the agent")]
+        public int TaskId { get; set; }
+
+        [ToolParameter("Server slot priority: when slots are scarce, agents with higher priority are served first (0 - normal)")]
+        public int SlotPriority { get; set; }
+
+        [ToolParameter("Server priority override for this agent: ordered endpoint ids, first = preferred. Omit to inherit the profile's server preference.")]
+        public List<string> Servers { get; set; } = [];
+    }
 
     // У прямых подключений и исполнителей остаётся прежняя схема и тот же префикс запроса.
     internal static ToolDefinition WithGatewayModel(ToolDefinition definition)
@@ -152,19 +174,21 @@ public sealed class SpawnAgentTool : ITool
     }
 }
 
+[Tool(ToolNames.KillAgent, "Kill an agent (the session is deleted, history stays on disk).")]
 public sealed class KillAgentTool : ITool
 {
     private readonly AgentSupervisor _supervisor;
 
     public KillAgentTool(AgentSupervisor supervisor) => _supervisor = supervisor;
 
-    public ToolDefinition Definition { get; } = new()
+    public ToolDefinition Definition { get; } = ToolSchema.From<KillAgentTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.KillAgent,
-        Description = "Kill an agent (the session is deleted, history stays on disk).",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"}},"required":["agent"]}""",
-    };
+        [ToolParameter("Agent id or name", Required = true)]
+        public string Agent { get; set; } = "";
+    }
 
     public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
     {
@@ -204,23 +228,26 @@ public sealed class KillAgentTool : ITool
 /// inbox — полностью. В ходе агента отказывает (та же честность, что у хирургии
 /// истории): директор может дождаться простоя или убить агента.
 /// </summary>
+[Tool(
+    ToolNames.ClearAgentHistory,
+    "Clear an agent's conversation context: history is reduced to the system prompt and " +
+    "the inbox is emptied (old tasks do not leak into the new one). Use when assigning a " +
+    "fresh task to an already-configured agent whose old context is irrelevant or harmful. " +
+    "Refuses while the agent is mid-turn.")]
 public sealed class ClearAgentHistoryTool : ITool
 {
     private readonly AgentSupervisor _supervisor;
 
     public ClearAgentHistoryTool(AgentSupervisor supervisor) => _supervisor = supervisor;
 
-    public ToolDefinition Definition { get; } = new()
+    public ToolDefinition Definition { get; } = ToolSchema.From<ClearAgentHistoryTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.ClearAgentHistory,
-        Description =
-            "Clear an agent's conversation context: history is reduced to the system prompt and " +
-            "the inbox is emptied (old tasks do not leak into the new one). Use when assigning a " +
-            "fresh task to an already-configured agent whose old context is irrelevant or harmful. " +
-            "Refuses while the agent is mid-turn.",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"}},"required":["agent"]}""",
-    };
+        [ToolParameter("Agent id or name", Required = true)]
+        public string Agent { get; set; } = "";
+    }
 
     public async Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
     {
@@ -242,20 +269,30 @@ public sealed class ClearAgentHistoryTool : ITool
     }
 }
 
+[Tool(
+    ToolNames.SendToAgent,
+    "Send a message to an agent (by id, name, or «agent:{id}» actor format). " +
+    "The agent wakes up and processes it.")]
 public sealed class SendToAgentTool : ITool
 {
     private readonly AgentSupervisor _supervisor;
 
     public SendToAgentTool(AgentSupervisor supervisor) => _supervisor = supervisor;
 
-    public ToolDefinition Definition { get; } = new()
+    public ToolDefinition Definition { get; } = ToolSchema.From<SendToAgentTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.SendToAgent,
-        Description = "Send a message to an agent (by id, name, or «agent:{id}» actor format). " +
-                      "The agent wakes up and processes it.",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id, name, or «agent:{id}»"},"text":{"type":"string","description":"Message text"},"attachments":{"type":"array","items":{"type":"string"},"description":"Image paths to attach (data-root-relative: agents/<id>/uploads/... or agents/<id>/attachments/...). Only your own files, only png/jpeg/gif/webp."}},"required":["agent","text"]}""",
-    };
+        [ToolParameter("Agent id, name, or «agent:{id}»", Required = true)]
+        public string Agent { get; set; } = "";
+
+        [ToolParameter("Message text", Required = true)]
+        public string Text { get; set; } = "";
+
+        [ToolParameter("Image paths to attach (data-root-relative: agents/<id>/uploads/... or agents/<id>/attachments/...). Only your own files, only png/jpeg/gif/webp.")]
+        public List<string> Attachments { get; set; } = [];
+    }
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
     {
@@ -352,18 +389,21 @@ public sealed class SendToAgentTool : ITool
     }
 }
 
+[Tool(
+    ToolNames.ListAgents,
+    "List live agents: id, name, state, task, slot queue position if waiting, last report.")]
 public sealed class ListAgentsTool : ITool
 {
     private readonly AgentSupervisor _supervisor;
 
     public ListAgentsTool(AgentSupervisor supervisor) => _supervisor = supervisor;
 
-    public ToolDefinition Definition { get; } = new()
+    public ToolDefinition Definition { get; } = ToolSchema.From<ListAgentsTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); у тулзы нет параметров.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.ListAgents,
-        Description = "List live agents: id, name, state, task, slot queue position if waiting, last report.",
-        ParametersJsonSchema = """{"type":"object","properties":{}}""",
-    };
+    }
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
     {
@@ -386,7 +426,7 @@ public sealed class ListAgentsTool : ITool
 
             if (session.LastReport is { } report)
             {
-                line += $" отчёт: {Truncate(report, 80)}";
+                line += $" отчёт: {TextTruncate.Truncate(report, 80)}";
             }
 
             return line;
@@ -394,8 +434,6 @@ public sealed class ListAgentsTool : ITool
         return Task.FromResult(string.Join("\n", lines));
     }
 
-    private static string Truncate(string text, int max) =>
-        text.Length <= max ? text : text[..max] + "…";
 }
 
 /// <summary>
@@ -403,19 +441,26 @@ public sealed class ListAgentsTool : ITool
 /// при нехватке слотов endpoint'а агенты с большим приоритетом
 /// обслуживаются раньше.
 /// </summary>
+[Tool(
+    ToolNames.SetSlotPriority,
+    "Change an agent's server slot priority (higher - served earlier when slots are scarce).")]
 public sealed class SetSlotPriorityTool : ITool
 {
     private readonly AgentSupervisor _supervisor;
 
     public SetSlotPriorityTool(AgentSupervisor supervisor) => _supervisor = supervisor;
 
-    public ToolDefinition Definition { get; } = new()
+    public ToolDefinition Definition { get; } = ToolSchema.From<SetSlotPriorityTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.SetSlotPriority,
-        Description = "Change an agent's server slot priority (higher - served earlier when slots are scarce).",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"},"priority":{"type":"integer","description":"New priority (0 - normal)"}},"required":["agent","priority"]}""",
-    };
+        [ToolParameter("Agent id or name", Required = true)]
+        public string Agent { get; set; } = "";
+
+        [ToolParameter("New priority (0 - normal)", Required = true)]
+        public int Priority { get; set; }
+    }
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
     {
@@ -444,21 +489,52 @@ public sealed class SetSlotPriorityTool : ITool
 /// менеджер правит temperature/top_p/… «залупившегося» агента без рестарта.
 /// Оверрайд действует со следующего хода, персистится в state.json.
 /// </summary>
+[Tool(
+    ToolNames.SetAgentSampling,
+    "Hot-override an agent's sampler parameters (temperature, top_p, top_k, penalties, seed, max_tokens). " +
+    "Takes effect from the agent's next turn; omitted/null fields keep the profile value. " +
+    "reset=true clears all overrides.")]
 public sealed class SetSamplingTool : ITool
 {
     private readonly AgentSupervisor _supervisor;
 
     public SetSamplingTool(AgentSupervisor supervisor) => _supervisor = supervisor;
 
-    public ToolDefinition Definition { get; } = new()
+    public ToolDefinition Definition { get; } = ToolSchema.From<SetSamplingTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.SetAgentSampling,
-        Description = "Hot-override an agent's sampler parameters (temperature, top_p, top_k, penalties, seed, max_tokens). " +
-                      "Takes effect from the agent's next turn; omitted/null fields keep the profile value. " +
-                      "reset=true clears all overrides.",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"},"temperature":{"type":"number","description":"0..2"},"top_p":{"type":"number","description":"0..1"},"top_k":{"type":"integer","description":">= 0"},"presence_penalty":{"type":"number","description":"-2..2"},"frequency_penalty":{"type":"number","description":"-2..2"},"repetition_penalty":{"type":"number","description":"> 0"},"seed":{"type":"integer"},"max_tokens":{"type":"integer","description":"1..4194304"},"reset":{"type":"boolean","description":"Clear all overrides (back to profile)"}},"required":["agent"]}""",
-    };
+        [ToolParameter("Agent id or name", Required = true)]
+        public string Agent { get; set; } = "";
+
+        [ToolParameter("0..2")]
+        public double Temperature { get; set; }
+
+        [ToolParameter("0..1")]
+        public double TopP { get; set; }
+
+        [ToolParameter(">= 0")]
+        public int TopK { get; set; }
+
+        [ToolParameter("-2..2")]
+        public double PresencePenalty { get; set; }
+
+        [ToolParameter("-2..2")]
+        public double FrequencyPenalty { get; set; }
+
+        [ToolParameter("> 0")]
+        public double RepetitionPenalty { get; set; }
+
+        [ToolParameter("Seed")]
+        public int Seed { get; set; }
+
+        [ToolParameter("1..4194304")]
+        public int MaxTokens { get; set; }
+
+        [ToolParameter("Clear all overrides (back to profile)")]
+        public bool Reset { get; set; }
+    }
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
     {
@@ -597,20 +673,24 @@ public sealed class SetSamplingTool : ITool
 /// идёт ли ход, хвост последнего отчёта, токены, ошибки. Читает состояние
 /// без побочных эффектов.
 /// </summary>
+[Tool(
+    ToolNames.AgentStatus,
+    "Agent diagnostics (by id or name): state, whether a turn is running, " +
+    "slot queue position and requests ahead if waiting, last report, token usage, errors. No side effects.")]
 public sealed class AgentStatusTool : ITool
 {
     private readonly AgentSupervisor _supervisor;
 
     public AgentStatusTool(AgentSupervisor supervisor) => _supervisor = supervisor;
 
-    public ToolDefinition Definition { get; } = new()
+    public ToolDefinition Definition { get; } = ToolSchema.From<AgentStatusTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.AgentStatus,
-        Description = "Agent diagnostics (by id or name): state, whether a turn is running, " +
-                      "slot queue position and requests ahead if waiting, last report, token usage, errors. No side effects.",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"}},"required":["agent"]}""",
-    };
+        [ToolParameter("Agent id or name", Required = true)]
+        public string Agent { get; set; } = "";
+    }
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
     {
@@ -642,18 +722,16 @@ public sealed class AgentStatusTool : ITool
             lines.Add($"- {wait.Label} ({wait.ServerId})");
 
         lines.Add(session.LastReport is { } report
-            ? $"- Последний отчёт: {Truncate(report, 300)}"
+            ? $"- Последний отчёт: {TextTruncate.Truncate(report, 300)}"
             : "- Последний отчёт: (нет)");
 
         lines.Add(session.LastError is not null
-            ? $"- ОШИБКА: {Truncate(session.LastError, 300)}"
+            ? $"- ОШИБКА: {TextTruncate.Truncate(session.LastError, 300)}"
             : "- Ошибок нет");
 
         return Task.FromResult(string.Join("\n", lines));
     }
 
-    private static string Truncate(string text, int max) =>
-        text.Length <= max ? text : text[..max] + "…";
 }
 
 /// <summary>
@@ -662,20 +740,27 @@ public sealed class AgentStatusTool : ITool
 /// эффект — запись ребра «читатель → прочитанный» в AgentLinkTracker (визуализация
 /// графа /workspace, WORKSPACE_AESTHETICS).
 /// </summary>
+[Tool(
+    ToolNames.ReadAgent,
+    "Read the last N messages of an agent (by id or name): " +
+    "what it was doing, which tools it called. Default: 5.")]
 public sealed class ReadAgentTool : ITool
 {
     private readonly AgentSupervisor _supervisor;
 
     public ReadAgentTool(AgentSupervisor supervisor) => _supervisor = supervisor;
 
-    public ToolDefinition Definition { get; } = new()
+    public ToolDefinition Definition { get; } = ToolSchema.From<ReadAgentTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.ReadAgent,
-        Description = "Read the last N messages of an agent (by id or name): " +
-                      "what it was doing, which tools it called. Default: 5.",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"},"last":{"type":"integer","description":"How many recent messages (default 5)"}},"required":["agent"]}""",
-    };
+        [ToolParameter("Agent id or name", Required = true)]
+        public string Agent { get; set; } = "";
+
+        [ToolParameter("How many recent messages (default 5)")]
+        public int Last { get; set; }
+    }
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
     {
@@ -722,7 +807,7 @@ public sealed class ReadAgentTool : ITool
         {
             var message = messages[i];
             lines.Add($"--- [{i + 1}] {message.Role} ---");
-            lines.Add(Truncate(message.Content, 500));
+            lines.Add(TextTruncate.Truncate(message.Content, 500));
             if (message.ToolCalls.Count > 0)
             {
                 lines.Add($"[тулзы: {string.Join(", ", message.ToolCalls.Select(call => call.Name))}]");
@@ -734,14 +819,17 @@ public sealed class ReadAgentTool : ITool
         return Task.FromResult(string.Join("\n", lines));
     }
 
-    private static string Truncate(string text, int max) =>
-        text.Length <= max ? text : text[..max] + "…";
 }
 
 /// <summary>
 /// Закрепить файл отчёта на панели рабочего пространства (WORKSPACE_V2).
 /// Директор пинит файлы, которые важно держать на виду; человек — через UI.
 /// </summary>
+[Tool(
+    ToolNames.PinFile,
+    "Pin an agent report file to the workspace panel " +
+    "(list of pinned files + reader). Path - relative, " +
+    "inside the agent's working directory.")]
 public sealed class PinFileTool : ITool
 {
     private readonly PinnedFilesService _pinned;
@@ -753,15 +841,17 @@ public sealed class PinFileTool : ITool
         _supervisor = supervisor;
     }
 
-    public ToolDefinition Definition { get; } = new()
+    public ToolDefinition Definition { get; } = ToolSchema.From<PinFileTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.PinFile,
-        Description = "Pin an agent report file to the workspace panel " +
-                      "(list of pinned files + reader). Path - relative, " +
-                      "inside the agent's working directory.",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"},"path":{"type":"string","description":"File path (relative to the agent's workdir)"}},"required":["agent","path"]}""",
-    };
+        [ToolParameter("Agent id or name", Required = true)]
+        public string Agent { get; set; } = "";
+
+        [ToolParameter("File path (relative to the agent's workdir)", Required = true)]
+        public string Path { get; set; } = "";
+    }
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
     {
@@ -787,6 +877,7 @@ public sealed class PinFileTool : ITool
 }
 
 /// <summary>Снять файл с панели закреплённых (WORKSPACE_V2).</summary>
+[Tool(ToolNames.UnpinFile, "Remove a file from the workspace pinned-files panel.")]
 public sealed class UnpinFileTool : ITool
 {
     private readonly PinnedFilesService _pinned;
@@ -798,13 +889,17 @@ public sealed class UnpinFileTool : ITool
         _supervisor = supervisor;
     }
 
-    public ToolDefinition Definition { get; } = new()
+    public ToolDefinition Definition { get; } = ToolSchema.From<UnpinFileTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.UnpinFile,
-        Description = "Remove a file from the workspace pinned-files panel.",
-        ParametersJsonSchema =
-            """{"type":"object","properties":{"agent":{"type":"string","description":"Agent id or name"},"path":{"type":"string","description":"File path"}},"required":["agent","path"]}""",
-    };
+        [ToolParameter("Agent id or name", Required = true)]
+        public string Agent { get; set; } = "";
+
+        [ToolParameter("File path", Required = true)]
+        public string Path { get; set; } = "";
+    }
 
     public Task<string> ExecuteAsync(string argumentsJson, ToolContext context, CancellationToken cancellationToken = default)
     {

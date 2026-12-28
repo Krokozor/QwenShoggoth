@@ -35,7 +35,9 @@ public static class PromptSnapshot
 
             // MULTIMODAL (волна 1): вложения рендерим ссылкой (path) — честно,
             // что модель видела картинку; сами байты в снапшот не дублируем.
-            if (message.Attachments is { Count: > 0 })
+            // Tool-вложения — UI-only копия (load_image): на wire tool-роль
+            // остаётся строкой, модель картинки не видела.
+            if (message.Role != ChatRole.Tool && message.Attachments is { Count: > 0 })
             {
                 foreach (var attachment in message.Attachments)
                 {

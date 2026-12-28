@@ -51,12 +51,7 @@ public class LoadImageStagingTests : IDisposable
             tools, events, slots,
             new FileAgentStore(store),
             multimodal: multimodal);
-        supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        supervisor.RegisterProfile(TestProfiles.Worker());
 
         // Реальный файл-картинка (тулза валидирует расширение/размер, не байты).
         var imagePath = Path.Combine(_root, "shot.png");

@@ -127,8 +127,6 @@ public partial class Agents
 
     private sealed record TokenMeterView(int Percent, int UsedTokens, int LimitTokens, string Class, string Title);
 
-    private static string Truncate(string text, int max) =>
-        string.IsNullOrEmpty(text) ? "" : text.Length <= max ? text : text[..max] + "…";
 
     public void Dispose()
     {

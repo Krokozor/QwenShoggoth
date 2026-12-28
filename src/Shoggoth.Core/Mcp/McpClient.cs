@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Shoggoth.Core.IO;
 
 namespace Shoggoth.Core.Mcp;
 
@@ -183,7 +184,7 @@ public sealed class McpClient : IAsyncDisposable
             else
             {
                 throw new McpException(-1,
-                    $"initialize '{Name}': неожиданный ответ: {Truncate(response?.ToJsonString())}");
+                    $"initialize '{Name}': неожиданный ответ: {TextTruncate.Truncate(response?.ToJsonString(), 200)}");
             }
 
             // Уведомление — ответа не ждём (stdio: только запись; http: 202/пусто).
@@ -540,7 +541,7 @@ public sealed class McpClient : IAsyncDisposable
         {
             var body = await SafeReadBodyAsync(response, cancellationToken);
             throw new McpException((int)response.StatusCode,
-                $"HTTP {(int)response.StatusCode}: {Truncate(body, 200)}");
+                $"HTTP {(int)response.StatusCode}: {TextTruncate.Truncate(body, 200)}");
         }
 
         var text = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -873,8 +874,6 @@ public sealed class McpClient : IAsyncDisposable
 
     private int NextId() => Interlocked.Increment(ref _nextId);
 
-    private static string Truncate(string? text, int max = 200) =>
-        string.IsNullOrEmpty(text) || text.Length <= max ? text ?? "" : text[..max] + "…";
 
     private static string SanitizeFileName(string name)
     {

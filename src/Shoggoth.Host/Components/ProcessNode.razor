@@ -11,7 +11,7 @@
                AutoY="@AutoY"
                CssClass="ws-node ws-node-process">
     <Header>
-        <span class="ws-node-title" title="@Command">🖥 @Truncate(Command, 24)</span>
+        <span class="ws-node-title" title="@Command">🖥 @TextTruncate.Truncate(Command, 24)</span>
         <small class="muted">#@Pid</small>
     </Header>
     <Body>
@@ -100,6 +100,4 @@
 
     private Task OpenClicked() => OnOpen.InvokeAsync();
 
-    private static string Truncate(string s, int max) =>
-        string.IsNullOrEmpty(s) || s.Length <= max ? s : s[..max] + "…";
 }

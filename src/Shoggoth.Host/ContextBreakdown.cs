@@ -18,7 +18,10 @@ public sealed record ContextBreakdown(LlmUsage? Latest, string? LastServer, int?
     {
         var last = history.LastOrDefault(m => m.Role == ChatRole.Assistant);
         long Chars(ChatRole role) => history.Where(m => m.Role == role).Sum(m => (long)m.Content.Length);
-        int images = history.Sum(m => m.Attachments?.Count ?? 0);
+        // Tool-вложения — UI-only копия (load_image), на wire не уходят: не
+        // считаем (иначе двойной счёт с инжект user-сообщения — та же инклюзия,
+        // что у ContextCompactor.EstimateTokens и AgentCompactionCoordinator).
+        int images = history.Sum(m => m.Role != ChatRole.Tool ? m.Attachments?.Count ?? 0 : 0);
         long calls = history.SelectMany(m => m.ToolCalls)
             .Sum(c => (long)c.Name.Length + c.ArgumentsJson.Length);
         return new(last?.Usage, last?.ServerId, window > 0 ? window : null,

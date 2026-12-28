@@ -113,6 +113,12 @@ public sealed class AgentStateRecord
 
     public string? LastReport { get; set; }
 
+    /// <summary>wait_for_answer: id подчинённого, которого ждём (null — не ждём).</summary>
+    public string? WaitingForAgent { get; set; }
+
+    /// <summary>Истечение ожидания (таймаут). Null — нет ожидания.</summary>
+    public DateTimeOffset? WaitExpiresAt { get; set; }
+
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 

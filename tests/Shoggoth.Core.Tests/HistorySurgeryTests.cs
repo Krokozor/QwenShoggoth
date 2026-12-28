@@ -136,6 +136,160 @@ public class HistorySurgeryTests : IDisposable
         Assert.False(_supervisor.EditMessage(AgentId.New(), 1, "x", null));
     }
 
+    // — Правка tool-вызовов (ручная чистка истории при зацикливании) —
+
+    private static ChatMessage ToolMsg(int id, string callId, string content = "результат") =>
+        new() { Id = id, Role = ChatRole.Tool, Content = content, ToolCallId = callId };
+
+    [Fact]
+    public void EditMessage_ToolCallArguments_Replaced_Persisted()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.Add(new ChatMessage
+        {
+            Id = 2,
+            Role = ChatRole.Assistant,
+            ToolCalls = [new ToolCall { Id = "c1", Name = "shell", ArgumentsJson = "{\"command\":\"dir\"}" }],
+        });
+        session.Conversation.Add(ToolMsg(3, "c1"));
+        _agentStore.SaveHistory(id.Value, session.ConversationSnapshot());
+
+        Assert.True(_supervisor.EditMessage(id, 2, "", null,
+            [new ToolCallEdit(0, "{\"command\":\"dir /b\"}", false)]));
+
+        var edited = session.ConversationSnapshot().Single(m => m.Id == 2);
+        Assert.Equal("{\"command\":\"dir /b\"}", edited.ToolCalls.Single().ArgumentsJson);
+        Assert.Equal("c1", edited.ToolCalls.Single().Id); // ID и имя не меняются
+        Assert.NotNull(session.ConversationSnapshot().SingleOrDefault(m => m.Id == 3)); // результат на месте
+
+        var reloaded = _agentStore.LoadHistory(id.Value).Single(m => m.Id == 2);
+        Assert.Equal("{\"command\":\"dir /b\"}", reloaded.ToolCalls.Single().ArgumentsJson);
+    }
+
+    [Fact]
+    public void EditMessage_ToolCallRemoved_ItsResultRemovedToo()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.Add(new ChatMessage
+        {
+            Id = 2,
+            Role = ChatRole.Assistant,
+            ToolCalls =
+            [
+                new ToolCall { Id = "c1", Name = "shell", ArgumentsJson = "{}" },
+                new ToolCall { Id = "c2", Name = "read_file", ArgumentsJson = "{}" },
+            ],
+        });
+        session.Conversation.Add(ToolMsg(3, "c1"));
+        session.Conversation.Add(ToolMsg(4, "c2"));
+
+        // Удаляем ВТОРОЙ вызов: висячий tool-результат сервер отклонил бы,
+        // поэтому удаляется вызов + его результат вместе.
+        Assert.True(_supervisor.EditMessage(id, 2, "", null,
+            [new ToolCallEdit(1, null, true)]));
+
+        var snap = session.ConversationSnapshot();
+        Assert.Equal(["c1"], snap.Single(m => m.Id == 2).ToolCalls.Select(c => c.Id));
+        Assert.Contains(snap, m => m.Id == 3); // первый результат на месте
+        Assert.DoesNotContain(snap, m => m.Id == 4);
+
+        var reloaded = _agentStore.LoadHistory(id.Value);
+        Assert.DoesNotContain(reloaded, m => m.Id == 4);
+        Assert.Single(reloaded.Single(m => m.Id == 2).ToolCalls);
+    }
+
+    [Fact]
+    public void EditMessage_AllToolCallsRemoved_MessageBecomesTextOnly()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.Add(new ChatMessage
+        {
+            Id = 2,
+            Role = ChatRole.Assistant,
+            ToolCalls = [new ToolCall { Id = "c1", Name = "shell", ArgumentsJson = "{}" }],
+        });
+        session.Conversation.Add(ToolMsg(3, "c1"));
+
+        Assert.True(_supervisor.EditMessage(id, 2, "текст вместо вызова", null,
+            [new ToolCallEdit(0, null, true)]));
+
+        var snap = session.ConversationSnapshot();
+        var edited = snap.Single(m => m.Id == 2);
+        Assert.Empty(edited.ToolCalls);
+        Assert.Equal("текст вместо вызова", edited.Content);
+        Assert.DoesNotContain(snap, m => m.Id == 3);
+    }
+
+    [Fact]
+    public void EditMessage_InvalidToolArgumentsJson_RejectedAtomically()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.Add(new ChatMessage
+        {
+            Id = 2,
+            Role = ChatRole.Assistant,
+            Content = "старый",
+            ToolCalls = [new ToolCall { Id = "c1", Name = "shell", ArgumentsJson = "{\"a\":1}" }],
+        });
+
+        // Невалидный JSON — вся правка отклоняется, контент и вызов не меняются.
+        Assert.False(_supervisor.EditMessage(id, 2, "новый", null,
+            [new ToolCallEdit(0, "{сломанный", false)]));
+
+        // Выход за границу списка — тоже отказ.
+        Assert.False(_supervisor.EditMessage(id, 2, "новый", null,
+            [new ToolCallEdit(5, "{}", false)]));
+
+        var edited = session.ConversationSnapshot().Single(m => m.Id == 2);
+        Assert.Equal("старый", edited.Content);
+        Assert.Equal("{\"a\":1}", edited.ToolCalls.Single().ArgumentsJson);
+    }
+
+    [Fact]
+    public void EditMessage_ToolCallEmptyArguments_NormalizedToBraces()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.Add(new ChatMessage
+        {
+            Id = 2,
+            Role = ChatRole.Assistant,
+            ToolCalls = [new ToolCall { Id = "c1", Name = "shell", ArgumentsJson = "{\"a\":1}" }],
+        });
+
+        // Пустые аргументы — валидно, нормализуются в "{}" (сервер примет).
+        Assert.True(_supervisor.EditMessage(id, 2, "", null, [new ToolCallEdit(0, "", false)]));
+        Assert.Equal("{}", session.ConversationSnapshot().Single(m => m.Id == 2).ToolCalls.Single().ArgumentsJson);
+    }
+
+    [Fact]
+    public void EditMessage_ToolEdits_BusyAgent_False()
+    {
+        var id = SpawnWorker();
+        var session = _supervisor.GetSession(id);
+        session.Conversation.Add(new ChatMessage
+        {
+            Id = 2,
+            Role = ChatRole.Assistant,
+            ToolCalls = [new ToolCall { Id = "c1", Name = "shell", ArgumentsJson = "{}" }],
+        });
+
+        // Ход идёт — мутация разговора параллельна циклу, правка отклоняется.
+        Assert.True(session.TryBeginTurn());
+        try
+        {
+            Assert.False(_supervisor.EditMessage(id, 2, "", null, [new ToolCallEdit(0, "{}", true)]));
+        }
+        finally
+        {
+            session.EndTurn();
+        }
+    }
+
     // — Откат (truncate) —
 
     [Fact]

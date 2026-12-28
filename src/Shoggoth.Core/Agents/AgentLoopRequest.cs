@@ -204,6 +204,16 @@ public sealed class AgentLoopRequest
     /// </summary>
     public Action? QueuedMessageProvider { get; init; }
 
+    /// <summary>
+    /// Пер-итерационный хук защиты от лупов (LOOP_GUARD.md §3-§4): цикл зовёт его
+    /// на границе итераций (после тулзов и flush батча, ПЕРЕД следующим вызовом
+    /// модели), передавая tool-вызовы и результаты ЭТОЙ итерации. Супервайзер
+    /// использует его для: append истории (крах-устойчивость), скоринга детектора
+    /// лупов и проверки бюджет-гарда компакции. Null — хука нет (прямой запуск
+    /// цикла в тестах).
+    /// </summary>
+    internal Func<LoopIterationSnapshot, CancellationToken, Task>? OnIterationEnd { get; set; }
+
     // ── TOOL_VISIBILITY волна 3: живая консоль тулз ──
 
     /// <summary>
@@ -235,3 +245,23 @@ public sealed record AgentLoopPromptRefresh(
     string? GatewayCatalog,
     string? SystemPrompt,
     IReadOnlyCollection<string> ActiveShelves);
+
+/// <summary>
+/// Снимок одной итерации цикла для пер-итерационного хука (LOOP_GUARD.md §3):
+/// tool-вызовы assistant-сообщения и результаты их исполнения. Хеш вызова/результата
+/// для детектора лупов строит вызывающий (супервайзер), цикл передаёт сырые данные.
+/// </summary>
+/// <param name="Calls">Tool-вызовы этой итерации (имя+аргументы).</param>
+/// <param name="Outcomes">Результаты исполнения (имя+текст), в порядке батча.</param>
+public sealed record LoopIterationSnapshot(
+    IReadOnlyList<ToolCall> Calls,
+    IReadOnlyList<ToolOutcome> Outcomes,
+    ChatMessage? Assistant = null);
+
+/// <summary>Результат одного tool-вызова итерации (имя + текст вывода).</summary>
+/// <param name="Name">Имя тулзы.</param>
+/// <param name="Result">Текст вывода (СЫРОЙ, до автокаппинга: FlushBatch не
+/// возвращает каппнутый вариант обратно в BatchResult — для детектора лупов
+/// сырой точнее: у каппованных превью разных больших выводов с общим префиксом
+/// мог бы быть ложный «повтор»).</param>
+public sealed record ToolOutcome(string Name, string Result);

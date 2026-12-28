@@ -65,18 +65,8 @@ public class HotServerSwitchTests : IDisposable
             slotWaitTimeout: TimeSpan.FromSeconds(2));
 
         var supervisor = new AgentSupervisor(_tools, _events, slots, _agentStore);
-        supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
-        supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "director",
-            Name = "Director",
-            SystemPrompt = "Ты — директор.",
-        });
+        supervisor.RegisterProfile(TestProfiles.Worker());
+        supervisor.RegisterProfile(TestProfiles.Director());
         return (supervisor, slots);
     }
 
@@ -94,12 +84,7 @@ public class HotServerSwitchTests : IDisposable
             endpoint => endpoint.Id == "busy" ? llmBusy : llmFree,
             slotWaitTimeout: TimeSpan.FromSeconds(2));
         var supervisor = new AgentSupervisor(_tools, _events, slots, _agentStore);
-        supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        supervisor.RegisterProfile(TestProfiles.Worker());
         return (supervisor, slots, llmBusy, llmFree);
     }
 

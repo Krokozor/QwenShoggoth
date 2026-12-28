@@ -34,18 +34,8 @@ public class SlotLifetimeTests : IDisposable
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1", MaxParallel = 4 }],
             _ => _llm);
         _supervisor = new AgentSupervisor(_tools, _events, _slots);
-        _supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
-        _supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "director",
-            Name = "Director",
-            SystemPrompt = "Ты — директор.",
-        });
+        _supervisor.RegisterProfile(TestProfiles.Worker());
+        _supervisor.RegisterProfile(TestProfiles.Director());
     }
 
     private int ActiveSlots => _slots.GetGate("test")!.Active;

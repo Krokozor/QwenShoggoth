@@ -31,6 +31,8 @@ internal static class SessionRecordMapper
         SpawnOrder = session.SpawnOrder,
         NextMessageId = session.MessageIds.Next,
         LastReport = session.LastReport,
+        WaitingForAgent = session.WaitingForAgentId?.Value,
+        WaitExpiresAt = session.WaitExpiresAt,
         UpdatedAt = DateTimeOffset.UtcNow,
     };
 }

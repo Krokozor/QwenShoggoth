@@ -48,6 +48,16 @@
     const DEATH_SHRINK_MS = 280;    // сжатие окна в зерно (на месте, у касания)
     const DEATH_RETRACT_MS = 420;   // втягивание щупальца с зерном в родителя
 
+    // Чтение CSS-переменной с фолбэком — ЕДИНАЯ копия (DRY-аудит 2026-12-26
+    // §2.4): раньше было три (cssVar в profiler.js, локальные px и v здесь).
+    // Отдана в window: profiler.js грузится после workspace.js (App.razor)
+    // и переиспользует ту же функцию.
+    function cssVar(style, name, fallback) {
+        const v = (style.getPropertyValue(name) || '').trim();
+        return v || fallback;
+    }
+    window.cssVar = cssVar;
+
     // Реестр пресетов рёбер (CHAT_STYLE_EDGES волна 4): один пресет = один
     // класс + одна функция пути. Селектор — в «Настройках → Интерфейс →
     // Пространство», выбор переживает перезагрузку (localStorage). Без
@@ -386,7 +396,7 @@
         if (cached) return cached;
         const cs = getComputedStyle(el);
         const px = (name, fallback) => {
-            const v = parseFloat(cs.getPropertyValue(name));
+            const v = parseFloat(cssVar(cs, name, ''));
             return Number.isFinite(v) ? v : fallback;
         };
         const size = { w: px('--ws-node-min-w', 400), h: px('--ws-node-min-h', 300) };
@@ -592,7 +602,7 @@
         const owned = new Set();
         state.liveEdges.forEach(sim => {
             owned.add(sim.path);
-            if (sim.comet) owned.add(sim.comet);
+            sim.pulses.forEach(pulse => owned.add(pulse.el));
         });
         for (let i = edgesSvg.childNodes.length - 1; i >= 0; i--) {
             const child = edgesSvg.childNodes[i];
@@ -636,7 +646,7 @@
         for (const [key, sim] of state.liveEdges) {
             if (!desired.has(key)) {
                 sim.path.remove();
-                if (sim.comet) sim.comet.remove();
+                sim.pulses.forEach(pulse => pulse.el.remove());
                 state.liveEdges.delete(key);
             }
         }
@@ -714,24 +724,19 @@
         edgesSvg.appendChild(path);
         // Импульс «директор↔подчиненный»: для щупальца — световой комет,
         // бегущий по осевой от основания к кончику (вниз) или обратно (вверх).
-        let comet = null;
-        if (filled) {
-            comet = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-            comet.setAttribute('class', 'ws-tentacle-comet');
-            comet.style.display = 'none';
-            edgesSvg.appendChild(comet);
-        }
+        // Наложение волн: у каждой волны свой элемент-комета (массив pulses),
+        // создаётся при импульсе и удаляется по окончании — новый сигнал больше
+        // не затирает бегущий.
         const now = Date.now();
         return {
             path,
-            comet,
+            pulses: [],    // [{ dir: +1|-1, start, el }] — активные волны
             pts,
             filled: !!filled, // true — щупальце (залитый конус), false — линия потока
             parentId: parentId || null,
             childId: childId || null,
             seenDown: now, // последний обработанный timestamp «вниз» (parent→child)
             seenUp: now,   // …и «вверх» (child→parent)
-            pulse: null,   // { dir: +1|-1, start } — бегущий импульс
             energy: 0,     // 0..1 — подхлёст физики на время импульса
             ax: from.x, ay: from.y, // якоря (цели для концов цепочки)
             bx: to.x, by: to.y,
@@ -989,6 +994,22 @@
     // (energy). Оценивается каждый rAF-кадр: data-flow-in обновляет .NET на
     // Hub.Changed, а мы читаем атрибут напрямую — задержка ≈ один кадр.
 
+    // Кап одновременных волн на щупальце: при переполнении убирается самая
+    // старая (ближе к хвосту), чтобы свежий сигнал всегда был виден.
+    const MAX_PULSES = 3;
+
+    // Зародить волну: свой элемент-комета + запись в pulses.
+    function spawnPulse(sim, dir, now) {
+        if (sim.pulses.length >= MAX_PULSES) {
+            sim.pulses.shift().el.remove();
+        }
+        const el = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        el.setAttribute('class', 'ws-tentacle-comet');
+        el.style.display = 'none';
+        edgesSvg.appendChild(el);
+        sim.pulses.push({ dir, start: now, el });
+    }
+
     function updatePulses() {
         const now = Date.now();
         // Ссылки на ноды проставляет syncSquirm (sim.parent/sim.child) — скан
@@ -1002,30 +1023,32 @@
             if (!child || !parent || !child.isConnected || !parent.isConnected) return;
             const downTs = latestTsCached(child, sim.parentId);
             const upTs = latestTsCached(parent, sim.childId);
-            let newPulse = null;
+            // Наложение: каждый новый импульс — самостоятельная волна (свой
+            // комет). Оба направления могут сосуществовать — down и up в один
+            // кадр больше не выталкивают друг друга.
             if (downTs > sim.seenDown) {
                 sim.seenDown = downTs;
-                newPulse = { dir: 1, ts: downTs };
+                spawnPulse(sim, 1, now);
             }
             if (upTs > sim.seenUp) {
                 sim.seenUp = upTs;
-                if (!newPulse || upTs >= newPulse.ts) newPulse = { dir: -1, ts: upTs };
+                spawnPulse(sim, -1, now);
             }
-            if (newPulse) {
-                sim.pulse = { dir: newPulse.dir, start: now };
-                sim.energy = 1;
-            }
-            if (sim.pulse) {
-                const p = (now - sim.pulse.start) / PULSE_DUR_MS;
+            // Продвигаем активные волны, закончившиеся убираем (с элементом).
+            let energy = 0;
+            for (let i = sim.pulses.length - 1; i >= 0; i--) {
+                const pulse = sim.pulses[i];
+                const p = (now - pulse.start) / PULSE_DUR_MS;
                 if (p >= 1) {
-                    sim.pulse = null;
-                    sim.energy = 0;
-                    if (sim.comet) sim.comet.style.display = 'none';
-                } else {
-                    sim.energy = 1 - p;
-                    if (!sim.culled) renderComet(sim, p); // за экраном комету не рисуем
+                    pulse.el.remove();
+                    sim.pulses.splice(i, 1);
+                    continue;
                 }
+                const e = 1 - p;
+                if (e > energy) energy = e;
+                if (!sim.culled) renderComet(pulse, sim.pts, p); // за экраном комету не рисуем
             }
+            sim.energy = energy;
         });
     }
 
@@ -1068,9 +1091,8 @@
     // «Комета» — короткий светлый отрезок осевой щупальца, бегущий от основания
     // к кончику (dir=+1, вниз) или обратно (dir=-1, вверх). Рисуется поверх
     // щупальца, цвет — по направлению.
-    function renderComet(sim, p) {
-        if (!sim.comet) return;
-        const dir = sim.pulse.dir;
+    function renderComet(pulse, pts, p) {
+        const dir = pulse.dir;
         const center = dir > 0 ? p : 1 - p;
         const half = 0.10; // половина длины «кометы» в параметрах осевой
         const t0 = Math.max(0, center - half);
@@ -1078,14 +1100,14 @@
         const steps = 6;
         let d = '';
         for (let i = 0; i <= steps; i++) {
-            const pt = pointAt(sim.pts, t0 + (t1 - t0) * (i / steps));
+            const pt = pointAt(pts, t0 + (t1 - t0) * (i / steps));
             d += (i === 0 ? 'M ' : ' L ') + round1(pt.x) + ' ' + round1(pt.y);
         }
-        sim.comet.setAttribute('d', d);
+        pulse.el.setAttribute('d', d);
         const color = dir > 0 ? '#acd4ff' : '#8ff0b4';
-        sim.comet.setAttribute('stroke', color);
-        sim.comet.style.color = color; // drop-shadow(currentColor) — свечение в цвет
-        sim.comet.style.display = '';
+        pulse.el.setAttribute('stroke', color);
+        pulse.el.style.color = color; // drop-shadow(currentColor) — свечение в цвет
+        pulse.el.style.display = '';
     }
 
     function ensureSquirmLoop() {
@@ -2423,12 +2445,10 @@
             return bgColorsCache;
         }
         const cs = getComputedStyle(container);
-        const v = (name, fallback) =>
-            (cs.getPropertyValue(name) || '').trim() || fallback;
         bgColorsCache = {
             t: now,
-            dust: v('--ws-bg-dust', 'rgba(148, 180, 235, 0.55)'),
-            vignette: v('--ws-bg-vignette', 'rgba(0, 0, 0, 0.30)'),
+            dust: cssVar(cs, '--ws-bg-dust', 'rgba(148, 180, 235, 0.55)'),
+            vignette: cssVar(cs, '--ws-bg-vignette', 'rgba(0, 0, 0, 0.30)'),
         };
         return bgColorsCache;
     }

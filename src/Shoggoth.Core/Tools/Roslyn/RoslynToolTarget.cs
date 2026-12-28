@@ -36,6 +36,24 @@ public sealed class RoslynToolTarget
     public string HomeRoot => _homeRoot;
 
     /// <summary>
+    /// Общий пролог roslyn-тулз (DRY-аудит 2026-12-26 §2.2): строгий разбор
+    /// аргументов + резолв цели вызова. Битые аргументы бросаются (реестр
+    /// превратит в «Error: …» текст); резолв не удался → (null, null,
+    /// error-текст) — тулз отдаёт его модели. Порядок как в прологе тулз:
+    /// сначала разбор, потом резолв.
+    /// </summary>
+    public (TArgs Args, RoslynService? Service, string? Error) ResolveAndParse<TArgs>(
+        string argumentsJson,
+        ToolContext context)
+        where TArgs : class, new()
+    {
+        using var document = ToolArguments.Parse(argumentsJson);
+        var args = ToolBinding.Bind<TArgs>(document);
+        var (service, resolveError) = Resolve(context);
+        return service is null ? (default!, null, resolveError) : (args, service, null);
+    }
+
+    /// <summary>
     /// Разрешить цель для вызова: сервис + null, либо null + error-текст для
     /// модели (трек указывает на исчезнувший файл / нет трека вне харнесса).
     /// </summary>

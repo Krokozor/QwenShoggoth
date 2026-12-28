@@ -17,6 +17,13 @@ public sealed class ToolParameterAttribute : Attribute
 
     public bool Required { get; set; }
 
+    /// <summary>
+    /// Допустимые значения (JSON-схема <c>enum</c>): надмножество QP-атрибута,
+    /// чтобы тулзы с фиксированным набором значений (interpreter, action) не
+    /// теряли ограничение при переходе на атрибуты. Null — свободный тип.
+    /// </summary>
+    public string[]? Enum { get; set; }
+
     public ToolParameterAttribute(string description = "")
     {
         Description = description;

@@ -29,18 +29,8 @@ public class AgentHierarchyTests : IDisposable
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => new ScriptedLlmClient());
         _supervisor = new AgentSupervisor(_tools, _events, slots, _agentStore);
-        _supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
-        _supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "director",
-            Name = "Director",
-            SystemPrompt = "Ты — директор.",
-        });
+        _supervisor.RegisterProfile(TestProfiles.Worker());
+        _supervisor.RegisterProfile(TestProfiles.Director());
     }
 
     private readonly InMemoryToolRegistry _tools = new();
@@ -65,18 +55,8 @@ public class AgentHierarchyTests : IDisposable
             [new ServerEndpoint { Id = "test", BaseUrl = "http://test/v1" }],
             _ => new ScriptedLlmClient());
         var restored = new AgentSupervisor(_tools, _events, slots, _agentStore);
-        restored.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
-        restored.RegisterProfile(new AgentProfile
-        {
-            Id = "director",
-            Name = "Director",
-            SystemPrompt = "Ты — директор.",
-        });
+        restored.RegisterProfile(TestProfiles.Worker());
+        restored.RegisterProfile(TestProfiles.Director());
         restored.RestoreSessions();
 
         Assert.Equal(director, restored.GetSession(worker).Agent.SpawnedBy);

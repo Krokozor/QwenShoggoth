@@ -1226,12 +1226,7 @@ public class BrowserKillHookTests : IDisposable
         var hub = new FakeBrowserHub();
         var supervisor = new AgentSupervisor(
             new InMemoryToolRegistry(), events, slots, browserHub: hub);
-        supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        supervisor.RegisterProfile(TestProfiles.Worker());
 
         var id = supervisor.Spawn("worker", "Worker-1");
         Assert.True(await supervisor.Kill(id));
@@ -1249,12 +1244,7 @@ public class BrowserKillHookTests : IDisposable
             _ => new ScriptedLlmClient());
         var supervisor = new AgentSupervisor(
             new InMemoryToolRegistry(), events, slots);
-        supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        supervisor.RegisterProfile(TestProfiles.Worker());
 
         var id = supervisor.Spawn("worker", "Worker-1");
 
@@ -1273,12 +1263,7 @@ public class BrowserKillHookTests : IDisposable
             _ => new ScriptedLlmClient());
         var supervisor = new AgentSupervisor(
             new InMemoryToolRegistry(), events, slots);
-        supervisor.RegisterProfile(new AgentProfile
-        {
-            Id = "worker",
-            Name = "Worker",
-            SystemPrompt = "Ты — исполнитель.",
-        });
+        supervisor.RegisterProfile(TestProfiles.Worker());
 
         AgentId? killed = null;
         supervisor.AgentKilled += id => killed = id;

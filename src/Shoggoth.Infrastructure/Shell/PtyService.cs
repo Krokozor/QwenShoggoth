@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using Shoggoth.Core.Agents;
+using Shoggoth.Core.IO;
 using Shoggoth.Core.Tools.Shell;
 
 namespace Shoggoth.Infrastructure.Shell;
@@ -66,7 +67,7 @@ public sealed class PtyService : IPtyService, IDisposable
                 new InvalidOperationException($"не удалось запустить PTY: {ex.Message}", ex));
         }
 
-        _log?.Invoke($"▶ pty pid={pty.Pid}: {Truncate(commandLine)}");
+        _log?.Invoke($"▶ pty pid={pty.Pid}: {TextTruncate.Truncate(commandLine, 160)}");
 
         lock (_gate)
         {
@@ -206,8 +207,6 @@ public sealed class PtyService : IPtyService, IDisposable
         }
     }
 
-    private static string Truncate(string text, int max = 160) =>
-        text.Length <= max ? text : text[..max] + "…";
 
     private static void DisposeQuietly(PtyProcess pty)
     {

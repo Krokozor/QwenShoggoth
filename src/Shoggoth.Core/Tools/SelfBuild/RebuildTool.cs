@@ -9,6 +9,12 @@ namespace Shoggoth.Core.Tools.SelfBuild;
 /// Квота тишины проверяется RebuildService'ом; после успешного ребилда —
 /// запрос рестарта (маркер + exit 42, watchdog поднимет новую версию).
 /// </summary>
+[Tool(
+    ToolNames.RebuildHarness,
+    "Rebuild and redeploy the harness (self-build, DESIGN.md §17). " +
+    "Available only when the quiet quota is met: all agents have reported " +
+    "and no task is in progress. After a successful rebuild the harness " +
+    "restarts on the new version.")]
 public sealed class RebuildTool : ITool
 {
     private readonly RebuildService _rebuild;
@@ -25,15 +31,12 @@ public sealed class RebuildTool : ITool
         _restartHook = restartHook;
     }
 
-    public ToolDefinition Definition { get; } = new()
+    public ToolDefinition Definition { get; } = ToolSchema.From<RebuildTool>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); у тулзы нет параметров.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.RebuildHarness,
-        Description = "Rebuild and redeploy the harness (self-build, DESIGN.md §17). " +
-                      "Available only when the quiet quota is met: all agents have reported " +
-                      "and no task is in progress. After a successful rebuild the harness " +
-                      "restarts on the new version.",
-        ParametersJsonSchema = """{"type":"object","properties":{}}""",
-    };
+    }
 
     public async Task<string> ExecuteAsync(
         string argumentsJson,

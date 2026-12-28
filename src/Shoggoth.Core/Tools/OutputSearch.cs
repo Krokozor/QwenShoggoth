@@ -6,17 +6,34 @@ using Shoggoth.Core.Storage;
 
 namespace Shoggoth.Core.Tools;
 
+[Tool(
+    ToolNames.SearchOutput,
+    "Search case-insensitively in your own saved output (attachment files). file - path from <attachment path> or the file name. context - 0-5 neighbouring lines. group=false expands repeats. from - first line to search.")]
 public sealed class OutputSearch(IAgentStore store) : ITool
 {
     private static readonly Regex Name = new(@"\Aatt_[0-9]{8}-[0-9]{6}-[0-9]{3}_[a-f0-9]{8}\.txt\z");
     private const int MaxBytes = 32 * 1024 * 1024;
 
-    public ToolDefinition Definition { get; } = new()
+    public ToolDefinition Definition { get; } = ToolSchema.From<OutputSearch>();
+
+    /// <summary>Схема — из атрибутов (единый стиль QP); парсинг — в ExecuteAsync.</summary>
+    public sealed class Args
     {
-        Name = ToolNames.SearchOutput,
-        Description = "Search case-insensitively in your own saved output (attachment files). file - path from <attachment path> or the file name. context - 0-5 neighbouring lines. group=false expands repeats. from - first line to search.",
-        ParametersJsonSchema = """{"type":"object","properties":{"file":{"type":"string"},"query":{"type":"string"},"group":{"type":"boolean"},"context":{"type":"integer"},"from":{"type":"integer"}},"required":["file","query"]}"""
-    };
+        [ToolParameter("Path from <attachment path> or the file name", Required = true)]
+        public string File { get; set; } = "";
+
+        [ToolParameter("Case-insensitive substring to search for", Required = true)]
+        public string Query { get; set; } = "";
+
+        [ToolParameter("Expand repeated lines (false) or keep them (true)")]
+        public bool Group { get; set; }
+
+        [ToolParameter("Neighbouring lines around each match (0-5)")]
+        public int Context { get; set; }
+
+        [ToolParameter("First line to search from")]
+        public int From { get; set; }
+    }
 
     private string? DirectoryFor(string agent)
     {

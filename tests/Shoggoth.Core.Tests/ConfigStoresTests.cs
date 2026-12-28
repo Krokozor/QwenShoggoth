@@ -8,10 +8,8 @@ namespace Shoggoth.Core.Tests;
 
 public class ConfigStoresTests : IDisposable
 {
-    private readonly string _dir =
-        Path.Combine(Path.GetTempPath(), $"shoggoth-cfg-{Guid.NewGuid():N}");
-
-    public ConfigStoresTests() => Directory.CreateDirectory(_dir);
+    private readonly TempRoot _temp = new("shoggoth-cfg");
+    private string _dir => _temp.Root;
 
     [Fact]
     public void ServerStore_RoundTrip()
@@ -352,9 +350,5 @@ public class ConfigStoresTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_dir, "no-such-profile.json")));
     }
 
-    public void Dispose()
-    {
-        try { Directory.Delete(_dir, true); }
-        catch { /* best effort */ }
-    }
+    public void Dispose() => _temp.Dispose();
 }
