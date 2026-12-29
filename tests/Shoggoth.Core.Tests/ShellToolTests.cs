@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Shoggoth.Core.Agents;
 using Shoggoth.Core.Tools;
 using Shoggoth.Core.Tools.Shell;
@@ -139,6 +140,10 @@ public class ShellToolTests : IDisposable
 
     // ── -1 = «без таймаута» (легитимное значение в настройках shell) ─────
 
+    // Дольше минимального таймаута 1 с. Маркер появляется только после ожидания.
+    private const string SlowCommand =
+        "powershell.exe -NoProfile -NonInteractive -Command \"$ErrorActionPreference='Stop'; Start-Sleep -Seconds 2; Write-Output completed\"";
+
     [Fact]
     public async Task Run_DefaultTimeoutMinusOne_CommandCompletes()
     {
@@ -151,11 +156,11 @@ public class ShellToolTests : IDisposable
         // (старый клампинг превратил бы -1 в 1s и убил процесс).
         _limits.Shell.DefaultTimeoutSeconds = -1;
 
-        // ping -n 3 ≈ 2с — дольше 1s, но без таймаута команда завершается.
         var result = await CreateTool().ExecuteAsync(
-            """{"command":"ping -n 3 127.0.0.1 > nul"}""", _context);
+            JsonSerializer.Serialize(new { command = SlowCommand }), _context);
 
         Assert.Contains("exit code: 0", result);
+        Assert.Contains("completed", result);
         Assert.DoesNotContain("таймаут", result);
     }
 
@@ -172,9 +177,10 @@ public class ShellToolTests : IDisposable
         _limits.Shell.MaxTimeoutSeconds = -1;
 
         var result = await CreateTool().ExecuteAsync(
-            """{"command":"ping -n 3 127.0.0.1 > nul","timeout_seconds":-1}""", _context);
+            JsonSerializer.Serialize(new { command = SlowCommand, timeout_seconds = -1 }), _context);
 
         Assert.Contains("exit code: 0", result);
+        Assert.Contains("completed", result);
         Assert.DoesNotContain("таймаут", result);
     }
 
@@ -226,41 +232,19 @@ public class ShellToolTests : IDisposable
             return;
         }
 
+        // Команда остаётся живой до конца двухсекундного CrashProbe и action=list.
         var exits = new List<DetachedExit>();
-        _manager.OnExit = batch =>
-        {
-            foreach (var exit in batch)
-            {
-                exits.Add(exit);
-            }
-        };
-
-        // ping -n 4 ≈ 3с — дольше 2-секундного поллинга мгновенного краша,
-        // поэтому тулз вернёт «запущен (pid ...)», а не «завершился сразу».
+        _manager.OnExit = exits.AddRange;
+        using var gate = new WindowsProcessGate();
         var result = await CreateTool().ExecuteAsync(
-            """{"command":"ping -n 4 127.0.0.1","detach":true}""", _context);
+            JsonSerializer.Serialize(new { command = gate.Command, detach = true }), _context);
 
         Assert.Contains("detached", result);
-        Assert.Contains("pid", result);
-
-        // Список своих процессов виден агенту.
-        var list = await CreateTool().ExecuteAsync("""{"action":"list"}""", _context);
-        Assert.Contains("pid", list);
-
-        // Ждём завершения процесса и поллинга.
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (exits.Count == 0 && DateTime.UtcNow < deadline)
-        {
-            _manager.PollExits();
-            await Task.Delay(100);
-        }
-
-        Assert.Single(exits);
-        Assert.Equal(0, exits[0].ExitCode);
-
-        // Лог процесса существует и непуст (вывод ping перенаправлен туда).
-        Assert.True(File.Exists(exits[0].LogPath));
-        Assert.NotEmpty(await File.ReadAllTextAsync(exits[0].LogPath));
+        Assert.Contains("запущен", result);
+        var exit = await VerifyDetachedExitAsync(gate, result, exits, timeoutSeconds: 10);
+        Assert.Equal(0, exit.ExitCode);
+        Assert.True(int.TryParse(await File.ReadAllTextAsync(exit.LogPath), out var childPid));
+        Assert.NotEqual(exit.Pid, childPid); // В реестре сама cmd-обёртка.
     }
 
     [Fact]
@@ -285,41 +269,50 @@ public class ShellToolTests : IDisposable
             return;
         }
 
+        // cmd выходит сразу. Тулза должна найти живого потомка через WMI.
         var exits = new List<DetachedExit>();
-        _manager.OnExit = batch =>
-        {
-            foreach (var exit in batch)
-            {
-                exits.Add(exit);
-            }
-        };
-
-        // Паттерн «start»: cmd-обёртка выходит сразу, ping живёт как её потомок.
-        // Тулз должна найти потомка через WMI, трекать его и не отчитаться
-        // «завершился сразу» (иначе процесс жил бы неучтённым — дыра QP-порта).
+        _manager.OnExit = exits.AddRange;
+        using var gate = new WindowsProcessGate();
+        var command = "start /b " + gate.Command;
         var result = await CreateTool().ExecuteAsync(
-            """{"command":"start /b ping -n 8 127.0.0.1","detach":true}""", _context);
+            JsonSerializer.Serialize(new { command, detach = true }), _context);
 
         Assert.Contains("породил", result);
-        // Имя образа из WMI может быть в любом регистре («PING.EXE»).
-        Assert.Contains("ping.exe", result.ToLowerInvariant());
+        Assert.Contains("powershell.exe", result, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("завершился сразу", result);
 
-        // Потомок в трекинге: виден в action=list.
-        var list = await CreateTool().ExecuteAsync("""{"action":"list"}""", _context);
-        Assert.Contains("ping", list);
+        var exit = await VerifyDetachedExitAsync(gate, result, exits, timeoutSeconds: 25);
+        Assert.Equal(command, exit.Command);
+        Assert.Equal(exit.Pid.ToString(), (await File.ReadAllTextAsync(exit.LogPath)).Trim());
+    }
 
-        // Ждём завершения потомка и поллинга: уведомление приходит один раз
-        // (обёртка снята с трекинга через Forget — лишнего «процесс завершился» нет).
-        var deadline = DateTime.UtcNow.AddSeconds(25);
+    private async Task<DetachedExit> VerifyDetachedExitAsync(
+        WindowsProcessGate gate, string result, List<DetachedExit> exits, int timeoutSeconds)
+    {
+        var tracked = Assert.Single(_manager.List(_context.AgentId));
+        using var process = System.Diagnostics.Process.GetProcessById(tracked.Pid);
+        Assert.False(process.HasExited);
+        Assert.Contains($"pid {tracked.Pid})", result);
+        var list = await CreateTool().ExecuteAsync("""{"action":"list"}""", _context);
+        Assert.Contains($"pid {tracked.Pid} ", list);
+        Assert.Contains(tracked.Command, list);
+        _manager.PollExits();
+        Assert.Empty(exits);
+
+        gate.Release();
+        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
         while (exits.Count == 0 && DateTime.UtcNow < deadline)
         {
             _manager.PollExits();
             await Task.Delay(100);
         }
 
+        _manager.PollExits(); // Повторный опрос не дублирует уведомление.
         var exit = Assert.Single(exits);
-        Assert.Contains("ping", exit.Command);
+        Assert.True(process.HasExited);
+        Assert.Equal(tracked.Pid, exit.Pid);
+        Assert.Empty(_manager.List(_context.AgentId));
+        return exit;
     }
 
     [Fact]
