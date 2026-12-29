@@ -95,14 +95,18 @@ public class DetachedProcessManagerTests : IDisposable
         var exits = new List<DetachedExit>();
         manager.OnExit = batch => exits.AddRange(batch);
 
-        var process = Start("ping -n 2 127.0.0.1"); // ~1 с жизни
+        using var gate = new WindowsProcessGate();
+        var process = Start(gate.Command);
         var pid = process.Id; // до PollExits: менеджер диспозит объект Process
-        manager.Track(agent, pid, "ping test", "log.txt", process);
+        manager.Track(agent, pid, gate.Command, "log.txt", process);
 
         var record = Assert.Single(ReadRecords(agent));
         Assert.Equal(pid, record.Pid);
         Assert.True(record.Alive);
 
+        manager.PollExits();
+        Assert.Empty(exits);
+        gate.Release();
         var deadline = DateTime.UtcNow.AddSeconds(15);
         while (exits.Count == 0 && DateTime.UtcNow < deadline)
         {
@@ -110,8 +114,11 @@ public class DetachedProcessManagerTests : IDisposable
             await Task.Delay(100);
         }
 
+        manager.PollExits();
+
         var exit = Assert.Single(exits);
         Assert.Equal(pid, exit.Pid);
+        Assert.Equal(0, exit.ExitCode);
 
         record = Assert.Single(ReadRecords(agent));
         Assert.False(record.Alive);
@@ -169,6 +176,7 @@ public class DetachedProcessManagerTests : IDisposable
         manager2.OnSpawn = (_, _, _) => spawns++;
         manager2.LoadAgent(agent);
 
+        Assert.Equal(pid, Assert.Single(manager2.List(agent)).Pid);
         Assert.Equal(0, spawns);
     }
 
@@ -176,12 +184,13 @@ public class DetachedProcessManagerTests : IDisposable
     public async Task LoadAgent_ReTracksSurvivor_ExitNotifiedAfterRestart()
     {
         var agent = AgentId.New();
-        var process = Start("ping -n 6 127.0.0.1"); // ~5 с — переживёт «рестарт»
+        using var gate = new WindowsProcessGate();
+        var process = Start(gate.Command);
         var pid = process.Id;
 
         // «Первая жизнь»: трек и персист.
         var manager1 = NewManager();
-        manager1.Track(agent, pid, "ping survivor", "log.txt", process);
+        manager1.Track(agent, pid, gate.Command, "log.txt", process);
         Assert.True(ReadRecords(agent).Single().Alive);
 
         // «Рестарт хоста»: новый менеджер, загрузка реестра агента.
@@ -193,7 +202,9 @@ public class DetachedProcessManagerTests : IDisposable
         var info = Assert.Single(manager2.List(agent));
         Assert.Equal(pid, info.Pid);
 
-        // Процесс завершится — поллинг уведомит (трекинг пережил рестарт).
+        manager2.PollExits();
+        Assert.Empty(exits);
+        gate.Release();
         var deadline = DateTime.UtcNow.AddSeconds(20);
         while (exits.Count == 0 && DateTime.UtcNow < deadline)
         {
@@ -201,8 +212,13 @@ public class DetachedProcessManagerTests : IDisposable
             await Task.Delay(100);
         }
 
+        manager2.PollExits();
+
         var exit = Assert.Single(exits);
         Assert.Equal(pid, exit.Pid);
+        Assert.True(process.HasExited);
+        Assert.Equal(0, process.ExitCode); // У нового менеджера есть только PID.
+        Assert.False(Assert.Single(ReadRecords(agent)).Alive);
     }
 
     [Fact]
@@ -275,19 +291,32 @@ public class DetachedProcessManagerTests : IDisposable
         manager.OnExit = _ => notified = true;
 
         var process = Start("ping -n 6 127.0.0.1");
-        var pid = process.Id; // Forget диспозит объект Process
-        manager.Track(agent, pid, "ping forget", "log.txt", process);
+        var pid = process.Id;
+        try
+        {
+            // Forget освобождает переданный Process. Исходный оставляем тесту для уборки.
+            using var tracked = System.Diagnostics.Process.GetProcessById(pid);
+            manager.Track(agent, pid, "ping forget", "log.txt", tracked);
 
-        manager.Forget(agent, pid, 0);
-        Assert.Empty(manager.List(agent));
+            manager.Forget(agent, pid, 0);
+            Assert.False(process.HasExited);
+            Assert.Empty(manager.List(agent));
 
-        manager.PollExits();
-        Assert.False(notified);
+            manager.PollExits();
+            Assert.False(notified);
 
-        // В processes.json запись помечена мёртвой (аудит «что было»).
-        var record = Assert.Single(ReadRecords(agent));
-        Assert.False(record.Alive);
-        Assert.Equal(0, record.ExitCode);
+            var record = Assert.Single(ReadRecords(agent));
+            Assert.False(record.Alive);
+            Assert.Equal(0, record.ExitCode);
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                Assert.True(process.WaitForExit(5_000), $"Не завершился cmd.exe с PID {pid}");
+            }
+        }
     }
 
     [Fact]
